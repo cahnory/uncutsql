@@ -232,7 +232,7 @@ export const dropTypes = (
     if (droppedTables !== undefined) {
       return droppedTables;
     }
-    const refused = functions.size > 0 ? dropFunctions(state, functions) : undefined;
+    const refused = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
     if (refused !== undefined) {
       return refused;
     }

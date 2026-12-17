@@ -7,6 +7,8 @@ import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
 import { encodeRole, roleSpec } from "./alter-table.ts";
+import { aggregateSignatureCodec } from "./create-aggregate.ts";
+import type { AggregateSignature } from "./create-aggregate.ts";
 import {
   commonOptionCodecs,
   decodeArgumentMode,
@@ -40,8 +42,8 @@ import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
-/** The word after `ALTER`, as written. */
-export type RoutineWord = "FUNCTION" | "PROCEDURE" | "ROUTINE";
+/** The word after `ALTER` or `DROP`, as written. */
+export type RoutineWord = "AGGREGATE" | "FUNCTION" | "PROCEDURE" | "ROUTINE";
 
 /** `[argmode] [argname] argtype` of a routine's argument list. */
 export interface RoutineArgument {
@@ -70,13 +72,15 @@ export type AlterFunctionOption =
 
 /**
  * The routine a statement names: `arguments` is absent when no list is written (the name must then
- * be unique), and present, possibly empty, when it is.
+ * be unique), and present, possibly empty, when it is. An aggregate has a `signature` instead, which
+ * is always written.
  */
 interface RoutineTarget {
   readonly arguments?: readonly RoutineArgument[];
   readonly name: string;
   readonly routine: RoutineWord;
   readonly schema?: string;
+  readonly signature?: AggregateSignature;
 }
 
 /** `ALTER {FUNCTION | PROCEDURE | ROUTINE} name [(args)] option [...] [RESTRICT]`. */
@@ -121,6 +125,7 @@ export type AlterFunctionStatement =
   | AlterFunctionSetSchema;
 
 const words = {
+  aggregate: keyword("AGGREGATE"),
   alter: keyword("ALTER"),
   dependsOn: phrase("DEPENDS ON EXTENSION"),
   function: keyword("FUNCTION"),
@@ -156,22 +161,29 @@ const group = (option: AlterFunctionOption): string | undefined =>
     ? undefined
     : option._tag;
 
-const routineWords: readonly (readonly [RoutineWord, Codec<void>])[] = [
+/** The words after `ALTER` and `DROP`, in the order they are tried (shared with `DROP`). */
+export const routineWords: readonly (readonly [RoutineWord, Codec<void>])[] = [
   ["FUNCTION", words.function],
   ["PROCEDURE", words.procedure],
   ["ROUTINE", words.routine],
+  ["AGGREGATE", words.aggregate],
 ];
 
-/** `[schema.]name [([argmode] [argname] argtype, …)]`: the routine that a statement names. */
+/**
+ * `[schema.]name [([argmode] [argname] argtype, …)]`: the routine that a statement names, or
+ * `[schema.]name (signature)` for an aggregate.
+ */
 export interface RoutineReference {
   readonly arguments?: readonly RoutineArgument[];
   readonly name: string;
   readonly schema?: string;
+  readonly signature?: AggregateSignature;
 }
 
 /** Reads and writes a routine name with its optional argument list (shared with `DROP`). */
 export const routineReferenceCodec = (names: PostgresNames, typeName: Codec<TypeName>) => {
   const argumentType = functionType(typeName);
+  const aggregate = aggregateSignatureCodec(names, typeName);
   const decodeArgument = (state: Reader): Effect.Effect<RoutineArgument, ParseError> =>
     Effect.gen(function* () {
       const mode = yield* decodeArgumentMode(state);
@@ -189,9 +201,15 @@ export const routineReferenceCodec = (names: PostgresNames, typeName: Codec<Type
       return parts.join(" ");
     });
   return {
-    decode: (state: Reader): Effect.Effect<RoutineReference, ParseError> =>
+    decode: (state: Reader, isAggregate = false): Effect.Effect<RoutineReference, ParseError> =>
       Effect.gen(function* () {
         const { name, schema } = yield* decodeQualifiedName(names, state);
+        if (isAggregate) {
+          yield* need(state, openParen);
+          const signature = yield* aggregate.decode(state);
+          yield* need(state, closeParen);
+          return { name, ...(schema === undefined ? {} : { schema }), signature };
+        }
         let args: RoutineArgument[] | undefined;
         if ((yield* take(state, openParen)) !== undefined) {
           args = [];
@@ -211,7 +229,9 @@ export const routineReferenceCodec = (names: PostgresNames, typeName: Codec<Type
     encode: (value: RoutineReference) =>
       Effect.gen(function* () {
         let list = "";
-        if (value.arguments !== undefined) {
+        if (value.signature !== undefined) {
+          list = `(${yield* aggregate.encode(value.signature)})`;
+        } else if (value.arguments !== undefined) {
           const written: string[] = [];
           if (!Array.isArray(value.arguments)) {
             return yield* encodeError("A routine's arguments are a list");
@@ -291,7 +311,10 @@ export const alterFunctionRule = ({
           if (routine === undefined) {
             return yield* Effect.fail(parseError(cursor, "ALTER FUNCTION"));
           }
-          const target: RoutineTarget = { ...(yield* reference.decode(state)), routine };
+          const target: RoutineTarget = {
+            ...(yield* reference.decode(state, routine === "AGGREGATE")),
+            routine,
+          };
           if ((yield* take(state, words.renameTo)) !== undefined) {
             return finish(state, {
               _tag: "AlterFunctionRename" as const,
@@ -312,6 +335,10 @@ export const alterFunctionRule = ({
               ...target,
               target: yield* need(state, names.columnId),
             });
+          }
+          // An aggregate takes the three renaming forms only.
+          if (routine === "AGGREGATE") {
+            return yield* rejectAt(state.cursor, "RENAME TO, OWNER TO or SET SCHEMA");
           }
           const no = (yield* take(state, words.noDependsOn)) !== undefined;
           if (no || (yield* take(state, words.dependsOn)) !== undefined) {
@@ -360,6 +387,9 @@ export const alterFunctionRule = ({
         Effect.gen(function* () {
           if (!routineWords.some(([word]) => word === value.routine)) {
             return yield* encodeError("Unknown routine word");
+          }
+          if ((value.routine === "AGGREGATE") !== (value.signature !== undefined)) {
+            return yield* encodeError("Only an aggregate has a signature, and it always has one");
           }
           const head = `ALTER ${value.routine} ${yield* reference.encode(value)}`;
           switch (value._tag) {

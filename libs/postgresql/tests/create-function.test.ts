@@ -293,8 +293,8 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /CREATE EVENT TRIGGER is not supported yet/,
     ],
     [
-      "ALTER AGGREGATE a(int) RENAME TO b",
-      /FUNCTION, INDEX, MATERIALIZED, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TYPE or VIEW/,
+      "ALTER LANGUAGE l RENAME TO b",
+      /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TYPE or VIEW/,
     ],
   ];
   for (const [source, pattern] of cases) {

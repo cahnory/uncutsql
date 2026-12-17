@@ -158,6 +158,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
   readonly AGGREGATE: StatementMember<CreateAggregate>;
+  /** Under `ALTER_AGGREGATE`, the key of the statements read after `ALTER AGGREGATE`. */
+  readonly ALTER_AGGREGATE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
@@ -198,6 +200,8 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
   /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
   readonly DOMAIN: StatementMember<CreateDomain>;
+  /** Under `DROP_AGGREGATE`, the key of the statements read after `DROP AGGREGATE`. */
+  readonly DROP_AGGREGATE: StatementMember<DropFunction>;
   /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
   readonly DROP_COLLATION: StatementMember<DropCollation>;
   /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
@@ -376,7 +380,7 @@ export const preparableRule = (codecs: {
   });
 };
 
-/** `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` are one codec under three keys. */
+/** `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE` and `ALTER AGGREGATE` are one codec under four keys. */
 const alterFunctionMember = (
   codec: Codec<AlterFunctionStatement>,
 ): StatementMember<AlterFunctionStatement> => ({
@@ -454,6 +458,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["or", "replace"],
     tags: { CreateAggregate: true },
   },
+  ALTER_AGGREGATE: alterFunctionMember(codecs.alterFunction),
   ALTER_COLLATION: {
     codec: codecs.alterCollation,
     modifiers: [],
@@ -572,6 +577,7 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { DeclareExternalType: true },
   },
   DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
+  DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },

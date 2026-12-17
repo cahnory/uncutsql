@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **65.0%**. Of 1856 forms, 1203 are covered, 7 partial and 646 missing; 2411 of 3989 probes parse.
+Coverage: **65.2%**. Of 1856 forms, 1207 are covered, 7 partial and 642 missing; 2425 of 3989 probes parse.
 
-Modelled: **63.4%**. Of 3989 probes, 2340 are modelled, 0 refused by design, 3 not modelled yet, 68 blocked by setup and 0 defects; 1578 do not parse.
+Modelled: **63.6%**. Of 3989 probes, 2352 are modelled, 0 refused by design, 3 not modelled yet, 70 blocked by setup and 0 defects; 1564 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -42,7 +42,7 @@ Model defects: none.
 | [ALTER PROCEDURE](#alter-procedure) | 100.0% | 11 | 11 | 0 | 0 | 24 / 24 | 90.9% | 22 / 24 | 0 | 0 | 2 | 0 |
 | [ALTER ROUTINE](#alter-routine) | 100.0% | 6 | 6 | 0 | 0 | 29 / 29 | 83.3% | 27 / 29 | 0 | 0 | 2 | 0 |
 | [CREATE AGGREGATE](#create-aggregate) | 100.0% | 21 | 21 | 0 | 0 | 33 / 33 | 100.0% | 33 / 33 | 0 | 0 | 0 | 0 |
-| [ALTER AGGREGATE](#alter-aggregate) | 0.0% | 4 | 0 | 0 | 4 | 0 / 14 | 0.0% | 0 / 14 | 0 | 0 | 0 | 0 |
+| [ALTER AGGREGATE](#alter-aggregate) | 100.0% | 4 | 4 | 0 | 0 | 14 / 14 | 75.0% | 12 / 14 | 0 | 0 | 2 | 0 |
 | [OPERATOR](#operator) | 0.0% | 12 | 0 | 0 | 12 | 0 / 31 | 0.0% | 0 / 31 | 0 | 0 | 0 | 0 |
 | [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 0.0% | 20 | 0 | 0 | 20 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [CAST](#cast) | 0.0% | 5 | 0 | 0 | 5 | 0 / 12 | 0.0% | 0 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 65.0% | 1856 | 1203 | 7 | 646 | 2411 / 3989 | 63.4% | 2340 / 3989 | 0 | 3 | 68 | 0 |
+| **All** | 65.2% | 1856 | 1207 | 7 | 642 | 2425 / 3989 | 63.6% | 2352 / 3989 | 0 | 3 | 70 | 0 |
 
 ## CREATE TABLE
 
@@ -866,27 +866,15 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER AGGREGATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-dropaggregate.html) | missing | 0 / 7 | not modelled | 0 / 7 |
+| [ALTER AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER AGGREGATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-dropaggregate.html) | covered | 7 / 7 | modelled | 7 / 7 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag(int) RENAME TO obj_ag2`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag(IN a int) RENAME TO obj_ag3`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag_star(*) RENAME TO obj_ag_star2`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag_os(float8 ORDER BY anyelement) RENAME TO obj_ag_os2`
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner`
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE`
-- ALTER AGGREGATE … SET SCHEMA: `ALTER AGGREGATE obj_ag(int) SET SCHEMA obj_s`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int)`
-- DROP AGGREGATE: `DROP AGGREGATE IF EXISTS obj_ag(int)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag_star(*)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag_os(float8 ORDER BY anyelement)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int), obj_ag_star(*)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int) CASCADE`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int) RESTRICT`
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
 
 </details>
 

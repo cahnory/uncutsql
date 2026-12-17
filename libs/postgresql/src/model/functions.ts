@@ -7,6 +7,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterFunctionOwner } from "../codecs/alter-function.ts";
 import { pseudoTypes } from "../codecs/builtin-type-names.ts";
+import type { AggregateArgument, AggregateSignature } from "../codecs/create-aggregate.ts";
 import { isCanonicalSettingNumber, isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
   AtomicStatement,
@@ -1308,7 +1309,7 @@ export const orderFunctions = (
 // Naming a routine in `ALTER` and `DROP` (ADR 0061 Decision 7.1).
 
 /** The word of the statement: which kinds of routine it reaches. */
-export type RoutineWant = "FUNCTION" | "PROCEDURE" | "ROUTINE";
+export type RoutineWant = "AGGREGATE" | "FUNCTION" | "PROCEDURE" | "ROUTINE";
 
 /** `[schema.]name` with an optional argument list, as `ALTER` and `DROP` write a routine. */
 export interface RoutineName {
@@ -1319,7 +1320,38 @@ export interface RoutineName {
   }[];
   readonly name: string;
   readonly schema?: string;
+  /** The signature of an aggregate, which `AGGREGATE` always has. */
+  readonly signature?: AggregateSignature;
 }
+
+/**
+ * The input types of an aggregate signature, as PostgreSQL's `makeOrderedSetArgs` takes them: the
+ * direct arguments then the aggregated ones, except that a `VARIADIC` direct argument stands for
+ * the one `VARIADIC` aggregated argument of the same type. `OUT` arguments are refused.
+ */
+export const aggregateInputs = (
+  signature: AggregateSignature,
+): { readonly inputs: readonly AggregateArgument[] } | { readonly problem: string } => {
+  const { direct } = signature;
+  const aggregated = signature.ordered ?? [];
+  const inputs =
+    signature.ordered !== undefined && direct.at(-1)?.mode === "VARIADIC"
+      ? aggregated.length === 1 &&
+        aggregated[0]!.mode === "VARIADIC" &&
+        JSON.stringify(aggregated[0]!.type) === JSON.stringify(direct.at(-1)!.type)
+        ? direct
+        : undefined
+      : [...direct, ...aggregated];
+  if (inputs === undefined) {
+    return {
+      problem:
+        "an ordered-set aggregate with a VARIADIC direct argument must have one VARIADIC aggregated argument of the same data type",
+    };
+  }
+  return inputs.some((argument) => ["OUT", "INOUT", "IN OUT"].includes(argument.mode ?? ""))
+    ? { problem: "aggregates cannot have output arguments" }
+    : { inputs };
+};
 
 /** Why a name resolves to no routine: the diagnostic code and PostgreSQL's reason. */
 export interface RoutineProblem {
@@ -1343,10 +1375,12 @@ const missingNounOf = (want: RoutineWant): string =>
 /**
  * The routine `name` denotes among `functions` (by key), as PostgreSQL's `LookupFuncWithArgs` does
  * (checked on 18.7). With an argument list the input types decide: `OUT` arguments are left out,
- * and argument names and the other modes are not read. A routine of another kind than `want` is
- * `WrongObjectKind` (42809). Without a list only the routines of the wanted kind count, and the
- * name must be unique among them: none is `UndeclaredFunction` (42883), several are
- * `AmbiguousFunctionCall` (42725). A missing routine is `UndeclaredFunction`.
+ * and argument names and the other modes are not read. A procedure is not a function and a
+ * routine of another kind than `want` is `WrongObjectKind` (42809); an aggregate is found by
+ * `FUNCTION` too, as PostgreSQL does, and the statement refuses it when it must. Without a list
+ * only the routines of the wanted kind count, and the name must be unique among them: none is
+ * `UndeclaredFunction` (42883), several are `AmbiguousFunctionCall` (42725). A missing routine is
+ * `UndeclaredFunction`. `AGGREGATE` is looked up by its `signature`: the input types decide.
  */
 export const resolveRoutine = (
   functions: ReadonlyMap<string, DatabaseFunction>,
@@ -1356,12 +1390,24 @@ export const resolveRoutine = (
   const noun = nounOf(want);
   const identity = relationIdentity(name.schema, name.name);
   const written = `${identity.schema}.${identity.name}`;
-  if (name.arguments === undefined) {
+  let listed: NonNullable<RoutineName["arguments"]> = name.arguments ?? [];
+  if (want === "AGGREGATE") {
+    const found = name.signature === undefined ? undefined : aggregateInputs(name.signature);
+    if (found === undefined || "problem" in found) {
+      return {
+        problem: {
+          code: "IncompatibleChange",
+          reason: found === undefined ? "an aggregate is named by its signature" : found.problem,
+        },
+      };
+    }
+    listed = found.inputs;
+  } else if (name.arguments === undefined) {
     const named = [...functions.entries()].filter(
       ([, fn]) =>
         fn.identity.schema === identity.schema &&
         fn.name === identity.name &&
-        (want === "ROUTINE" || (!isAggregate(fn) && isProcedure(fn) === (want === "PROCEDURE"))),
+        (want === "ROUTINE" || isProcedure(fn) === (want === "PROCEDURE")),
     );
     if (named.length === 0) {
       return {
@@ -1384,7 +1430,7 @@ export const resolveRoutine = (
   // The same model as a declaration, so that the signature is the one the entry has.
   const { function: wanted, problems } = functionModel({
     _tag: "CreateFunction",
-    arguments: name.arguments.map(({ mode, type }) => ({
+    arguments: listed.map(({ mode, type }) => ({
       type: type as TypeName,
       ...(mode === "OUT" ? { mode } : {}),
     })),
@@ -1399,15 +1445,32 @@ export const resolveRoutine = (
   const key = functionKey(wanted);
   const found = functions.get(key);
   if (found === undefined) {
+    const label =
+      name.signature?.star === true
+        ? functionLabel(wanted).replace(/\(\)$/, "(*)")
+        : functionLabel(wanted);
     return {
       problem: {
         code: "UndeclaredFunction",
         missing: JSON.stringify(["function", key]),
-        reason: `${missingNounOf(want)} ${functionLabel(wanted)} does not exist, or no earlier statement declares it`,
+        reason: `${want === "AGGREGATE" ? "aggregate" : missingNounOf(want)} ${label} does not exist, or no earlier statement declares it`,
       },
     };
   }
-  if (want !== "ROUTINE" && (isAggregate(found) || isProcedure(found) !== (want === "PROCEDURE"))) {
+  if (want === "AGGREGATE") {
+    return isAggregate(found)
+      ? { found, key }
+      : {
+          problem: {
+            code: "WrongObjectKind",
+            reason: `function ${functionLabel(found)} is not an aggregate`,
+          },
+        };
+  }
+  if (
+    want !== "ROUTINE" &&
+    (want === "FUNCTION" ? isProcedure(found) : isProcedure(found) !== (want === "PROCEDURE"))
+  ) {
     return {
       problem: {
         code: "WrongObjectKind",

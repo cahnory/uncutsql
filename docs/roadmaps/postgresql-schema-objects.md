@@ -238,7 +238,8 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
       Done (PGO-07-1): all 21 probes parsed and modelled, checks natively verified; a call of a declared aggregate is `NotModelledYet` and `generate` refuses aggregates until PGO-07-2 and PGO-07-5. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#aggregates-adr-0061-decision-91-pgo-07-1).
 - [x] Calls of declared aggregates typed by the helper of ADR 0057, ordered-set and hypothetical calls included (Decision 9.2).
       Done (PGO-07-2): calls resolve, type and are placed as built-in aggregates, result types checked natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-pgo-07-2).
-- [ ] `ALTER AGGREGATE` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP AGGREGATE` with signatures, lists and options (Decision 9.3).
+- [x] `ALTER AGGREGATE` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP AGGREGATE` with signatures, lists and options (Decision 9.3).
+      Done (PGO-07-3): all 14 + 7 probes parsed, modelled except `OWNER TO` (roles); lookups, kind mismatches and support-function/state-type dependencies checked natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-aggregate-and-drop-aggregate-pgo-07-3).
 - [ ] Calls in the data-flow model: the volatile-call rule over every call the statement runs (views read, defaults filled, generated columns and `CHECK` constraints evaluated, aggregate support functions); policies and rule actions join at PGO-10 and PGO-09 (Decision 8).
 - [ ] `diff` and `generate` for aggregates, after their support functions. Migration fixtures applied natively.
 

@@ -9,6 +9,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { functionOnlyActions } from "../codecs/alter-function.ts";
 import type { AlterFunctionOption, AlterFunctionStatement } from "../codecs/alter-function.ts";
 import { isOwnerWord } from "../codecs/alter-table.ts";
+import { aggregateSupports } from "./aggregates.ts";
 import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { callReaches, returnsSet } from "./function-calls.ts";
@@ -174,7 +175,7 @@ const followCallers = (
   from: DatabaseFunction,
   to: DatabaseFunction,
 ): Callers => {
-  const callable = callableFunctions(state.functions.values());
+  const callable = callableFunctions(state.functions.values(), true);
   const conflicts: string[] = [];
   let holder = "";
   const call = (node: Properties): Properties => {
@@ -235,13 +236,27 @@ const followCallers = (
     (item) => {
       const walked = walk(item.definition) as typeof item.definition;
       const support = walked["support"];
-      const definition =
+      let definition: Properties =
         isRecord(support) &&
         support["name"] === from.name &&
         support["schema"] === from.identity.schema &&
         from.signature.length === 1
           ? { ...walked, support: { name: to.name, schema: to.identity.schema! } }
           : walked;
+      // An aggregate holds its support functions by OID, found by the arity it looks each up with.
+      if (isAggregate(item) && !isAggregate(from)) {
+        for (const { arguments: arity, key } of aggregateSupports(item)) {
+          const written = definition[key];
+          if (
+            isRecord(written) &&
+            written["name"] === from.name &&
+            written["schema"] === from.identity.schema &&
+            arity === from.signature.length
+          ) {
+            definition = { ...definition, [key]: { name: to.name, schema: to.identity.schema! } };
+          }
+        }
+      }
       return definition === item.definition ? item : { ...item, definition };
     },
   );
@@ -320,6 +335,10 @@ const relocate = (
   return undefined;
 };
 
+/** The name as the statement wrote it, which PostgreSQL's messages repeat. */
+export const writtenRoutineName = ({ name, schema }: { name: string; schema?: string }): string =>
+  schema === undefined ? name : `${schema}.${name}`;
+
 /** The entry with its owner set, or removed for a word that denotes the running role. */
 const owned = (fn: DatabaseFunction, role: string): DatabaseFunction => {
   const { [ownerKey]: _owner, ...rest } = fn.definition;
@@ -377,7 +396,10 @@ export const alterRoutine = (
   switch (statement._tag) {
     case "AlterFunction": {
       if (isAggregate(found)) {
-        return refusal("WrongObjectKind", `${functionLabel(found)} is an aggregate function`);
+        return refusal(
+          "WrongObjectKind",
+          `"${writtenRoutineName(statement)}" is an aggregate function`,
+        );
       }
       const definition = alteredDefinition(found, statement.options, state.functions.values());
       if ("code" in definition && "reason" in definition) {

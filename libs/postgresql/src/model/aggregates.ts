@@ -848,7 +848,12 @@ const names = [
  */
 export const aggregateSupports = (
   value: DatabaseFunction,
-): readonly { readonly arguments: number; readonly name: string; readonly schema: string }[] => {
+): readonly {
+  readonly arguments: number;
+  readonly key: string;
+  readonly name: string;
+  readonly schema: string;
+}[] => {
   const definition = value.definition;
   const count = value.signature.length;
   const direct = directArguments(value);
@@ -867,7 +872,7 @@ export const aggregateSupports = (
     return isRecord(written) &&
       typeof written["name"] === "string" &&
       typeof written["schema"] === "string"
-      ? [{ arguments: arity[key]!, name: written["name"], schema: written["schema"] }]
+      ? [{ arguments: arity[key]!, key, name: written["name"], schema: written["schema"] }]
       : [];
   });
 };

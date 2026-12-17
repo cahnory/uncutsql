@@ -156,13 +156,13 @@ const decodeSigned = (state: Reader): Effect.Effect<string, ParseError> =>
     return `${negative ? "-" : ""}${digits}`;
   });
 
-export const createAggregateRule = ({
-  names,
-  typeName,
-}: CreateAggregateRules): Codec<CreateAggregate> => {
+/**
+ * The signature between the parentheses of `CREATE AGGREGATE`, `ALTER AGGREGATE` and `DROP
+ * AGGREGATE`: `*`, the arguments, or `[direct] ORDER BY aggregated`. The parentheses are the
+ * caller's.
+ */
+export const aggregateSignatureCodec = (names: PostgresNames, typeName: Codec<TypeName>) => {
   const argumentType = functionType(typeName);
-  const sortOperator = sortOperatorRule(names);
-
   const decodeArgument = (state: Reader): Effect.Effect<AggregateArgument, ParseError> =>
     Effect.gen(function* () {
       const mode = yield* decodeArgumentMode(state);
@@ -184,6 +184,52 @@ export const createAggregateRule = ({
       } while ((yield* take(state, comma)) !== undefined);
       return list;
     });
+
+  const encodeArgument = (argument: AggregateArgument): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const parts = yield* encodeArgumentHead(names, argument);
+      parts.push(yield* argumentType.encode(argument.type));
+      return parts.join(" ");
+    });
+
+  const encodeArguments = (list: readonly AggregateArgument[]) =>
+    Effect.map(Effect.forEach(list, encodeArgument), (items) => items.join(", "));
+
+  return {
+    argumentType,
+    decode: (state: Reader): Effect.Effect<AggregateSignature, ParseError> =>
+      Effect.gen(function* () {
+        if ((yield* take(state, star)) !== undefined) {
+          return { direct: [], star: true as const };
+        }
+        if ((yield* take(state, words.orderBy)) !== undefined) {
+          return { direct: [], ordered: yield* decodeArguments(state) };
+        }
+        const direct = yield* decodeArguments(state);
+        return (yield* take(state, words.orderBy)) === undefined
+          ? { direct }
+          : { direct, ordered: yield* decodeArguments(state) };
+      }),
+    encode: (signature: AggregateSignature): Effect.Effect<string, EncodeError> =>
+      Effect.gen(function* () {
+        if (signature.star === true) {
+          return "*";
+        }
+        const direct = yield* encodeArguments(signature.direct);
+        return signature.ordered === undefined
+          ? direct
+          : `${direct}${signature.direct.length === 0 ? "" : " "}ORDER BY ${yield* encodeArguments(signature.ordered)}`;
+      }),
+  };
+};
+
+export const createAggregateRule = ({
+  names,
+  typeName,
+}: CreateAggregateRules): Codec<CreateAggregate> => {
+  const sortOperator = sortOperatorRule(names);
+  const signatureCodec = aggregateSignatureCodec(names, typeName);
+  const { argumentType } = signatureCodec;
 
   const decodeOption = (state: Reader): Effect.Effect<AggregateOption, ParseError> =>
     Effect.gen(function* () {
@@ -297,16 +343,6 @@ export const createAggregateRule = ({
       return options;
     });
 
-  const encodeArgument = (argument: AggregateArgument): Effect.Effect<string, EncodeError> =>
-    Effect.gen(function* () {
-      const parts = yield* encodeArgumentHead(names, argument);
-      parts.push(yield* argumentType.encode(argument.type));
-      return parts.join(" ");
-    });
-
-  const encodeArguments = (list: readonly AggregateArgument[]) =>
-    Effect.map(Effect.forEach(list, encodeArgument), (items) => items.join(", "));
-
   const encodeFlag = (value: boolean, option: string) => (value ? option : `${option} = FALSE`);
 
   const encodeOption = (option: AggregateOption): Effect.Effect<string, EncodeError> =>
@@ -379,18 +415,7 @@ export const createAggregateRule = ({
               ...(schema === undefined ? {} : { schema }),
             });
           }
-          let signature: AggregateSignature;
-          if ((yield* take(state, star)) !== undefined) {
-            signature = { direct: [], star: true };
-          } else if ((yield* take(state, words.orderBy)) !== undefined) {
-            signature = { direct: [], ordered: yield* decodeArguments(state) };
-          } else {
-            const direct = yield* decodeArguments(state);
-            signature =
-              (yield* take(state, words.orderBy)) === undefined
-                ? { direct }
-                : { direct, ordered: yield* decodeArguments(state) };
-          }
+          const signature = yield* signatureCodec.decode(state);
           yield* need(state, closeParen);
           yield* need(state, openParen);
           const options = yield* decodeOptions(state);
@@ -430,16 +455,7 @@ export const createAggregateRule = ({
           if (signature === undefined) {
             return `${head} (${options.join(", ")})`;
           }
-          let text: string;
-          if (signature.star === true) {
-            text = "*";
-          } else {
-            const direct = yield* encodeArguments(signature.direct);
-            text =
-              signature.ordered === undefined
-                ? direct
-                : `${direct}${signature.direct.length === 0 ? "" : " "}ORDER BY ${yield* encodeArguments(signature.ordered)}`;
-          }
+          const text = yield* signatureCodec.encode(signature);
           return `${head}(${text}) (${options.join(", ")})`;
         }),
     }),

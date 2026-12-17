@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
-import { routineReferenceCodec } from "./alter-function.ts";
+import { routineReferenceCodec, routineWords } from "./alter-function.ts";
 import type { RoutineReference, RoutineWord } from "./alter-function.ts";
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
 import {
@@ -417,13 +417,6 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
     }),
   );
 
-/** The word after `DROP`: the keyword is kept as written. */
-const routineWords: readonly (readonly [RoutineWord, Codec<void>])[] = [
-  ["FUNCTION", words.function],
-  ["PROCEDURE", words.procedure],
-  ["ROUTINE", words.routine],
-];
-
 /** Builds `DROP FUNCTION`, `DROP PROCEDURE` and `DROP ROUTINE`. */
 export const dropFunctionRule = (
   names: PostgresNames,
@@ -449,9 +442,9 @@ export const dropFunctionRule = (
             return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
           }
           const ifExists = (yield* take(state, words.ifExists)) !== undefined;
-          const functions = [yield* reference.decode(state)];
+          const functions = [yield* reference.decode(state, kind === "AGGREGATE")];
           while ((yield* take(state, comma)) !== undefined) {
-            functions.push(yield* reference.decode(state));
+            functions.push(yield* reference.decode(state, kind === "AGGREGATE"));
           }
           // RESTRICT is the default behavior: it is read and not kept.
           const behavior = yield* takeDropBehavior(state);
@@ -481,6 +474,9 @@ export const dropFunctionRule = (
             value.functions as readonly DroppedFunction[],
             reference.encode,
           );
+          if (value.kind === "AGGREGATE" && value.functions.some((item) => !item.signature)) {
+            return yield* encodeError("An aggregate is dropped by its signature");
+          }
           return `DROP ${value.kind} ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),

@@ -1242,6 +1242,21 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE AGGREGATE a(int)"],
   },
+  "statements.ALTER_AGGREGATE.codec": {
+    accepted: [
+      "ALTER AGGREGATE a(INTEGER) RENAME TO b",
+      "ALTER AGGREGATE s.a(*) OWNER TO CURRENT_USER",
+      "ALTER AGGREGATE a(IN x INTEGER, VARIADIC y TEXT[] ORDER BY z DOUBLE PRECISION) SET SCHEMA s",
+      "ALTER AGGREGATE a(ORDER BY DOUBLE PRECISION) RENAME TO b",
+    ],
+    rejected: [
+      "ALTER AGGREGATE a RENAME TO b",
+      "ALTER AGGREGATE a() RENAME TO b",
+      "ALTER AGGREGATE a(INTEGER) SECURITY DEFINER",
+      "ALTER AGGREGATE a(INTEGER) NO DEPENDS ON EXTENSION e",
+      "ALTER AGGREGATE a(*, INTEGER) RENAME TO b",
+    ],
+  },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EXTENSION.codec": alterExtension,
@@ -1296,6 +1311,19 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.DOMAIN.codec": createDomain,
+  "statements.DROP_AGGREGATE.codec": {
+    accepted: [
+      "DROP AGGREGATE a(INTEGER)",
+      "DROP AGGREGATE IF EXISTS s.a(*), b(x INTEGER ORDER BY y TEXT) CASCADE",
+      "drop aggregate a(ORDER BY INTEGER) restrict",
+    ],
+    rejected: [
+      "DROP AGGREGATE a",
+      "DROP AGGREGATE a()",
+      "DROP AGGREGATE a(INTEGER) CASCADE RESTRICT",
+      "DROP AGGREGATE",
+    ],
+  },
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EXTENSION.codec": dropExtension,

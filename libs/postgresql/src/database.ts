@@ -59,7 +59,7 @@ import type {
 } from "./codecs/alter-table.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
-import type { CreateAggregate } from "./codecs/create-aggregate.ts";
+import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
   AlterCollation,
   CreateCollation,
@@ -152,7 +152,7 @@ import {
   tableConstraintNames,
 } from "./migration/names.ts";
 import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
-import { alterRoutine, keptByReplace } from "./model/alter-function.ts";
+import { alterRoutine, keptByReplace, writtenRoutineName } from "./model/alter-function.ts";
 import {
   alterIndex,
   attachPartitionIndex,
@@ -329,6 +329,7 @@ import {
 } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
+  aggregateInputs,
   argumentsOf,
   callableFunctions,
   functionModel,
@@ -2611,15 +2612,21 @@ const replayWalk = (
       readonly arguments?: readonly { readonly mode?: string; readonly type: unknown }[];
       readonly name: string;
       readonly schema?: string;
+      readonly signature?: AggregateSignature;
     }) => {
       const identity = relationIdentity(item.schema, item.name);
+      const inputs = item.signature === undefined ? undefined : aggregateInputs(item.signature);
       return `${identity.schema}.${identity.name}${
-        item.arguments === undefined
-          ? ""
-          : `(${item.arguments
-              .filter((argument) => argument.mode !== "OUT")
-              .map((argument) => typeLabel(argument.type as DataType))
-              .join(", ")})`
+        item.signature?.star === true
+          ? "(*)"
+          : inputs !== undefined && "inputs" in inputs
+            ? `(${inputs.inputs.map((argument) => typeLabel(argument.type as unknown as DataType)).join(", ")})`
+            : item.arguments === undefined
+              ? ""
+              : `(${item.arguments
+                  .filter((argument) => argument.mode !== "OUT")
+                  .map((argument) => typeLabel(argument.type as DataType))
+                  .join(", ")})`
       }`;
     };
     /**
@@ -2654,6 +2661,14 @@ const replayWalk = (
             continue;
           }
           refused(identity, verb, lookup.problem);
+          return;
+        }
+        // PostgreSQL finds an aggregate by `FUNCTION` and then refuses it, `IF EXISTS` or not.
+        if (statement.kind === "FUNCTION" && isAggregate(lookup.found)) {
+          refused(identity, verb, {
+            code: "WrongObjectKind",
+            reason: `"${writtenRoutineName(item)}" is an aggregate function (hint: Use DROP AGGREGATE to drop aggregate functions.)`,
+          });
           return;
         }
         targets.set(lookup.key, functionLabel(lookup.found));
