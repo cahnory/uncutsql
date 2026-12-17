@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | 🚧 In progress |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -105,6 +105,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class O1,O2,O3,O4,O6 done
+    class O5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -184,6 +185,8 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 **Design:** ADR 0061 Decisions 2, 3 and 4; ADR 0054 Decision 5.2.
 
 ### PGO-05 — Materialized views, their indexes and `REFRESH`
+
+Decided 2026-12-17 (planner): materialized view properties, column properties and indexes are `postgresql:` keys of the view's `options` (no core change); population is replay state, not model (ADR 0061 Decision 5, Keys).
 
 - [ ] `CREATE MATERIALIZED VIEW … USING`, `WITH (…)`, `TABLESPACE`, every option together, with the keys and defaults of ADR 0056 Decision 2 (ADR 0061 Decision 5.1).
 - [ ] `ALTER MATERIALIZED VIEW [IF EXISTS]` every form, several actions in one statement, `ALL IN TABLESPACE`; `DROP MATERIALIZED VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
