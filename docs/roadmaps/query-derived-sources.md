@@ -192,8 +192,7 @@ PostgreSQL.
 - [x] Tests: the many-to-many example of ADR 0063 Decision 4 on the catalog (`article_tags`),
       under an update and under a create of one article, twice in a row (idempotent), on both
       databases; parity and type cases.
-      Both databases pass the catalog and definition tests, and all
-      [type-cost budgets](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places) hold.
+      Pass on both databases; all [type-cost budgets](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places) hold.
 
 **Acceptance:** `pnpm verify` passes.
 
