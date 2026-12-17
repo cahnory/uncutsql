@@ -215,10 +215,6 @@ const triggered = `${table} ${triggerFunction}
   CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();`;
 const unsupportedCases: readonly (readonly [string, string])[] = [
   [
-    "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
-    "index on materialized view public.mv.i",
-  ],
-  [
     "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
     "default reading a sequence public.t.a",
   ],
@@ -3594,8 +3590,15 @@ interface ModelObject {
   readonly identity?: unknown;
   readonly indexes?: readonly { readonly name: string }[];
   readonly name: string;
+  readonly options?: { readonly [key: string]: unknown };
   readonly signature?: unknown;
 }
+
+/** The indexes of a table, or of a materialized view (ADR 0061 Decision 5, Keys). */
+const indexesOf = (item: ModelObject): readonly { readonly name: string }[] =>
+  item.indexes ??
+  (item.options?.["postgresql:indexes"] as readonly { name: string }[] | undefined) ??
+  [];
 
 const modelKinds = [
   "enums",
@@ -3625,7 +3628,7 @@ const differingObjects = (left: DatabaseSchema, right: DatabaseSchema) =>
         return [];
       }
       const names = found.flatMap((item) =>
-        item ? [item.name, ...(item.indexes ?? []).map((index) => index.name)] : [],
+        item ? [item.name, ...indexesOf(item).map((index) => index.name)] : [],
       );
       return [{ kind, names }];
     });

@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | 🚧 In progress |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done    |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4,O6 done
-    class O5 active
+    class O1,O2,O3,O4,O5,O6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -192,14 +191,15 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
   - PGO-05-3 done: replay keeps the keys, `fromDatabaseSchema` writes the clauses, `generate` writes them (PGO-05-5). Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] `ALTER MATERIALIZED VIEW [IF EXISTS]` every form, several actions in one statement, `ALL IN TABLESPACE`; `DROP MATERIALIZED VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
   - PGO-05-3 done: every probe parses and is modelled but the six `OWNER TO` and `ALL IN TABLESPACE` probes blocked by the roles setup; checked natively on PostgreSQL 18.7. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] Indexes on materialized views; the refusal of an index on one goes; the driver introspects them (Decision 5.2).
-  - PGO-05-2 done: replay, `ALTER`/`DROP`/`COMMENT ON INDEX`, `DROP MATERIALIZED VIEW` and write-back handle `postgresql:indexes`; `generate` writes them (PGO-05-5); the driver introspects them at PGO-05-6. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+- [x] Indexes on materialized views; the refusal of an index on one goes; the driver introspects them (Decision 5.2).
+  - PGO-05-2 done: replay, `ALTER`/`DROP`/`COMMENT ON INDEX`, `DROP MATERIALIZED VIEW` and write-back handle `postgresql:indexes`; `generate` writes them (PGO-05-5); the driver introspects them (PGO-05-6). Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] Population in replay; a read of a view replay knows unpopulated is refused (Decision 5.3).
   - PGO-05-4 done: `Structure.unpopulated` is replay state, copied by `replayAfter`; every query-running statement that reads an unpopulated view is `IncompatibleChange` 55000, checked natively. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` as a data statement: names, flows (`truncate`, then `insert` from the query), no finalize question, `CONCURRENTLY` preconditions, cost preview locks (Decision 5.4, 5.5; ADR 0053 Decision 2 amended). The driver allowlist accepts it, `CONCURRENTLY` included, in the migration transaction (PostgreSQL 18.7 allows it; ADR 0061 Decision 5.5).
-  - PGO-05-4 done: codec, names, flows, `CONCURRENTLY` refusals, cost locks and ADR 0053 amendment; finalize asks nothing (no core change). The driver allowlist (PGO-05-6) is open, so the item stays unticked. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+- [x] `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` as a data statement: names, flows (`truncate`, then `insert` from the query), no finalize question, `CONCURRENTLY` preconditions, cost preview locks (Decision 5.4, 5.5; ADR 0053 Decision 2 amended). The driver allowlist accepts it, `CONCURRENTLY` included, in the migration transaction (PostgreSQL 18.7 allows it; ADR 0061 Decision 5.5).
+  - PGO-05-4 done: codec, names, flows, `CONCURRENTLY` refusals, cost locks and ADR 0053 amendment; finalize asks nothing (no core change). PGO-05-6: the driver allowlist accepts it, `CONCURRENTLY` included, and a native test runs it in the migration transaction. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] `diff` and `generate`: materialized view properties and indexes, written after the view and again after a recreate. Migration fixtures applied natively.
   - PGO-05-5 done: properties and indexes change in place (`ALTER MATERIALIZED VIEW`, `CREATE`/`DROP`/`ALTER INDEX`), a recreated view gets them again, the interim `UnsupportedViewOption` refusal is gone; seven fixtures run natively up and down. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+  - PGO-05-6 done (2026-12-17): the driver accepts `ALTER MATERIALIZED VIEW` and `REFRESH`, reads the properties, column properties and indexes of a materialized view, and fingerprints them; six fixtures left `migrations-driver-pending`. Report: `Materialized views` 57/57 probes parsed, 51/57 modelled (six roles probes), the three `REFRESH` forms covered and modelled; overall 63.8% covered, 62.3% modelled. Record: [DEVELOPMENT.md](../../libs/postgresql-driver/DEVELOPMENT.md).
 
 **Acceptance:** the coverage report shows `Materialized views` and the three `REFRESH` forms covered, and modelled except `OWNER TO` and `ALL IN TABLESPACE` (roles). A native test runs a migration that refreshes a view concurrently.
 **Depends on:** PGO-04

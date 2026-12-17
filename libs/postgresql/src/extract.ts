@@ -45,7 +45,14 @@ import { partitionLinkOf } from "./model/partitions.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
-import { columnDefaultsKey, isMaterialized, resolveQuery, viewDefaults } from "./model/views.ts";
+import { viewIndexes } from "./model/view-indexes.ts";
+import {
+  columnDefaultsKey,
+  isMaterialized,
+  resolveQuery,
+  viewDefaults,
+  viewIndexesOption,
+} from "./model/views.ts";
 import { schemaDependencies } from "./schema-dependencies.ts";
 
 // ---------------------------------------------------------------------------
@@ -331,24 +338,18 @@ export const restoreDefinitions = (
       });
 
     const restoreIndex = (
-      table: DatabaseTable,
+      schemaName: string,
+      typeOf: (name: string) => DataType | undefined,
       index: DatabaseIndex,
     ): Effect.Effect<DatabaseIndex | undefined> =>
       Effect.gen(function* () {
-        const schemaName = table.identity.schema!;
         const names = [schemaName, index.name];
         const definition = indexTexts.get(relationKey(schemaName, index.name));
         const statement = yield* read("index definition", names, definition, grammar.createIndex);
         if (statement === undefined) {
           return undefined;
         }
-        const parsed = indexModel(
-          { ...statement, name: index.name },
-          (name) =>
-            table.columns.find((column) => column.name === name)?.dataType as unknown as
-              | DataType
-              | undefined,
-        );
+        const parsed = indexModel({ ...statement, name: index.name }, typeOf);
         // The definition also holds the storage parameters and the tablespace (ADR 0056 Decision 2).
         const stored = Object.fromEntries(
           Object.entries(parsed.options ?? {}).filter(
@@ -434,7 +435,16 @@ export const restoreDefinitions = (
           return { ...table, columns, constraints };
         }
         const indexes = present(
-          yield* Effect.forEach(table.indexes, (index) => restoreIndex(table, index)),
+          yield* Effect.forEach(table.indexes, (index) =>
+            restoreIndex(
+              table.identity.schema!,
+              (name) =>
+                table.columns.find((column) => column.name === name)?.dataType as unknown as
+                  | DataType
+                  | undefined,
+              index,
+            ),
+          ),
         );
         const { indexes: _indexes, ...rest } = table;
         return { ...rest, columns, constraints, ...(indexes.length ? { indexes } : {}) };
@@ -466,10 +476,26 @@ export const restoreDefinitions = (
               }
               restored[column] = found as unknown as SchemaValue;
             }
+            // The indexes of a materialized view (ADR 0061 Decision 5.2), restored as a table's are; the
+            // types of its columns are not known here, so a class is kept as the catalog wrote it.
+            const indexes = present(
+              yield* Effect.forEach(viewIndexes(view), (index) =>
+                restoreIndex(schemaName, () => undefined, index),
+              ),
+            );
+            const { [viewIndexesOption]: _indexes, ...kept } = view.options ?? {};
             const options =
-              Object.keys(restored).length === 0
+              Object.keys(restored).length === 0 && indexes.length === 0
                 ? view.options
-                : { ...view.options, [columnDefaultsKey]: restored };
+                : {
+                    ...kept,
+                    ...(Object.keys(restored).length === 0
+                      ? {}
+                      : { [columnDefaultsKey]: restored }),
+                    ...(indexes.length === 0
+                      ? {}
+                      : { [viewIndexesOption]: indexes as unknown as SchemaValue }),
+                  };
             return {
               ...view,
               ...(options === undefined ? {} : { options }),
@@ -835,7 +861,7 @@ const assignment = (
               key(item.name, item.schema),
               treeIndexes.has(key(item.name, item.schema))
                 ? root(item.table, item.schema)
-                : table(item.table, item.schema),
+                : relation(item.table, item.schema),
             ] as const,
           ]
         : [],
@@ -964,7 +990,7 @@ const assignment = (
           (statement.name === undefined
             ? undefined
             : indexes.get(key(statement.name, statement.schema))) ??
-          table(statement.table, statement.schema)
+          relation(statement.table, statement.schema)
         );
       case "AlterTable":
         return table(statement.table, statement.schema);

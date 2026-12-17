@@ -296,8 +296,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `MaterializedViewComputed` warning, worded "is recreated … recomputed by the new query"
       when a materialized view of that name was dropped first, "is created … computed by its
       query" otherwise. `canonicalDatabaseSchema` keeps `postgresql:materialized`; the driver
-      reads relkind `m` as that view and refuses an index on it as `index on materialized view
-    s.v.i`. Pair case: `migrations/materialized-views`.
+      reads relkind `m` as that view and no longer refuses an index on it (PGO-05-6). Pair case: `migrations/materialized-views`.
 - [x] 12. Out-of-line constraints (PGA-03-1, ADR 0019 Decision 3): `alterTable` reads
       `ALTER TABLE [ONLY] [schema.]t ADD [CONSTRAINT n] table_constraint` into `AlterTable`
       (`only?`, `schema?`, `table`, `action: AddConstraint`), reusing the table-constraint codec.
@@ -1301,6 +1300,10 @@ The driver accepts these body statements, matched on their leading keywords:
 - `DROP SCHEMA`, `DROP SEQUENCE`, `DROP TABLE`, `DROP VIEW`, `DROP MATERIALIZED VIEW`,
   `DROP INDEX`, `DROP FUNCTION`;
 - `ALTER TABLE`, `ALTER SEQUENCE` and `LOCK TABLE`;
+- `ALTER MATERIALIZED VIEW` (every form, `ALL IN TABLESPACE` included) and `REFRESH MATERIALIZED
+  VIEW [CONCURRENTLY]`, in the transaction: PostgreSQL 18.7 runs `CONCURRENTLY` in a transaction
+  block (ADR 0061 Decision 5.5, PGO-05-6). Contract change: an older driver refuses scripts that
+  contain them, so dialect and driver versions move together;
 - `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
 - `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`;
 - `COMMENT ON` followed by `COLUMN`, `CONSTRAINT`, `EXTENSION`, `FUNCTION`, `INDEX`,
@@ -4336,7 +4339,7 @@ Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`
 
 Index drops and creations of a view join those of the tables (`indexDrops`, `indexCreates`), so `indexSteps` decides which run after `COMMIT`; a created index is emitted after its view, with its `ALTER INDEX` statements, then the property statements that name it (`viewWork` in `lower.ts`). A `CLUSTER ON` that names an index built after `COMMIT` is `UnsatisfiableOrder`, as for tables; so is an `ALTER INDEX` of one. `AlterMaterializedView` is a new `MigrationOperation`. A view changed in place is not recomputed, so it has no `MaterializedViewComputed` warning. The interim refusal (`UnsupportedViewOption`) of PGO-05-2 and PGO-05-3 is removed. Down migrations use the same rules on the reversed models.
 
-Tests: `tests/migration.test.ts` ("the indexes and properties of a materialized view change in place", "a materialized view that is created again gets …"); fixtures (in `migrations-driver-pending`) `matview-properties-create`, `-change`, `-remove`, `matview-indexes-add`, `-drop`, `-change` and `matview-recreate-indexes`, applied up and down natively; the native catalog snapshot (`tests/native/catalog.ts`) gains `materializedViews` (owner, clustered index, access method, parameters, tablespace, extensions). The driver neither introspects these properties and indexes nor allows `ALTER MATERIALIZED VIEW` in a migration yet, so the fixtures are in `tests/fixtures/migrations-driver-pending`; PGO-05-6 moves them.
+Tests: `tests/migration.test.ts` ("the indexes and properties of a materialized view change in place", "a materialized view that is created again gets …"); fixtures (in `migrations-driver-pending`) `matview-properties-create`, `-change`, `-remove`, `matview-indexes-add`, `-drop`, `-change` and `matview-recreate-indexes`, applied up and down natively; the native catalog snapshot (`tests/native/catalog.ts`) gains `materializedViews` (owner, clustered index, access method, parameters, tablespace, extensions). PGO-05-6 moved the fixtures to `tests/fixtures/migrations` except `matview-indexes-change` (it sets index storage parameters, which the driver does not read for any index), which stays in `migrations-driver-pending`.
 
 ## Materialized views: indexes (ADR 0061 Decision 5.2, PGO-05-2)
 

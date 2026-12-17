@@ -473,3 +473,30 @@ test("restoreDefinitions restores domain defaults and CHECK texts and collation 
   const { refusals } = restore(sql, {});
   assert.equal(refusals.length, 5);
 });
+
+test("the indexes of a materialized view are restored and written after the view (ADR 0061 Decision 5.2)", () => {
+  const sql = `CREATE TABLE t (a integer, b text);
+    CREATE MATERIALIZED VIEW m AS SELECT a, b FROM t;
+    CREATE UNIQUE INDEX m_a ON m (a);
+    CREATE INDEX m_b ON m (lower(b) DESC) WHERE a > 0;
+    COMMENT ON INDEX m_a IS 'Unique';
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a`;
+  const text = written(sql, {
+    indexes: [
+      {
+        name: "m_a",
+        schema: "public",
+        text: "CREATE UNIQUE INDEX m_a ON public.m USING btree (a)",
+      },
+      {
+        name: "m_b",
+        schema: "public",
+        text: "CREATE INDEX m_b ON public.m USING btree (lower(b) DESC) WHERE (a > 0)",
+      },
+    ],
+    views: [{ name: "m", schema: "public", text: " SELECT a,\n    b\n   FROM public.t;" }],
+  });
+  assert.ok(text.indexOf("CREATE MATERIALIZED VIEW") < text.indexOf("CREATE UNIQUE INDEX m_a"));
+  assert.ok(text.indexOf("CREATE UNIQUE INDEX m_a") < text.indexOf("CLUSTER ON m_a"));
+  assert.match(text, /CREATE INDEX m_b ON public\.m \(lower\(b\) DESC\) WHERE a > 0/i);
+});

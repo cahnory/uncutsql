@@ -569,6 +569,20 @@ const queries = (scope: readonly string[]) => ({
       c.relpersistence AS persistence, c.relispartition AS partition,
       -- The options of a view (ADR 0061 Decision 3.1).
       c.reloptions AS reloptions,
+      -- ADR 0061 Decision 5, Keys: the properties of a materialized view.
+      CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
+        AS "viewMethod",
+      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
+        WHERE s.oid = c.reltablespace) END AS "viewTablespace",
+      CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
+        JOIN pg_class ci ON ci.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) END AS "viewClustered",
+      CASE WHEN c.relkind = 'm' THEN (SELECT array_agg(e.extname::text ORDER BY e.extname COLLATE "C")
+        FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'x') END AS "viewExtensions",
+      CASE WHEN c.relkind = 'm' THEN (SELECT toast.reloptions FROM pg_class toast
+        WHERE toast.oid = c.reltoastrelid) END AS "toastOptions",
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
       -- ADR 0057 Decision 5.10: the composite type of a typed table.
       (SELECT json_build_object('schema', tn.nspname, 'name', tt.typname)
@@ -764,13 +778,32 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind = 'v' AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
+  // The column properties of materialized views (ADR 0061 Decision 5, Keys (b)): storage only
+  // where it differs from the type's, compression, statistics target and options without the
+  // internal pg_attver.
+  viewColumnProperties: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
+      CASE NULLIF(a.attstorage, ty.typstorage) WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL'
+        WHEN 'm' THEN 'MAIN' WHEN 'x' THEN 'EXTENDED' END AS "columnStorage",
+      CASE a.attcompression WHEN 'p' THEN 'pglz' WHEN 'l' THEN 'lz4' END AS compression,
+      a.attstattarget AS statistics,
+      NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
+        ORDER BY o COLLATE "C"), '{}') AS "columnOptions"
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_type ty ON ty.oid = a.atttypid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'm'
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    ORDER BY n.nspname, c.relname, a.attnum`,
 });
 
 /**
  * The attributes the model lacks (ADR 0031 Decision 3), one row per attribute and relation or
  * column. Only `inspectForExtract` reads them. The storage and statistics target of a table
- * column are read into the model by the column query, so they are listed here only for the
- * columns of materialized views and indexes.
+ * column are read into the model by the column query, and those of a materialized view and its
+ * columns by the relation and view column queries (ADR 0061 Decision 5, Keys), so the statistics
+ * target is listed here only for the columns of indexes.
  */
 const attributeQuery = (scope: readonly string[]): string => {
   const relations = (kinds: string, relation = "c") =>
@@ -790,25 +823,22 @@ const attributeQuery = (scope: readonly string[]): string => {
       UNION ALL
       SELECT 'toast.' || unnest(toast.reloptions) FROM pg_class toast
       WHERE toast.oid = c.reltoastrelid) o
-    WHERE ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    WHERE ${relations("'r', 'p', 'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'column statistics target', n.nspname, c.relname, a.attname
     ${columns} LEFT JOIN pg_index x ON x.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE a.attstattarget >= 0 AND ${relations("'m', 'i', 'I'")} AND ${notHistoryIndex}
-    UNION ALL
-    SELECT 'column storage', n.nspname, c.relname, a.attname
-    ${columns} JOIN pg_type ty ON ty.oid = a.atttypid
-    WHERE a.attstorage <> ty.typstorage AND ${relations("'m'")}
+    WHERE a.attstattarget >= 0 AND ${relations("'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'replica identity', n.nspname, c.relname, NULL
     ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
     UNION ALL
     SELECT 'tablespace ' || space.spcname, n.nspname, c.relname, NULL
     ${indexes} JOIN pg_tablespace space ON space.oid = c.reltablespace
-    WHERE ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    WHERE ${relations("'r', 'p', 'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'clustered index', n.nspname, c.relname, NULL
     ${indexes} WHERE x.indisclustered AND ${relations("'i', 'I'")} AND ${notHistoryIndex}
+      AND t.relkind <> 'm'
     ORDER BY 2, 3, 4, 1`;
 };
 
@@ -2190,14 +2220,6 @@ const refuseUnsupported = (
         );
       }
     }
-    // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
-    for (const row of rows.indexes.filter((row) => row["tableKind"] === "m")) {
-      yield* attempt(collection, row, () =>
-        Effect.fail(
-          unsupported("index on materialized view", row["schema"], row["table"], row["name"]),
-        ),
-      );
-    }
     yield* rowSecurity(rows.relations, collection);
     // Before types, so that a function using a user type is the object named.
     const functions: DatabaseFunction[] = [];
@@ -2341,13 +2363,53 @@ const groupBy = <A, E>(
     return groups;
   });
 
-/** The `options` of a view row: the materialized mark, or its reloptions and column defaults. */
+/** What a materialized view has besides its row: column properties and indexes. */
+interface MaterializedExtras {
+  readonly columnProperties: readonly (readonly [string, readonly Constraint[]])[];
+  readonly indexes: readonly DatabaseIndex[];
+}
+
+/**
+ * The `options` of a view row: for a materialized view, the mark and the keys of ADR 0061
+ * Decision 5 (Keys), each absent at PostgreSQL's default; else its reloptions and column defaults.
+ */
 const viewOptions = (
   row: Row,
   defaults: readonly string[] | undefined,
+  extras: MaterializedExtras,
 ): { readonly options?: { readonly [key: string]: SchemaValue } } => {
   if (row["kind"] === "m") {
-    return { options: { "postgresql:materialized": true } };
+    const parameters = [
+      ...strings(row["reloptions"]),
+      ...strings(row["toastOptions"]).map((option) => `toast.${option}`),
+    ].toSorted(compareCodePoints);
+    const extensions = strings(row["viewExtensions"]);
+    return {
+      options: {
+        "postgresql:materialized": true,
+        ...(typeof row["viewMethod"] === "string" && row["viewMethod"] !== "heap"
+          ? { "postgresql:accessMethod": row["viewMethod"] }
+          : {}),
+        ...(parameters.length === 0 ? {} : { "postgresql:parameters": parameters }),
+        ...(typeof row["viewTablespace"] === "string"
+          ? { "postgresql:tablespace": row["viewTablespace"] }
+          : {}),
+        ...(typeof row["viewClustered"] === "string"
+          ? { "postgresql:clusterOn": row["viewClustered"] }
+          : {}),
+        ...(extensions.length === 0 ? {} : { "postgresql:dependsOn": extensions }),
+        ...(extras.columnProperties.length === 0
+          ? {}
+          : {
+              "postgresql:columnProperties": Object.fromEntries(
+                extras.columnProperties,
+              ) as unknown as SchemaValue,
+            }),
+        ...(extras.indexes.length === 0
+          ? {}
+          : { "postgresql:indexes": extras.indexes as unknown as SchemaValue }),
+      },
+    };
   }
   const options: { [key: string]: SchemaValue } = {
     ...viewReloptions(strings(row["reloptions"])),
@@ -2560,6 +2622,24 @@ const buildModel = (
     const viewColumnDefaults = yield* groupBy(rows.viewColumnDefaults, (row) =>
       Effect.succeed(text(row["name"])),
     );
+    const viewColumnProperties = yield* groupBy(rows.viewColumnProperties, (row) => {
+      const properties: Constraint[] = [];
+      if (typeof row["columnStorage"] === "string") {
+        properties.push({ kind: "Storage", properties: { storage: row["columnStorage"] } });
+      }
+      if (typeof row["compression"] === "string") {
+        properties.push({ kind: "Compression", properties: { method: row["compression"] } });
+      }
+      if (typeof row["statistics"] === "number") {
+        properties.push({ kind: "Statistics", properties: { target: row["statistics"] } });
+      }
+      if (Array.isArray(row["columnOptions"])) {
+        properties.push({ kind: "Options", properties: { options: row["columnOptions"] } });
+      }
+      return Effect.succeed(
+        properties.length === 0 ? undefined : ([text(row["name"]), properties] as const),
+      );
+    });
     const views = relations
       .filter((row) => (row["kind"] === "v" || row["kind"] === "m") && !isOmitted(collection, row))
       .map((row): DatabaseView => {
@@ -2571,7 +2651,12 @@ const buildModel = (
             : { columnComments: Object.fromEntries(columnComments) }),
           identity: { name: text(row["name"]), schema: text(row["schema"]) },
           name: text(row["name"]),
-          ...viewOptions(row, viewColumnDefaults.get(tableKey(row, "name"))),
+          ...viewOptions(row, viewColumnDefaults.get(tableKey(row, "name")), {
+            columnProperties: viewColumnProperties.get(tableKey(row, "name")) ?? [],
+            indexes: (indexes.get(tableKey(row, "name")) ?? []).toSorted((left, right) =>
+              compareCodePoints(left.name, right.name),
+            ),
+          }),
           query: null,
         };
         const kind = row["kind"] === "m" ? "materialized view" : "view";

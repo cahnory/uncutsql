@@ -316,11 +316,16 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "collation" ||
         // ADR 0061 Decision 3.5: every form of `ALTER VIEW`.
         second === "view" ||
+        // ADR 0061 Decision 5: every form of `ALTER MATERIALIZED VIEW`, `ALL IN TABLESPACE` included.
+        (second === "materialized" && third === "view") ||
         // ADR 0061 Decision 7: `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`.
         second === "function" ||
         second === "procedure" ||
         second === "routine"
       );
+    // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
+    case "refresh":
+      return second === "materialized" && third === "view";
     case "lock":
       return second === "table";
     // ADR 0046 Decision 2.1: every data form the dialect parses: `SELECT … INTO`, data-modifying

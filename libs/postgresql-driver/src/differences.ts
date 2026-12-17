@@ -161,7 +161,14 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   },
   views: {
     ...columns("schema", "name"),
-    attributes: sameNames("definition", "options", "defaults"),
+    attributes: {
+      ...sameNames("definition", "options", "defaults"),
+      "access method": "method",
+      ...sameNames("tablespace"),
+      "clustered index": "clustered",
+      ...sameNames("role", "extensions"),
+      "column properties": "columnProperties",
+    },
     kind: (row, relationKind) => relationKind(parentOf("name")(row)),
     parent: parentOf("name"),
   },

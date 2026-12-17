@@ -639,9 +639,25 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
 
 Introspection reads a plain view's `reloptions` (`check_option`, `security_barrier`, `security_invoker`) into `postgresql:checkOption`, `postgresql:securityBarrier` and `postgresql:securityInvoker` (`viewReloptions` of `@uncutsql/postgresql`; a stored `false` reads as absent), and the columns that have a `pg_attrdef` row into `postgresql:columnDefaults` (presence only, as for table defaults). The owner is not read: the canonical form drops it, as for sequences and types. `extract` restores the default expressions from `pg_get_expr` and writes the options with `CREATE VIEW`, the defaults with `ALTER VIEW`.
 
-- **Script.** The allowlist accepts `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE] VIEW` and every `ALTER VIEW` form (`createsView`, `src/script.ts`); `finalize`'s parse is the full check. Temporary views are accepted as temporary tables are: they are outside the structure and gone at the end of the session. `ALTER MATERIALIZED VIEW` stays refused (PGO-05).
+- **Script.** The allowlist accepts `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE] VIEW` and every `ALTER VIEW` form (`createsView`, `src/script.ts`); `finalize`'s parse is the full check. Temporary views are accepted as temporary tables are: they are outside the structure and gone at the end of the session. `ALTER MATERIALIZED VIEW` is accepted since PGO-05-6 (below).
 - The fingerprint `views` entry carries `options` (the `reloptions`, sorted) and `defaults` (column and `pg_get_expr` text); a changed option or default is drift. Breaking change: history rows written before it lack the keys.
 - Tests: `tests/schema-objects.native.test.ts` (inspect equals the canonical replay for options, off options and defaults), `tests/extract.native.test.ts` test 2 (a view with options, a check option and a default), `tests/script.test.ts` (allowlist). Breaking change: `CREATE OR REPLACE VIEW` was refused by the allowlist.
+
+## Materialized views (PGO-05-6)
+
+ADR 0061 Decision 5, Keys; ADR 0020 Decision 6 (its refusal of an index on one is gone).
+
+**Read** (`inspect.ts`, `viewOptions`). A materialized view's `options` hold, next to `postgresql:materialized`, the keys replay records, each absent at PostgreSQL's default: `postgresql:accessMethod` (not `heap`), `postgresql:parameters` (the `reloptions` and the TOAST table's as `toast.name=value`, sorted), `postgresql:tablespace`, `postgresql:clusterOn` (the index with `indisclustered`), `postgresql:dependsOn` (`pg_depend` `x` on an extension) and `postgresql:columnProperties` (the new `viewColumnProperties` query: storage only where it differs from the type's, compression, statistics target, `attoptions` without the internal `pg_attver`). Its indexes are read by `indexModel` as a table's are and sit in `postgresql:indexes`, sorted by name, with their comments. The owner is not in the model (the canonical form drops it) but in the fingerprint. `attributeQuery` (extract) no longer lists these attributes for a materialized view. Index parameters, tablespace and statistics are read for no index yet, so such an index is still refused as before.
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). The `views` entry adds `method`, `tablespace`, `clustered`, `role`, `extensions` and `columnProperties` (null for a plain view) and its `options` include the TOAST parameters; they are reported as `access method`, `tablespace`, `clustered index`, `role`, `extensions` and `column properties`. Breaking change: history rows written before it lack the keys, and a materialized view whose catalog differs in them is drift.
+
+**Script** (`script.ts`). The allowlist accepts `ALTER MATERIALIZED VIEW` (every form, `ALL IN TABLESPACE` included) and `REFRESH MATERIALIZED VIEW [CONCURRENTLY]`, in the migration transaction only: PostgreSQL 18.7 runs `CONCURRENTLY` in a transaction block. `CALL`, `DO` and `EXECUTE` stay refused. Contract change, recorded in [Migration script format](../postgresql/DEVELOPMENT.md#migration-script-format) and as an amendment of ADR 0020.
+
+**Extract.** `restoreDefinitions` restores the index definitions of a materialized view (`postgresql:indexes`) as a table's, and `schemaParts` places their statements in the part of the views, after the view. The column types of a view are not known there, so an operator class is kept as the catalog wrote it.
+
+**Tests.** `tests/materialized-views.native.test.ts` (inspect equals replay, the fingerprint, apply of `REFRESH [CONCURRENTLY]` and the `ALTER` forms with history and verification, extract round trip); `tests/script.test.ts`; the fixtures `matview-*` moved from `migrations-driver-pending` to `migrations` (H2 and native apply), except `matview-indexes-change`, which sets index storage parameters.
+
+**Breaking changes.** The allowlist accepts `ALTER MATERIALIZED VIEW` and `REFRESH MATERIALIZED VIEW [CONCURRENTLY]`, which older drivers refuse; `inspect` no longer refuses an index on a materialized view (`index on materialized view s.v.i`); the `views` fingerprint entry has new keys.
 
 ## Functions (ADR 0023 Decision 7)
 

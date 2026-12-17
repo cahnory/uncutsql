@@ -269,10 +269,37 @@ const queries = (scope: readonly string[]) => ({
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,
       -- ADR 0061 Decision 3: the options and the column defaults of a view.
-      (SELECT string_agg(o, ', ' ORDER BY o COLLATE "C") FROM unnest(c.reloptions) o) AS options,
+      (SELECT string_agg(o, ', ' ORDER BY o COLLATE "C") FROM unnest(c.reloptions
+        || ARRAY(SELECT 'toast.' || t FROM pg_class tc, unnest(tc.reloptions) t
+          WHERE tc.oid = c.reltoastrelid)) o) AS options,
       (SELECT string_agg(a.attname || ' ' || pg_get_expr(d.adbin, d.adrelid), ', ' ORDER BY a.attnum)
         FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
-        WHERE d.adrelid = c.oid) AS defaults
+        WHERE d.adrelid = c.oid) AS defaults,
+      -- ADR 0061 Decision 5, Keys: the properties of a materialized view, none for a plain view.
+      CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
+        AS method,
+      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
+        WHERE s.oid = c.reltablespace) END AS tablespace,
+      CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
+        JOIN pg_class ci ON ci.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) END AS clustered,
+      CASE WHEN c.relkind = 'm' THEN NULLIF(pg_get_userbyid(c.relowner), current_user) END AS role,
+      CASE WHEN c.relkind = 'm' THEN (SELECT string_agg(e.extname, ', ' ORDER BY e.extname COLLATE "C")
+        FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'x') END AS extensions,
+      CASE WHEN c.relkind = 'm' THEN (SELECT string_agg(a.attname || ' '
+          || concat_ws(' ', CASE WHEN a.attstorage <> ty.typstorage THEN 'storage ' || a.attstorage::text END,
+            CASE a.attcompression WHEN 'p' THEN 'compression pglz' WHEN 'l' THEN 'compression lz4' END,
+            'statistics ' || a.attstattarget::text,
+            'options ' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C")
+              FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%')), '; ' ORDER BY a.attnum)
+        FROM pg_attribute a JOIN pg_type ty ON ty.oid = a.atttypid
+        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          AND (a.attstorage <> ty.typstorage OR a.attcompression IN ('p', 'l')
+            OR a.attstattarget IS NOT NULL
+            OR EXISTS (SELECT 1 FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%')))
+        END AS "columnProperties"
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${managedNamespace("n", scope)}

@@ -234,6 +234,30 @@ test("the allowlist accepts procedures and routines, keeps BEGIN ATOMIC bodies w
   }
 });
 
+test("the allowlist accepts ALTER and REFRESH MATERIALIZED VIEW inside the transaction only (ADR 0061 Decision 5)", () => {
+  const accepted = [
+    "ALTER MATERIALIZED VIEW IF EXISTS app.v SET (fillfactor = 80), ALTER COLUMN a SET STATISTICS 200",
+    "ALTER MATERIALIZED VIEW app.v CLUSTER ON i",
+    "ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY r SET TABLESPACE x NOWAIT",
+    "ALTER MATERIALIZED VIEW app.v DEPENDS ON EXTENSION pg_trgm",
+    "REFRESH MATERIALIZED VIEW app.v",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY app.v",
+    "REFRESH MATERIALIZED VIEW app.v WITH NO DATA",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of accepted) {
+    assert.match(
+      failure(`${wrap("CREATE SCHEMA app;")}\n${statement};`),
+      /is not allowed after COMMIT/,
+      statement,
+    );
+  }
+  assert.match(failure(wrap("REFRESH app.v;")), /not allowed in a migration/);
+});
+
 test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
   const statements = [
     "COLUMN app.t.a",
