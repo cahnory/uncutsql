@@ -226,6 +226,15 @@ const refusals: readonly (readonly [
     "cannot drop function f() because other objects depend on it",
     "event trigger a depends on function public.f()",
   ],
+  [
+    "a drop of the function after its schema is renamed",
+    `CREATE SCHEMA s; CREATE FUNCTION s.f() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+     CREATE EVENT TRIGGER a ON login EXECUTE FUNCTION s.f(); ALTER SCHEMA s RENAME TO t; DROP FUNCTION t.f();`,
+    "DependentObject",
+    "2BP01",
+    "because other objects depend on it",
+    "event trigger a depends on function t.f()",
+  ],
 ];
 
 export const eventTriggerTests = (native: Native, server: NativeServer): void => {

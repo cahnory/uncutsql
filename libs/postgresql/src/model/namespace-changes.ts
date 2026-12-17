@@ -338,6 +338,10 @@ const moveResidents = (
   rekey(state.domains, identified());
   rekey(state.collations, identified());
   rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
+  // Event trigger names are not schema-qualified: the key stays, the executed function follows.
+  if (state.eventTriggers !== undefined) {
+    rekey(state.eventTriggers, (name, item) => [name, value(item)]);
+  }
   rekey(state.triggers, (_key, item) => {
     const next = value(item);
     return [JSON.stringify([tableKey(next.target), next.name]), next];

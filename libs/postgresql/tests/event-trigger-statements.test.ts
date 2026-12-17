@@ -223,6 +223,22 @@ test("the function is a dependency", () => {
   assert.equal(overload.eventTriggers!.length, 1);
 });
 
+test("ALTER SCHEMA RENAME is followed by the function of an event trigger", () => {
+  const model = convert(`CREATE SCHEMA s;
+    CREATE FUNCTION s.f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+    CREATE EVENT TRIGGER e ON ddl_command_start EXECUTE FUNCTION s.f(); ALTER SCHEMA s RENAME TO t;`);
+  assert.deepEqual(definitionOf(model, "e")["function"], { name: "f", schema: "t" });
+  const text = roundTrip(model);
+  assert.match(text, /EXECUTE FUNCTION t\.f\(\)/);
+  assert.deepEqual(
+    codes(`CREATE SCHEMA s;
+    CREATE FUNCTION s.f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+    CREATE EVENT TRIGGER e ON ddl_command_start EXECUTE FUNCTION s.f(); ALTER SCHEMA s RENAME TO t;
+    DROP FUNCTION t.f();`),
+    ["DependentObject"],
+  );
+});
+
 test("a later document finds an event trigger of an earlier one", () => {
   const model = convert(`${base} ${create("a")}; ${create("b", "login")} DROP EVENT TRIGGER a;`);
   assert.deepEqual(

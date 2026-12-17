@@ -260,6 +260,8 @@ Decided (planner): view properties, column properties and indexes are `postgresq
       Done: recorded under "Event triggers" > Known limits.
 - [x] `diff` and `generate`: event triggers after their functions, state with `ALTER EVENT TRIGGER`. Migration fixtures applied natively.
       Done: dropped first, created after the triggers and before comments, state and owner by `ALTER EVENT TRIGGER`, anything else drops and creates; order reasons in `libs/postgresql/DEVELOPMENT.md` "Generate (PGO-08-4)".
+- [x] Review fix (PGO-08-5): `ALTER SCHEMA … RENAME` follows an event trigger's function (Decisions 6.2, 10.3).
+      Done: `moveResidents` rekeys `eventTriggers`; native case `tests/native/event-triggers.ts` compares the refused `DROP FUNCTION` with PostgreSQL 18.7.
 
 **Acceptance:** the coverage report shows `TRIGGER` and `EVENT TRIGGER` covered, and modelled except `ALTER EVENT TRIGGER … OWNER TO` (roles).
 **Depends on:** PGO-06
