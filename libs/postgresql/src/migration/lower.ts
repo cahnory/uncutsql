@@ -148,6 +148,7 @@ import {
   usesEnum,
 } from "./enum-changes.ts";
 import type { RebuiltEnum } from "./enum-changes.ts";
+import { eventTriggerOperations } from "./event-triggers.ts";
 import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
@@ -1171,20 +1172,6 @@ const procedureDiagnostics = (
               table: { name: procedure.before.name },
             },
           ];
-    }
-    case "CreateEventTrigger":
-    case "DropEventTrigger":
-    case "AlterEventTrigger": {
-      // Until PGO-08-4 writes them: never dropped silently.
-      const { name } =
-        procedure._tag === "AlterEventTrigger" ? procedure.after : procedure.eventTrigger;
-      return [
-        {
-          code: "UnsupportedEventTrigger",
-          message: `Event trigger ${name} cannot be written: PostgreSQL event triggers are not supported yet`,
-          table: { name },
-        },
-      ];
     }
     case "MoveExtension": {
       const { name, schema = defaultNamespace } = procedure.before;
@@ -4184,6 +4171,21 @@ export const lowerMigration = (
       }
     }
 
+    // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
+    const eventTriggers = eventTriggerOperations({
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "event trigger" && dependent.eventTrigger !== undefined
+              ? [dependent.eventTrigger]
+              : [],
+          ),
+        ),
+      ),
+      procedures,
+      statements: afterStatements,
+    });
+
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
     const createdTables = parentsFirst(
       after.tables.filter((table) => created.has(resolvedTableKey(table.identity))),
@@ -4510,7 +4512,9 @@ export const lowerMigration = (
     const operations: MigrationOperation[] = [];
     /** Expand; the same list as `operations` without phases. */
     const early: MigrationOperation[] = phased ? [] : operations;
-    // A schema rename comes first: the guards and every statement name the new schema.
+    // Event triggers that go or change are dropped before any other statement (Decision 10.3).
+    early.push(...eventTriggers.drops);
+    // A schema rename comes next: the guards and every statement name the new schema.
     if (renamedSchema !== undefined) {
       early.push({ _tag: "RenameSchema", name: renamedSchema.from, target: renamedSchema.to });
     }
@@ -5120,6 +5124,8 @@ export const lowerMigration = (
         operations.push({ _tag: "AlterTrigger", statement });
       }
     }
+    // Phase 12a, continued: event triggers last of the structure, with their state and owner.
+    operations.push(...eventTriggers.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     if (!tailDrops.length) {
       operations.push(...extensions.drop);

@@ -378,6 +378,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.createTrigger.encode(operation.definition);
       case "DropTrigger":
         return `DROP TRIGGER ${yield* name(operation.name)} ON ${yield* qualified(operation.table)}`;
+      case "CreateEventTrigger":
+        return yield* grammar.createEventTrigger.encode(operation.definition);
+      case "AlterEventTrigger":
+        return yield* grammar.alterEventTrigger.encode(operation.statement);
+      case "DropEventTrigger":
+        return yield* grammar.dropEventTrigger.encode({
+          _tag: "DropEventTrigger",
+          name: operation.name,
+        });
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
       case "AlterView":

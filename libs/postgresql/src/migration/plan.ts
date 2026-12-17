@@ -60,6 +60,11 @@ import type {
   CreateType,
 } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type {
+  AlterEventTriggerOwner,
+  AlterEventTriggerState,
+  CreateEventTrigger,
+} from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
@@ -188,6 +193,15 @@ export type MigrationOperation =
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
   | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE EVENT TRIGGER`, after the structure work (ADR 0061 Decision 10.3). */
+  | { readonly _tag: "CreateEventTrigger"; readonly definition: CreateEventTrigger }
+  /** `ALTER EVENT TRIGGER` for its state or its owner. */
+  | {
+      readonly _tag: "AlterEventTrigger";
+      readonly statement: AlterEventTriggerOwner | AlterEventTriggerState;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; the first statement of the migration. */
+  | { readonly _tag: "DropEventTrigger"; readonly name: string }
   /** `CREATE VIEW`, or `CREATE OR REPLACE VIEW` when `definition.orReplace` (ADR 0061 Decision 3.2). */
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */
@@ -349,7 +363,6 @@ export type MigrationDiagnosticCode =
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"
   | "UnsupportedEnumValueRemoval"
-  | "UnsupportedEventTrigger"
   | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"

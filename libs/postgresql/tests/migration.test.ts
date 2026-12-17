@@ -149,7 +149,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
   UnsupportedEnumValueRemoval: true,
-  UnsupportedEventTrigger: true,
   UnsupportedExtensionChange: true,
   UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
@@ -175,8 +174,6 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   // refuses them with its message (`trigger-state.test.ts`).
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
-  // Until PGO-08-4 writes event triggers (`event-trigger-model.test.ts`).
-  "UnsupportedEventTrigger",
   "UnsatisfiableOrder",
 ];
 
@@ -3295,5 +3292,91 @@ test("an aggregate whose kind changes is dropped and created", () => {
   assertOrder(sqlOf(`${aggregateStep}${aggregateOf()}`, `${aggregateStep}${finish}${ordered}`), [
     "DROP AGGREGATE public.ag(INTEGER)",
     "CREATE AGGREGATE public.ag(ORDER BY INTEGER)",
+  ]);
+});
+
+const eventSetup = `CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TABLE t (id integer);`;
+const eventTrigger = (name: string) =>
+  `CREATE EVENT TRIGGER ${name} ON ddl_command_end EXECUTE FUNCTION f();`;
+
+test("event triggers: state and owner are altered, anything else is dropped and created", () => {
+  const plain = `${eventSetup}${eventTrigger("a")}`;
+  assert.deepEqual(statements(sqlOf(plain, `${plain}ALTER EVENT TRIGGER a DISABLE;`)), [
+    "ALTER EVENT TRIGGER a DISABLE;",
+  ]);
+  assert.deepEqual(statements(sqlOf(`${plain}ALTER EVENT TRIGGER a ENABLE ALWAYS;`, plain)), [
+    "ALTER EVENT TRIGGER a ENABLE;",
+  ]);
+  const owned = `${plain}ALTER EVENT TRIGGER a OWNER TO admin;`;
+  assert.deepEqual(statements(sqlOf(plain, owned)), ["ALTER EVENT TRIGGER a OWNER TO admin;"]);
+  assert.deepEqual(statements(sqlOf(owned, plain)), [
+    "ALTER EVENT TRIGGER a OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(
+    statements(
+      sqlOf(plain, `${eventSetup}CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION f();`),
+    ),
+    ["DROP EVENT TRIGGER a;", "CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION public.f();"],
+  );
+  // A rebuilt event trigger keeps its state and owner.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        plain,
+        `${eventSetup}CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION f();ALTER EVENT TRIGGER a DISABLE;`,
+      ),
+    ).slice(-2),
+    [
+      "CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION public.f();",
+      "ALTER EVENT TRIGGER a DISABLE;",
+    ],
+  );
+});
+
+test("event triggers are dropped first and created after the triggers and before comments", () => {
+  const before = `${eventSetup}${eventTrigger("gone")}`;
+  const after = `${eventSetup}CREATE TABLE u (id integer);
+CREATE TRIGGER u_touch AFTER INSERT ON u FOR EACH ROW EXECUTE FUNCTION touch();
+${eventTrigger("added")} COMMENT ON TABLE u IS 'u';`;
+  const text = sqlOf(before, after);
+  assertOrder(text, [
+    "DROP EVENT TRIGGER gone",
+    "CREATE TABLE public.u",
+    "CREATE TRIGGER u_touch",
+    "CREATE EVENT TRIGGER added",
+    "COMMENT ON TABLE",
+  ]);
+  assert.equal(statements(text)[0], "DROP EVENT TRIGGER gone;");
+});
+
+test("an event trigger that runs a recreated function is dropped first and created again", () => {
+  const before = modelOf(`${eventSetup}${eventTrigger("a")}`);
+  // The model of the new function is hand-made: SQL cannot say a function recreated in place.
+  const function_ = before.functions!.find((item) => item.name === "f")!;
+  const changed = {
+    ...function_,
+    definition: {
+      ...function_.definition,
+      returns: { ...(function_.definition["returns"] as object), setOf: true },
+    },
+  };
+  const after = {
+    ...before,
+    functions: before.functions!.map((item) => (item === function_ ? changed : item)),
+  };
+  const plan = Effect.runSync(
+    lowerMigration(
+      { procedures: [{ _tag: "ReplaceFunction", after: changed, before: function_ }] },
+      before,
+      after,
+    ),
+  );
+  assertOrder(Effect.runSync(encodeMigration(plan)), [
+    "DROP EVENT TRIGGER a",
+    "DROP FUNCTION public.f",
+    "CREATE FUNCTION public.f",
+    "CREATE EVENT TRIGGER a",
   ]);
 });

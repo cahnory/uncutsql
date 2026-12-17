@@ -118,6 +118,14 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.typnamespace
     WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Event triggers (ADR 0061 Decision 10.3): event, tags, function, state and owner.
+  eventTriggers: `
+    SELECT e.evtname AS name, e.evtevent AS event, e.evttags AS tags, e.evtenabled AS enabled,
+      n.nspname || '.' || p.proname AS function, pg_get_userbyid(e.evtowner) AS owner
+    FROM pg_event_trigger e
+    JOIN pg_proc p ON p.oid = e.evtfoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    ORDER BY 1`,
   // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
   // marks and the parent constraint (`conparentid`), on the table that holds it.
   foreignKeyClones: `

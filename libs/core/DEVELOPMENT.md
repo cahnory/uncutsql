@@ -169,8 +169,8 @@ dialect-normalized. Absent and `[]` are the same value; names are unique per dat
 - Procedures: `CreateEventTrigger`, `DropEventTrigger` and `AlterEventTrigger`; `planDownMigration`
   swaps them. `eventTriggerObjects(...models)` lists event triggers once by name.
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
-  (`UnsupportedEventTrigger`). PostgreSQL replays and writes it (PGO-08-3, `libs/postgresql/DEVELOPMENT.md`
-  "Event triggers"); its lowering refuses it until PGO-08-4.
+  (`UnsupportedEventTrigger`). PostgreSQL replays, writes and lowers it (PGO-08-3 and PGO-08-4,
+  `libs/postgresql/DEVELOPMENT.md` "Event triggers").
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
 
