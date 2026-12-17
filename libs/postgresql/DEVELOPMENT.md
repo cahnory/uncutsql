@@ -4391,6 +4391,18 @@ Written targets are dependencies too. `queryRelations` (`model/views.ts`) return
 
 **Breaking changes.** `FunctionOption` readers `Cost`, `Leakproof`, `Parallel`, `Rows`, `Security`, `Set`, `Strictness`, `Support` and `Volatility` move to `commonOptionCodecs`; `groupLabel` is exported; `Statement` gains `AlterFunctionStatement`; `statementRule` accepts the keys `ALTER_FUNCTION`, `ALTER_PROCEDURE` and `ALTER_ROUTINE`; the message of an unsupported `ALTER` kind lists `FUNCTION`, `PROCEDURE` and `ROUTINE`; `decodeArgumentMode`, `encodeArgumentHead` (`create-function.ts`) and `settingEntry` (`model/function-settings.ts`) are shared by `CREATE` and `ALTER`; `resolveRoutine` and `callReaches` are new; the function `definition` may hold `postgresql:owner` and `postgresql:dependsOn`; `CREATE OR REPLACE` keeps them.
 
+## Generate (PGO-06-7)
+
+**Choice** (`lower.ts` phase 8c, `migration/function-changes.ts`). A changed routine whose definition differs only in `cost`, `leakproof`, `parallel`, `rows`, `security`, `set`, `strict`, `support`, `volatility` or the owner is written with `ALTER FUNCTION | PROCEDURE name(types) action …` (`alterActions`); a removed option is written as its default (`VOLATILE`, `CALLED ON NULL INPUT`, `SECURITY INVOKER`, `NOT LEAKPROOF`, `PARALLEL UNSAFE`, the language's `COST`, `ROWS 1000`), a settings change as `RESET p`, `SET p TO …` or `RESET ALL`. Anything else differing (body, arguments, result, language, `WINDOW`, a removed `SUPPORT`, which has no action) is `CREATE OR REPLACE` when `replaceableInPlace` holds, else drop and create. An altered routine keeps its place in `changesResults` and the rebuild of dependents, so warnings and rebuilds are those of a replacement; an owner-only change rebuilds nothing.
+
+**Owner.** `definition["postgresql:owner"]` is written with `ALTER … OWNER TO` after `CREATE` (also in `fromDatabaseSchema`, `functionOwner`), after a recreation, and when it changes on a kept routine (`CURRENT_USER` for a removed one); a replacement or alteration keeps the owner PostgreSQL finds. `canonicalDatabaseSchema` leaves it out, as for other kinds.
+
+**Order.** A `SUPPORT` function is created before the routine that names it (`orderFunctions`) and is dropped after it; a recreated support function recreates the routines that name it. Routines whose `BEGIN ATOMIC` body reads a relation are created after it and dropped before it (`lateFunctionKeys`). `DROP` of procedures is `DROP PROCEDURE`, and `DROP ROUTINE` when functions are in the list. A pseudo-type in a signature (`internal`) is written as it is.
+
+**Not written yet.** `DEPENDS ON EXTENSION` (`postgresql:dependsOn`) is still refused by `functionSyntax`; the native catalog snapshot (`tests/native/catalog.ts`) now reads procedures, window functions, `LEAKPROOF`, `SUPPORT` and SQL-standard bodies, and owners are left out (roles are cluster objects).
+
+**Tests.** `tests/migration.test.ts` (ALTER, OR REPLACE or recreate, settings, support, owner, procedures, atomic order) and the fixtures `function-alter-*`, `function-atomic-dependency`, `function-internal`, `function-support`, `procedure-*` of `tests/fixtures/migrations`, applied up and down natively.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

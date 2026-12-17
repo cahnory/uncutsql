@@ -891,10 +891,13 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
 });
 
 /**
- * A function with each argument default reduced to its presence (`default: true`): the catalog
- * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
+ * A function without its owner role, which ownership leaves outside verification, with each
+ * argument default reduced to its presence (`default: true`): the catalog deparses defaults in its
+ * own spelling (ADR 0023 Decision 6). The body is kept exactly.
  */
-const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
+const canonicalFunction = (routine: DatabaseFunction): DatabaseFunction => {
+  const { [ownerOption]: _owner, ...rest } = routine.definition;
+  const fn = { ...routine, definition: rest };
   const args = fn.definition["arguments"];
   return Array.isArray(args)
     ? {

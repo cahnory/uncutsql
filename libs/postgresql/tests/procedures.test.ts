@@ -8,7 +8,13 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 
-import { fromDatabaseSchema, lowerMigration, schema, toDatabaseSchema } from "../src/index.ts";
+import {
+  encodeMigration,
+  fromDatabaseSchema,
+  lowerMigration,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 import { modelOf, upMigration } from "./workflow.ts";
 
@@ -318,12 +324,12 @@ test("a procedure is not a function in a query, and DROP FUNCTION refuses it", (
   );
 });
 
-test("generate refuses a procedure until PGO-06-7", () => {
+test("generate creates a procedure as a procedure", () => {
   const before = modelOf("CREATE TABLE t (a integer)");
   const after = modelOf(`CREATE TABLE t (a integer); ${procedure("p()")}`);
   const result = Effect.runSync(
     Effect.result(lowerMigration(upMigration(before, after), before, after)),
   );
-  assert.ok(Result.isFailure(result));
-  assert.match(result.failure.message, /procedure/);
+  assert.ok(Result.isSuccess(result));
+  assert.match(Effect.runSync(encodeMigration(result.success)), /CREATE PROCEDURE public\.p\(\)/);
 });

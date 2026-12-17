@@ -2962,3 +2962,174 @@ test("canonical: a view keeps its options and column default presence, not its o
     "postgresql:securityBarrier": true,
   });
 });
+
+// Routines (ADR 0061 Decisions 2.5 and 7.8, PGO-06-7): ALTER, OR REPLACE or recreate.
+
+const routineBase = `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;`;
+
+test("a routine whose options only change is altered in place", () => {
+  const text = sqlOf(
+    routineBase,
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5 AS $$ SELECT $1 $$;`,
+  );
+  assert.deepEqual(statements(text), [
+    "ALTER FUNCTION public.f(INTEGER) STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5;",
+  ]);
+  const back = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5 AS $$ SELECT $1 $$;`,
+    routineBase,
+  );
+  assert.deepEqual(statements(back), [
+    "ALTER FUNCTION public.f(INTEGER) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER NOT LEAKPROOF PARALLEL UNSAFE COST 100;",
+  ]);
+});
+
+test("a settings change uses SET, RESET and RESET ALL", () => {
+  const set = (list: string) =>
+    `CREATE FUNCTION f() RETURNS integer LANGUAGE sql ${list} AS $$ SELECT 1 $$;`;
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        set("SET work_mem = '1MB' SET statement_timeout = 5"),
+        set("SET statement_timeout = 7 SET search_path = public"),
+      ),
+    ),
+    [
+      "ALTER FUNCTION public.f() RESET work_mem SET statement_timeout TO 7 SET search_path TO public;",
+    ],
+  );
+  assert.deepEqual(statements(sqlOf(set("SET work_mem = '1MB'"), set(""))), [
+    "ALTER FUNCTION public.f() RESET ALL;",
+  ]);
+});
+
+test("a routine whose body changes is replaced, with every option it keeps written", () => {
+  const text = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE AS $$ SELECT $1 $$;`,
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT $1 + 1 $$;`,
+  );
+  assert.deepEqual(statements(text), [
+    "CREATE OR REPLACE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT $1 + 1 $$;",
+  ]);
+});
+
+test("a routine whose result changes is dropped and created", () => {
+  const text = sqlOf(
+    routineBase,
+    `CREATE FUNCTION f(integer) RETURNS bigint LANGUAGE sql SECURITY DEFINER AS $$ SELECT $1 $$;`,
+  );
+  assertOrder(text, ["DROP FUNCTION public.f(INTEGER)", "CREATE FUNCTION public.f(INTEGER)"]);
+  assert.ok(!text.includes("ALTER FUNCTION"));
+});
+
+test("a removed SUPPORT is replaced, as ALTER FUNCTION has no action for it", () => {
+  const support = `CREATE FUNCTION s(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = (option: string) =>
+    `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT ${option} AS 'generate_series_int4';`;
+  const text = sqlOf(`${support}${gs("SUPPORT s")}`, `${support}${gs("")}`);
+  assert.deepEqual(statements(text), [
+    "CREATE OR REPLACE FUNCTION public.gs(INTEGER, INTEGER) RETURNS SETOF INTEGER LANGUAGE internal STRICT AS $$generate_series_int4$$;",
+  ]);
+});
+
+test("a SUPPORT function is created before the function that names it, and dropped after it", () => {
+  const support = `CREATE FUNCTION s(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT SUPPORT s AS 'generate_series_int4';`;
+  assertOrder(sqlOf("", `${support}${gs}`), [
+    "CREATE FUNCTION public.s(INTERNAL)",
+    "CREATE FUNCTION public.gs(",
+  ]);
+  const drop = statements(sqlOf(`${support}${gs}`, ""));
+  assert.deepEqual(drop, [
+    "DROP FUNCTION public.gs(INTEGER, INTEGER), public.s(INTERNAL) RESTRICT;",
+  ]);
+});
+
+test("the owner is written after creation, and kept through a replacement", () => {
+  const owned = (role: string, body = "SELECT $1") =>
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ ${body} $$; ${role === "" ? "" : `ALTER FUNCTION f(integer) OWNER TO ${role};`}`;
+  assert.deepEqual(statements(sqlOf("", owned("alice"))), [
+    "CREATE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql AS $$ SELECT $1 $$;",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO alice;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned("bob"))), [
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO bob;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned(""))), [
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned("alice", "SELECT $1 + 1"))), [
+    "CREATE OR REPLACE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql AS $$ SELECT $1 + 1 $$;",
+  ]);
+  const both = sqlOf(owned("alice"), owned("bob", "SELECT $1 + 1"));
+  assertOrder(both, [
+    "CREATE OR REPLACE FUNCTION",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO bob",
+  ]);
+  assert.equal(emptyScript, sqlOf(owned("alice"), owned("alice")));
+});
+
+test("a recreated routine is given its owner again", () => {
+  const text = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$; ALTER FUNCTION f(integer) OWNER TO alice;`,
+    `CREATE FUNCTION f(integer) RETURNS bigint LANGUAGE sql AS $$ SELECT $1 $$; ALTER FUNCTION f(bigint) OWNER TO alice;`.replace(
+      "f(bigint)",
+      "f(integer)",
+    ),
+  );
+  assertOrder(text, [
+    "DROP FUNCTION public.f(INTEGER)",
+    "CREATE FUNCTION public.f(INTEGER)",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO alice",
+  ]);
+});
+
+test("procedures are created, altered, replaced and dropped as procedures", () => {
+  const p = (options: string, body = "SELECT v") =>
+    `CREATE PROCEDURE p(v integer) LANGUAGE sql ${options} AS $$ ${body} $$;`;
+  assert.deepEqual(statements(sqlOf("", p("SECURITY DEFINER"))), [
+    "CREATE PROCEDURE public.p(v INTEGER) LANGUAGE sql SECURITY DEFINER AS $$ SELECT v $$;",
+  ]);
+  assert.deepEqual(statements(sqlOf(p(""), p("SECURITY DEFINER SET work_mem = '1MB'"))), [
+    "ALTER PROCEDURE public.p(INTEGER) SECURITY DEFINER SET work_mem TO '1MB';",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(p("SECURITY DEFINER"), p("SECURITY DEFINER", "SELECT v + 1"))),
+    [
+      "CREATE OR REPLACE PROCEDURE public.p(v INTEGER) LANGUAGE sql SECURITY DEFINER AS $$ SELECT v + 1 $$;",
+    ],
+  );
+  assert.deepEqual(statements(sqlOf(p(""), "")), ["DROP PROCEDURE public.p(INTEGER) RESTRICT;"]);
+  assert.deepEqual(statements(sqlOf(`${p("")}${routineBase}`, "")), [
+    "DROP ROUTINE public.f(INTEGER), public.p(INTEGER) RESTRICT;",
+  ]);
+});
+
+test("a BEGIN ATOMIC routine is created after what its body reads, and dropped before it", () => {
+  const table = `CREATE TABLE t (a integer);`;
+  const helper = `CREATE FUNCTION h(integer) RETURNS integer LANGUAGE sql IMMUTABLE RETURN $1;`;
+  const routines = `CREATE FUNCTION g() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT sum(h(a)) FROM t; END;
+    CREATE PROCEDURE w(v integer) LANGUAGE sql BEGIN ATOMIC INSERT INTO t VALUES (v); END;`;
+  assertOrder(sqlOf("", `${table}${helper}${routines}`), [
+    "CREATE FUNCTION public.h(",
+    "CREATE TABLE public.t",
+    "CREATE FUNCTION public.g(",
+    "CREATE PROCEDURE public.w(",
+  ]);
+  assertOrder(sqlOf(`${table}${helper}${routines}`, `${helper}`), [
+    "DROP ROUTINE public.w(INTEGER), public.g()",
+    "DROP TABLE public.t",
+  ]);
+});
+
+test("a recreated SUPPORT function recreates the routines that name it", () => {
+  const support = (argument: string) =>
+    `CREATE FUNCTION s(${argument}internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT SUPPORT s AS 'generate_series_int4';`;
+  const text = sqlOf(`${support("")}${gs}`, `${support("x ")}${gs}`);
+  assertOrder(text, [
+    "DROP FUNCTION public.gs(INTEGER, INTEGER), public.s(INTERNAL)",
+    "CREATE FUNCTION public.s(x INTERNAL)",
+    "CREATE FUNCTION public.gs(",
+  ]);
+});

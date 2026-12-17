@@ -3,6 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type {
   AlterTableAlterConstraint,
@@ -199,14 +200,28 @@ export type MigrationOperation =
     }
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
   | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
-  /** One `DROP FUNCTION … RESTRICT`, dependents first. */
+  /** `ALTER FUNCTION | PROCEDURE name(types) action …`: changes PostgreSQL makes in place. */
+  | {
+      readonly _tag: "AlterFunction";
+      readonly options: readonly AlterFunctionOption[];
+      readonly signature: FunctionSignature;
+    }
+  /** `ALTER FUNCTION | PROCEDURE name(types) OWNER TO role`: a role or `CURRENT_USER`. */
+  | {
+      readonly _tag: "AlterFunctionOwner";
+      readonly role: string;
+      readonly signature: FunctionSignature;
+    }
+  /** One `DROP FUNCTION | PROCEDURE … RESTRICT`, or `DROP ROUTINE` for both kinds, dependents first. */
   | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
   /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
   | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string };
 
-/** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
+/** A routine by its qualified name and argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
   readonly identity: TableIdentity;
+  /** `true` for a procedure. */
+  readonly procedure?: true;
   readonly types: readonly TypeName[];
 }
 

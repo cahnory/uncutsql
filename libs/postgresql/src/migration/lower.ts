@@ -26,6 +26,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -144,6 +145,7 @@ import {
   usesEnum,
 } from "./enum-changes.ts";
 import type { RebuiltEnum } from "./enum-changes.ts";
+import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
   isKeyConstraint,
@@ -553,10 +555,6 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
   if (typeof language !== "string" || language === "") {
     problems.push("has no language");
   }
-  if (isProcedure(fn)) {
-    // `generate` writes procedures with PGO-06-7: until then it must not write one as a function.
-    problems.push("is a procedure, which migrations cannot create, change or drop yet");
-  }
   const returns = fn.definition["returns"];
   const resultTypes = isProperties(returns)
     ? Array.isArray(returns["table"])
@@ -592,7 +590,13 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
 /** Whether a change can change what the function returns: anything but cost, rows or parallel. */
 export const changesResults = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
   const behavior = (fn: DatabaseFunction) => {
-    const { cost: _cost, parallel: _parallel, rows: _rows, ...rest } = fn.definition;
+    const {
+      cost: _cost,
+      [ownerOption]: _owner,
+      parallel: _parallel,
+      rows: _rows,
+      ...rest
+    } = fn.definition;
     return rest;
   };
   return !schemaValueEqual(behavior(before), behavior(after));
@@ -604,16 +608,22 @@ const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignatur
     const types: TypeName[] = [];
     for (const entry of fn.signature) {
       const type = fromDataType(entry);
-      if (Result.isFailure(type)) {
+      // A pseudo-type (`internal`, `anyelement`) is no data type: the subset writes it as it is.
+      const written = Result.isFailure(type) ? typeSyntax(entry) : type.success;
+      if (written === undefined) {
         return yield* Effect.fail(
           new EncodeError({
-            message: `Function ${functionText(fn)}: ${type.failure.message}`,
+            message: `Function ${functionText(fn)}: ${Result.isFailure(type) ? type.failure.message : "unsupported type"}`,
           }),
         );
       }
-      types.push(type.success);
+      types.push(written as TypeName);
     }
-    return { identity: resolvedIdentity(fn.identity), types };
+    return {
+      identity: resolvedIdentity(fn.identity),
+      ...(isProcedure(fn) ? { procedure: true as const } : {}),
+      types,
+    };
   });
 
 /**
@@ -1739,13 +1749,30 @@ export const lowerMigration = (
         .map(([key]) => key),
     );
     const dependents = functionDependents(before);
-    const argumentDefaultCallers = (key: string): readonly string[] =>
-      (dependents.get(key) ?? []).flatMap((dependent) =>
+    /** The keys of the functions that name `key` as their `SUPPORT` function. */
+    const supportCallers = (key: string): readonly string[] =>
+      beforeFunctions.flatMap((fn) => {
+        const support = fn.definition["support"];
+        return isProperties(support) &&
+          beforeFunctions.some(
+            (callee) =>
+              functionKey(callee) === key &&
+              callee.name === support["name"] &&
+              callee.identity.schema === support["schema"] &&
+              callee.signature.length === 1,
+          )
+          ? [functionKey(fn)]
+          : [];
+      });
+    const argumentDefaultCallers = (key: string): readonly string[] => [
+      ...(dependents.get(key) ?? []).flatMap((dependent) =>
         (dependent.kind === "function argument default" || dependent.kind === "function body") &&
         dependent.function !== undefined
           ? [dependent.function]
           : [],
-      );
+      ),
+      ...supportCallers(key),
+    ];
     // Phase 7c drops, with every function whose argument default calls one of them: a kept caller
     // is recreated too, and a removed caller is dropped with them.
     const earlyFunctionDrops = new Set(recreatedFunctions);
@@ -1766,11 +1793,20 @@ export const lowerMigration = (
     const lateFunctionDrops = [...removedFunctions.keys()].filter(
       (key) => !earlyFunctionDrops.has(key),
     );
-    /** Functions written with `CREATE OR REPLACE`; `true` when the change can change results. */
+    /**
+     * Functions changed in place; `true` when the change can change results. Those in
+     * `alteredFunctions` are written with `ALTER` (their actions, and whether the owner changes),
+     * the others with `CREATE OR REPLACE`.
+     */
     const replacedInPlace = new Map<string, boolean>();
+    const alteredFunctions = new Map<string, readonly AlterFunctionOption[]>();
     for (const [key, { after: next, before: old }] of replacedFunctions) {
       if (!recreatedFunctions.has(key)) {
         replacedInPlace.set(key, changesResults(old, next));
+        const actions = yield* alterActions(old, next, declared);
+        if (actions !== undefined) {
+          alteredFunctions.set(key, actions);
+        }
       }
     }
     // A kept function whose argument default calls a function phase 9b drops is written again,
@@ -1784,6 +1820,8 @@ export const lowerMigration = (
         ) {
           replacedInPlace.set(caller, false);
         }
+        // Written again, it is created and replaced, not altered.
+        alteredFunctions.delete(caller);
       }
     }
     /** Functions whose dependents phases 3, 4 and 6 drop: recreated and removed. */
@@ -4570,13 +4608,34 @@ export const lowerMigration = (
           : recreatedFunctions.has(key)
             ? operations
             : early;
-        list.push({
-          _tag: "CreateFunction",
-          definition: {
-            ...(yield* functionSyntax(fn, declared)),
-            orReplace: replacedInPlace.has(key),
-          },
-        });
+        const actions = alteredFunctions.get(key);
+        if (actions === undefined) {
+          list.push({
+            _tag: "CreateFunction",
+            definition: {
+              ...(yield* functionSyntax(fn, declared)),
+              orReplace: replacedInPlace.has(key),
+            },
+          });
+        } else if (actions.length) {
+          list.push({
+            _tag: "AlterFunction",
+            options: actions,
+            signature: yield* functionSignature(fn),
+          });
+        }
+        // The owner follows the creation. A replacement or an alteration keeps the owner it finds.
+        const kept = recreatedFunctions.has(key)
+          ? undefined
+          : beforeFunctions.find((item) => functionKey(item) === key);
+        const owner = routineOwner(fn);
+        if (kept === undefined ? owner !== undefined : routineOwner(kept) !== owner) {
+          list.push({
+            _tag: "AlterFunctionOwner",
+            role: owner ?? "CURRENT_USER",
+            signature: yield* functionSignature(fn),
+          });
+        }
         listOf.set(key, list);
         for (const part of waiting) {
           if (part.left.delete(key) && part.left.size === 0) {

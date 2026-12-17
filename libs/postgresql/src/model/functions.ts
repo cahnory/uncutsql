@@ -5,6 +5,7 @@ import { functionKey, functionLabel, schemaValueEqual } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { AlterFunctionOwner } from "../codecs/alter-function.ts";
 import { pseudoTypes } from "../codecs/builtin-type-names.ts";
 import { isCanonicalSettingNumber, isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
@@ -32,7 +33,7 @@ import {
   settingEntry,
   settingText,
 } from "./function-settings.ts";
-import { relationIdentity } from "./identity.ts";
+import { ownerOption, relationIdentity } from "./identity.ts";
 import { queryRelations } from "./views.ts";
 
 /*
@@ -797,6 +798,7 @@ const definitionKeys: readonly string[] = [
   "language",
   "leakproof",
   "linkSymbol",
+  ownerOption,
   "parallel",
   "returnBody",
   "returnBodyType",
@@ -1128,6 +1130,24 @@ export const functionSyntax = (
     };
   });
 
+/** The `ALTER … OWNER TO` that follows the creation of a routine with a recorded owner. */
+export const functionOwner = (fn: DatabaseFunction): readonly AlterFunctionOwner[] => {
+  const role = fn.definition[ownerOption];
+  return typeof role === "string"
+    ? [
+        {
+          _tag: "AlterFunctionOwner",
+          // `functionSyntax` has refused the types that cannot be written.
+          arguments: fn.signature.map((value) => ({ type: typeSyntax(value) as TypeName })),
+          name: fn.name,
+          role,
+          routine: isProcedure(fn) ? "PROCEDURE" : "FUNCTION",
+          schema: fn.identity.schema!,
+        },
+      ]
+    : [];
+};
+
 /**
  * The node of a routine's SQL-standard body, the one place that tells the two forms apart: the
  * `RETURN` expression, or the list of statements of `BEGIN ATOMIC` (an empty list for an empty
@@ -1237,7 +1257,12 @@ export const orderFunctions = (
         : []),
       sqlBody(fn),
     ];
-    for (const name of new Set(calledNames(defaults))) {
+    // A `SUPPORT` function is created first, as a called one is.
+    const support: unknown = fn.definition["support"];
+    const supportName = isProperties(support)
+      ? [JSON.stringify([support["schema"], support["name"]])]
+      : [];
+    for (const name of new Set([...calledNames(defaults), ...supportName])) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {
           visit(callee);

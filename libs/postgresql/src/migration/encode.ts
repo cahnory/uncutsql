@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import { alterFunctionRule } from "../codecs/alter-function.ts";
 import { alterIndexRule } from "../codecs/alter-index.ts";
 import type {
   AlterTableAttachPartition,
@@ -42,6 +43,7 @@ import type { TypeChangeAction } from "./type-change.ts";
 
 const { columnId } = grammar.names;
 const alterIndexCodec = alterIndexRule(grammar.names);
+const alterFunctionCodec = alterFunctionRule({ names: grammar.names, typeName: grammar.typeName });
 
 const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableColumnPropertyAction["_tag"]
@@ -405,6 +407,21 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "CreateFunction":
         return yield* grammar.createFunction.encode(operation.definition);
+      case "AlterFunction":
+      case "AlterFunctionOwner": {
+        const { identity, procedure, types } = operation.signature;
+        const target = {
+          arguments: types.map((type) => ({ type })),
+          name: identity.name,
+          routine: procedure === true ? ("PROCEDURE" as const) : ("FUNCTION" as const),
+          ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+        };
+        return yield* alterFunctionCodec.encode(
+          operation._tag === "AlterFunction"
+            ? { _tag: "AlterFunction", ...target, options: [...operation.options] }
+            : { _tag: "AlterFunctionOwner", ...target, role: operation.role },
+        );
+      }
       case "DropFunctions": {
         const functions = yield* Effect.forEach(operation.functions, (fn) =>
           Effect.gen(function* () {
@@ -412,7 +429,14 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
             return `${yield* qualified(fn.identity)}(${types.join(", ")})`;
           }),
         );
-        return `DROP FUNCTION ${functions.join(", ")} RESTRICT`;
+        const procedures = operation.functions.filter((fn) => fn.procedure === true).length;
+        const word =
+          procedures === 0
+            ? "FUNCTION"
+            : procedures === operation.functions.length
+              ? "PROCEDURE"
+              : "ROUTINE";
+        return `DROP ${word} ${functions.join(", ")} RESTRICT`;
       }
       case "CommentOn": {
         const { target, text } = operation;

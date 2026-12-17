@@ -322,6 +322,7 @@ import {
   argumentsOf,
   callableFunctions,
   functionModel,
+  functionOwner,
   functionSyntax,
   isProcedure,
   lateFunctionKeys,
@@ -9124,7 +9125,7 @@ export const fromDatabaseSchema = (
       (item) =>
         Effect.map(functionSyntax(item, declared), (created) => ({
           late: lateKeys.has(functionKey(item)),
-          statements: [created, ...functionComments(item)],
+          statements: [created, ...functionOwner(item), ...functionComments(item)],
         })),
     );
     const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);

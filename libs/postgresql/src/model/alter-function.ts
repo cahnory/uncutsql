@@ -28,9 +28,9 @@ export interface RoutineScope {
 }
 
 /** `procost` of a routine whose `COST` is not written: 1 for C and internal, else 100. */
-const defaultCost = (language: unknown): string =>
+export const defaultCost = (language: unknown): string =>
   language === "c" || language === "internal" ? "1" : "100";
-const defaultRows = "1000";
+export const defaultRows = "1000";
 
 const refusal = (code: string, reason: string, more: Partial<Refusal> = {}): Refusal => ({
   code,

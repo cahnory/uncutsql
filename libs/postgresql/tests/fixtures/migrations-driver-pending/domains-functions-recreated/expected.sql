@@ -5,7 +5,7 @@ BEGIN;
 ALTER DOMAIN public.positive DROP CONSTRAINT positive_only;
 ALTER DOMAIN public.positive DROP DEFAULT;
 DROP FUNCTION public.one() RESTRICT;
-CREATE OR REPLACE FUNCTION public.is_positive(a INTEGER) RETURNS BOOLEAN LANGUAGE sql STABLE AS $$SELECT a > 0$$;
+ALTER FUNCTION public.is_positive(INTEGER) STABLE;
 ALTER DOMAIN public.positive ADD CONSTRAINT positive_only CHECK (public.is_positive(value));
 CREATE FUNCTION public.one() RETURNS BIGINT LANGUAGE sql IMMUTABLE AS $$SELECT 1$$;
 ALTER DOMAIN public.positive SET DEFAULT public.one();

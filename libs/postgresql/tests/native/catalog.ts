@@ -119,11 +119,13 @@ const queries = {
       pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
       l.lanname AS language, p.provolatile AS volatility, p.proisstrict AS strict,
       p.prosecdef AS definer, p.proparallel AS parallel, p.procost AS cost, p.prorows AS rows,
-      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body
+      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body,
+      p.prokind AS kind, p.proleakproof AS leakproof, p.prosupport::regproc::text AS support,
+      pg_get_function_sqlbody(p.oid) AS "sqlBody"
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
-    WHERE p.prokind = 'f' AND ${userSchema("n.nspname")}
+    WHERE p.prokind IN ('f', 'p', 'w') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
