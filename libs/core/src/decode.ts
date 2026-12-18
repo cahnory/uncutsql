@@ -277,6 +277,9 @@ const rule = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+// A policy has the fields of a rule: its owner, name, target and definition.
+const policy = rule;
+
 const databaseEnum = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -333,6 +336,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "extensions",
         "eventTriggers",
         "rules",
+        "policies",
         "enums",
         "types",
         "domains",
@@ -360,6 +364,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "rules")) {
       yield* array(database.rules, "$database.rules", rule);
+    }
+    if (Object.hasOwn(database, "policies")) {
+      yield* array(database.policies, "$database.policies", policy);
     }
     if (Object.hasOwn(database, "externals")) {
       yield* externals(database.externals, "$database.externals");

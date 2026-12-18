@@ -376,6 +376,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
+  | "UnsupportedPolicy"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"

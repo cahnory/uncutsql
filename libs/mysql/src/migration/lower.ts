@@ -8,6 +8,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  policyObjects,
   ruleObjects,
   schemaValueEqual,
   tableKey,
@@ -559,6 +560,11 @@ export const lowerMigrationOf = (
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedRule",
         message: `Rule ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no rules yet; remove the rule`,
+        table: item.identity,
+      })),
+      ...policyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPolicy",
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no policies yet; remove the policy`,
         table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.

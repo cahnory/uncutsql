@@ -179,6 +179,20 @@ export interface DatabaseRule {
   readonly target: TableIdentity;
 }
 
+/** A row-level security policy (PostgreSQL): a name per table. */
+export interface DatabasePolicy {
+  /**
+   * Dialect-normalized command, roles, permissive flag, `USING` and `WITH CHECK`. Core compares it
+   * with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema of the target and the name of the policy. */
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** Normalized identity of the table that owns this policy. */
+  readonly target: TableIdentity;
+}
+
 /** A named type that holds one of an ordered list of labels. */
 export interface DatabaseEnum {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -268,6 +282,8 @@ export interface DatabaseSchema {
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly policies?: readonly DatabasePolicy[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly rules?: readonly DatabaseRule[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly sequences?: readonly DatabaseSequence[];
@@ -288,6 +304,9 @@ export const triggerKey = (trigger: DatabaseTrigger): string =>
 
 export const ruleKey = (rule: Pick<DatabaseRule, "name" | "target">): string =>
   JSON.stringify([tableKey(rule.target), rule.name]);
+
+export const policyKey = (policy: Pick<DatabasePolicy, "name" | "target">): string =>
+  JSON.stringify([tableKey(policy.target), policy.name]);
 
 export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
   JSON.stringify([
@@ -374,6 +393,15 @@ export const eventTriggerObjects = (
 export const ruleObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseRule[] => [
   ...new Map(
     databases.flatMap((database) => database.rules ?? []).map((item) => [ruleKey(item), item]),
+  ).values(),
+];
+
+/** The policies of the models, each listed once by its key. */
+export const policyObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabasePolicy[] => [
+  ...new Map(
+    databases.flatMap((database) => database.policies ?? []).map((item) => [policyKey(item), item]),
   ).values(),
 ];
 

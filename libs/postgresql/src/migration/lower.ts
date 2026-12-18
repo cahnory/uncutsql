@@ -1,7 +1,14 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, ruleKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import {
+  functionKey,
+  policyObjects,
+  ruleKey,
+  schemaValueEqual,
+  tableKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -1496,6 +1503,17 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
+    // ADR 0061 Decision 2.1: policies are refused by name until PGO-10-4 lowers them.
+    const policies = policyObjects(declaredBefore, afterModel);
+    if (policies.length) {
+      return yield* fail(
+        policies.map((item): MigrationDiagnostic => ({
+          code: "UnsupportedPolicy",
+          message: `Policy ${item.name} on ${item.target.name} cannot be written: policies are not supported in PostgreSQL yet; remove the policy`,
+          table: item.identity,
+        })),
+      );
+    }
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
     // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.

@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a integer);",
+  "merge": {
+    "policies": [
+      {
+        "definition": { "command": "all", "permissive": true },
+        "identity": { "name": "tenant", "schema": "public" },
+        "name": "tenant",
+        "target": { "name": "t", "schema": "public" }
+      }
+    ]
+  }
+}

@@ -10,6 +10,7 @@ import {
   externalObjects,
   functionLabel,
   pairedColumns,
+  policyObjects,
   ruleObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
@@ -106,6 +107,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedEnum"
     | "UnsupportedEventTrigger"
     | "UnsupportedRule"
+    | "UnsupportedPolicy"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
@@ -531,6 +533,13 @@ const lowerMigrationOf = (
       ...ruleObjects(previous, next).map((item) => ({
         code: "UnsupportedRule" as const,
         message: `Rule ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no rules yet; remove the rule`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...policyObjects(previous, next).map((item) => ({
+        code: "UnsupportedPolicy" as const,
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies yet; remove the policy`,
         table: { name: item.name, schema: item.identity.schema ?? "main" },
       })),
     );
@@ -1024,6 +1033,8 @@ const lowerMigrationOf = (
         procedure._tag === "AlterEventTrigger" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
+        "policy" in procedure ||
+        procedure._tag === "AlterPolicy" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

@@ -72,6 +72,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedEnum"
   | "UnsupportedEventTrigger"
   | "UnsupportedRule"
+  | "UnsupportedPolicy"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

@@ -7,6 +7,7 @@ import {
   functionLabel,
   namespaceKey,
   namespaceOf,
+  policyKey,
   ruleKey,
   schemaValueEqual,
   tableKey,
@@ -24,6 +25,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -179,6 +181,14 @@ export type TriggerChange =
 export type RuleChange =
   | { readonly _tag: "RuleAdded" | "RuleRemoved"; readonly rule: DatabaseRule }
   | { readonly _tag: "RuleChanged"; readonly after: DatabaseRule; readonly before: DatabaseRule };
+
+export type PolicyChange =
+  | { readonly _tag: "PolicyAdded" | "PolicyRemoved"; readonly policy: DatabasePolicy }
+  | {
+      readonly _tag: "PolicyChanged";
+      readonly after: DatabasePolicy;
+      readonly before: DatabasePolicy;
+    };
 
 export type SequenceChange =
   | { readonly _tag: "SequenceAdded" | "SequenceRemoved"; readonly sequence: DatabaseSequence }
@@ -479,6 +489,7 @@ export interface DatabaseDiff {
     | TableChange
     | ViewChange
     | RuleChange
+    | PolicyChange
     | TriggerChange
     | SequenceChange
     | FunctionChange
@@ -503,27 +514,29 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
             ? change.trigger.identity
             : "rule" in change
               ? change.rule.identity
-              : "namespace" in change
-                ? change.namespace.identity
-                : "sequence" in change
-                  ? change.sequence.identity
-                  : "function" in change
-                    ? change.function.identity
-                    : "enum" in change
-                      ? change.enum.identity
-                      : "type" in change
-                        ? change.type.identity
-                        : "domain" in change
-                          ? change.domain.identity
-                          : "collation" in change
-                            ? change.collation.identity
-                            : "extension" in change
-                              ? { name: change.extension.name }
-                              : "eventTrigger" in change
-                                ? { name: change.eventTrigger.name }
-                                : "identity" in change.after
-                                  ? change.after.identity
-                                  : { name: change.after.name };
+              : "policy" in change
+                ? change.policy.identity
+                : "namespace" in change
+                  ? change.namespace.identity
+                  : "sequence" in change
+                    ? change.sequence.identity
+                    : "function" in change
+                      ? change.function.identity
+                      : "enum" in change
+                        ? change.enum.identity
+                        : "type" in change
+                          ? change.type.identity
+                          : "domain" in change
+                            ? change.domain.identity
+                            : "collation" in change
+                              ? change.collation.identity
+                              : "extension" in change
+                                ? { name: change.extension.name }
+                                : "eventTrigger" in change
+                                  ? { name: change.eventTrigger.name }
+                                  : "identity" in change.after
+                                    ? change.after.identity
+                                    : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -641,6 +654,21 @@ export const validateDatabase = (
       });
     }
     rules.add(id);
+  }
+  const policies = new Set<string>();
+  for (const policy of database.policies ?? []) {
+    const id = policyKey(policy);
+    if (policies.has(id)) {
+      const { catalog, name, schema } = policy.target;
+      const label = [catalog, schema, name].filter((part) => part !== undefined).join(".");
+      diagnostics.push({
+        code: "DuplicatePolicy",
+        message: `policy "${policy.name}" for table "${label}" already exists`,
+        side,
+        table: policy.identity,
+      });
+    }
+    policies.add(id);
   }
   const sequences = new Set<string>();
   for (const sequence of database.sequences ?? []) {
@@ -1272,6 +1300,48 @@ export const diffRules = (
   return changes;
 };
 
+/**
+ * Policy changes, paired by `policyKey`, following table renames as `diffRules` does. Policies
+ * have no renames of their own.
+ */
+export const diffPolicies = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+): readonly PolicyChange[] => {
+  const changes: PolicyChange[] = [];
+  const moved = (policy: DatabasePolicy) => renames.tables.has(tableKey(policy.target));
+  const old = new Map<string, DatabasePolicy>();
+  // Policies that follow a renamed table come last: they win a key over a policy of a dropped
+  // table that had the new name.
+  for (const policy of [...(before.policies ?? [])].sort(
+    (a, b) => Number(moved(a)) - Number(moved(b)),
+  )) {
+    const target = renames.tables.get(tableKey(policy.target)) ?? policy.target;
+    const key = policyKey({ name: policy.name, target });
+    const displaced = old.get(key);
+    if (displaced) {
+      changes.push({ _tag: "PolicyRemoved", policy: displaced });
+    }
+    old.set(key, policy);
+  }
+  const next = new Map((after.policies ?? []).map((item) => [policyKey(item), item]));
+  for (const [key, policy] of old) {
+    if (!next.has(key)) {
+      changes.push({ _tag: "PolicyRemoved", policy });
+    }
+  }
+  for (const [key, policy] of next) {
+    const was = old.get(key);
+    if (!was) {
+      changes.push({ _tag: "PolicyAdded", policy });
+    } else if (!schemaValueEqual(was.definition, policy.definition)) {
+      changes.push({ _tag: "PolicyChanged", after: policy, before: was });
+    }
+  }
+  return changes;
+};
+
 /** The enum and value renames of a migration, keyed by the enum's key before the rename. */
 export interface EnumRenames {
   /** Per composite type (key before), each renamed attribute before and after. */
@@ -1669,6 +1739,7 @@ export const diffDatabases = (
       }
     }
     changes.push(...diffRules(before, after));
+    changes.push(...diffPolicies(before, after));
     changes.push(...diffTriggers(before, after));
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));

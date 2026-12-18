@@ -8,6 +8,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  policyObjects,
   ruleObjects,
   tableKey,
 } from "@uncutsql/core";
@@ -447,6 +448,11 @@ export const lowerMigration = (
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedRule",
         message: `Rule ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no rules yet; remove the rule`,
+        table: item.identity,
+      })),
+      ...policyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPolicy",
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no policies yet; remove the policy`,
         table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.

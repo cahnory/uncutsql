@@ -10220,6 +10220,17 @@ export const fromDatabaseSchema = (
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
     const ruleWritten = yield* ruleStatements(model);
+    // ADR 0061 Decision 2.1: policies are refused until PGO-10-2 replays and writes them.
+    if (model.policies?.length) {
+      return yield* refuse(
+        model.policies
+          .map(
+            (item) =>
+              `Policy ${item.name} on ${item.target.name} cannot be written: policies are not supported in PostgreSQL yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }

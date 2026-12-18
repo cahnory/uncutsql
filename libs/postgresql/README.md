@@ -146,7 +146,8 @@ To apply those migrations, also install
   `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
   back by `fromDatabaseSchema`. Data statements on a relation with rules are rewritten as PostgreSQL rewrites
   them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`). Not
-  yet: `generate` and `diff` refuse a schema with rules.
+  yet: `generate` and `diff` refuse a schema with rules. Row-level security policies are not
+  supported yet: a model that holds one is refused by `fromDatabaseSchema` and `generate`.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

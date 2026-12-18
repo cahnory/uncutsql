@@ -194,6 +194,26 @@ unique. There is no `comment` yet (PGO-12).
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `rules` key. Breaking for exhaustive consumers.
 
+### Policies
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.policies` holds `DatabasePolicy { name, identity, target, definition }`: `target` is
+the table, `identity` the schema of the target and the name of the policy, `definition` dialect data
+that core never interprets. Absent and `[]` are the same value; `policyKey` (target and name) is
+unique. There is no `comment` yet (PGO-12).
+
+- `validateDatabase`: `DuplicatePolicy` (a repeated `policyKey`). `UndeclaredPolicy` is registered
+  with the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by `policyKey`, following table renames the way rules do (`diffPolicies`),
+  and compares definitions with `schemaValueEqual`: `PolicyAdded`, `PolicyRemoved` and
+  `PolicyChanged`.
+- Procedures: `CreatePolicy`, `DropPolicy` and `AlterPolicy`; `planDownMigration` swaps them.
+  `policyObjects(...models)` lists policies once by key.
+- SQLite, MySQL, MariaDB, DuckDB and, until PGO-10-2 and PGO-10-4, PostgreSQL refuse the list in
+  `fromDatabaseSchema` and in lowering (`UnsupportedPolicy`).
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `policies` key. Breaking for exhaustive consumers.
+
 ### Types, domains and collations
 
 `DatabaseSchema.types`, `.domains` and `.collations`

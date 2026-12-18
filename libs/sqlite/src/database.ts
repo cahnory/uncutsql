@@ -2364,6 +2364,19 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0061 Decision 2.1: policies are refused by name, never written without them.
+    if (database.policies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.policies
+            .map(
+              (item) =>
+                `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(database);
     if (extensions.length) {

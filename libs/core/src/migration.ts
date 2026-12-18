@@ -19,6 +19,7 @@ import type {
   DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
+  DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -106,6 +107,12 @@ export type MigrationProcedure =
     }
   | { readonly _tag: "CreateRule" | "DropRule"; readonly rule: DatabaseRule }
   | { readonly _tag: "ReplaceRule"; readonly after: DatabaseRule; readonly before: DatabaseRule }
+  | { readonly _tag: "CreatePolicy" | "DropPolicy"; readonly policy: DatabasePolicy }
+  | {
+      readonly _tag: "AlterPolicy";
+      readonly after: DatabasePolicy;
+      readonly before: DatabasePolicy;
+    }
   | { readonly _tag: "CreateTrigger" | "DropTrigger"; readonly trigger: DatabaseTrigger }
   | {
       readonly _tag: "ReplaceTrigger";
@@ -241,6 +248,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "RuleChanged":
         return { _tag: "ReplaceRule", after: change.after, before: change.before };
+      case "PolicyAdded":
+      case "PolicyRemoved":
+        return {
+          _tag: change._tag === "PolicyAdded" ? "CreatePolicy" : "DropPolicy",
+          policy: change.policy,
+        };
+      case "PolicyChanged":
+        return { _tag: "AlterPolicy", after: change.after, before: change.before };
       case "SequenceAdded":
       case "SequenceRemoved":
         return {
@@ -530,6 +545,13 @@ export const planDownMigration = (
           _tag: step._tag === "CreateRule" ? "DropRule" : "CreateRule",
         });
         break;
+      case "CreatePolicy":
+      case "DropPolicy":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreatePolicy" ? "DropPolicy" : "CreatePolicy",
+        });
+        break;
       case "CreateTrigger":
       case "DropTrigger":
         procedures.push({
@@ -552,6 +574,7 @@ export const planDownMigration = (
       case "ReplaceView":
       case "ReplaceTrigger":
       case "ReplaceRule":
+      case "AlterPolicy":
         procedures.push(swap(step));
         break;
       case "AlterTable":
