@@ -126,6 +126,14 @@ const queries = {
     JOIN pg_proc p ON p.oid = e.evtfoid
     JOIN pg_namespace n ON n.oid = p.pronamespace
     ORDER BY 1`,
+  // The members of every extension (ADR 0061 Decision 13.3): `pg_depend` rows of type e, as
+  // `ALTER EXTENSION … ADD | DROP` and `SET SCHEMA` change them.
+  extensionMembers: `
+    SELECT e.extname AS extension, pg_describe_object(d.classid, d.objid, d.objsubid) AS object
+    FROM pg_depend d
+    JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+    WHERE d.deptype = 'e'
+    ORDER BY 1, 2`,
   // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
   // marks and the parent constraint (`conparentid`), on the table that holds it.
   foreignKeyClones: `

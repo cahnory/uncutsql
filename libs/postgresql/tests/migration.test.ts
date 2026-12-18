@@ -175,6 +175,8 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
+  // No catalog extension is not relocatable: `extension-migrations.test.ts` injects one.
+  "UnsupportedExtensionChange",
 ];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
@@ -199,10 +201,6 @@ for (const name of cases) {
       expectedOf(name),
     );
     for (const item of result.failure.diagnostics) {
-      // ADR 0026 Decision 5 fixes this message, which offers no remedy.
-      if (item.code === "UnsupportedExtensionChange") {
-        continue;
-      }
       // ADR 0028 Decision 4 fixes this message, whose remedy is its second sentence.
       if (item.code.startsWith("UnsupportedEnumValue")) {
         assert.match(item.message, /\. Declare the wanted values under a new type name: /);

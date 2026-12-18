@@ -312,7 +312,7 @@ Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:me
 - [ ] `plpgsql` present in every database: `CREATE EXTENSION plpgsql` refused as PostgreSQL refuses it, `DROP EXTENSION plpgsql` modelled, `BuiltinExtension` removed; the model's record chosen so that generated output stays unchanged (Decision 13.4).
 - [x] Extensions the catalog does not list are accepted and recorded; their objects are declared through `DECLARE EXTERNAL` (ADR 0061 Decision 13.5). PGO-11-2 done; `UnknownExtension` is gone.
 - [x] `DROP EXTENSION` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`, members and their dependents (Decision 13.6). Lists, options and the dependents `dropExtension` finds are done (PGO-11-2); members are done (PGO-11-3).
-- [ ] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively.
+- [x] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively. PGO-11-4 done: [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Generate for extension members and moves"; four `extension-*` fixtures run up and down. PGO-11 stays in progress: plpgsql pending user decision.
 
 **Acceptance:** the coverage report shows `EXTENSION` covered, and modelled except the 32 member forms owned by the catalog objects roadmap. A native test per member kind compares `pg_depend` after `ADD` and `DROP`.
 **Depends on:** PGO-03, PGO-05, PGO-07, PGO-08

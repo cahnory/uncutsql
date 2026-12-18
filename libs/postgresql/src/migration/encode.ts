@@ -323,6 +323,10 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "DropExtension":
         return `DROP EXTENSION ${yield* name(operation.name)}`;
+      case "SetExtensionSchema":
+        return `ALTER EXTENSION ${yield* name(operation.name)} SET SCHEMA ${yield* name(operation.schema)}`;
+      case "AlterExtensionMember":
+        return yield* grammar.alterExtension.encode(operation.statement);
       case "CreateCollation":
         return yield* grammar.createCollation.encode(operation.definition);
       case "DropCollation":

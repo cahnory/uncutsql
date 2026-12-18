@@ -38,7 +38,7 @@ import type {
   CreateCollationStatement,
 } from "../codecs/create-collation.ts";
 import type { AlterDomain, CreateDomain } from "../codecs/create-domain.ts";
-import type { CreateExtension } from "../codecs/create-extension.ts";
+import type { AlterExtensionMember, CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
@@ -129,6 +129,10 @@ export type MigrationOperation =
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
+  /** `ALTER EXTENSION … SET SCHEMA`: its members and what its catalog provides follow (Decision 13.4). */
+  | { readonly _tag: "SetExtensionSchema"; readonly name: string; readonly schema: string }
+  /** `ALTER EXTENSION … ADD | DROP member`: membership alone never rebuilds the object (Decision 13.3). */
+  | { readonly _tag: "AlterExtensionMember"; readonly statement: AlterExtensionMember }
   /**
    * Collations (ADR 0057 Decision 8.5): created first, dropped last; owner, name and schema changes
    * are `ALTER COLLATION`. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.

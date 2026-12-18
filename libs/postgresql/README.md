@@ -772,7 +772,14 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
   disagrees. A down migration recreates an unpinned extension at the server's default version.
 - A changed or newly pinned `VERSION` runs `ALTER EXTENSION name UPDATE TO 'v'`. It has no down
   migration. Removing a pin changes nothing.
-- Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
+- Moving an extension to another schema runs `ALTER EXTENSION name SET SCHEMA schema`; its members
+  and what its catalog provides follow without statements of their own. A catalog extension known
+  not to be relocatable is refused when planning (`UnsupportedExtensionChange`); for one the catalog
+  does not list, PostgreSQL decides at run time.
+- Membership (`ALTER EXTENSION name ADD | DROP object`) is written after the object and the
+  extension exist, and a change of it never rebuilds the object. A removed extension with its
+  members is only `DROP EXTENSION`; a member kept free is released with `ALTER EXTENSION … DROP`
+  first. `CASCADE` is never written.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Any other

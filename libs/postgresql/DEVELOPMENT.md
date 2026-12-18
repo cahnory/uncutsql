@@ -919,7 +919,7 @@ Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower
   data decision, since no catalog extension has configuration tables.
 - No per-object dependency is tracked. A wrong order fails at the server and rolls back.
 - `UpdateExtension` has no down migration (`planDownMigration` in core). `MoveExtension` is
-  `UnsupportedExtensionChange`. External extensions produce no procedures. A managed extension
+  `SetExtensionSchema` (PGO-11-4, below). External extensions produce no procedures. A managed extension
   that becomes external is a removal in core's diff, so it is dropped.
 - Tests: `tests/extension-migrations.test.ts`. No catalog entry requires another, so the
   requirement order is tested with a replaced catalog lookup.
@@ -4757,6 +4757,13 @@ ADR 0061 Decisions 13.3, 13.6, 13.7 and 15.2; code in `model/extension-members.t
 - **Write-back.** `fromDatabaseSchema` writes `ALTER EXTENSION e ADD kind object` for every member after all the objects (`memberStatements`), by extension and kind; a member of an extension the model does not declare fails with `EncodeError`. A relation or type member also makes its row type and array type members in PostgreSQL (`pg_depend` rows `type t`, `type t[]`); the model keeps one key on the relation or type.
 - **Messages.** Objects are described as PostgreSQL does (`table t`, `function f(integer,text)` for procedures and aggregates too; `public` is left out).
 - **Breaking changes.** `ExtensionStructure` gains optional `collations` and `namespaces`; `ReplayState` gains `collations` and `namespaces`; `ExtensionDrop` gains `collationUsers`; `dropExtension` takes `collationUsers` and cascades; `setExtensionSchema` takes an out list of moved relations; `relocate` and `notManaged` are exported. `DROP EXTENSION` without `CASCADE` reports its member tables as dropped in the data flow.
+
+### Generate for extension members and moves (PGO-11-4)
+
+- **Membership** (`migration/extension-members.ts`, `planMembers`). `diff` sees `postgresql:memberOf` as a change of the object. The lowering reads the models and procedures without it (`withoutMembership`), drops the procedures that then change nothing (`ReplaceFunction`, `ReplaceView`, `AlterCollation`, `AlterNamespace`, …), and `finish` adds `AlterExtensionMember` operations: releases (`DROP`) first, additions last. A release is written for a kept object that stops being a member, a removed member of a kept extension, a member kept free when its extension is dropped, and a member the plan drops and creates again (which is then added again). A member that the after model removes with its dropped extension loses its own drop operation: only `DROP EXTENSION` removes it (PostgreSQL refuses the drop, 2BP01). Models without members take the unchanged path.
+- **Moves.** `MoveExtension` is `SetExtensionSchema`, after creates and updates (phase 2b). Before lowering, the members in the old schema and the catalog types, functions and operator classes are read as moved (`followed`), and the drop and create (or rename) procedures that then match are removed. A catalog extension with `relocatable: false` is `UnsupportedExtensionChange` (`extensionMoveDiagnostics`); an unlisted one is written and PostgreSQL decides. The down migration is the reverse move. Known gap: an index on a catalog operator class of a moved extension fails in `fromDatabaseSchema` (the operator class is written without its schema), as before this task.
+- **Tests.** `tests/extension-migrations.test.ts`; fixtures `migrations-driver-pending/extension-{member-add,member-drop,drop-with-members,set-schema}`, applied up and down natively; the catalog snapshot gains `extensionMembers` (`pg_depend`, deptype `e`).
+- **Breaking changes.** `MigrationOperation` gains `SetExtensionSchema` and `AlterExtensionMember`; the `UnsupportedExtensionChange` message of a move changed; `memberStatements` is built on `modelObjects`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

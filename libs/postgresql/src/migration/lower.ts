@@ -156,6 +156,7 @@ import {
 } from "./enum-changes.ts";
 import type { RebuiltEnum } from "./enum-changes.ts";
 import { eventTriggerOperations } from "./event-triggers.ts";
+import { planMembers } from "./extension-members.ts";
 import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
@@ -650,6 +651,23 @@ const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignatur
     };
   });
 
+/** A move of an extension the catalog marks not relocatable is refused (ADR 0061 Decision 13.4). */
+export const extensionMoveDiagnostics = (
+  procedure: Extract<MigrationProcedure, { readonly _tag: "MoveExtension" }>,
+  lookup: (name: string) => ExtensionEntry | undefined = extensionByName,
+): readonly MigrationDiagnostic[] => {
+  const { name, schema = defaultNamespace } = procedure.before;
+  return lookup(name)?.relocatable === false
+    ? [
+        {
+          code: "UnsupportedExtensionChange",
+          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
+          table: { name, schema },
+        },
+      ]
+    : [];
+};
+
 /**
  * The extension operations of ADR 0026 Decision 5: `ensure` (creates and version updates) in
  * requirement then name order, and `drop` in the reverse order. External extensions never produce
@@ -662,25 +680,40 @@ export const extensionOperations = (
   readonly drop: readonly MigrationOperation[];
   readonly ensure: readonly MigrationOperation[];
 } => {
-  const ensured = new Map<DatabaseExtension, MigrationOperation>();
+  const ensured = new Map<DatabaseExtension, MigrationOperation[]>();
   const removed: DatabaseExtension[] = [];
   for (const procedure of procedures) {
     if (procedure._tag === "CreateExtension") {
       const { name, schema, version } = procedure.extension;
-      ensured.set(procedure.extension, {
-        _tag: "CreateExtension",
-        definition: {
+      ensured.set(procedure.extension, [
+        {
           _tag: "CreateExtension",
-          ifNotExists: false,
-          name,
-          schema: schema ?? defaultNamespace,
-          ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
+          definition: {
+            _tag: "CreateExtension",
+            ifNotExists: false,
+            name,
+            schema: schema ?? defaultNamespace,
+            ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
+          },
         },
-      });
+      ]);
     } else if (procedure._tag === "UpdateExtension") {
       // An update is only reported when the new model pins a version.
       const { name, version } = procedure.after;
-      ensured.set(procedure.after, { _tag: "UpdateExtension", name, version: version! });
+      ensured.set(procedure.after, [
+        ...(ensured.get(procedure.after) ?? []),
+        { _tag: "UpdateExtension", name, version: version! },
+      ]);
+    } else if (procedure._tag === "MoveExtension") {
+      // The members and what the catalog provides follow it (Decision 13.4).
+      ensured.set(procedure.after, [
+        ...(ensured.get(procedure.after) ?? []),
+        {
+          _tag: "SetExtensionSchema",
+          name: procedure.after.name,
+          schema: procedure.after.schema ?? defaultNamespace,
+        },
+      ]);
     } else if (procedure._tag === "DropExtension") {
       removed.push(procedure.extension);
     }
@@ -689,7 +722,7 @@ export const extensionOperations = (
     drop: orderExtensions(removed, lookup)
       .toReversed()
       .map((extension) => ({ _tag: "DropExtension", name: extension.name })),
-    ensure: orderExtensions([...ensured.keys()], lookup).map((extension) =>
+    ensure: orderExtensions([...ensured.keys()], lookup).flatMap((extension) =>
       ensured.get(extension)!,
     ),
   };
@@ -1182,16 +1215,8 @@ const procedureDiagnostics = (
             },
           ];
     }
-    case "MoveExtension": {
-      const { name, schema = defaultNamespace } = procedure.before;
-      return [
-        {
-          code: "UnsupportedExtensionChange",
-          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: moving an extension is not supported yet`,
-          table: { name, schema },
-        },
-      ];
-    }
+    case "MoveExtension":
+      return extensionMoveDiagnostics(procedure);
     case "CreateFunction":
     case "DropFunction":
       return functionDiagnostics(procedure.function);
@@ -1493,11 +1518,16 @@ interface SurvivingTable {
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  */
 export const lowerMigration = (
-  declaredMigration: DatabaseMigration,
-  declaredBefore: DatabaseSchema,
-  afterModel: DatabaseSchema,
+  givenMigration: DatabaseMigration,
+  givenBefore: DatabaseSchema,
+  givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
+    const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
+    const declaredMigration = members.migration;
+    const declaredBefore = members.before;
+    const afterModel = members.after;
     // ADR 0061 Decision 6.2: a schema renamed in place is lowered as if it had been renamed first.
     const renamedSchema = schemaRename(declaredMigration, declaredBefore, afterModel);
     const logical = renamedSchema?.migration ?? declaredMigration;
@@ -5265,7 +5295,10 @@ export const lowerMigration = (
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
     }
-    const transaction = phased ? [...early, ...operations] : operations;
+    const written = phased ? [...early, ...operations] : operations;
+    const rowsMark = (phased ? early.length : 0) + beforeForeignKeys;
+    const finished = members.finish(written, [early.length, rowsMark]);
+    const transaction = finished.operations;
     const unusable = yield* newValueDiagnostics(after, transaction, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);
@@ -5274,12 +5307,12 @@ export const lowerMigration = (
     const later: readonly MigrationStep[] = [...steps.laterDrops, ...comments.steps];
     return {
       operations: enumTypeSyntax(transaction),
-      ...(createTableOps.length ? { rowsAt: (phased ? early.length : 0) + beforeForeignKeys } : {}),
+      ...(createTableOps.length ? { rowsAt: finished.marks[1]! } : {}),
       ...(temporary === undefined
         ? {}
         : {
             phases: {
-              contract: early.length,
+              contract: finished.marks[0]!,
               ...(recreated.length ? { recreated: fillSubjects(recreated, new Map(), true) } : {}),
               subjects: fillSubjects(
                 [

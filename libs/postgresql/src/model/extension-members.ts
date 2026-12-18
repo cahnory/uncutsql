@@ -116,7 +116,7 @@ const shown = (text: string): string => text.replace(new RegExp(`^${defaultNames
 
 const qualified = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
-const functionText = (fn: DatabaseFunction): string =>
+export const functionText = (fn: DatabaseFunction): string =>
   `${qualified(fn.identity)}(${fn.signature.map((type) => dataTypeLabel(type as unknown as DataType)).join(",")})`;
 
 const nounOf = (slot: Slot, item: object): string => {
@@ -642,18 +642,27 @@ export const moveMembers = (
 
 const failure = (message: string) => Effect.fail(new EncodeError({ message }));
 
+/** An object of a model of a kind an extension can own, as `ALTER EXTENSION` names it. */
+export interface ModelObject {
+  /** The extension it is a member of, if any. */
+  readonly extension?: string;
+  readonly member: ExtensionMember;
+  /** Identifies the object among those of a model, and sorts the members of one extension. */
+  readonly order: string;
+}
+
 /**
- * The `ALTER EXTENSION … ADD` of every member of a model, by extension and kind. They come after
- * the objects and the extensions they name exist. A member of an extension the model does not
- * declare, or a function whose argument types the syntax cannot write, fails with `EncodeError`.
+ * The objects of a model that an extension can own, with their membership. A member of an extension
+ * the model does not declare, or a function whose argument types the syntax cannot write, fails with
+ * `EncodeError`.
  */
-export const memberStatements = (
+export const modelObjects = (
   model: DatabaseSchema,
-): Effect.Effect<readonly AlterExtensionMember[], EncodeError> =>
+): Effect.Effect<readonly ModelObject[], EncodeError> =>
   Effect.gen(function* () {
     const declared = new Set((model.extensions ?? []).map((item) => item.name));
     const found: {
-      readonly extension: string;
+      extension?: string;
       readonly member: ExtensionMember;
       readonly order: string;
     }[] = [];
@@ -663,15 +672,16 @@ export const memberStatements = (
       member: () => Effect.Effect<ExtensionMember, EncodeError>,
     ) {
       const extension = memberOf(item);
-      if (extension === undefined) {
-        return;
-      }
-      if (!declared.has(extension)) {
+      if (extension !== undefined && !declared.has(extension)) {
         return yield* failure(
           `Database model has an object that is a member of extension ${writtenName(extension)}, which it does not declare`,
         );
       }
-      found.push({ extension, member: yield* member(), order });
+      found.push({
+        ...(extension === undefined ? {} : { extension }),
+        member: yield* member(),
+        order,
+      });
     };
     const relation =
       (
@@ -731,16 +741,92 @@ export const memberStatements = (
         Effect.succeed({ kind: "EVENT TRIGGER", name: item.name }),
       );
     }
-    return found
-      .toSorted(
-        (left, right) =>
-          compareCodePoints(left.extension, right.extension) ||
-          compareCodePoints(left.order, right.order),
-      )
-      .map(({ extension, member }): AlterExtensionMember => ({
-        _tag: "AlterExtensionMember",
-        action: "ADD",
-        member,
-        name: extension,
-      }));
+    return found;
   });
+
+/** `ALTER EXTENSION name ADD | DROP member` for the objects, by extension then kind. */
+export const memberOrder = (
+  objects: readonly (ModelObject & { readonly extension: string })[],
+  action: "ADD" | "DROP",
+): readonly AlterExtensionMember[] =>
+  objects
+    .toSorted(
+      (left, right) =>
+        compareCodePoints(left.extension, right.extension) ||
+        compareCodePoints(left.order, right.order),
+    )
+    .map(({ extension, member }): AlterExtensionMember => ({
+      _tag: "AlterExtensionMember",
+      action,
+      member,
+      name: extension,
+    }));
+
+/**
+ * The `ALTER EXTENSION … ADD` of every member of a model, by extension and kind. They come after
+ * the objects and the extensions they name exist.
+ */
+export const memberStatements = (
+  model: DatabaseSchema,
+): Effect.Effect<readonly AlterExtensionMember[], EncodeError> =>
+  Effect.map(modelObjects(model), (objects) =>
+    memberOrder(
+      objects.filter(
+        (item): item is ModelObject & { readonly extension: string } =>
+          item.extension !== undefined,
+      ),
+      "ADD",
+    ),
+  );
+
+const slotLists = [
+  "collations",
+  "domains",
+  "enums",
+  "eventTriggers",
+  "functions",
+  "namespaces",
+  "sequences",
+  "tables",
+  "types",
+  "views",
+] as const;
+
+const slotOf: Record<(typeof slotLists)[number], Slot> = {
+  collations: "collations",
+  domains: "domains",
+  enums: "enums",
+  eventTriggers: "eventTriggers",
+  functions: "functions",
+  namespaces: "namespaces",
+  sequences: "sequences",
+  tables: "relations",
+  types: "types",
+  views: "views",
+};
+
+/**
+ * The model without the membership of its objects (their bags lose `postgresql:memberOf`), and
+ * each object that changed with its replacement: membership is written by `ALTER EXTENSION`, so a
+ * change of it alone is no change of the object.
+ */
+export const withoutMembership = (
+  model: DatabaseSchema,
+  replaced: Map<object, object>,
+): DatabaseSchema => {
+  const lists: Record<string, unknown> = {};
+  for (const list of slotLists) {
+    const items = (model as unknown as Record<string, readonly object[] | undefined>)[list];
+    if (items?.some((item) => memberOf(item) !== undefined)) {
+      lists[list] = items.map((item) => {
+        if (memberOf(item) === undefined) {
+          return item;
+        }
+        const next = withMember(item, slotOf[list], undefined);
+        replaced.set(item, next);
+        return next;
+      });
+    }
+  }
+  return Object.keys(lists).length === 0 ? model : { ...model, ...lists };
+};
