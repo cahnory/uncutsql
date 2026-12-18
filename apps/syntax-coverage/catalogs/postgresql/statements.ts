@@ -3201,6 +3201,10 @@ CREATE PROCEDURE st_p3(x integer, OUT y integer) LANGUAGE plpgsql AS $$BEGIN y :
           "REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv WITH DATA;",
         ],
         reference: `${docs}sql-refreshmaterializedview.html`,
+        rejects: [
+          "REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv WITH NO DATA;",
+          "REFRESH MATERIALIZED VIEW WITH NO DATA CONCURRENTLY st_mv;",
+        ],
         setup: `${rows} CREATE MATERIALIZED VIEW st_mv AS SELECT a FROM st_t; CREATE UNIQUE INDEX st_mv_a ON st_mv (a);`,
       },
       {
@@ -3210,6 +3214,11 @@ CREATE PROCEDURE st_p3(x integer, OUT y integer) LANGUAGE plpgsql AS $$BEGIN y :
           "REFRESH MATERIALIZED VIEW st_mv WITH NO DATA;",
         ],
         reference: `${docs}sql-refreshmaterializedview.html`,
+        rejects: [
+          "REFRESH MATERIALIZED VIEW st_mv WITH;",
+          "REFRESH MATERIALIZED VIEW st_mv NO DATA;",
+          "REFRESH MATERIALIZED VIEW st_mv, st_mv;",
+        ],
         setup: `${rows} CREATE MATERIALIZED VIEW st_mv AS SELECT a FROM st_t;`,
       },
     ],
