@@ -12,6 +12,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -531,6 +532,34 @@ const renameOnTable = <
 };
 
 /**
+ * Statistics follow their table's renames as PostgreSQL makes them follow (ADR 0061 Decision
+ * 14.2): the target and the column names of the terms. Their own name and schema stay, also when
+ * the table moves schema.
+ */
+const renameStatistics = (item: DatabaseStatistics, renames: Renames): DatabaseStatistics => {
+  const key = resolvedTableKey(item.target);
+  const moved = renames.tables?.get(key);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  if (moved === undefined && columns.size === 0) {
+    return item;
+  }
+  const definition = item.definition as { readonly [key: string]: SchemaValue };
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(definition["columns"] === undefined
+        ? {}
+        : { columns: renameColumns(definition["columns"], columns) }),
+      ...(definition["expressions"] === undefined
+        ? {}
+        : { expressions: renameExpression(definition["expressions"], item.target, renames) }),
+    },
+    target: moved === undefined ? item.target : retarget(item.target, moved),
+  };
+};
+
+/**
  * A model with the renames of a migration applied to its tables: table names, column names,
  * constraint and index columns, referenced tables and columns, and the column references of
  * CHECK, default, generation and index expressions and of index predicates. Explicit constraint
@@ -572,6 +601,9 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   ...(model.policies === undefined
     ? {}
     : { policies: model.policies.map((policy) => renameOnTable(policy, renames)) }),
+  ...(model.statistics === undefined
+    ? {}
+    : { statistics: model.statistics.map((item) => renameStatistics(item, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {

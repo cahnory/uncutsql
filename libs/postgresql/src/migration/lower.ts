@@ -6,7 +6,7 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
-  statisticsObjects,
+  statisticsKey,
   tableKey,
   triggerKey,
 } from "@uncutsql/core";
@@ -210,6 +210,7 @@ import type {
 import { policyOperations } from "./policies.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
+import { statisticsOperations } from "./statistics.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
@@ -1538,31 +1539,24 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    // ADR 0061 Decision 14: statistics, and comments on rules, policies and event triggers, are
-    // refused by name until PGO-12-4 and PGO-12-6 write them.
-    const unwritten = [
-      ...statisticsObjects(declaredBefore, afterModel).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedStatistics",
-        message: `Statistics ${item.name} on ${item.target.name} cannot be written: extended statistics are not supported in PostgreSQL yet; remove the statistics`,
-        table: item.identity,
-      })),
-      ...[declaredBefore, afterModel].flatMap((model) => [
-        ...[...(model.rules ?? []), ...(model.policies ?? [])]
-          .filter((item) => item.comment !== undefined)
-          .map((item): MigrationDiagnostic => ({
-            code: "UnsupportedComment",
-            message: `The comment on ${item.name} on ${item.target.name} cannot be written yet; remove the comment`,
-            table: item.identity,
-          })),
-        ...(model.eventTriggers ?? [])
-          .filter((item) => item.comment !== undefined)
-          .map((item): MigrationDiagnostic => ({
-            code: "UnsupportedComment",
-            message: `The comment on event trigger ${item.name} cannot be written yet; remove the comment`,
-            table: { name: item.name },
-          })),
-      ]),
-    ];
+    // ADR 0061 Decision 14: comments on rules, policies and event triggers are refused by name
+    // until PGO-12-6 writes them.
+    const unwritten = [declaredBefore, afterModel].flatMap((model) => [
+      ...[...(model.rules ?? []), ...(model.policies ?? [])]
+        .filter((item) => item.comment !== undefined)
+        .map((item): MigrationDiagnostic => ({
+          code: "UnsupportedComment",
+          message: `The comment on ${item.name} on ${item.target.name} cannot be written yet; remove the comment`,
+          table: item.identity,
+        })),
+      ...(model.eventTriggers ?? [])
+        .filter((item) => item.comment !== undefined)
+        .map((item): MigrationDiagnostic => ({
+          code: "UnsupportedComment",
+          message: `The comment on event trigger ${item.name} cannot be written yet; remove the comment`,
+          table: { name: item.name },
+        })),
+    ]);
     if (unwritten.length) {
       return yield* fail(unwritten);
     }
@@ -4284,6 +4278,26 @@ export const lowerMigration = (
       statements: afterStatements,
     });
 
+    // Statistics (ADR 0061 Decision 14.2): dropped with the policies, written after them.
+    const statistics = yield* statisticsOperations({
+      after,
+      before,
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "statistics" && dependent.statistics !== undefined
+              ? [statisticsKey({ identity: dependent.identity })]
+              : [],
+          ),
+        ),
+      ),
+      gone: new Set([...droppedKeys, ...viewDrops]),
+      procedures,
+      removedColumns,
+      renamedBefore,
+      retypedColumns: retyped,
+    });
+
     // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
     const eventTriggers = eventTriggerOperations({
       blocked: new Set(
@@ -4598,6 +4612,17 @@ export const lowerMigration = (
             );
           }
         }
+        for (const item of before.statistics ?? []) {
+          if (
+            !statistics.released.has(statisticsKey(item)) &&
+            usesEnum(item.definition, rebuiltKeys)
+          ) {
+            refuse(
+              `statistics ${item.name} on ${label(item.target)}`,
+              resolvedIdentity(item.target),
+            );
+          }
+        }
         for (const trigger of before.triggers ?? []) {
           const dropped = triggerDrops.some(
             (item) =>
@@ -4716,6 +4741,7 @@ export const lowerMigration = (
     drop(triggerDrops);
     drop(rules.drops);
     drop(policies.drops);
+    drop(statistics.drops);
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
@@ -5259,6 +5285,8 @@ export const lowerMigration = (
     operations.push(...rules.writes);
     // Phase 12a, continued: policies, once the row-security property and what they read are final.
     operations.push(...policies.writes);
+    // Phase 12a, continued: statistics, once their table, columns and functions are final.
+    operations.push(...statistics.writes);
     // Phase 12a, continued: event triggers last of the structure, with their state and owner.
     operations.push(...eventTriggers.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.

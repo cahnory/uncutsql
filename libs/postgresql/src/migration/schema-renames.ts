@@ -67,6 +67,10 @@ const members = (model: DatabaseSchema, schema: string): readonly object[] => {
     ...inSchema(model.types, schema, identified),
     ...inSchema(model.domains, schema, identified),
     ...inSchema(model.collations, schema, identified),
+    // Statistics live in their own schema, and follow the rename of the schema of their table.
+    ...(model.statistics ?? []).filter(
+      (item) => item.identity.schema === schema || item.target.schema === schema,
+    ),
     ...inSchema(model.extensions, schema, (item: { readonly schema?: string }) => item.schema),
     ...inSchema(
       model.triggers,
@@ -109,6 +113,9 @@ const subjectOf = (procedure: MigrationProcedure): object | undefined => {
     case "CreateTrigger":
     case "DropTrigger":
       return procedure.trigger;
+    case "CreateStatistics":
+    case "DropStatistics":
+      return procedure.statistics;
     default:
       return undefined;
   }

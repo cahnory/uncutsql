@@ -4733,13 +4733,26 @@ Codec `codecs/statistics.ts` (`CreateStatistics`, `AlterStatistics*`, `DropStati
 
 **Lifecycle** (native tests). Dropping a table, partition or materialized view drops its statistics; dropping a column that a statistics object reads (as a column or in an expression) drops the whole object, `CASCADE` or not. Table, column and schema renames follow (`rewriteStatistics`, `retargetStatistics`, `carryRules`); a table that moves schema leaves its statistics in their schema; `ALTER SCHEMA … RENAME TO` renames the schema of the statistics too; `DROP SCHEMA` refuses a schema that holds statistics (`statistics object s.x`) and `CASCADE` drops them with the tables, even those of another schema. A retyped column keeps its statistics, whose expressions are not typed again (as for index expressions).
 
-**Write-back.** `fromDatabaseSchema` writes `CREATE STATISTICS schema.name [(kinds)] ON columns, (expressions) FROM schema.table` after the policies, then `ALTER STATISTICS … SET STATISTICS n` and `OWNER TO` when recorded. `diff` and `generate` stay PGO-12-4's: lowering refuses statistics (`UnsupportedStatistics`, from PGO-12-1).
+**Write-back.** `fromDatabaseSchema` writes `CREATE STATISTICS schema.name [(kinds)] ON columns, (expressions) FROM schema.table` after the policies, then `ALTER STATISTICS … SET STATISTICS n` and `OWNER TO` when recorded. `diff` and `generate`: see "Statistics in a migration".
 
 **Dependencies of expressions.** The functions, types and enum labels an expression names are dependencies, through the walkers of policies: `functionDependents` has a `statistics` kind (`statisticsExpressions`), `typeUsers` a `statistics` owner, and `mapEnumLiterals` maps the expressions as it does policies. `DROP FUNCTION`, `DROP ROUTINE`, `DROP TYPE`, `DROP SCHEMA` and `DROP EXTENSION` without `CASCADE` are `DependentObject` (2BP01, `statistics object public.st depends on …`; the engine's detail leaves the schema off when it is on the search path), and with it drop the statistics. `ALTER FUNCTION`/`ROUTINE` and `ALTER TYPE` rename and move rewrite the expression, `RENAME VALUE` the labels, and `ALTER SCHEMA … RENAME` the schema in it (native tests).
 
-**Open.** Comments on statistics, `LIKE … INCLUDING STATISTICS`, `diff` and `generate` are PGO-12-3 to PGO-12-6.
+**Open.** Comments on statistics are PGO-12-5 and PGO-12-6.
 
 **Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_STATISTICS`, `DROP_STATISTICS` and `STATISTICS`, and `Statement` the statistics statements; `fromDatabaseSchema` no longer refuses `statistics`; `Structure` and the replay state gain `statistics`.
+
+## Statistics in a migration (PGO-12-4)
+
+ADR 0061 Decisions 2.5 and 14.2. `statisticsOperations` (`migration/statistics.ts`, called by `lowerMigration`) works on the `statistics` procedures as `policyOperations` does for policies:
+
+- **Phases.** Drops go in phase 2c after the policies, before anything they read can go or change; writes go in phase 12a after the policies, so after the table, its columns, the functions and the types the expressions use.
+- **Statements.** `CreateStatistics` is `CREATE STATISTICS` followed by `SET STATISTICS n` and `OWNER TO` when recorded (`statisticsSyntax`, the write-back's own); `DropStatistics` is `DROP STATISTICS s.n` (never `IF EXISTS` or `CASCADE`), none when the table is dropped in the migration; `AlterStatistics` is `SET STATISTICS n | DEFAULT` for a changed or removed target and `OWNER TO role | CURRENT_USER` for a changed or removed owner.
+- **In place or not.** Only the target and the owner are in place. Terms, kinds, or another table are a drop and a create (the object keeps its name). So is a statistics object whose table is dropped or created again (also a materialized view rebuilt), that reads a column the migration drops (PostgreSQL drops the whole object with the column), or that calls a function the migration drops or creates again (`DROP FUNCTION` is `RESTRICT`).
+- **Renames follow.** `applyRenames` (`renameStatistics`) gives statistics the renamed table and column names; a table that changes schema leaves them in theirs; `ALTER SCHEMA … RENAME` pairs them with the objects of the schema (`schema-renames.ts`). Nothing is written for them.
+- **Retype.** `ALTER COLUMN TYPE` rebuilds statistics that read the column and keeps their owner and terms, not their target (PostgreSQL 18.7, native fixture `statistics-retype`); a recorded target is written again right after.
+- **Enum rebuilds.** A kept statistics object that reads a rebuilt enum is refused as a policy is.
+- **Changed.** `UnsupportedStatistics` is gone from PostgreSQL's lowering (its fixture `unsupported/unsupported-statistics` with it); `MigrationOperation` gains `CreateStatistics`, `AlterStatistics` and `DropStatistics`; the native catalog snapshot gains `statistics` (`pg_statistic_ext`: definition, target, owner).
+- **Tests.** `tests/statistics-migrations.test.ts`; fixtures `migrations-driver-pending/statistics-create`, `-alter`, `-recreate`, `-function`, `-matview`, `-retype`, `-rename`, `-move` and `-schema-rename` (the driver does not read statistics until PGO-12-7) run natively up and down.
 
 ## Row security in data flows (PGO-10-3)
 

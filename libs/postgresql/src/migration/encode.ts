@@ -407,6 +407,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           schema: operation.table.schema ?? defaultNamespace,
           table: operation.table.name,
         });
+      case "CreateStatistics":
+        return yield* grammar.createStatistics.encode(operation.definition);
+      case "AlterStatistics":
+        return yield* grammar.alterStatistics.encode(operation.statement);
+      case "DropStatistics":
+        return yield* grammar.dropStatistics.encode({
+          _tag: "DropStatistics",
+          names: [{ name: operation.name, schema: operation.schema }],
+        });
       case "CreateEventTrigger":
         return yield* grammar.createEventTrigger.encode(operation.definition);
       case "AlterEventTrigger":

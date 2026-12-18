@@ -224,7 +224,7 @@ const definitionKeys = new Set([
 ]);
 
 /** The statements that write a statistics object of the model: the creation, then its settings. */
-const statisticsSyntax = (
+export const statisticsSyntax = (
   item: DatabaseStatistics,
 ): Effect.Effect<
   readonly (AlterStatisticsOwner | AlterStatisticsSetTarget | CreateStatistics)[],

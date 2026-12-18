@@ -353,6 +353,17 @@ const queries = {
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Extended statistics: the definition as PostgreSQL prints it (names, kinds and expressions),
+  // the statistics target and the owner (null for the role that runs the statements).
+  statistics: `
+    SELECT n.nspname AS schema, e.stxname AS name, pg_get_statisticsobjdef(e.oid) AS definition,
+      e.stxstattarget AS target,
+      CASE WHEN e.stxowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(e.stxowner) END AS owner
+    FROM pg_statistic_ext e
+    JOIN pg_namespace n ON n.oid = e.stxnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // The structural properties of a table: persistence, access method, storage parameters (those of
   // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
   // owner (null for the role that runs the statements), the effective replica identity (null for
