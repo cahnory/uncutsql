@@ -34,9 +34,13 @@ branded keys), and the module declares the TypeScript type of each column as the
 so the definitions of `@uncutsql/query` and the project's other generators agree on every column
 (see [the schema](../query/docs/schema.md)).
 
+The module also exports the fragment types of `@uncutsql/query` bound to its schema (`SelectOf<"users">`,
+`RowOfTable<"users">`, `TableName`...), so the application writes fragments without repeating
+`typeof db`. It leaves `database(schema, options)` to the application, which chooses its targets.
+
 The generator does not depend on `@uncutsql/query`, and `@uncutsql/query` does not depend on it:
-the module it writes imports `GraphSchema` from `@uncutsql/query` and checks the schema with
-`satisfies GraphSchema`, where the application compiles it. The module declares `Brand` itself;
+the module it writes imports the types of `@uncutsql/query` (`import type * as Query`) and checks
+the schema with `satisfies Query.GraphSchema`, where the application compiles it. The module declares `Brand` itself;
 with the mapper's `branding.property: "symbol"`, it imports it from `@uncutsql/typescript`, which
 the application then installs.
 
