@@ -230,6 +230,9 @@ const followCallers = (
       return next === trigger.definition ? trigger : { ...trigger, definition: next };
     },
   );
+  if (state.policies !== undefined) {
+    store(state.policies, (policy) => `policy ${policy.name} on ${named(policy.target)}`);
+  }
   if (state.rules !== undefined) {
     store(state.rules, (rule) => `rule ${rule.name} on ${named(rule.target)}`);
   }

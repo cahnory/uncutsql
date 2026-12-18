@@ -37,6 +37,7 @@ import {
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
+import { policyParts } from "./policies.ts";
 import { ruleParts } from "./rules.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -665,6 +666,7 @@ export type FunctionDependentKind =
   | "generated column"
   | "index"
   | "materialized view"
+  | "policy"
   | "rule"
   | "trigger"
   | "view";
@@ -688,6 +690,8 @@ export interface FunctionDependent {
   readonly kind: FunctionDependentKind;
   /** What a `rule` is on, as messages write it. */
   readonly on?: "table" | "view";
+  /** The name of a policy, on the table `identity`. */
+  readonly policy?: string;
   /** The name of a rule, on the relation `identity`. */
   readonly rule?: string;
   /** The name of a trigger. */
@@ -824,6 +828,9 @@ export const functionDependents = (
       new Set([...run.map(functionKey), ...calledFunctionKeys(definition["when"], functions)]),
       { identity: trigger.target, kind: "trigger", trigger: trigger.name },
     );
+  }
+  for (const policy of model.policies ?? []) {
+    add(policyParts(policy), { identity: policy.target, kind: "policy", policy: policy.name });
   }
   for (const rule of model.rules ?? []) {
     add(ruleParts(rule), {

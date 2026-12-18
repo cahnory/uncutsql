@@ -53,6 +53,7 @@ import type {
 import type { DropTable } from "./drop-table.ts";
 import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
 import type { Merge } from "./merge.ts";
+import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { WithClause } from "./query/types.ts";
 import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./rule.ts";
@@ -102,6 +103,7 @@ export type Statement =
   | AlterTable
   | AlterTableMoveAll
   | AlterEventTrigger
+  | AlterPolicy
   | AlterRuleRename
   | AlterTrigger
   | AlterType
@@ -124,6 +126,7 @@ export type Statement =
   | CreateTableAs
   | CreateTemporaryTable
   | CreateEventTrigger
+  | CreatePolicy
   | CreateRule
   | CreateTrigger
   | CreateView
@@ -135,6 +138,7 @@ export type Statement =
   | DropExtension
   | DropFunction
   | DropIndex
+  | DropPolicy
   | DropRule
   | DropSchema
   | DropSequence
@@ -182,6 +186,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
   /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
   readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
+  /** Under `ALTER_POLICY`, the key of the statements read after `ALTER POLICY`. */
+  readonly ALTER_POLICY: StatementMember<AlterPolicy>;
   /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
   readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
@@ -228,6 +234,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_POLICY`, the key of the statements read after `DROP POLICY`. */
+  readonly DROP_POLICY: StatementMember<DropPolicy>;
   /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
   readonly DROP_PROCEDURE: StatementMember<DropFunction>;
   /** Under `DROP_ROUTINE`, the key of the statements read after `DROP ROUTINE`. */
@@ -249,6 +257,7 @@ export interface PostgresqlStatementMembers {
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly POLICY: StatementMember<CreatePolicy>;
   /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
   readonly PROCEDURE: StatementMember<CreateFunction>;
   readonly RULE: StatementMember<CreateRule>;
@@ -424,6 +433,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterRule: Codec<AlterRuleRename>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -442,6 +452,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
+  readonly createPolicy: Codec<CreatePolicy>;
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
@@ -462,6 +473,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropPolicy: Codec<DropPolicy>;
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
@@ -548,6 +560,11 @@ export const postgresqlStatementMembers = (codecs: {
       AlterMaterializedViewMoveAll: true,
     },
   },
+  ALTER_POLICY: {
+    codec: codecs.alterPolicy,
+    modifiers: [],
+    tags: { AlterPolicyChange: true, AlterPolicyRename: true },
+  },
   ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
   ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
   ALTER_RULE: { codec: codecs.alterRule, modifiers: [], tags: { AlterRuleRename: true } },
@@ -626,6 +643,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
   DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
@@ -643,6 +661,7 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { CreateFunction: true },
   },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
+  POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
   PROCEDURE: {
     codec: codecs.createFunction,
     modifiers: ["or", "replace"],

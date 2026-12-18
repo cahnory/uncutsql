@@ -322,6 +322,14 @@ export type {
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
 export type {
+  AlterPolicy,
+  AlterPolicyChange,
+  AlterPolicyRename,
+  CreatePolicy,
+  DropPolicy,
+  PolicyCommand,
+} from "./codecs/policy.ts";
+export type {
   AlterRuleRename,
   CreateRule,
   DropRule,

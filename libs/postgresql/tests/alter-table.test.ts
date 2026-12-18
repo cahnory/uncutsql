@@ -215,7 +215,7 @@ test("every other action, form and statement is a committed error that names it"
 test("other ALTER and leading verbs keep their generic messages", () => {
   for (const source of [
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    "ALTER POLICY p ON t RENAME TO q",
+    "ALTER PUBLICATION p RENAME TO q",
   ]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),
@@ -233,7 +233,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE ROLE x"),
-    /INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+    /INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

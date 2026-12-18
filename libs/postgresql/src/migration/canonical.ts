@@ -40,6 +40,7 @@ import {
   includeOption,
 } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { byPolicy, policyStatements } from "../model/policies.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
 import {
   alterSequenceSyntax,
@@ -1091,6 +1092,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
  * - event triggers sorted by name, without their owner (ADR 0061 Decision 10.3);
  * - rules sorted by target and name, as given (ADR 0061 Decision 11);
+ * - policies sorted by table and name, as given (ADR 0061 Decision 12);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
@@ -1216,6 +1218,9 @@ export const canonicalDatabaseSchema = (
     // Checks the shape of every rule before it is read.
     yield* ruleStatements(model);
     const rules = [...(model.rules ?? [])].toSorted(byRule);
+    // Checks the shape of every policy before it is read.
+    yield* policyStatements(model);
+    const policies = [...(model.policies ?? [])].toSorted(byPolicy);
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -1231,5 +1236,6 @@ export const canonicalDatabaseSchema = (
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(rules.length ? { rules } : {}),
+      ...(policies.length ? { policies } : {}),
     };
   });

@@ -94,6 +94,24 @@ const otherObjects: readonly (readonly [Codec<void>, string])[] = [
   [keyword("TYPE"), "GRANT ON TYPE"],
 ];
 
+/** `PUBLIC` or a `role_spec`: the grantee of `GRANT`, and a role of a policy. */
+export const publicOrRole = (names: PostgresNames, state: ReturnType<typeof reader>) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.public)) !== undefined) {
+      return { _tag: "Public" } satisfies Grantee;
+    }
+    return { _tag: "Role", role: yield* roleSpec(names, state) } satisfies Grantee;
+  });
+
+/** A grantee as written: `PUBLIC`, `GROUP role` or a role. */
+export const encodeGrantee = (names: PostgresNames, grantee: Grantee) =>
+  grantee._tag === "Public"
+    ? Effect.succeed("PUBLIC")
+    : Effect.map(
+        encodeRole(names, grantee.role),
+        (role) => `${grantee.group === true ? "GROUP " : ""}${role}`,
+      );
+
 /** Builds the `GRANT` of a schema element. It is not a statement of its own. */
 export const grantRule = (names: PostgresNames): Codec<Grant> =>
   located(
@@ -154,16 +172,14 @@ export const grantRule = (names: PostgresNames): Codec<Grant> =>
           yield* need(state, words.to);
           const grantees: Grantee[] = [];
           do {
-            if ((yield* take(state, words.public)) !== undefined) {
-              grantees.push({ _tag: "Public" });
-            } else if ((yield* take(state, words.group)) !== undefined) {
+            if ((yield* take(state, words.group)) !== undefined) {
               grantees.push({
                 _tag: "Role",
                 group: true,
                 role: yield* need(state, names.columnId),
               });
             } else {
-              grantees.push({ _tag: "Role", role: yield* roleSpec(names, state) });
+              grantees.push(yield* publicOrRole(names, state));
             }
           } while ((yield* take(state, comma)) !== undefined);
           const grantOption = (yield* take(state, words.grantOption)) !== undefined;
@@ -213,11 +229,7 @@ export const grantRule = (names: PostgresNames): Codec<Grant> =>
           }
           const grantees: string[] = [];
           for (const grantee of value.grantees) {
-            grantees.push(
-              grantee._tag === "Public"
-                ? "PUBLIC"
-                : `${grantee.group === true ? "GROUP " : ""}${yield* encodeRole(names, grantee.role)}`,
-            );
+            grantees.push(yield* encodeGrantee(names, grantee));
           }
           return [
             `GRANT ${privileges.join(", ")} ON ${value.kind === undefined ? "" : `${value.kind} `}${objects.join(", ")} TO ${grantees.join(", ")}`,

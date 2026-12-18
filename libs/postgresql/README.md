@@ -146,8 +146,13 @@ To apply those migrations, also install
   `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
   back by `fromDatabaseSchema`. Data statements on a relation with rules are rewritten as PostgreSQL rewrites
   them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`). Not
-  yet: `generate` and `diff` refuse a schema with rules. Row-level security policies are not
-  supported yet: a model that holds one is refused by `fromDatabaseSchema` and `generate`.
+  yet: `generate` and `diff` refuse a schema with rules.
+- **Row-level security policies**: `CREATE POLICY` with `AS`, `FOR`, `TO`, `USING` and `WITH CHECK`,
+  `ALTER POLICY` (every form) and `DROP POLICY [IF EXISTS]`, replayed with PostgreSQL's checks and kept
+  with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their
+  expressions read. Roles are recorded as written (`CURRENT_ROLE` is `CURRENT_USER`, a list with
+  `PUBLIC` is `PUBLIC`) and never checked. Policies are written back by `fromDatabaseSchema`. Not yet:
+  `generate` and `diff` refuse a schema with policies, and data statements ignore row security.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

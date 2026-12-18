@@ -1,6 +1,6 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { ruleKey, schemaValueEqual, tableKey } from "@uncutsql/core";
+import { policyKey, ruleKey, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -9,6 +9,7 @@ import type {
   DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseIndex,
+  DatabasePolicy,
   DatabaseRule,
   DatabaseSequence,
   DatabaseTable,
@@ -109,6 +110,13 @@ import {
   partitionLinkOf,
   withRenamedPartitionParent,
 } from "./partitions.ts";
+import {
+  dropPoliciesOn,
+  isPolicy,
+  policyRelations,
+  retargetPolicies,
+  rewritePolicy,
+} from "./policies.ts";
 import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
@@ -149,6 +157,8 @@ export interface Structure {
   readonly externalTables: readonly DatabaseTable[];
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  /** The policies, by `policyKey` (ADR 0061 Decision 12). */
+  readonly policies?: Map<string, DatabasePolicy>;
   readonly relations: Map<string, DatabaseTable>;
   /** The rules, by `ruleKey` (ADR 0061 Decision 11). */
   readonly rules?: Map<string, DatabaseRule>;
@@ -408,20 +418,31 @@ const ruleReadersOf = (
   state: Structure,
   key: string,
   except: ReadonlySet<string> = new Set(),
-): DatabaseRule[] =>
-  [...(state.rules?.values() ?? [])].filter(
+): (DatabasePolicy | DatabaseRule)[] => [
+  ...[...(state.rules?.values() ?? [])].filter(
     (rule) =>
       !except.has(tableKey(rule.target)) &&
       ruleRelations(rule).some((relation) => tableKey(relation) === key),
-  );
+  ),
+  // A policy reads the relations of its expressions, as a rule does (ADR 0061 Decision 12).
+  ...[...(state.policies?.values() ?? [])].filter(
+    (policy) =>
+      !except.has(tableKey(policy.target)) &&
+      policyRelations(policy).some((relation) => tableKey(relation) === key),
+  ),
+];
 
 /** A rule as PostgreSQL's messages name it: `rule r on table t`. */
-const ruleLabel = (state: Structure, rule: DatabaseRule): string =>
-  `rule ${rule.name} on ${state.views.has(tableKey(rule.target)) ? "view" : "table"} ${label(rule.target)}`;
+const ruleLabel = (state: Structure, rule: DatabasePolicy | DatabaseRule): string =>
+  isPolicy(rule)
+    ? `policy ${rule.name} on table ${label(rule.target)}`
+    : `rule ${rule.name} on ${state.views.has(tableKey(rule.target)) ? "view" : "table"} ${label(rule.target)}`;
 
 /** Removes `found` from the rules: what `CASCADE` drops of a rule that reads what goes. */
-const removeRules = (state: Structure, found: readonly DatabaseRule[]) => {
-  found.forEach((rule) => state.rules?.delete(ruleKey(rule)));
+const removeRules = (state: Structure, found: readonly (DatabasePolicy | DatabaseRule)[]) => {
+  found.forEach((item) =>
+    isPolicy(item) ? state.policies?.delete(policyKey(item)) : state.rules?.delete(ruleKey(item)),
+  );
 };
 
 /**
@@ -436,12 +457,22 @@ const carryRules = (
   const results = [...(state.rules ?? [])].map(
     ([id, rule]) => [id, rule, rewriteRule(rule, change, read)] as const,
   );
-  const blocked = results.find(([, , result]) => result.unsupported !== undefined);
+  const policies = [...(state.policies ?? [])].map(
+    ([id, policy]) => [id, policy, rewritePolicy(policy, change, read)] as const,
+  );
+  const blocked =
+    results.find(([, , result]) => result.unsupported !== undefined) ??
+    policies.find(([, , result]) => result.unsupported !== undefined);
   return {
     commit: () => {
       for (const [id, rule, result] of results) {
         if (result.rule !== rule) {
           state.rules!.set(id, result.rule);
+        }
+      }
+      for (const [id, policy, result] of policies) {
+        if (result.policy !== policy) {
+          state.policies!.set(id, result.policy);
         }
       }
     },
@@ -536,6 +567,7 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
   }
   removeFromTriggers(state, gone);
   dropRulesOn(state.rules, gone);
+  dropPoliciesOn(state.policies, gone);
   moveComments(state, (kind, owner, name) =>
     ((kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)) ||
     (kind === "index" && droppedIndexes.has(owner))
@@ -1025,6 +1057,7 @@ export const dropTables = (
   }
   removeFromTriggers(state, dropped);
   dropRulesOn(state.rules, new Set(dropped));
+  dropPoliciesOn(state.policies, new Set(dropped));
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -1462,6 +1495,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "policy":
+      return `policy ${dependent.policy} on table ${of}`;
     case "rule":
       return `rule ${dependent.rule} on ${dependent.on} ${of}`;
     case "trigger":
@@ -1545,6 +1580,9 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "policy":
+      state.policies?.delete(policyKey({ name: caller.policy!, target: caller.identity }));
+      return undefined;
     case "rule":
       state.rules?.delete(ruleKey({ name: caller.rule!, target: caller.identity }));
       return undefined;
@@ -1602,6 +1640,7 @@ export const dropFunctions = (
     eventTriggers: [...(state.eventTriggers?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
+    policies: [...(state.policies?.values() ?? [])],
     rules: [...(state.rules?.values() ?? [])],
     tables: [...state.relations].map(([key, table]) => ({
       ...table,
@@ -1998,6 +2037,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   retargetFrom(state, key, identity);
   rules.commit();
   retargetRules(state.rules, key, identity);
+  retargetPolicies(state.policies, key, identity);
   moveComments(state, (kind, owner, name) => {
     if (kind === "index" && movedIndexes.has(owner)) {
       return slot(kind, movedIndexes.get(owner)!, name);
@@ -2760,6 +2800,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   retargetFrom(state, key, carried);
   rules.commit();
   retargetRules(state.rules, key, carried);
+  retargetPolicies(state.policies, key, carried);
   const renamedColumn = (name: string) => (name === change.column?.from ? change.column.to : name);
   for (const [sequenceKey, sequence] of state.sequences) {
     if (sequence.owner !== undefined && tableKey(sequence.owner.table) === key) {
@@ -2931,9 +2972,12 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
       .map(([fn]) => label(fn.identity)),
     read,
     /** The rules that read the column, those on its table through `OLD` and `NEW` included. */
-    rules: [...(state.rules?.values() ?? [])].filter(
-      (rule) => rewriteRule(rule, change, read).used,
-    ),
+    rules: [
+      ...[...(state.rules?.values() ?? [])].filter((rule) => rewriteRule(rule, change, read).used),
+      ...[...(state.policies?.values() ?? [])].filter(
+        (policy) => rewritePolicy(policy, change, read).used,
+      ),
+    ],
     triggers: [...state.triggers].filter(([, item]) => {
       const definition = triggerCondition(item);
       return (
@@ -3551,7 +3595,7 @@ const alteredColumn = (
       if (ruled !== undefined) {
         return refusal(
           "IncompatibleChange",
-          `cannot alter type of a column used by a view or rule: ${ruleLabel(state, ruled)} depends on column ${name}`,
+          `cannot alter type of a column used ${isPolicy(ruled) ? "in a policy definition" : "by a view or rule"}: ${ruleLabel(state, ruled)} depends on column ${name}`,
           { column: name },
         );
       }

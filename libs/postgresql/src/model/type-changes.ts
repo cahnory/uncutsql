@@ -1,10 +1,11 @@
 // `DROP TYPE` and the `ALTER TYPE` renames over the structure that the statements before them give
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
-import { functionKey, ruleKey, tableKey } from "@uncutsql/core";
+import { functionKey, policyKey, ruleKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
+  DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
   DatabaseTable,
@@ -20,6 +21,7 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { policyParts } from "./policies.ts";
 import {
   multirangeIdentity,
   rangeOfMultirange,
@@ -70,6 +72,7 @@ export type TypeUser =
   | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
   | { readonly kind: "range"; readonly type: string }
+  | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
   | { readonly kind: "typedTable"; readonly table: string };
 
@@ -104,6 +107,13 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
   }
   for (const trigger of state.triggers.values()) {
     yield [`trigger ${trigger.name} on ${label(trigger.target)}`, trigger.definition];
+  }
+  for (const policy of state.policies?.values() ?? []) {
+    yield [
+      `policy ${policy.name} on table ${label(policy.target)}`,
+      policyParts(policy),
+      { kind: "policy", policy },
+    ];
   }
   for (const rule of state.rules?.values() ?? []) {
     const on = state.views.has(tableKey(rule.target)) ? "view" : "table";
@@ -193,6 +203,7 @@ export const dropTypes = (
   const typedTables = new Set<string>();
   const externals = new Set<DatabaseFunction>();
   const rules: DatabaseRule[] = [];
+  const policies: DatabasePolicy[] = [];
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -213,6 +224,9 @@ export const dropTypes = (
         attributes.push(owner);
       } else if (owner?.kind === "range") {
         ranges.push(state.types.get(owner.type)!.identity);
+      } else if (owner?.kind === "policy") {
+        // The engine drops the policy; it is no column, default or constraint.
+        policies.push(owner.policy);
       } else if (owner?.kind === "rule") {
         // The engine drops the rule; it is no column, default or constraint.
         rules.push(owner.rule);
@@ -233,6 +247,7 @@ export const dropTypes = (
   }
   if (cascade) {
     rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
+    policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
     for (const { column, table } of columns) {
       // A typed table goes whole, with the columns it takes from the type.
       if (typedTables.has(table) || !state.relations.has(table)) {
@@ -314,6 +329,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
         tables: state.declaredExternalTables,
       },
       functions: [...state.functions.values()],
+      policies: [...(state.policies?.values() ?? [])],
       rules: [...(state.rules?.values() ?? [])],
       tables: [...state.relations].map(([key, table]) => {
         const indexes = state.tableIndexes.get(key);
@@ -330,6 +346,13 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     refill(
       state.rules,
       (model.rules ?? []).map((rule, at) => [ruleKeys[at]!, rule]),
+    );
+  }
+  if (state.policies !== undefined) {
+    const policyKeys = [...state.policies.keys()];
+    refill(
+      state.policies,
+      (model.policies ?? []).map((policy, at) => [policyKeys[at]!, policy]),
     );
   }
   model.tables.forEach((item, at) => {

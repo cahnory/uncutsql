@@ -430,6 +430,53 @@ const alterEventTrigger = {
     "ALTER EVENT TRIGGER s.x DISABLE",
   ],
 };
+const createPolicy = {
+  accepted: [
+    "CREATE POLICY p ON t",
+    "create policy p on s.t as restrictive for update to a, public using (a > 1) with check (b)",
+    "CREATE POLICY p ON t AS PERMISSIVE FOR ALL TO current_role, session_user USING (true)",
+    "CREATE POLICY p ON t FOR INSERT WITH CHECK (true)",
+  ],
+  rejected: [
+    "CREATE POLICY p",
+    "CREATE POLICY p ON t AS",
+    "CREATE POLICY p ON t FOR TRUNCATE",
+    "CREATE POLICY p ON t TO",
+    "CREATE POLICY p ON t USING true",
+    "CREATE POLICY p ON t WITH CHECK",
+    "CREATE POLICY p ON t USING (a) TO r",
+    "CREATE POLICY p ON t FOR INSERT USING (true)",
+    "CREATE POLICY p ON t FOR SELECT WITH CHECK (true)",
+    "CREATE POLICY p ON t FOR DELETE WITH CHECK (true)",
+  ],
+};
+const alterPolicy = {
+  accepted: [
+    "ALTER POLICY p ON t RENAME TO q",
+    'alter policy "P" on s.t rename to "Q"',
+    "ALTER POLICY p ON t",
+    "ALTER POLICY p ON t TO PUBLIC USING (a > 1) WITH CHECK (a > 2)",
+  ],
+  rejected: [
+    "ALTER POLICY p RENAME TO q",
+    "ALTER POLICY p ON t RENAME q",
+    "ALTER POLICY p ON t USING true",
+    "ALTER POLICY p ON t RENAME TO q USING (true)",
+  ],
+};
+const dropPolicy = {
+  accepted: [
+    "DROP POLICY p ON t",
+    "DROP POLICY IF EXISTS p ON s.t CASCADE",
+    "DROP POLICY p ON t RESTRICT",
+  ],
+  rejected: [
+    "DROP POLICY p",
+    "DROP POLICY IF p ON t",
+    "DROP POLICY p ON t CASCADE RESTRICT",
+    "DROP POLICY p, q ON t",
+  ],
+};
 const createRule = {
   accepted: [
     "CREATE RULE r AS ON INSERT TO t DO NOTHING",
@@ -766,6 +813,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterEventTrigger,
   alterExtension,
   alterMaterializedView,
+  alterPolicy,
   alterRule,
   alterSchema,
   alterSequence: {
@@ -1089,6 +1137,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createPolicy,
   createRule,
   createSchema: {
     accepted: [
@@ -1254,6 +1303,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropExtension,
   dropFunction,
   dropIndex,
+  dropPolicy,
   dropRule,
   dropSchema,
   dropSequence,
@@ -1399,6 +1449,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
+  "statements.ALTER_POLICY.codec": alterPolicy,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_RULE.codec": alterRule,
@@ -1455,6 +1506,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
   "statements.DROP_RULE.codec": dropRule,
@@ -1485,6 +1537,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
   },
+  "statements.POLICY.codec": createPolicy,
   "statements.PROCEDURE.codec": {
     accepted: [
       "CREATE PROCEDURE p() LANGUAGE sql AS 'x'",

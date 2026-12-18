@@ -37,6 +37,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
   const rules = new Set<string>();
+  const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
     qualified.add(`${schema ?? defaultNamespace}.${name}`);
   };
@@ -171,6 +172,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         rules.add(statement.to);
         break;
       }
+      case "CreatePolicy": {
+        policies.add(statement.name);
+        break;
+      }
+      case "AlterPolicyRename": {
+        policies.add(statement.to);
+        break;
+      }
       case "CreateEventTrigger": {
         eventTriggers.add(statement.name);
         break;
@@ -184,7 +193,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       }
     }
   }
-  return { eventTriggers, extensions, namespaces, qualified, relations, rules, triggers };
+  return { eventTriggers, extensions, namespaces, policies, qualified, relations, rules, triggers };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -215,6 +224,17 @@ const external = (statements: readonly Statement[]) => {
         typeof statement.name === "string" &&
         !names.eventTriggers.has(statement.name)
       );
+    }
+    if (code === "UndeclaredPolicy") {
+      // The policy may be declared by another document.
+      if (
+        (statement._tag === "DropPolicy" ||
+          statement._tag === "AlterPolicyChange" ||
+          statement._tag === "AlterPolicyRename") &&
+        !names.policies.has(statement.name)
+      ) {
+        return true;
+      }
     }
     if (code === "UndeclaredRule") {
       // The rule may be declared by another document.

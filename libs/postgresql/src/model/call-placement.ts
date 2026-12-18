@@ -304,6 +304,11 @@ export const callPlacementProblem = (
         labelled(value, { terms: "index expressions", where: "index predicates" }, place);
         return;
       }
+      case "AlterPolicyChange":
+      case "CreatePolicy": {
+        labelled(value, { check: "policy expressions", using: "policy expressions" }, place);
+        return;
+      }
       case "CreateTrigger": {
         labelled(value, { when: "trigger WHEN conditions" }, place);
         return;

@@ -5,6 +5,7 @@ import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  policyKey,
   ruleKey,
   SchemaDiffError,
   schemaValueEqual,
@@ -24,6 +25,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -133,6 +135,8 @@ import type {
 } from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { policyMessages } from "./codecs/policy.ts";
+import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
@@ -472,6 +476,13 @@ import {
   withDetachedCheck,
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
+import {
+  byPolicy,
+  policyDefinition,
+  policyRoles,
+  policyStatements,
+  setReturningCall,
+} from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
@@ -1708,12 +1719,16 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateEventTrigger":
     case "DropEventTrigger":
       return { name: statement.name };
+    case "AlterPolicyChange":
+    case "AlterPolicyRename":
     case "AlterRuleRename":
     case "AlterTable":
     case "AlterTriggerDependsOn":
     case "AlterTriggerRename":
+    case "CreatePolicy":
     case "CreateRule":
     case "CreateTrigger":
+    case "DropPolicy":
     case "DropRule":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
@@ -2080,6 +2095,7 @@ interface ReplayCopy {
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
   readonly origin: ReadonlyMap<string, number>;
+  readonly policies: ReadonlyMap<string, DatabasePolicy>;
   readonly relations: ReadonlyMap<string, DatabaseTable>;
   /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
   readonly removedExtensions: readonly string[];
@@ -7067,6 +7083,7 @@ const replayWalk = (
         failed: new Set(failed),
         indexes: new Map(indexes),
         origin: new Map(origin),
+        policies: new Map(policies),
         relations: new Map(relations),
         rules: new Map(rules),
         sequences: new Map(sequences),
@@ -7100,6 +7117,7 @@ const replayWalk = (
         restoreMap(indexes, saved.indexes);
         restoreMap(origin, saved.origin);
         restoreMap(relations, saved.relations);
+        restoreMap(policies, saved.policies);
         restoreMap(rules, saved.rules);
         restoreMap(sequences, saved.sequences);
         restoreMap(tableIndexes, saved.tableIndexes);
@@ -7743,6 +7761,243 @@ const replayWalk = (
       }
       report(target, "UndeclaredRule", `${verb}: ${missingRule(statement, target)}`);
     };
+    // Policies, by table and name (ADR 0061 Decision 12).
+    const policies = new Map<string, DatabasePolicy>(from?.policies);
+    /**
+     * Whether the table a policy statement names is a table the replay holds, after reporting why
+     * PostgreSQL refuses it (`CreatePolicy`, policy.c): a relation that is no table, or none.
+     */
+    const policyTable = (target: TableIdentity, verb: string, required = true): boolean => {
+      const key = tableKey(target);
+      if (relations.has(key)) {
+        return true;
+      }
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      consult?.(`relation:${key}`);
+      if (views.has(key) || indexes.has(key) || types.has(key) || sequences.has(key)) {
+        refuse("WrongObjectKind", `${JSON.stringify(target.name)} is not a table`);
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        refuse(
+          "ExternalTriggerTarget",
+          `${target.schema}.${target.name} is external, and a policy on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        refuse(
+          NotModelledYet,
+          `policies on the temporary table ${JSON.stringify(target.name)} are not modelled yet`,
+        );
+      } else if (required) {
+        refused(target, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+        });
+      }
+      return false;
+    };
+    const missingPolicy = (name: string, target: TableIdentity) =>
+      `policy ${JSON.stringify(name)} for table ${JSON.stringify(target.name)} does not exist`;
+    const takenPolicy = (name: string, target: TableIdentity) =>
+      `policy ${JSON.stringify(name)} for table ${JSON.stringify(target.name)} already exists`;
+    /**
+     * An expression of a policy, resolved and checked as the engine reads it: the columns of the
+     * table are in scope, bare or qualified, and a subquery or a call is allowed. `undefined` after a
+     * diagnostic.
+     */
+    const policyExpression = (
+      target: TableIdentity,
+      verb: string,
+      part: string,
+      written: Expression,
+    ): Expression | undefined => {
+      const before = diagnostics.length;
+      const place = `the ${part} expression of ${verb}`;
+      scan(target, place, written);
+      const resolved = resolveQuery(
+        calls(target, "check", place, written, undefined, () => relations.get(tableKey(target))),
+      ) as Expression;
+      const srf = setReturningCall(resolved, (name) =>
+        [...functions.values()].some((fn) => fn.name === name),
+      );
+      if (srf !== undefined) {
+        report(
+          target,
+          "SetReturningFunctionCall",
+          `${place}: set-returning functions are not allowed in policy expressions (${srf})`,
+        );
+      }
+      const wrapped: QueryStatement = {
+        _tag: "QueryStatement",
+        query: {
+          _tag: "Query",
+          body: {
+            _tag: "SelectCore",
+            columns: [{ _tag: "ExpressionColumn", expression: resolved }],
+            distinct: false,
+            from: { _tag: "TableReference", schema: target.schema!, table: target.name },
+          },
+        },
+      } as unknown as QueryStatement;
+      const { refusals } = resolveDataStatement(structure, temporaries, wrapped, (relation) =>
+        uses.relation(relation),
+      );
+      for (const { identity: at, refusal, verb: written } of refusals) {
+        report(
+          at,
+          refusal.code,
+          `${verb}: ${written}: ${refusal.reason}`,
+          refusal.column,
+          refusal.object,
+        );
+      }
+      // The typing of `calls` reports its own problems; the rest are typed here once.
+      if (diagnostics.length === before) {
+        for (const found of analysed(wrapped.query).problems) {
+          report(target, found.code, `${place}: ${found.message}`);
+        }
+      }
+      return diagnostics.length > before ? undefined : resolved;
+    };
+    /** Why `statement`'s expressions do not fit the command of the policy, as PostgreSQL words it. */
+    const policyCommandRefusal = (
+      command: string | undefined,
+      using: unknown,
+      check: unknown,
+      altered: boolean,
+    ): string | undefined =>
+      command === "insert" && using !== undefined
+        ? policyMessages.insertUsing
+        : (command === "select" || command === "delete") && check !== undefined
+          ? altered
+            ? policyMessages.selectCheckAlter
+            : policyMessages.selectCheck
+          : undefined;
+    /** The `USING` and `WITH CHECK` expressions of a statement, resolved; `undefined` after a diagnostic. */
+    const policyExpressions = (
+      target: TableIdentity,
+      verb: string,
+      statement: { readonly check?: Expression; readonly using?: Expression },
+    ): { readonly check?: Expression; readonly using?: Expression } | undefined => {
+      const using =
+        statement.using === undefined
+          ? undefined
+          : policyExpression(target, verb, "USING", statement.using);
+      const check =
+        statement.check === undefined
+          ? undefined
+          : policyExpression(target, verb, "WITH CHECK", statement.check);
+      return (statement.using !== undefined && using === undefined) ||
+        (statement.check !== undefined && check === undefined)
+        ? undefined
+        : { ...(check === undefined ? {} : { check }), ...(using === undefined ? {} : { using }) };
+    };
+    const createPolicy = (statement: CreatePolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `CREATE POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      tooLong(target, `policy ${statement.name}`, [statement.name]);
+      if (!policyTable(target, verb)) {
+        return;
+      }
+      const parts = policyExpressions(target, verb, statement);
+      if (parts === undefined) {
+        return;
+      }
+      const { check, using } = parts;
+      const id = policyKey({ name: statement.name, target });
+      if (policies.has(id)) {
+        report(target, "DuplicatePolicy", `${verb}: ${takenPolicy(statement.name, target)}`);
+        return;
+      }
+      policies.set(id, {
+        definition: policyDefinition(statement, {
+          check,
+          roles: policyRoles(statement.roles),
+          using,
+        }),
+        identity: { name: statement.name, schema: target.schema! },
+        name: statement.name,
+        target,
+      });
+    };
+    const alterPolicy = (statement: AlterPolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb =
+        statement._tag === "AlterPolicyRename"
+          ? `ALTER POLICY ${statement.name} ON ${target.schema}.${target.name} RENAME TO ${statement.to}`
+          : `ALTER POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      if (!policyTable(target, verb)) {
+        return;
+      }
+      const id = policyKey({ name: statement.name, target });
+      const found = policies.get(id);
+      if (found === undefined) {
+        report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
+        return;
+      }
+      if (statement._tag === "AlterPolicyRename") {
+        tooLong(target, `policy ${statement.to}`, [statement.to]);
+        // Renaming a policy to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+        const next = policyKey({ name: statement.to, target });
+        if (policies.has(next)) {
+          report(target, "DuplicatePolicy", `${verb}: ${takenPolicy(statement.to, target)}`);
+          return;
+        }
+        policies.delete(id);
+        policies.set(next, {
+          ...found,
+          identity: { ...found.identity, name: statement.to },
+          name: statement.to,
+        });
+        return;
+      }
+      const definition = found.definition as Readonly<Record<string, SchemaValue>>;
+      const incompatible = policyCommandRefusal(
+        definition["command"] as string | undefined,
+        statement.using,
+        statement.check,
+        true,
+      );
+      if (incompatible !== undefined) {
+        report(target, "IncompatibleChange", `${verb}: ${incompatible}`);
+        return;
+      }
+      const parts = policyExpressions(target, verb, statement);
+      if (parts === undefined) {
+        return;
+      }
+      const { check, using } = parts;
+      // Only the parts the statement names are replaced; `TO PUBLIC` removes the roles.
+      const { check: _check, roles: _roles, using: _using, ...kept } = definition;
+      const roles =
+        statement.roles === undefined ? definition["roles"] : policyRoles(statement.roles);
+      policies.set(id, {
+        ...found,
+        definition: {
+          ...kept,
+          ...(roles === undefined ? {} : { roles: roles as SchemaValue }),
+          ...((using ?? definition["using"]) === undefined
+            ? {}
+            : { using: (using ?? definition["using"]) as SchemaValue }),
+          ...((check ?? definition["check"]) === undefined
+            ? {}
+            : { check: (check ?? definition["check"]) as SchemaValue }),
+        },
+      });
+    };
+    const dropPolicy = (statement: DropPolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `DROP POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      if (!policyTable(target, verb, statement.ifExists !== true)) {
+        return;
+      }
+      if (
+        policies.delete(policyKey({ name: statement.name, target })) ||
+        statement.ifExists === true
+      ) {
+        return;
+      }
+      report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
+    };
     /** `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE name`. */
     const setRuleState = (target: TableIdentity, verb: string, action: AlterTableSetRule) => {
       const id = ruleKey({ name: action.name, target });
@@ -8249,6 +8504,7 @@ const replayWalk = (
             comments: new Map(comments),
             functions: new Map(functions),
             indexes: new Map(indexes),
+            policies: new Map(policies),
             relations: new Map(relations),
             rules: new Map(rules),
             sequences: new Map(sequences),
@@ -8272,6 +8528,7 @@ const replayWalk = (
             restoreMap(functions, saved.functions);
             restoreMap(indexes, saved.indexes);
             restoreMap(relations, saved.relations);
+            restoreMap(policies, saved.policies);
             restoreMap(rules, saved.rules);
             restoreMap(sequences, saved.sequences);
             restoreMap(tableIndexes, saved.tableIndexes);
@@ -9089,6 +9346,7 @@ const replayWalk = (
         : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
       ...(rules.size ? { rules: [...rules.values()].sort(byRule) } : {}),
+      ...(policies.size ? { policies: [...policies.values()].sort(byPolicy) } : {}),
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
@@ -9324,6 +9582,7 @@ const replayWalk = (
       externalTables: documentTables,
       functions,
       indexes,
+      policies,
       relations,
       rules,
       sequences,
@@ -9694,6 +9953,16 @@ const replayWalk = (
         case "CreateTrigger":
           createTrigger(statement);
           break;
+        case "CreatePolicy":
+          createPolicy(statement);
+          break;
+        case "AlterPolicyChange":
+        case "AlterPolicyRename":
+          alterPolicy(statement);
+          break;
+        case "DropPolicy":
+          dropPolicy(statement);
+          break;
         case "CreateRule":
           createRule(statement);
           break;
@@ -9811,6 +10080,7 @@ const replayWalk = (
       indexes,
       namespaces,
       origin,
+      policies,
       relations,
       removedExtensions: [...extensionPositions(statements).keys()].filter(
         (name) => !declaredExtensions.has(name),
@@ -10184,6 +10454,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
       [...(restored.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
     ) &&
+    // Policies are written by table and name.
+    schemaValueEqual(
+      [...(model.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
+      [...(restored.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
+    ) &&
     // Rules are written by target and name.
     schemaValueEqual(
       [...(model.rules ?? [])].sort(byRule) as unknown as SchemaValue,
@@ -10220,17 +10495,7 @@ export const fromDatabaseSchema = (
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
     const ruleWritten = yield* ruleStatements(model);
-    // ADR 0061 Decision 2.1: policies are refused until PGO-10-2 replays and writes them.
-    if (model.policies?.length) {
-      return yield* refuse(
-        model.policies
-          .map(
-            (item) =>
-              `Policy ${item.name} on ${item.target.name} cannot be written: policies are not supported in PostgreSQL yet`,
-          )
-          .join("; "),
-      );
-    }
+    const policyWritten = yield* policyStatements(model);
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }
@@ -10591,6 +10856,8 @@ export const fromDatabaseSchema = (
       ...triggerStates,
       // Rules follow every relation, function and type they use (ADR 0061 Decision 11.1).
       ...ruleWritten,
+      // Policies follow their table and every relation, function and type their expressions use.
+      ...policyWritten,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
     ];

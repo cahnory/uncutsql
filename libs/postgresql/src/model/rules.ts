@@ -55,8 +55,8 @@ export const modeOfRuleState = (state: TriggerState | undefined): AlterTableSetR
         : "ALWAYS";
 
 /** The rules `gone` relations had, taken out of `rules`. */
-export const dropRulesOn = (
-  rules: Map<string, DatabaseRule> | undefined,
+export const dropRulesOn = <T extends { readonly target: TableIdentity }>(
+  rules: Map<string, T> | undefined,
   gone: ReadonlySet<string>,
 ): void => {
   for (const [id, rule] of rules ?? []) {
@@ -67,21 +67,28 @@ export const dropRulesOn = (
 };
 
 /** The rules of the relation `key`, which now has the identity `next`. */
-export const retargetRules = (
-  rules: Map<string, DatabaseRule> | undefined,
+export const retargetRules = <
+  T extends {
+    readonly identity: TableIdentity;
+    readonly name: string;
+    readonly target: TableIdentity;
+  },
+>(
+  rules: Map<string, T> | undefined,
   key: string,
   next: TableIdentity,
+  keyOf: (item: T) => string = ruleKey,
 ): void => {
   if (rules === undefined) {
     return;
   }
-  const moved = [...rules].map(([id, rule]): readonly [string, DatabaseRule] => {
+  const moved = [...rules].map(([id, rule]): readonly [string, T] => {
     if (tableKey(rule.target) !== key) {
       return [id, rule];
     }
     const target = { ...rule.target, name: next.name, schema: next.schema! };
     const item = { ...rule, identity: { ...rule.identity, schema: next.schema! }, target };
-    return [ruleKey(item), item];
+    return [keyOf(item), item];
   });
   rules.clear();
   moved.forEach(([id, rule]) => rules.set(id, rule));
