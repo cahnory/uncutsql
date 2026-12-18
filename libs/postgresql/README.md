@@ -249,9 +249,10 @@ To apply those migrations, also install
   before it. `ADD UNIQUE | PRIMARY KEY USING INDEX index [deferrability]` turns an existing plain
   index into the constraint, with PostgreSQL's refusals. Every other `ALTER TABLE` action is not
   supported yet, and rejected with a message naming them.
-- **`DROP SCHEMA [IF EXISTS] schema [, …] [CASCADE | RESTRICT]`**, **`ALTER EXTENSION name UPDATE TO version`** and
-  **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
-  changed. Without `CASCADE`, a dropped schema must be empty (`DependentObject`); with it, the
+- **`DROP SCHEMA [IF EXISTS] schema [, …] [CASCADE | RESTRICT]`**, **`ALTER EXTENSION name UPDATE [TO version]`**,
+  **`ALTER EXTENSION name SET SCHEMA schema`** and
+  **`DROP EXTENSION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`**, on what an earlier statement
+  creates; external extensions cannot be changed. Without `CASCADE`, a dropped schema must be empty (`DependentObject`); with it, the
   schema's objects go with what depends on them elsewhere (views, foreign keys, defaults, columns
   of its types, triggers, checks and indexes that call its functions). A domain constraint that
   calls its function, or a column that uses its collation, is still refused. `public` drops like
@@ -262,11 +263,14 @@ To apply those migrations, also install
   them follows (foreign keys, views, defaults, function calls, types, collations, triggers,
   comments); a taken name is refused with `schema "name" already exists`. Renaming `public` leaves
   no `public`. `ALTER SCHEMA schema OWNER TO role` records the owner, as `AUTHORIZATION` does.
-  The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
-  constraint, index, view, trigger or function, external ones included, uses a type, function,
-  access method or operator class of the extension; uses of its operators and inside function
-  bodies are not seen. `DROP EXTENSION … IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other
-  `ALTER EXTENSION` actions are not supported yet.
+  The version is taken as written; without `TO` it is the extension's default version, or, for an
+  extension the catalog does not list, left to the server. `SET SCHEMA` of an extension the catalog
+  marks not relocatable is refused (`IncompatibleChange`). `DROP EXTENSION` is refused
+  (`DependentObject`) while a column, constraint, index, view, trigger or function, external ones
+  included, uses a type, function, access method or operator class of the extension; uses of its
+  operators and inside function bodies are not seen. With `CASCADE` the columns of its types
+  (not their tables), the functions that name them, and the views, indexes and extensions that
+  use it go too; another user is still refused. `ALTER EXTENSION … ADD | DROP` is not supported yet.
 - **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
   `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
   or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]
@@ -761,8 +765,10 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
 - Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
-  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
-  name is `UnknownExtension`. Remove `CREATE EXTENSION plpgsql`, which every database has
+  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Any other
+  extension is accepted and recorded, and provides nothing: declare its objects with
+  `DECLARE EXTERNAL`. `CREATE EXTENSION … CASCADE` declares the required extensions of a listed
+  one. Remove `CREATE EXTENSION plpgsql`, which every database has
   (`BuiltinExtension`).
 - `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
   or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use

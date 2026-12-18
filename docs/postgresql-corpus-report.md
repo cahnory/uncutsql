@@ -39,7 +39,6 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 5    | `model: SetReturningFunctionCall` | 1       | 4           |
 | 6    | `CREATE OPERATOR`                 | 1       | 1           |
 | 7    | `CREATE PUBLICATION`              | 1       | 1           |
-| 8    | `model: UnknownExtension`         | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -60,7 +59,6 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 11   | `model: NameTooLong`              | 1       | 1           |
 | 12   | `model: UnboundSequenceReference` | 1       | 1           |
 | 13   | `model: UndeclaredTable`          | 1       | 1           |
-| 14   | `model: UnknownExtension`         | 1       | 1           |
 
 ## Environment forms
 

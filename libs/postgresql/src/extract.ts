@@ -951,6 +951,7 @@ const assignment = (
       case "DropCollation":
         return category("1-collations");
       case "CreateExtension":
+      case "AlterExtensionSetSchema":
       case "AlterExtensionUpdate":
       case "DropExtension":
         return category("1-extensions");

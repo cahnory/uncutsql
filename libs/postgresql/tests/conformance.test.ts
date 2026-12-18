@@ -349,12 +349,22 @@ const dropSchema = {
   ],
 };
 const dropExtension = {
-  accepted: ["DROP EXTENSION citext", `drop extension "uuid-ossp"`],
-  rejected: ["DROP EXTENSION", "DROP EXTENSION IF EXISTS e", "DROP EXTENSION a, b", "DROP TYPE e"],
+  accepted: [
+    "DROP EXTENSION citext",
+    `drop extension "uuid-ossp"`,
+    "DROP EXTENSION IF EXISTS a, b CASCADE",
+    "DROP EXTENSION a RESTRICT",
+  ],
+  rejected: ["DROP EXTENSION", "DROP EXTENSION a,", "DROP TYPE e"],
 };
 const alterExtension = {
-  accepted: ["ALTER EXTENSION citext UPDATE TO '1.8'", `alter extension "uuid-ossp" update to v2`],
-  rejected: ["ALTER EXTENSION e UPDATE", "ALTER EXTENSION e SET SCHEMA s", "ALTER TABLE e"],
+  accepted: [
+    "ALTER EXTENSION citext UPDATE TO '1.8'",
+    `alter extension "uuid-ossp" update to v2`,
+    "ALTER EXTENSION e UPDATE",
+    "ALTER EXTENSION e SET SCHEMA s",
+  ],
+  rejected: ["ALTER EXTENSION e ADD TABLE t", "ALTER EXTENSION e UPDATE TO", "ALTER TABLE e"],
 };
 const dropSequence = {
   accepted: [
@@ -1074,8 +1084,13 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [
       "CREATE EXTENSION citext",
       'create extension if not exists "uuid-ossp" with version "1.1" schema s',
+      "CREATE EXTENSION citext CASCADE",
     ],
-    rejected: ["CREATE EXTENSION citext CASCADE", "CREATE EXTENSION s.citext", "CREATE TABLE t ()"],
+    rejected: [
+      "CREATE EXTENSION citext FROM unpackaged",
+      "CREATE EXTENSION s.citext",
+      "CREATE TABLE t ()",
+    ],
   },
   createFunction: {
     accepted: [
@@ -1518,8 +1533,8 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_VIEW.codec": dropView,
   "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
-    accepted: ["CREATE EXTENSION citext"],
-    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
+    accepted: ["CREATE EXTENSION citext", "CREATE EXTENSION citext CASCADE"],
+    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext FROM unpackaged"],
   },
   "statements.FUNCTION.codec": {
     accepted: [

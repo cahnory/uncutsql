@@ -75,7 +75,7 @@ import type {
 } from "./codecs/create-collation.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
-import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
+import type { AlterExtension } from "./codecs/create-extension.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
 import type {
   AtomicStatement,
@@ -324,13 +324,14 @@ import {
   withEventTriggerState,
 } from "./model/event-triggers.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
-import { dropExtension, updateExtension } from "./model/extension-changes.ts";
+import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
 import {
   extensionModel,
   extensionPositions,
   extensionProblems,
   extensionStatements,
   orderExtensions,
+  requiredExtensions,
   requirementProblems,
   writtenName,
 } from "./model/extensions/declarations.ts";
@@ -1785,10 +1786,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         relationIdentity(statement.schema, statement.table).schema,
         statement.name ?? statement.table,
       );
+    case "DropExtension":
+      return { name: statement.extensions[0]!.name };
+    case "AlterExtensionSetSchema":
     case "AlterExtensionUpdate":
     case "CreateExtension":
     case "DeclareExternalExtension":
-    case "DropExtension":
     // A prepared statement is no relation; the statement it holds names its own objects.
     case "Prepare":
       return { name: statement.name };
@@ -3582,23 +3585,36 @@ const replayWalk = (
       anyEncoding.clear();
       encodings.forEach((key) => anyEncoding.add(moved(key)));
     };
-    /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
-    const changeExtension = (statement: AlterExtensionUpdate | DropExtension, position: number) => {
-      const { name } = statement;
+    /** `ALTER EXTENSION` and `DROP EXTENSION`, at the statement `position`. */
+    const changeExtension = (statement: AlterExtension | DropExtension, position: number) => {
       const state = { ...structure, extensions, externalExtensions };
-      const verb = `${statement._tag === "DropExtension" ? "DROP" : "ALTER"} EXTENSION ${writtenName(name)}`;
+      if (statement._tag === "DropExtension") {
+        const names = statement.extensions.map((item) => item.name);
+        const refusal = dropExtensions(state, {
+          cascade: statement.cascade === true,
+          ifExists: statement.ifExists === true,
+          names,
+        });
+        const first = names[0]!;
+        if (refusal !== undefined) {
+          refused({ name: first }, `DROP EXTENSION ${names.map(writtenName).join(", ")}`, refusal);
+          return;
+        }
+        names.forEach((name) => consult?.(`extension:${name}`));
+        names.forEach((name) => forgetExtension(name, position));
+        return;
+      }
+      const { name } = statement;
+      const verb = `ALTER EXTENSION ${writtenName(name)}`;
       const refusal =
-        statement._tag === "DropExtension"
-          ? dropExtension(state, name)
-          : updateExtension(state, name, statement.version.value);
+        statement._tag === "AlterExtensionSetSchema"
+          ? setExtensionSchema({ ...state, namespaces }, name, statement.schema)
+          : updateExtension(state, name, statement.version?.value);
       if (refusal !== undefined) {
         refused({ name }, verb, refusal);
         return;
       }
       consult?.(`extension:${name}`);
-      if (statement._tag === "DropExtension") {
-        forgetExtension(name, position);
-      }
     };
     /** A dropped extension leaves the document's declarations, unless a later statement creates it. */
     const forgetExtension = (name: string, position: number) => {
@@ -3607,7 +3623,10 @@ const replayWalk = (
         .some(
           (item) =>
             (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
-            item.name === name,
+            (item.name === name ||
+              (item._tag === "CreateExtension" &&
+                item.cascade === true &&
+                requiredExtensions(item.name).includes(name))),
         );
       if (!createdLater) {
         declaredExtensions.delete(name);
@@ -3640,6 +3659,15 @@ const replayWalk = (
       if (existing === undefined || !statement.ifNotExists) {
         // `validateDatabase` reports the duplicates that are kept.
         extensions.push(extension);
+        if (statement.cascade === true) {
+          // The required extensions that are not declared yet, in the same schema.
+          for (const required of requiredExtensions(extension.name)) {
+            if (![...extensions, ...externalExtensions].some((item) => item.name === required)) {
+              consult?.(`extension:${required}`);
+              extensions.push({ name: required, schema: extension.schema! });
+            }
+          }
+        }
       } else if (
         !schemaValueEqual(existing as unknown as SchemaValue, extension as unknown as SchemaValue)
       ) {
@@ -9702,6 +9730,7 @@ const replayWalk = (
       }
     };
     const replayState: ReplayState = {
+      extensions: { external: externalExtensions, managed: extensions },
       resolve: (item) =>
         resolveUserTypes(
           resolveExtensionTypes(item, extensionScope).statement,
@@ -9850,6 +9879,7 @@ const replayWalk = (
         case "AlterSchemaRename":
           alterSchema(statement);
           break;
+        case "AlterExtensionSetSchema":
         case "AlterExtensionUpdate":
         case "DropExtension":
           changeExtension(statement, position);

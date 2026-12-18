@@ -19,6 +19,7 @@ import type {
   Constraint,
   CostItem,
   DatabaseColumn,
+  DatabaseExtension,
   DatabaseSchema,
   DatabaseTable,
   DataFlow,
@@ -112,6 +113,7 @@ import {
   substituted,
 } from "./derived-tables.ts";
 import type { Descends, NamesOf } from "./derived-tables.ts";
+import { extensionDropLosses } from "./extension-changes.ts";
 import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
 import { schemaDropTables } from "./namespace-changes.ts";
@@ -135,6 +137,11 @@ import { rewriteReferences } from "./views.ts";
 
 /** The replay's state. It is the structure before the statement until the statement applies. */
 export interface ReplayState {
+  /** The extensions declared so far, managed and external. */
+  readonly extensions?: {
+    readonly external: readonly DatabaseExtension[];
+    readonly managed: DatabaseExtension[];
+  };
   /** A statement as the replay reads it, with its type names resolved. */
   readonly resolve: (statement: Statement) => Statement;
   readonly structure: TypeStructure;
@@ -773,6 +780,33 @@ const structureSteps = (
           names: statement.schemas,
         },
       ).map((table): StructureStep => ({ _tag: "TableDropped", table }));
+      return () => steps;
+    }
+    case "DropExtension": {
+      // `CASCADE` drops the columns of the extension's types, and the tables that lose them whole.
+      if (statement.cascade !== true || state.extensions === undefined) {
+        return () => [];
+      }
+      const { columns, tables } = extensionDropLosses(
+        {
+          ...state.structure,
+          extensions: state.extensions.managed,
+          externalExtensions: state.extensions.external,
+        },
+        {
+          cascade: true,
+          ifExists: statement.ifExists === true,
+          names: statement.extensions.map((item) => item.name),
+        },
+      );
+      const steps = [
+        ...columns.map(({ column, table }): StructureStep => ({
+          _tag: "ColumnDropped",
+          column,
+          table,
+        })),
+        ...tables.map((table): StructureStep => ({ _tag: "TableDropped", table })),
+      ];
       return () => steps;
     }
     case "AlterSchemaRename": {

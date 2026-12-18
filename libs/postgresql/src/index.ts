@@ -251,6 +251,7 @@ export type {
   DropExtension,
   DropFunction,
   DropIndex,
+  DroppedExtension,
   DroppedFunction,
   DroppedIndex,
   DroppedView,
@@ -357,6 +358,8 @@ export type {
   DropCollation,
 } from "./codecs/create-collation.ts";
 export type {
+  AlterExtension,
+  AlterExtensionSetSchema,
   AlterExtensionUpdate,
   CreateExtension,
   ExtensionVersion,

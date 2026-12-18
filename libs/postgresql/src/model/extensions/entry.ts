@@ -43,9 +43,13 @@ export interface ExtensionEntry {
   readonly accessMethods: readonly string[];
   /** The comment `CREATE EXTENSION` gives it, from its control file (ADR 0029 Decision 1). */
   readonly comment: string;
+  /** `pg_available_extensions.default_version` of PostgreSQL 18.7: what `UPDATE` without `TO` installs. */
+  readonly defaultVersion: string;
   readonly functions: readonly ExtensionFunction[];
   readonly name: string;
   readonly operatorClasses: readonly ExtensionOperatorClass[];
+  /** Whether `ALTER EXTENSION … SET SCHEMA` is allowed (`pg_available_extension_versions.relocatable`). */
+  readonly relocatable: boolean;
   readonly requires: readonly string[];
   /** Whether a non-superuser with `CREATE` on the database may create it. */
   readonly trusted: boolean;

@@ -74,7 +74,8 @@ export type TypeUser =
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
-  | { readonly kind: "typedTable"; readonly table: string };
+  | { readonly kind: "typedTable"; readonly table: string }
+  | { readonly key: string; readonly kind: "view" };
 
 /**
  * Each object that can use a type, as messages write it, with the part that would name it and, for
@@ -103,7 +104,11 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
     yield [`external table ${label(table.identity)}`, table];
   }
   for (const view of state.views.values()) {
-    yield [`view ${label(view.identity)}`, view.query];
+    yield [
+      `view ${label(view.identity)}`,
+      view.query,
+      { key: tableKey(view.identity), kind: "view" },
+    ];
   }
   for (const trigger of state.triggers.values()) {
     yield [`trigger ${trigger.name} on ${label(trigger.target)}`, trigger.definition];

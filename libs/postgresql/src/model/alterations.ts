@@ -4494,3 +4494,24 @@ export const addedConstraintProblem = (
   }
   return undefined;
 };
+
+/** The maps and lists of `state`, with their content, to put back when a change is refused. */
+export const saved = (state: object): (() => void) => {
+  const copies = Object.values(state).flatMap((value): (() => void)[] => {
+    if (value instanceof Map) {
+      const entries = [...value];
+      return [
+        () => {
+          value.clear();
+          entries.forEach(([key, item]) => value.set(key, item));
+        },
+      ];
+    }
+    if (Array.isArray(value)) {
+      const items = [...value];
+      return [() => value.splice(0, Infinity, ...items)];
+    }
+    return [];
+  });
+  return () => copies.forEach((restore) => restore());
+};

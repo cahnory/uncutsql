@@ -83,6 +83,7 @@ import { eventTriggerTests } from "./native/event-triggers.ts";
 import { excludeTests } from "./native/exclude.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
 import { expandFillContractTests } from "./native/expand-fill-contract.ts";
+import { extensionTests } from "./native/extensions.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
@@ -1277,10 +1278,13 @@ const liveExtension = async (
   const [extension] = await rows<{
     comment: string;
     config: unknown;
+    defaultVersion: string;
+    relocatable: boolean;
     requires: string[] | null;
     trusted: boolean;
   }>(
-    `SELECT a.comment, v.requires::text[] AS requires, v.trusted, e.extconfig AS config
+    `SELECT a.comment, a.default_version AS "defaultVersion", v.relocatable,
+      v.requires::text[] AS requires, v.trusted, e.extconfig AS config
     FROM pg_extension e
     JOIN pg_available_extensions a ON a.name = e.extname
     JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
@@ -1337,6 +1341,7 @@ const liveExtension = async (
   return {
     accessMethods: methods.map((row) => row.amname),
     comment: extension!.comment,
+    defaultVersion: extension!.defaultVersion,
     functions: functions.map((fn) => {
       assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
       return {
@@ -1351,6 +1356,7 @@ const liveExtension = async (
     }),
     name,
     operatorClasses,
+    relocatable: extension!.relocatable,
     requires: extension!.requires ?? [],
     trusted: extension!.trusted,
     types: types.map((type) => ({
@@ -1982,6 +1988,7 @@ viewFormTests(native, server);
 viewAlterFormTests(native, server);
 dropCascadeTests(native, server);
 alterSchemaTests(native, server);
+extensionTests(native, server);
 sequenceTests(native, server);
 typesTests(native, server);
 baseTypesTests(native, server);

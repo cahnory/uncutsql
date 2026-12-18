@@ -32,7 +32,7 @@ import type {
 import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/create-domain.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
-import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
+import type { AlterExtension, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
@@ -180,7 +180,7 @@ export interface PostgresqlGrammar {
   readonly alterDomain: Codec<AlterDomain>;
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
-  readonly alterExtension: Codec<AlterExtensionUpdate>;
+  readonly alterExtension: Codec<AlterExtension>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
@@ -801,8 +801,8 @@ export const dropSchema: Codec<DropSchema> = grammar.dropSchema;
 /** `DROP EXTENSION` of the default grammar. */
 export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
 
-/** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
-export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
+/** `ALTER EXTENSION … UPDATE | SET SCHEMA` of the default grammar. */
+export const alterExtension: Codec<AlterExtension> = grammar.alterExtension;
 
 /** `ALTER SCHEMA` of the default grammar. */
 export const alterSchema: Codec<AlterSchema> = grammar.alterSchema;

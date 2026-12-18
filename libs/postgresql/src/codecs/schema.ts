@@ -22,7 +22,7 @@ import type {
   DropCollation,
 } from "./create-collation.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
-import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
+import type { AlterExtension, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
@@ -94,7 +94,7 @@ class UnsupportedStatementError extends ParseError {
 export type Statement =
   | AlterCollation
   | AlterDomain
-  | AlterExtensionUpdate
+  | AlterExtension
   | AlterFunctionStatement
   | AlterIndexStatement
   | AlterMaterializedViewStatement
@@ -179,7 +179,7 @@ export interface PostgresqlStatementMembers {
   /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
   readonly ALTER_EVENT: StatementMember<AlterEventTrigger>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
-  readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
+  readonly ALTER_EXTENSION: StatementMember<AlterExtension>;
   /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
   readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
@@ -429,7 +429,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
-  readonly alterExtension: Codec<AlterExtensionUpdate>;
+  readonly alterExtension: Codec<AlterExtension>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
@@ -537,7 +537,7 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
     modifiers: [],
-    tags: { AlterExtensionUpdate: true },
+    tags: { AlterExtensionSetSchema: true, AlterExtensionUpdate: true },
   },
   ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
   ALTER_INDEX: {

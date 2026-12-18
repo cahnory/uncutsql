@@ -10,7 +10,7 @@ import type { CreateExtension } from "../../codecs/create-extension.ts";
 import type { DeclareExternalExtension } from "../../codecs/declare-external.ts";
 import type { Statement } from "../../codecs/schema.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong } from "../identity.ts";
-import { extensionByName, extensionCatalog } from "./catalog.ts";
+import { extensionByName } from "./catalog.ts";
 import type { ExtensionEntry } from "./entry.ts";
 
 /** A problem of a declaration; `code` is the diagnostic code. */
@@ -53,11 +53,6 @@ export const extensionProblems = (extension: DatabaseExtension): readonly Extens
       code: "BuiltinExtension",
       message: `Extension ${builtinExtension} is installed in every database; remove the declaration`,
     });
-  } else if (extensionByName(extension.name) === undefined) {
-    problems.push({
-      code: "UnknownExtension",
-      message: `Extension ${extension.name} is not supported yet; supported extensions: ${extensionCatalog.map((entry) => entry.name).join(", ")}`,
-    });
   }
   return problems;
 };
@@ -79,20 +74,37 @@ export const requirementProblems = (
   );
 };
 
+/** The catalog extensions that `extension` requires, recursively, in the order they install. */
+export const requiredExtensions = (
+  extension: string,
+  lookup: CatalogLookup = extensionByName,
+): readonly string[] =>
+  (lookup(extension)?.requires ?? []).flatMap((required) => [
+    ...requiredExtensions(required, lookup),
+    required,
+  ]);
+
 /**
  * Where a schema document first declares each extension, as a statement index: an extension's
- * objects can only be used by later statements (ADR 0026 Decision 1).
+ * objects can only be used by later statements (ADR 0026 Decision 1). `CREATE EXTENSION … CASCADE`
+ * declares the extensions the catalog says it requires (ADR 0061 Decision 13.1).
  */
 export const extensionPositions = (
   statements: readonly Statement[],
 ): ReadonlyMap<string, number> => {
   const positions = new Map<string, number>();
   for (const [position, statement] of statements.entries()) {
-    if (
-      (statement._tag === "CreateExtension" || statement._tag === "DeclareExternalExtension") &&
-      !positions.has(statement.name)
-    ) {
-      positions.set(statement.name, position);
+    if (statement._tag !== "CreateExtension" && statement._tag !== "DeclareExternalExtension") {
+      continue;
+    }
+    const names =
+      statement._tag === "CreateExtension" && statement.cascade === true
+        ? [...requiredExtensions(statement.name), statement.name]
+        : [statement.name];
+    for (const name of names) {
+      if (!positions.has(name)) {
+        positions.set(name, position);
+      }
     }
   }
   return positions;

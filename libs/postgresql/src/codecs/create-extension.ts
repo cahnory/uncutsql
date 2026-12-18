@@ -18,12 +18,14 @@ export interface ExtensionVersion {
 }
 
 /**
- * `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]` (ADR 0026
- * Decision 1). The AST keeps the written form, so formatting is a fixed point. The diagnostics
+ * `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version] [CASCADE]` (ADR
+ * 0026 Decision 1, ADR 0061 Decision 13.1). The AST keeps the written form, so formatting is a fixed point. The diagnostics
  * about the name belong to the model.
  */
 export interface CreateExtension {
   readonly _tag: "CreateExtension";
+  /** `CASCADE`, written: the catalog's required extensions are created too. */
+  readonly cascade?: true;
   readonly ifNotExists: boolean;
   readonly name: string;
   /** The name was written in quotes that it does not need. */
@@ -35,14 +37,26 @@ export interface CreateExtension {
   readonly with?: true;
 }
 
-/** `ALTER EXTENSION name UPDATE TO version` (ADR 0036). */
+/** `ALTER EXTENSION name UPDATE [TO version]` (ADR 0036, ADR 0061 Decision 13.2). */
 export interface AlterExtensionUpdate {
   readonly _tag: "AlterExtensionUpdate";
   readonly name: string;
   /** The name was written in quotes that it does not need. */
   readonly quoted?: true;
-  readonly version: ExtensionVersion;
+  /** Absent without `TO`: the server's default version. */
+  readonly version?: ExtensionVersion;
 }
+
+/** `ALTER EXTENSION name SET SCHEMA schema` (ADR 0061 Decision 13.2). */
+export interface AlterExtensionSetSchema {
+  readonly _tag: "AlterExtensionSetSchema";
+  readonly name: string;
+  /** The name was written in quotes that it does not need. */
+  readonly quoted?: true;
+  readonly schema: string;
+}
+
+export type AlterExtension = AlterExtensionSetSchema | AlterExtensionUpdate;
 
 const words = {
   alter: keyword("ALTER"),
@@ -52,6 +66,7 @@ const words = {
   from: keyword("FROM"),
   ifNotExists: phrase("IF NOT EXISTS"),
   schema: keyword("SCHEMA"),
+  set: keyword("SET"),
   to: keyword("TO"),
   update: keyword("UPDATE"),
   version: keyword("VERSION"),
@@ -60,19 +75,26 @@ const words = {
 
 export const redundantOptions = "supported syntax (conflicting or redundant options)";
 
-/** Rejects `CASCADE` and `FROM old_version` by name. */
+/** Rejects `FROM old_version`, a parse error in PostgreSQL 18, by name. */
+const rejectFrom = (state: Reader): Effect.Effect<void, ParseError> =>
+  Effect.gen(function* () {
+    const at = state.cursor;
+    if ((yield* take(state, words.from)) !== undefined) {
+      return yield* rejectAt(at, "supported syntax (FROM old_version is not supported yet)");
+    }
+  });
+
+/** Rejects `CASCADE` and `FROM old_version` by name, where a declaration does not take them. */
 export const rejectExtensionForms = (state: Reader): Effect.Effect<void, ParseError> =>
   Effect.gen(function* () {
     const at = state.cursor;
     if ((yield* take(state, words.cascade)) !== undefined) {
       return yield* rejectAt(
         at,
-        "supported syntax (CASCADE is not supported yet: declare each required extension with its own CREATE EXTENSION)",
+        "supported syntax (CASCADE is not supported in a declaration: declare each required extension with its own DECLARE EXTERNAL EXTENSION)",
       );
     }
-    if ((yield* take(state, words.from)) !== undefined) {
-      return yield* rejectAt(at, "supported syntax (FROM old_version is not supported yet)");
-    }
+    yield* rejectFrom(state);
   });
 
 /** An identifier, with whether it was written in quotes that canonical text leaves out. */
@@ -155,7 +177,7 @@ export const encodeExtensionVersion = (
     }
   });
 
-/** Builds `CREATE EXTENSION`; `CASCADE`, `FROM` and repeated clauses are rejected. */
+/** Builds `CREATE EXTENSION`; `FROM` and repeated clauses are rejected. */
 export const createExtensionRule = (names: PostgresNames): Codec<CreateExtension> =>
   located(
     "CreateExtension",
@@ -175,10 +197,16 @@ export const createExtensionRule = (names: PostgresNames): Codec<CreateExtension
           let schema: string | undefined;
           let version: ExtensionVersion | undefined;
           let versionFirst = false;
+          let cascade = false;
           for (;;) {
-            yield* rejectExtensionForms(state);
+            yield* rejectFrom(state);
             const at = state.cursor;
-            if ((yield* take(state, words.schema)) !== undefined) {
+            if ((yield* take(state, words.cascade)) !== undefined) {
+              if (cascade) {
+                return yield* rejectAt(at, redundantOptions);
+              }
+              cascade = true;
+            } else if ((yield* take(state, words.schema)) !== undefined) {
               if (schema !== undefined) {
                 return yield* rejectAt(at, redundantOptions);
               }
@@ -197,6 +225,7 @@ export const createExtensionRule = (names: PostgresNames): Codec<CreateExtension
             _tag: "CreateExtension" as const,
             ifNotExists,
             ...name,
+            ...(cascade ? { cascade: true as const } : {}),
             ...(schema === undefined ? {} : { schema }),
             ...(version === undefined ? {} : { version }),
             ...(versionFirst ? { versionFirst: true as const } : {}),
@@ -218,16 +247,17 @@ export const createExtensionRule = (names: PostgresNames): Codec<CreateExtension
             `CREATE EXTENSION ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${name}`,
             ...(value.with === true ? ["WITH"] : []),
             ...(value.versionFirst === true ? [...version, ...schema] : [...schema, ...version]),
+            ...(value.cascade === true ? ["CASCADE"] : []),
           ].join(" ");
         }),
     }),
   );
 
-/** Builds `ALTER EXTENSION … UPDATE TO`; every other action is rejected by name. */
-export const alterExtensionRule = (names: PostgresNames): Codec<AlterExtensionUpdate> =>
+/** Builds `ALTER EXTENSION … UPDATE` and `SET SCHEMA`; `ADD` and `DROP` are rejected by name. */
+export const alterExtensionRule = (names: PostgresNames): Codec<AlterExtension> =>
   located(
-    "AlterExtensionUpdate",
-    make<AlterExtensionUpdate>({
+    "AlterExtension",
+    make<AlterExtension>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
@@ -239,27 +269,32 @@ export const alterExtensionRule = (names: PostgresNames): Codec<AlterExtensionUp
           }
           const name = yield* readExtensionName(names, state);
           const action = yield* tokenStart(state.cursor);
-          if ((yield* take(state, words.update)) === undefined) {
-            return yield* rejectAt(
-              action,
-              "supported syntax (ALTER EXTENSION actions other than UPDATE TO are not supported yet)",
-            );
+          if ((yield* take(state, words.update)) !== undefined) {
+            if ((yield* take(state, words.to)) === undefined) {
+              return finish(state, { _tag: "AlterExtensionUpdate" as const, ...name });
+            }
+            const version = yield* readExtensionVersion(names, state);
+            return finish(state, { _tag: "AlterExtensionUpdate" as const, ...name, version });
           }
-          if ((yield* take(state, words.to)) === undefined) {
-            return yield* rejectAt(
-              action,
-              "supported syntax (ALTER EXTENSION … UPDATE without TO is not supported yet: write the version)",
-            );
+          if ((yield* take(state, words.set)) !== undefined) {
+            yield* need(state, words.schema);
+            const schema = yield* readExtensionSchema(names, state);
+            return finish(state, { _tag: "AlterExtensionSetSchema" as const, ...name, schema });
           }
-          const version = yield* readExtensionVersion(names, state);
-          return finish(state, { _tag: "AlterExtensionUpdate" as const, ...name, version });
+          return yield* rejectAt(
+            action,
+            "supported syntax (ALTER EXTENSION actions other than UPDATE and SET SCHEMA are not supported yet)",
+          );
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          if (value.version === undefined) {
-            return yield* encodeError("An extension update names a version");
-          }
           const name = yield* encodeExtensionName(names, value);
+          if (value._tag === "AlterExtensionSetSchema") {
+            return `ALTER EXTENSION ${name} SET SCHEMA ${yield* names.columnId.encode(value.schema)}`;
+          }
+          if (value.version === undefined) {
+            return `ALTER EXTENSION ${name} UPDATE`;
+          }
           const version = yield* encodeExtensionVersion(names, value.version);
           return `ALTER EXTENSION ${name} UPDATE TO ${version}`;
         }),

@@ -1203,13 +1203,21 @@ const walk = (
         dropFunctions(node, statement);
         return true;
       }
-      case "AlterExtensionUpdate":
+      case "AlterExtensionSetSchema":
+      case "AlterExtensionUpdate": {
+        // `ALTER EXTENSION` is one codec for both actions, so its node is not named by the tag.
+        const action = node.children.find((child) => child.kind === "AlterExtension") ?? node;
+        addExtensionUse(occurrences, value.name, statement, identifiers(action)[0]!);
+        return true;
+      }
       case "DropExtension": {
-        addExtensionUse(occurrences, value.name, statement, identifiers(node)[0]!);
-        const found = names.extensions.live(extensionKeyOf(value.name));
-        if (value._tag === "DropExtension" && found !== undefined && applies) {
-          names.end(found, statement);
-        }
+        value.extensions.forEach((item, at) => {
+          addExtensionUse(occurrences, item.name, statement, identifiers(node)[at]!);
+          const found = names.extensions.live(extensionKeyOf(item.name));
+          if (found !== undefined && applies) {
+            names.end(found, statement);
+          }
+        });
         return true;
       }
       case "DropType": {

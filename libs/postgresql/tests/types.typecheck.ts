@@ -21,7 +21,7 @@ import type {
   AlterCollation,
   AlterDomain,
   AlterEventTrigger,
-  AlterExtensionUpdate,
+  AlterExtension,
   AlterFunctionStatement,
   AlterIndexStatement,
   AlterMaterializedViewStatement,
@@ -206,7 +206,7 @@ assertType<
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
-    | AlterExtensionUpdate
+    | AlterExtension
     | DropEventTrigger
     | DropExtension
     | DropFunction

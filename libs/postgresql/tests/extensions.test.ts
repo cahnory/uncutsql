@@ -21,6 +21,7 @@ import {
 import {
   extensionPositions,
   orderExtensions,
+  requiredExtensions,
   requirementProblems,
 } from "../src/model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../src/model/extensions/entry.ts";
@@ -61,6 +62,8 @@ test("declarations format as written, with keywords in the canonical case", () =
     'CREATE EXTENSION "uuid-ossp" WITH;',
     'CREATE EXTENSION "citext" VERSION "1.6" SCHEMA tools;',
     "CREATE EXTENSION citext SCHEMA tools VERSION '1.6';",
+    "CREATE EXTENSION citext CASCADE;",
+    "CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public CASCADE;",
     "CREATE EXTENSION citext VERSION beta;",
     'CREATE EXTENSION citext VERSION "beta";',
     "DECLARE EXTERNAL EXTENSION citext SCHEMA extensions;",
@@ -75,13 +78,12 @@ test("declarations format as written, with keywords in the canonical case", () =
   );
 });
 
-test("CASCADE, FROM, repeated clauses and qualified names are rejected by name", () => {
+test("FROM, repeated clauses, qualified names and a declared CASCADE are rejected by name", () => {
   const cascade =
-    /CASCADE is not supported yet: declare each required extension with its own CREATE EXTENSION/;
+    /CASCADE is not supported in a declaration: declare each required extension with its own DECLARE EXTERNAL EXTENSION/;
   const redundant = /conflicting or redundant options/;
   for (const [sql, message] of [
-    ["CREATE EXTENSION citext CASCADE", cascade],
-    ["CREATE EXTENSION citext WITH SCHEMA public CASCADE", cascade],
+    ["CREATE EXTENSION citext CASCADE CASCADE", redundant],
     ["DECLARE EXTERNAL EXTENSION citext SCHEMA x CASCADE", cascade],
     ["CREATE EXTENSION citext FROM unpackaged", /FROM old_version is not supported yet/],
     ["CREATE EXTENSION citext SCHEMA a SCHEMA b", redundant],
@@ -119,18 +121,6 @@ test("declarations map to managed and external extensions, in public without SCH
 
 test("declaration diagnostics are located at the extension name", () => {
   for (const [sql, code, name, message] of [
-    [
-      "CREATE EXTENSION postgis",
-      "UnknownExtension",
-      "postgis",
-      /^Extension postgis is not supported yet; supported extensions: btree_gin, btree_gist, .*vector$/,
-    ],
-    [
-      "DECLARE EXTERNAL EXTENSION supabase_vault SCHEMA vault",
-      "UnknownExtension",
-      "supabase_vault",
-      /not supported yet/,
-    ],
     [
       "CREATE EXTENSION IF NOT EXISTS plpgsql",
       "BuiltinExtension",
@@ -178,9 +168,11 @@ test("declaration diagnostics are located at the extension name", () => {
 const entry = (name: string, requires: readonly string[] = []): ExtensionEntry => ({
   accessMethods: [],
   comment: name,
+  defaultVersion: "1.0",
   functions: [],
   name,
   operatorClasses: [],
+  relocatable: true,
   requires,
   trusted: true,
   types: [],
@@ -278,7 +270,6 @@ test("values that PostgreSQL cannot write are refused", () => {
     [{ name: "citext" }],
     [{ name: "citext", schema: "public", version: 1 }],
     [{ extra: true, name: "citext", schema: "public" }],
-    [{ name: "postgis", schema: "public" }],
   ]) {
     const result = Effect.runSync(
       Effect.result(fromDatabaseSchema({ ...base, extensions } as unknown as DatabaseSchema)),
@@ -299,4 +290,39 @@ test("the canonical form keeps managed extensions and drops external ones", () =
     ["citext", "pg_trgm"],
   );
   assert.equal(canonical.externals, undefined);
+});
+
+test("CASCADE is a flag of CREATE EXTENSION, written last", () => {
+  assert.equal(
+    format("create extension citext cascade schema tools"),
+    "CREATE EXTENSION citext SCHEMA tools CASCADE;",
+  );
+  assert.deepEqual(parse("CREATE EXTENSION citext CASCADE")[0], {
+    _tag: "CreateExtension",
+    cascade: true,
+    ifNotExists: false,
+    name: "citext",
+  });
+});
+
+test("extensions the catalog does not list are accepted and recorded", () => {
+  const model = modelOf(`CREATE SCHEMA tools; CREATE EXTENSION postgis SCHEMA tools VERSION '3.4';
+    DECLARE EXTERNAL EXTENSION supabase_vault SCHEMA vault`);
+  assert.deepEqual(model.extensions, [{ name: "postgis", schema: "tools", version: "3.4" }]);
+  assert.deepEqual(model.externals?.extensions, [{ name: "supabase_vault", schema: "vault" }]);
+});
+
+test("CREATE EXTENSION … CASCADE declares the required extensions in the same schema", () => {
+  // No catalog extension requires another one (P1), so the closure is checked with its own entries.
+  assert.deepEqual(
+    requiredExtensions("aaa", (name) => dependent.get(name)),
+    ["cube", "earthdistance"],
+  );
+  // CASCADE adds nothing for an extension that requires nothing, nor for one the catalog does not list.
+  assert.deepEqual(modelOf("CREATE EXTENSION citext CASCADE").extensions, [
+    { name: "citext", schema: "public" },
+  ]);
+  assert.deepEqual(modelOf("CREATE EXTENSION postgis CASCADE").extensions, [
+    { name: "postgis", schema: "public" },
+  ]);
 });

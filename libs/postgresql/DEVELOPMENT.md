@@ -901,8 +901,7 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
   `codecs/declare-external.ts`, dispatched under `EXTENSION` and `DECLARE_EXTENSION`. The AST has
   `quoted` on a name or version written in quotes that canonical text leaves out, and
   `versionFirst` when `VERSION` precedes `SCHEMA`.
-- `toDatabaseSchema` reports at identity `{ name, schema }`: `UnknownExtension`,
-  `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
+- `toDatabaseSchema` reports at identity `{ name, schema }`: `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
   requires another, so only tests reach it), `UndeclaredNamespace`, `NameTooLong` and
   `IgnoredIfNotExists` for a differing repeat; core reports duplicates and
   `ExternalInManagedNamespace`.
@@ -4732,6 +4731,20 @@ ADR 0061 Decisions 12.2, 12.3 and 8.2; tests in `tests/row-security-flows.test.t
 **Reads and calls.** The `USING` and `WITH CHECK` of the applicable policies are read as part of the statement (columns of the table and relations their subqueries read, recursively, so a secured table read by a policy brings its own) and join `runCalls`: a volatile function in a policy gives `sideWrites: "every table"`.
 
 **Limit (Decision 12.3).** Replay does not know the role that runs a migration. A superuser, a `BYPASSRLS` role or, without `FORCE`, the table's owner sees every row, so the checks may ask an extra question (rows treated as filtered that are all written) but never miss one. Only the rows and reads are modelled: the `WITH CHECK` result is never decided statically.
+
+## Extensions: CASCADE, UPDATE, SET SCHEMA, DROP (PGO-11-2)
+
+ADR 0061 Decisions 13.1, 13.2, 13.5, 13.6 and the planner decisions 2 to 7; members are PGO-11-3.
+
+- **Catalog.** `ExtensionEntry` has `relocatable` and `defaultVersion` (PostgreSQL 18.7 control files; `vector` by hand, with the rest of its entry). `tests/native/…` `the extension catalog entry of X matches the server` asserts both against `pg_available_extensions` and `pg_available_extension_versions`. Every catalog extension is relocatable, so the 0A000 refusal of `SET SCHEMA` is tested with an injected `lookup` (`setExtensionSchema`).
+- **Codecs.** `CreateExtension.cascade` (any position among `SCHEMA`/`VERSION`, printed last; a repeat is a redundant option). `DECLARE EXTERNAL EXTENSION … CASCADE` is still refused. `ALTER EXTENSION` is one codec returning `AlterExtensionUpdate` (`version` absent without `TO`) or `AlterExtensionSetSchema`; `ADD` and `DROP` stay rejected until PGO-11-3. `DropExtension` is `{ extensions: { name, quoted? }[], ifExists?, cascade? }`. `FROM old_version` stays a parse error.
+- **Unlisted extensions** are accepted and recorded; `UnknownExtension` is gone. They provide nothing (`extensionByName(...)?` everywhere), so `DROP EXTENSION` of one cannot see dependents (Decision 15.3).
+- **CASCADE on create** declares the catalog's required extensions (`requiredExtensions`) not yet declared, in the same schema, unpinned; `extensionPositions` counts them as declared at that statement. No catalog entry requires another, so only unit tests with an injected lookup reach the closure.
+- **UPDATE without TO** pins `defaultVersion` (catalog) or removes the pin (unlisted).
+- **SET SCHEMA** (`setExtensionSchema`) follows PostgreSQL's order, checked natively: extension (42704), schema (3F000), already there (no change, even when not relocatable), then relocatability (0A000 `extension "x" does not support SET SCHEMA`). The model's types, calls and function keys named through the extension are requalified (`movedTo`, only those of the extension, not every name in the schema). Limits: `DECLARE EXTERNAL` objects that use its types keep the old schema (Decision 13, planner item 6); members are PGO-11-3.
+- **DROP EXTENSION** (`dropExtensions`): a list drops all or none (`saved` restores the structure, now shared in `alterations.ts`); `IF EXISTS` skips a name no statement declares, not an external one. Listed extensions may require one another. `CASCADE` also drops the managed extensions that require a dropped one, the indexes that use its access methods or operator classes, the **columns** of its types (not their tables), the functions that name its types, the views that use it, and the policies and rules that use it, each through the helper of its own `CASCADE` (`dropIndexes`, `dropColumn`, `removeViews`, `dropFunctions`). Any other user (a constraint, a default, a trigger, a domain, an external object) is `DependentObject` "…and DROP EXTENSION … CASCADE does not drop it in this model": PostgreSQL drops those, the model does not yet. A cascade that would leave a table without columns is `IncompatibleChange` (the model has no zero-column table). Data flow: `ColumnDropped` and `TableDropped` steps (`extensionDropLosses`, from `ReplayState.extensions`).
+- **Tests.** `tests/extensions.test.ts`, `tests/schema-extension-changes.test.ts`; native `tests/native/extensions.ts` compares the catalog and `pg_extension` of the replay written back, for CASCADE, lists, `IF EXISTS`, `RESTRICT`, `SET SCHEMA` and `UPDATE`.
+- **Breaking changes.** `UnknownExtension` is gone. `CreateExtension` gains `cascade`. `DropExtension` has `extensions` instead of `name`. `AlterExtensionUpdate.version` is optional; `AlterExtensionSetSchema` is new and `alterExtension` is `Codec<AlterExtension>`. `ExtensionEntry` gains `relocatable` and `defaultVersion`. `updateExtension` takes an optional version; `TypeUser` gains `view`; `ReplayState` gains `extensions`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

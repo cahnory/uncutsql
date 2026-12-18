@@ -1,11 +1,30 @@
-// `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION` (ADR 0036 slice S5-5), and what uses an
-// extension: its types, functions, index access methods and operator classes (ADR 0026).
-import type { DatabaseExtension, DatabaseIndex, DatabaseTable } from "@uncutsql/core";
+// `ALTER EXTENSION … UPDATE`, `SET SCHEMA` and `DROP EXTENSION` (ADR 0036 slice S5-5, ADR 0061
+// Decision 13), and what uses an extension: its types, functions, index access methods and operator
+// classes (ADR 0026).
+import { functionKey, policyKey, ruleKey, tableKey } from "@uncutsql/core";
+import type {
+  DatabaseExtension,
+  DatabaseFunction,
+  DatabaseIndex,
+  DatabasePolicy,
+  DatabaseRule,
+  DatabaseTable,
+  TableIdentity,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { dependentIndexes } from "./alter-index.ts";
-import { dropDependentTriggers, dropIndexes, dropViews, indexHolder } from "./alterations.ts";
+import {
+  dropColumn,
+  dropDependentTriggers,
+  dropFunctions,
+  dropIndexes,
+  dropViews,
+  indexHolder,
+  removeViews,
+  saved,
+} from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
@@ -15,10 +34,11 @@ import type { ExtensionEntry } from "./extensions/entry.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { writtenClassExtension } from "./extensions/indexes.ts";
 import { callableFunctions } from "./functions.ts";
-import { defaultNamespace } from "./identity.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
 import { viewExtensions } from "./materialized-views.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
+import { mapChildren } from "./query-nodes.ts";
 import { typeUsers } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
@@ -48,19 +68,28 @@ const notManaged = (state: ExtensionStructure, name: string): Refusal | undefine
       };
 };
 
-/** `ALTER EXTENSION … UPDATE TO`: the version is taken as written. */
+type CatalogLookup = (name: string) => ExtensionEntry | undefined;
+
+/**
+ * `ALTER EXTENSION … UPDATE [TO version]`: the version is taken as written. Without `TO`, a catalog
+ * extension is pinned to its default version; one the catalog does not list loses its pin, which
+ * means the server's default version (ADR 0061 Decision 13, planner item 3).
+ */
 export const updateExtension = (
   state: ExtensionStructure,
   name: string,
-  version: string,
+  version: string | undefined,
+  lookup: CatalogLookup = extensionByName,
 ): Refusal | undefined => {
   const refusal = notManaged(state, name);
   if (refusal !== undefined) {
     return refusal;
   }
+  const target = version ?? lookup(name)?.defaultVersion;
   state.extensions.forEach((item, at) => {
     if (item.name === name) {
-      state.extensions[at] = { ...item, version };
+      const { version: _pinned, ...rest } = item;
+      state.extensions[at] = target === undefined ? rest : { ...rest, version: target };
     }
   });
   return undefined;
@@ -117,6 +146,132 @@ const occurs = (state: ExtensionStructure, provision: Provision, value: unknown)
   );
 };
 
+/** The type `value` with the schema `to`, which `public` leaves out as the model writes it. */
+const retyped = (value: Node, to: string): Node => {
+  const { schema: _schema, ...rest } = value;
+  return to === defaultNamespace ? rest : { ...rest, schema: to };
+};
+
+/** `value` with the types and calls of the extension moved to the schema `to`. */
+const movedTo = (
+  state: ExtensionStructure,
+  provision: Provision,
+  to: string,
+  value: unknown,
+): unknown => {
+  const walk = (item: unknown, key?: string): unknown => {
+    if (Array.isArray(item)) {
+      const items = item.map((entry) => walk(entry, key));
+      return items.some((entry, at) => entry !== item[at]) ? items : item;
+    }
+    if (!isRecord(item)) {
+      return item;
+    }
+    if (
+      (key === "type" || key === "dataType" || key === "signature") &&
+      isTypeOf(provision, item)
+    ) {
+      return retyped(item, to);
+    }
+    const next = mapChildren(item, walk) as Node;
+    return next["_tag"] === "FunctionCall" && isCallOf(state, provision, next)
+      ? { ...next, schema: to }
+      : next;
+  };
+  return walk(value);
+};
+
+/**
+ * `ALTER EXTENSION … SET SCHEMA` (ADR 0061 Decision 13, planner item 4), in PostgreSQL's order
+ * (`AlterExtensionNamespace`, `extension.c`): the extension, the schema, then nothing to do when it
+ * is there already, then relocatability. A catalog extension moves with the types and functions the
+ * model names through it. One the catalog does not list moves alone: its `DECLARE EXTERNAL` objects
+ * stay where they are declared.
+ */
+export const setExtensionSchema = (
+  state: ExtensionStructure & { readonly namespaces: ReadonlyMap<string, unknown> },
+  name: string,
+  schema: string,
+  lookup: CatalogLookup = extensionByName,
+): Refusal | undefined => {
+  const refusal = notManaged(state, name);
+  if (refusal !== undefined) {
+    return refusal;
+  }
+  if (!state.namespaces.has(schema)) {
+    return {
+      code: "UndeclaredNamespace",
+      missing: JSON.stringify(["namespace", schema]),
+      reason: `schema "${schema}" does not exist, or no earlier statement declares it`,
+    };
+  }
+  const extension = state.extensions.find((item) => item.name === name)!;
+  const from = extension.schema ?? defaultNamespace;
+  if (from === schema) {
+    return undefined;
+  }
+  const entry = lookup(name);
+  if (entry !== undefined && !entry.relocatable) {
+    return {
+      code: "IncompatibleChange",
+      reason: `extension "${name}" does not support SET SCHEMA`,
+    };
+  }
+  if (entry !== undefined) {
+    moveProvision(state, { entry, schema: from }, schema);
+  }
+  state.extensions.forEach((item, at) => {
+    if (item.name === name) {
+      state.extensions[at] = { ...item, schema };
+    }
+  });
+  return undefined;
+};
+
+/** Every object of the model that names a type or function of the extension, requalified. */
+const moveProvision = (state: ExtensionStructure, provision: Provision, to: string): void => {
+  const move = <T>(item: T): T => movedTo(state, provision, to, item) as T;
+  const rekey = <T>(map: Map<string, T> | undefined, key: (item: T, was: string) => string) => {
+    if (map === undefined) {
+      return;
+    }
+    const entries = [...map].map(([was, item]) => {
+      const next = move(item);
+      return [key(next, was), next] as const;
+    });
+    map.clear();
+    entries.forEach(([at, item]) => map.set(at, item));
+  };
+  const same = (_item: unknown, was: string) => was;
+  rekey(state.relations, same);
+  rekey(state.views, same);
+  rekey(state.domains, same);
+  rekey(state.types, same);
+  rekey(state.triggers, same);
+  rekey(state.tableIndexes, same);
+  rekey(state.indexes, same);
+  rekey(state.eventTriggers, same);
+  rekey(state.rules, (item: DatabaseRule) => ruleKey(item));
+  rekey(state.policies, (item: DatabasePolicy) => policyKey(item));
+  const functions = new Map<string, string>();
+  rekey(state.functions, (item: DatabaseFunction, was) => {
+    const at = functionKey(item);
+    functions.set(was, at);
+    return at;
+  });
+  const moved = [...state.comments].map(([slot, text]) => {
+    const parts: unknown[] = JSON.parse(slot);
+    const owner =
+      Array.isArray(parts) && parts[0] === "function" ? functions.get(String(parts[1])) : undefined;
+    return [
+      owner === undefined ? slot : JSON.stringify([parts[0], owner, ...parts.slice(2)]),
+      text,
+    ] as const;
+  });
+  state.comments.clear();
+  moved.forEach(([slot, text]) => state.comments.set(slot, text));
+};
+
 /** Whether the index relies on an access method or operator class of the extension. */
 const indexUses = (
   { entry }: Provision,
@@ -152,9 +307,14 @@ const indexUses = (
 };
 
 /** The first object that uses the extension, as messages write it. */
-const userOf = (state: ExtensionStructure, extension: DatabaseExtension): string | undefined => {
-  const requiring = [...state.extensions, ...state.externalExtensions].find((item) =>
-    extensionByName(item.name)?.requires.includes(extension.name),
+const userOf = (
+  state: ExtensionStructure,
+  extension: DatabaseExtension,
+  dropping: ReadonlySet<string>,
+): string | undefined => {
+  const requiring = [...state.extensions, ...state.externalExtensions].find(
+    (item) =>
+      !dropping.has(item.name) && extensionByName(item.name)?.requires.includes(extension.name),
   );
   if (requiring !== undefined) {
     return `extension ${writtenName(requiring.name)}`;
@@ -191,16 +351,97 @@ const userOf = (state: ExtensionStructure, extension: DatabaseExtension): string
   return undefined;
 };
 
+/** What `DROP EXTENSION … CASCADE` drops besides the extension, found before anything changes. */
+interface Dependents {
+  readonly columns: readonly { readonly column: string; readonly table: string }[];
+  readonly functions: ReadonlyMap<string, string>;
+  readonly indexes: readonly TableIdentity[];
+  readonly policies: readonly DatabasePolicy[];
+  readonly rules: readonly DatabaseRule[];
+  readonly views: readonly string[];
+}
+
+const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+
 /**
- * `DROP EXTENSION`: refused while an object, external ones included, uses it. The plain indexes
- * that depend on it (`ALTER INDEX … DEPENDS ON EXTENSION`) are dropped with it; the index of a key
- * constraint is not, so that the extension is refused without `CASCADE` (checked natively).
+ * The objects that use the extension, as `CASCADE` drops them: the columns of its types (not their
+ * tables), the functions that name them, the views, policies, rules and indexes that use it. Any
+ * other user, and an external object, refuses: the model does not drop it.
  */
-export const dropExtension = (state: ExtensionStructure, name: string): Refusal | undefined => {
-  const refusal = notManaged(state, name);
-  if (refusal !== undefined) {
-    return refusal;
+const dependentsOf = (
+  state: ExtensionStructure,
+  extension: DatabaseExtension,
+  indexes: readonly TableIdentity[],
+): Dependents | Refusal => {
+  const entry = extensionByName(extension.name);
+  const found = {
+    columns: [] as { column: string; table: string }[],
+    functions: new Map<string, string>(),
+    indexes: [...indexes],
+    policies: [] as DatabasePolicy[],
+    rules: [] as DatabaseRule[],
+    views: [] as string[],
+  };
+  if (entry === undefined) {
+    return found;
   }
+  const provision = { entry, schema: extension.schema ?? defaultNamespace };
+  const named = new Set(indexes.map(tableKey));
+  for (const [key, list] of state.tableIndexes) {
+    const table = state.relations.get(key);
+    for (const index of list) {
+      const identity = relationIdentity(indexHolder(state, key).identity.schema, index.name);
+      if (!named.has(tableKey(identity)) && indexUses(provision, table?.columns ?? [], index)) {
+        found.indexes.push(identity);
+        named.add(tableKey(identity));
+      }
+    }
+  }
+  const dropped = new Set(found.indexes.map((identity) => label(identity)));
+  for (const [user, value, owner] of typeUsers(state)) {
+    if (user.startsWith("index ") && dropped.has(user.slice("index ".length))) {
+      continue;
+    }
+    if (!occurs(state, provision, value)) {
+      continue;
+    }
+    const reason = `${user} depends on extension ${writtenName(extension.name)}`;
+    if (
+      owner?.kind === "column" &&
+      (isTypeOf(provision, owner.dataType) || occurs(state, provision, owner.dataType))
+    ) {
+      found.columns.push(owner);
+    } else if (owner?.kind === "function") {
+      found.functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
+    } else if (owner?.kind === "view") {
+      found.views.push(owner.key);
+    } else if (owner?.kind === "policy") {
+      found.policies.push(owner.policy);
+    } else if (owner?.kind === "rule") {
+      found.rules.push(owner.rule);
+    } else {
+      return {
+        code: "DependentObject",
+        reason: `${reason}, and DROP EXTENSION … CASCADE does not drop it in this model`,
+      };
+    }
+  }
+  return found;
+};
+
+/**
+ * `DROP EXTENSION` of the extension `name`, whose dependents in `dropping` go with the statement.
+ * It is refused while an object, external ones included, uses it. The plain indexes that depend on
+ * it (`ALTER INDEX … DEPENDS ON EXTENSION`) are dropped with it; the index of a key constraint is
+ * not, so that the extension is refused without `CASCADE` (checked natively). With `cascade` the
+ * objects that use it go too (`dependentsOf`).
+ */
+const dropOne = (
+  state: ExtensionStructure,
+  name: string,
+  cascade: boolean,
+  dropping: ReadonlySet<string>,
+): Refusal | undefined => {
   const extension = state.extensions.find((item) => item.name === name)!;
   const { keys, plain } = dependentIndexes(state, name);
   const key = keys[0];
@@ -211,27 +452,65 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
     };
   }
   // The indexes that depend on the extension go with it: they use it in no other way.
-  const dropped = new Set(plain.map((item) => `${item.schema}.${item.name}`));
-  const user = userOf(
-    {
-      ...state,
-      tableIndexes: new Map(
-        [...state.tableIndexes].map(([table, indexes]) => [
-          table,
-          indexes.filter(
-            (index) => !dropped.has(`${indexHolder(state, table).identity.schema}.${index.name}`),
-          ),
-        ]),
-      ),
-    },
-    extension,
-  );
+  const gone = new Set(plain.map((item) => `${item.schema}.${item.name}`));
+  const without = {
+    ...state,
+    tableIndexes: new Map(
+      [...state.tableIndexes].map(([table, indexes]) => [
+        table,
+        indexes.filter(
+          (index) => !gone.has(`${indexHolder(state, table).identity.schema}.${index.name}`),
+        ),
+      ]),
+    ),
+  };
+  const user = userOf(without, extension, dropping);
+  let dependents: Dependents = {
+    columns: [],
+    functions: new Map(),
+    indexes: plain,
+    policies: [],
+    rules: [],
+    views: [],
+  };
   if (user !== undefined) {
-    return { code: "DependentObject", reason: `${user} depends on extension ${writtenName(name)}` };
+    const found =
+      cascade && !user.startsWith("extension ")
+        ? dependentsOf(without, extension, plain)
+        : undefined;
+    if (found === undefined || "code" in found) {
+      return (
+        found ?? {
+          code: "DependentObject",
+          reason: `${user} depends on extension ${writtenName(name)}`,
+        }
+      );
+    }
+    dependents = found;
   }
-  const dropping = dropIndexes(state, plain, false);
-  if (dropping !== undefined) {
-    return dropping;
+  dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
+  dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
+  const dropping_ = dropIndexes(state, dependents.indexes, false, cascade);
+  if (dropping_ !== undefined) {
+    return dropping_;
+  }
+  for (const { column, table } of dependents.columns) {
+    if (!state.relations.has(table)) {
+      continue;
+    }
+    const refused = dropColumn(state, table, column, true, true);
+    if (refused !== undefined) {
+      return refused;
+    }
+  }
+  const views = dependents.views.filter((view) => state.views.has(view));
+  if (views.length > 0) {
+    removeViews(state, views);
+  }
+  const functions = new Map([...dependents.functions].filter(([fn]) => state.functions.has(fn)));
+  const droppedFunctions = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
+  if (droppedFunctions !== undefined) {
+    return droppedFunctions;
   }
   // The triggers that depend on the extension go with it (`DEPENDS ON EXTENSION`, checked natively).
   dropDependentTriggers(state, name);
@@ -245,7 +524,7 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
       dependent.map((view) => view.identity),
       true,
       false,
-      false,
+      cascade,
     );
     if (viewDrop !== undefined) {
       return viewDrop;
@@ -258,4 +537,83 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
   }
   state.comments.delete(JSON.stringify(["extension", name]));
   return undefined;
+};
+
+/** What `DROP EXTENSION` takes: the names, `IF EXISTS` and `CASCADE`. */
+export interface ExtensionDrop {
+  readonly cascade: boolean;
+  readonly ifExists: boolean;
+  readonly names: readonly string[];
+}
+
+/**
+ * `DROP EXTENSION` of a list, all or none (ADR 0061 Decision 13.6). With `ifExists`, a name no
+ * statement declares is skipped. The listed extensions may require one another; without `cascade`
+ * an extension that requires a listed one refuses, and with it goes too, with what uses it.
+ */
+export const dropExtensions = (
+  state: ExtensionStructure,
+  { cascade, ifExists, names }: ExtensionDrop,
+): Refusal | undefined => {
+  const present: string[] = [];
+  for (const name of new Set(names)) {
+    const refusal = notManaged(state, name);
+    if (refusal === undefined) {
+      present.push(name);
+    } else if (!(ifExists && refusal.missing !== undefined)) {
+      return refusal;
+    }
+  }
+  const dropping = new Set(present);
+  if (cascade) {
+    for (const name of dropping) {
+      state.extensions
+        .filter((item) => extensionByName(item.name)?.requires.includes(name))
+        .forEach((item) => dropping.add(item.name));
+    }
+  }
+  const restore = saved(state);
+  for (const name of dropping) {
+    const refusal = dropOne(state, name, cascade, dropping);
+    if (refusal !== undefined) {
+      restore();
+      return refusal;
+    }
+  }
+  return undefined;
+};
+
+/** `DROP EXTENSION` of one extension, without `CASCADE`. */
+export const dropExtension = (state: ExtensionStructure, name: string): Refusal | undefined =>
+  dropExtensions(state, { cascade: false, ifExists: false, names: [name] });
+
+/** The columns and tables that a `DROP EXTENSION` drops from `state`, which is left as it was. */
+export const extensionDropLosses = (
+  state: ExtensionStructure,
+  drop: ExtensionDrop,
+): {
+  readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+  readonly tables: readonly TableIdentity[];
+} => {
+  const before = [...state.relations].map(([key, table]) => [key, table] as const);
+  const restore = saved(state);
+  const refusal = dropExtensions(state, drop);
+  const kept = state.relations;
+  const losses =
+    refusal === undefined
+      ? {
+          columns: before.flatMap(([key, table]) =>
+            kept.has(key)
+              ? table.columns
+                  .filter(
+                    (column) => !kept.get(key)!.columns.some((item) => item.name === column.name),
+                  )
+                  .map((column) => ({ column: column.name, table: table.identity }))
+              : [],
+          ),
+          tables: before.filter(([key]) => !kept.has(key)).map(([, table]) => table.identity),
+        }
+      : { columns: [], tables: [] };
+  restore();
+  return losses;
 };

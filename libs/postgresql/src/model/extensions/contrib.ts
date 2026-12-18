@@ -8,6 +8,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "support for indexing common datatypes in GIN",
+    defaultVersion: "1.3",
     functions: [
       immutable("gin_enum_cmp", ["anyenum", "anyenum"], "integer"),
       immutable("gin_numeric_cmp", ["numeric", "numeric"], "integer"),
@@ -44,6 +45,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
       operatorClass("gin", "varbit_ops", "bit varying", true),
       operatorClass("gin", "varchar_ops", "character varying", true),
     ],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [],
@@ -51,6 +53,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "support for indexing common datatypes in GiST",
+    defaultVersion: "1.8",
     functions: [
       immutable("cash_dist", ["money", "money"], "money"),
       immutable("date_dist", ["date", "date"], "integer"),
@@ -99,6 +102,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
       operatorClass("gist", "gist_uuid_ops", "uuid", true),
       operatorClass("gist", "gist_vbit_ops", "bit varying", true),
     ],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [
@@ -113,6 +117,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "data type for case-insensitive character strings",
+    defaultVersion: "1.8",
     functions: [
       immutable("citext", ["boolean"], "citext"),
       immutable("citext", ["character"], "citext"),
@@ -164,6 +169,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
       operatorClass("btree", "citext_pattern_ops", "citext"),
       operatorClass("hash", "citext_ops", "citext", true),
     ],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [{ arrays: true, modifier: "none", name: "citext", storage: "EXTENDED" }],
@@ -171,6 +177,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "determine similarities and distance between strings",
+    defaultVersion: "1.2",
     functions: [
       immutable("daitch_mokotoff", ["text"], "text[]"),
       immutable("difference", ["text", "text"], "integer"),
@@ -190,6 +197,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     name: "fuzzystrmatch",
     operatorClasses: [],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [],
@@ -197,6 +205,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "data type for storing sets of (key, value) pairs",
+    defaultVersion: "1.8",
     functions: [
       immutable("akeys", ["hstore"], "text[]"),
       immutable("avals", ["hstore"], "text[]"),
@@ -248,6 +257,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
       operatorClass("gist", "gist_hstore_ops", "hstore", true),
       operatorClass("hash", "hash_hstore_ops", "hstore", true),
     ],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [
@@ -258,6 +268,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "track planning and execution statistics of all SQL statements executed",
+    defaultVersion: "1.12",
     functions: [
       volatile("pg_stat_statements", ["boolean"], "SETOF record"),
       volatile("pg_stat_statements_info", [], "record"),
@@ -270,6 +281,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     name: "pg_stat_statements",
     operatorClasses: [],
+    relocatable: true,
     requires: [],
     trusted: false,
     types: [
@@ -280,6 +292,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "text similarity measurement and index searching based on trigrams",
+    defaultVersion: "1.6",
     functions: [
       volatile("set_limit", ["real"], "real"),
       stable("show_limit", [], "real"),
@@ -303,6 +316,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
       operatorClass("gin", "gin_trgm_ops", "text"),
       operatorClass("gist", "gist_trgm_ops", "text"),
     ],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [{ arrays: true, modifier: "none", name: "gtrgm", storage: "PLAIN" }],
@@ -310,6 +324,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "cryptographic functions",
+    defaultVersion: "1.4",
     functions: [
       immutable("armor", ["bytea"], "text"),
       immutable("armor", ["bytea", "text[]", "text[]"], "text"),
@@ -351,6 +366,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     name: "pgcrypto",
     operatorClasses: [],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [],
@@ -358,6 +374,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "show tuple-level statistics",
+    defaultVersion: "1.5",
     functions: [
       volatile("pg_relpages", ["regclass"], "bigint"),
       volatile("pg_relpages", ["text"], "bigint"),
@@ -371,6 +388,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     name: "pgstattuple",
     operatorClasses: [],
+    relocatable: true,
     requires: [],
     trusted: false,
     types: [],
@@ -378,6 +396,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
   {
     accessMethods: [],
     comment: "generate universally unique identifiers (UUIDs)",
+    defaultVersion: "1.1",
     functions: [
       volatile("uuid_generate_v1", [], "uuid"),
       volatile("uuid_generate_v1mc", [], "uuid"),
@@ -392,6 +411,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     name: "uuid-ossp",
     operatorClasses: [],
+    relocatable: true,
     requires: [],
     trusted: true,
     types: [],

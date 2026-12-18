@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **66.8%**. Of 1856 forms, 1238 are covered, 5 partial and 613 missing; 2505 of 3989 probes parse.
+Coverage: **67.0%**. Of 1856 forms, 1242 are covered, 3 partial and 611 missing; 2513 of 3989 probes parse.
 
-Modelled: **65.2%**. Of 3989 probes, 2423 are modelled, 0 refused by design, 3 not modelled yet, 79 blocked by setup and 0 defects; 1484 do not parse.
+Modelled: **65.4%**. Of 3989 probes, 2431 are modelled, 0 refused by design, 3 not modelled yet, 79 blocked by setup and 0 defects; 1476 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -56,7 +56,7 @@ Model defects: none.
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 7.0% | 67 | 4 | 2 | 61 | 10 / 78 | 7.0% | 10 / 78 | 0 | 0 | 0 | 0 |
+| [EXTENSION](#extension) | 11.9% | 67 | 8 | 0 | 59 | 18 / 78 | 11.9% | 18 / 78 | 0 | 0 | 0 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 66.8% | 1856 | 1238 | 5 | 613 | 2505 / 3989 | 65.2% | 2423 / 3989 | 0 | 3 | 79 | 0 |
+| **All** | 67.0% | 1856 | 1242 | 3 | 611 | 2513 / 3989 | 65.4% | 2431 / 3989 | 0 | 3 | 79 | 0 |
 
 ## CREATE TABLE
 
@@ -1324,9 +1324,9 @@ Model defects: none.
 | [CREATE EXTENSION IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE EXTENSION … [ WITH ] SCHEMA schema_name](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE EXTENSION … [ WITH ] VERSION version](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -1386,14 +1386,10 @@ Model defects: none.
 | [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | partial | 1 / 5 | partial | 1 / 5 |
+| [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE EXTENSION … CASCADE: `CREATE EXTENSION earthdistance CASCADE`
-- CREATE EXTENSION … CASCADE: `CREATE EXTENSION IF NOT EXISTS earthdistance WITH SCHEMA public VERSION '1.2' CASCADE`
-- ALTER EXTENSION … UPDATE [ TO new_version ]: `ALTER EXTENSION fuzzystrmatch UPDATE`
-- ALTER EXTENSION … SET SCHEMA: `ALTER EXTENSION fuzzystrmatch SET SCHEMA obj_s`
 - ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am`
 - ALTER EXTENSION … ADD AGGREGATE: `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag(int)`
 - ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)`
@@ -1454,10 +1450,6 @@ Model defects: none.
 - ALTER EXTENSION … DROP VIEW: `ALTER EXTENSION fuzzystrmatch DROP VIEW obj_view`
 - ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_star(*)`
 - ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_os(float8 ORDER BY anyelement)`
-- DROP EXTENSION: `DROP EXTENSION IF EXISTS fuzzystrmatch`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch, pg_trgm`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch CASCADE`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch RESTRICT`
 
 </details>
 

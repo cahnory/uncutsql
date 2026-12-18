@@ -307,11 +307,11 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 
 Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:memberOf`); catalog relocatability and default version; CASCADE, UPDATE and SET SCHEMA of unlisted extensions (ADR 0061 Decision 13). How the model records a dropped `plpgsql` (Decision 13.4) awaits the user's decision.
 
-- [ ] `CREATE EXTENSION … CASCADE` (the catalog's requirements declared in the same schema); `ALTER EXTENSION … UPDATE` without `TO`, `SET SCHEMA` with relocatability from the catalog (ADR 0061 Decisions 13.1, 13.2).
+- [x] `CREATE EXTENSION … CASCADE` (the catalog's requirements declared in the same schema); `ALTER EXTENSION … UPDATE` without `TO`, `SET SCHEMA` with relocatability from the catalog (ADR 0061 Decisions 13.1, 13.2). PGO-11-2 done: [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Extensions: CASCADE, UPDATE, SET SCHEMA, DROP".
 - [ ] `ALTER EXTENSION … ADD | DROP` of every member kind this dialect models (schemas, tables, sequences, views, materialized views, functions, procedures, routines, aggregates, types, domains, collations, event triggers); members recorded, written after their objects, dropped with the extension; a dropped catalog member becomes an external object (Decision 13.3). The other member kinds parse and are `NotModelledYet` (Decision 15.2).
 - [ ] `plpgsql` present in every database: `CREATE EXTENSION plpgsql` refused as PostgreSQL refuses it, `DROP EXTENSION plpgsql` modelled, `BuiltinExtension` removed; the model's record chosen so that generated output stays unchanged (Decision 13.4).
-- [ ] Extensions the catalog does not list are accepted and recorded; their objects are declared through `DECLARE EXTERNAL` (ADR 0061 Decision 13.5).
-- [ ] `DROP EXTENSION` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`, members and their dependents (Decision 13.6).
+- [x] Extensions the catalog does not list are accepted and recorded; their objects are declared through `DECLARE EXTERNAL` (ADR 0061 Decision 13.5). PGO-11-2 done; `UnknownExtension` is gone.
+- [ ] `DROP EXTENSION` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`, members and their dependents (Decision 13.6). Lists, options and the dependents `dropExtension` finds are done (PGO-11-2); members wait for PGO-11-3.
 - [ ] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively.
 
 **Acceptance:** the coverage report shows `EXTENSION` covered, and modelled except the 32 member forms owned by the catalog objects roadmap. A native test per member kind compares `pg_depend` after `ADD` and `DROP`.
