@@ -146,7 +146,7 @@ const decodeWord = (state: Reader, names: PostgresNames): Effect.Effect<string, 
   Effect.map(need(state, names.columnLabel), (word) => word.toUpperCase());
 
 /** `[-|+] number`, an integer as PostgreSQL's `NumericOnly` reads it. */
-const decodeSigned = (state: Reader): Effect.Effect<string, ParseError> =>
+export const decodeSigned = (state: Reader): Effect.Effect<string, ParseError> =>
   Effect.gen(function* () {
     const negative = (yield* take(state, minus)) !== undefined;
     if (!negative) {

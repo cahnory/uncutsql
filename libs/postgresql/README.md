@@ -915,7 +915,11 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN` (of tables and views),
   `SEQUENCE`, `INDEX`, `CONSTRAINT … ON` (primary key, unique, foreign key and check),
-  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION` (with its argument types) and `EXTENSION`.
+  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION`, `PROCEDURE` and `ROUTINE` (with their argument types,
+  or by name alone when it is unique), `AGGREGATE` (with its signature), `EXTENSION`,
+  `EVENT TRIGGER`, `RULE … ON`, `POLICY … ON`, `STATISTICS`, `DOMAIN`, `COLLATION` and
+  `CONSTRAINT … ON DOMAIN`. A comment follows its object through renames and moves, and is lost
+  when the object is dropped and created again.
 - Write the statement after the object it names. Constraints and indexes are named by their
   written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary
   key or unique constraint takes no comment of its own: comment on the constraint.
@@ -926,9 +930,12 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS ''` (write `IS NULL`), `FUNCTION` without
-  parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
-  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind.
+- Not supported yet: `IS ''` (write `IS NULL`) and `NOT NULL` constraints of tables. The other
+  kinds PostgreSQL comments on (`DATABASE`, `ROLE`, `CAST`, `OPERATOR`, `TABLESPACE`, text search
+  objects and so on) parse and are reported as not modelled yet.
+- Migrations do not write the comments of `EVENT TRIGGER`, `RULE`, `POLICY`, `STATISTICS`,
+  `DOMAIN`, `COLLATION` and `CONSTRAINT … ON DOMAIN` yet; a schema written back from a model
+  has them.
 
 Migrations write comments near the end of the script, once every object has its final shape:
 

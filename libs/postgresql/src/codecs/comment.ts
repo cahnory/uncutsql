@@ -3,9 +3,11 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
+import { routineReferenceCodec } from "./alter-function.ts";
+import type { RoutineReference } from "./alter-function.ts";
+import { decodeSigned } from "./create-aggregate.ts";
+import type { AggregateSignature } from "./create-aggregate.ts";
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
-import { functionType } from "./create-function.ts";
-import { readArgument } from "./create-function.ts";
 import {
   closeParen,
   comma,
@@ -22,23 +24,61 @@ import {
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
-import { keyword, stringValue } from "./lexical.ts";
+import { anyOperator, keyword, numberValue, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
-/** One argument of a function signature, as `pg_get_function_identity_arguments` writes it. */
-export interface CommentArgument {
-  readonly mode?: "IN" | "INOUT" | "VARIADIC";
-  readonly name?: string;
-  readonly type: TypeName;
-}
+/** The kinds named by one name. */
+type NamedKind =
+  | "ACCESS METHOD"
+  | "DATABASE"
+  | "EVENT TRIGGER"
+  | "EXTENSION"
+  | "FOREIGN DATA WRAPPER"
+  | "LANGUAGE"
+  | "PUBLICATION"
+  | "ROLE"
+  | "SCHEMA"
+  | "SERVER"
+  | "SUBSCRIPTION"
+  | "TABLESPACE";
 
-type RelationKind = "INDEX" | "MATERIALIZED VIEW" | "SEQUENCE" | "TABLE" | "TYPE" | "VIEW";
+/** The kinds named by `[schema.]name`. */
+type OnTableTarget = Extract<
+  CommentTarget,
+  { readonly kind: "CONSTRAINT" | "POLICY" | "RULE" | "TRIGGER" }
+>;
 
-/** The object a `COMMENT ON` names. `table` is the relation of a column, constraint or trigger. */
+type RoutineTarget = Extract<
+  CommentTarget,
+  { readonly kind: "FUNCTION" | "PROCEDURE" | "ROUTINE" }
+>;
+
+type QualifiedKind =
+  | "COLLATION"
+  | "CONVERSION"
+  | "DOMAIN"
+  | "FOREIGN TABLE"
+  | "INDEX"
+  | "MATERIALIZED VIEW"
+  | "SEQUENCE"
+  | "STATISTICS"
+  | "TABLE"
+  | "TEXT SEARCH CONFIGURATION"
+  | "TEXT SEARCH DICTIONARY"
+  | "TEXT SEARCH PARSER"
+  | "TEXT SEARCH TEMPLATE"
+  | "TYPE"
+  | "VIEW";
+
+/**
+ * The object a `COMMENT ON` names (PostgreSQL `CommentStmt`). `table` is the relation of a column,
+ * constraint, policy, rule or trigger. `PROCEDURAL LANGUAGE` is `LANGUAGE`. A routine name has no
+ * `arguments` when no list is written. In an `OPERATOR`, an absent `left` or `right` is `NONE`.
+ */
 export type CommentTarget =
-  | { readonly kind: "EXTENSION" | "SCHEMA"; readonly name: string }
-  | { readonly kind: RelationKind; readonly name: string; readonly schema?: string }
+  | { readonly kind: NamedKind; readonly name: string }
+  | { readonly kind: QualifiedKind; readonly name: string; readonly schema?: string }
   | {
       readonly column: string;
       readonly kind: "COLUMN";
@@ -46,17 +86,40 @@ export type CommentTarget =
       readonly table: string;
     }
   | {
-      readonly kind: "CONSTRAINT" | "TRIGGER";
+      readonly kind: "CONSTRAINT" | "POLICY" | "RULE" | "TRIGGER";
       readonly name: string;
       readonly schema?: string;
       readonly table: string;
     }
   | {
-      readonly arguments: readonly CommentArgument[];
-      readonly kind: "FUNCTION";
+      readonly domain: string;
+      readonly kind: "DOMAIN CONSTRAINT";
       readonly name: string;
       readonly schema?: string;
-    };
+    }
+  | ({ readonly kind: "FUNCTION" | "PROCEDURE" | "ROUTINE" } & Omit<RoutineReference, "signature">)
+  | {
+      readonly kind: "AGGREGATE";
+      readonly name: string;
+      readonly schema?: string;
+      readonly signature: AggregateSignature;
+    }
+  | { readonly kind: "CAST"; readonly source: TypeName; readonly target: TypeName }
+  | { readonly kind: "LARGE OBJECT"; readonly oid: string }
+  | {
+      readonly kind: "OPERATOR";
+      readonly left?: TypeName;
+      readonly name: string;
+      readonly right?: TypeName;
+      readonly schema?: string;
+    }
+  | {
+      readonly kind: "OPERATOR CLASS" | "OPERATOR FAMILY";
+      readonly method: string;
+      readonly name: string;
+      readonly schema?: string;
+    }
+  | { readonly kind: "TRANSFORM"; readonly language: string; readonly type: TypeName };
 
 /**
  * `COMMENT ON target IS string | NULL` (ADR 0029 Decision 1, ADR 0036). `text` is the decoded
@@ -75,115 +138,100 @@ export interface CommentOnRules {
 }
 
 const words = {
+  as: keyword("AS"),
   comment: keyword("COMMENT"),
   domain: keyword("DOMAIN"),
-  in: keyword("IN"),
-  inOut: phrase("IN OUT"),
-  inout: keyword("INOUT"),
+  for: keyword("FOR"),
   is: keyword("IS"),
+  language: keyword("LANGUAGE"),
+  none: keyword("NONE"),
   null: keyword("NULL"),
   on: keyword("ON"),
-  out: keyword("OUT"),
-  variadic: keyword("VARIADIC"),
+  using: keyword("USING"),
 };
 
-const supportedKinds = [
-  "COLUMN",
-  "CONSTRAINT",
-  "EXTENSION",
-  "FUNCTION",
-  "INDEX",
-  "MATERIALIZED VIEW",
-  "SCHEMA",
-  "SEQUENCE",
-  "TABLE",
-  "TRIGGER",
-  "TYPE",
-  "VIEW",
-] as const;
+/** How the name after the kind is read; `Word` kinds encode as written. */
+type Shape =
+  | "aggregate"
+  | "cast"
+  | "column"
+  | "constraint"
+  | "extension"
+  | "function"
+  | "largeObject"
+  | "name"
+  | "onTable"
+  | "operator"
+  | "operatorClass"
+  | "qualified"
+  | "transform";
 
-const kindWords = supportedKinds.map((kind) => [kind, phrase(kind)] as const);
+/** Every kind PostgreSQL comments on, alphabetically. A longer phrase comes before its first word. */
+const kinds: readonly (readonly [string, Shape])[] = [
+  ["ACCESS METHOD", "name"],
+  ["AGGREGATE", "aggregate"],
+  ["CAST", "cast"],
+  ["COLLATION", "qualified"],
+  ["COLUMN", "column"],
+  ["CONSTRAINT", "constraint"],
+  ["CONVERSION", "qualified"],
+  ["DATABASE", "name"],
+  ["DOMAIN", "qualified"],
+  ["EVENT TRIGGER", "name"],
+  ["EXTENSION", "extension"],
+  ["FOREIGN DATA WRAPPER", "name"],
+  ["FOREIGN TABLE", "qualified"],
+  ["FUNCTION", "function"],
+  ["INDEX", "qualified"],
+  ["LANGUAGE", "name"],
+  ["LARGE OBJECT", "largeObject"],
+  ["MATERIALIZED VIEW", "qualified"],
+  ["OPERATOR CLASS", "operatorClass"],
+  ["OPERATOR FAMILY", "operatorClass"],
+  ["OPERATOR", "operator"],
+  ["POLICY", "onTable"],
+  ["PROCEDURAL LANGUAGE", "name"],
+  ["PROCEDURE", "function"],
+  ["PUBLICATION", "name"],
+  ["ROLE", "name"],
+  ["ROUTINE", "function"],
+  ["RULE", "onTable"],
+  ["SCHEMA", "name"],
+  ["SEQUENCE", "qualified"],
+  ["SERVER", "name"],
+  ["STATISTICS", "qualified"],
+  ["SUBSCRIPTION", "name"],
+  ["TABLE", "qualified"],
+  ["TABLESPACE", "name"],
+  ["TEXT SEARCH CONFIGURATION", "qualified"],
+  ["TEXT SEARCH DICTIONARY", "qualified"],
+  ["TEXT SEARCH PARSER", "qualified"],
+  ["TEXT SEARCH TEMPLATE", "qualified"],
+  ["TRANSFORM", "transform"],
+  ["TRIGGER", "onTable"],
+  ["TYPE", "qualified"],
+  ["VIEW", "qualified"],
+];
 
-/** Every other kind PostgreSQL comments on. A longer phrase comes before its first word. */
-const rejectedKinds = [
-  "ACCESS METHOD",
-  "AGGREGATE",
-  "CAST",
-  "COLLATION",
-  "CONVERSION",
-  "DATABASE",
-  "DOMAIN",
-  "EVENT TRIGGER",
-  "FOREIGN DATA WRAPPER",
-  "FOREIGN TABLE",
-  "LANGUAGE",
-  "LARGE OBJECT",
-  "OPERATOR CLASS",
-  "OPERATOR FAMILY",
-  "OPERATOR",
-  "POLICY",
-  "PROCEDURAL LANGUAGE",
-  "PROCEDURE",
-  "PUBLICATION",
-  "ROLE",
-  "ROUTINE",
-  "RULE",
-  "SERVER",
-  "STATISTICS",
-  "SUBSCRIPTION",
-  "TABLESPACE",
-  "TEXT SEARCH CONFIGURATION",
-  "TEXT SEARCH DICTIONARY",
-  "TEXT SEARCH PARSER",
-  "TEXT SEARCH TEMPLATE",
-  "TRANSFORM",
-].map((kind) => [kind, phrase(kind)] as const);
+const kindWords = kinds.map(([kind, shape]) => [kind, shape, phrase(kind)] as const);
 
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
+const shapeOf = new Map<string, Shape>(kinds);
 
 const emptyComment =
   "supported syntax (IS '' is not supported yet: write IS NULL to remove a comment)";
 
-const missingArguments =
-  "supported syntax (COMMENT ON FUNCTION without argument types is not supported yet: write the argument types)";
-
-const expectedKind = `${supportedKinds.slice(0, -1).join(", ")} or ${supportedKinds.at(-1)}`;
+const expectedKind = `${kinds
+  .filter(([kind]) => kind !== "PROCEDURAL LANGUAGE")
+  .map(([kind]) => kind)
+  .slice(0, -1)
+  .join(", ")} or VIEW`;
 
 const qualifiedName = (name: string, schema: string | undefined): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
-/** Builds `COMMENT ON`; the targets and strings outside ADR 0029 Decision 1 are rejected by name. */
+/** Builds `COMMENT ON`, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
 export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
-  const argumentType = functionType(typeName);
-
-  const decodeArgument = (state: Reader): Effect.Effect<CommentArgument, ParseError> =>
-    Effect.gen(function* () {
-      for (const [form, what] of [
-        [words.inOut, "IN OUT"],
-        [words.out, "OUT"],
-      ] as const) {
-        if (yield* peek(state, form)) {
-          return yield* rejectAt(
-            state.cursor,
-            notYet(`an ${what} argument in a COMMENT ON FUNCTION signature`),
-          );
-        }
-      }
-      const mode =
-        (yield* take(state, words.inout)) !== undefined
-          ? ("INOUT" as const)
-          : (yield* take(state, words.in)) !== undefined
-            ? ("IN" as const)
-            : (yield* take(state, words.variadic)) !== undefined
-              ? ("VARIADIC" as const)
-              : undefined;
-      const { name, type } = yield* readArgument(state, names, argumentType);
-      return {
-        ...(mode === undefined ? {} : { mode }),
-        ...(name === undefined ? {} : { name }),
-        type,
-      };
-    });
+  const reference = routineReferenceCodec(names, typeName);
 
   /** `relation.column` or `schema.relation.column`. */
   const decodeColumn = (state: Reader): Effect.Effect<CommentTarget, ParseError> =>
@@ -194,7 +242,10 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       if ((yield* take(state, dot)) !== undefined) {
         parts.push(yield* need(state, names.columnLabel));
         if (yield* peek(state, dot)) {
-          return yield* rejectAt(state.cursor, notYet("a database-qualified column name"));
+          return yield* rejectAt(
+            state.cursor,
+            "supported syntax (a database-qualified column name is not supported yet)",
+          );
         }
       }
       const [column, table, schema] = parts.reverse() as [string, string, string?];
@@ -206,61 +257,142 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       };
     });
 
-  const decodeNamed = (
-    kind: Exclude<(typeof supportedKinds)[number], "COLUMN">,
+  /** `any_operator`: an operator, optionally after `schema.`. */
+  const decodeOperatorName = (
+    state: Reader,
+  ): Effect.Effect<{ readonly name: string; readonly schema?: string }, ParseError> =>
+    Effect.gen(function* () {
+      const bare = yield* take(state, anyOperator);
+      if (bare !== undefined) {
+        return { name: bare.value };
+      }
+      const schema = yield* need(state, names.columnId);
+      yield* need(state, dot);
+      return { name: yield* need(state, anyOperator), schema };
+    });
+
+  const decodeOperatorType = (state: Reader): Effect.Effect<TypeName | undefined, ParseError> =>
+    Effect.gen(function* () {
+      return (yield* take(state, words.none)) === undefined
+        ? yield* need(state, typeName)
+        : undefined;
+    });
+
+  const decodeShape = (
+    kind: string,
+    shape: Shape,
     state: Reader,
   ): Effect.Effect<CommentTarget, ParseError> =>
     Effect.gen(function* () {
-      switch (kind) {
-        case "EXTENSION":
-          return { kind, name: (yield* readExtensionName(names, state)).name };
-        case "SCHEMA":
-          return { kind, name: yield* need(state, names.columnId) };
-        case "CONSTRAINT":
-        case "TRIGGER": {
+      switch (shape) {
+        case "column":
+          return yield* decodeColumn(state);
+        case "extension":
+          return {
+            kind: "EXTENSION" as const,
+            name: (yield* readExtensionName(names, state)).name,
+          };
+        case "name":
+          return {
+            kind: (kind === "PROCEDURAL LANGUAGE" ? "LANGUAGE" : kind) as NamedKind,
+            name: yield* need(state, names.columnId),
+          };
+        case "qualified": {
+          const { name, schema } = yield* decodeQualifiedName(names, state);
+          return { kind: kind as QualifiedKind, name, ...(schema === undefined ? {} : { schema }) };
+        }
+        case "onTable": {
           const name = yield* need(state, names.columnId);
           yield* need(state, words.on);
-          if (kind === "CONSTRAINT") {
-            // `ON domain` alone names a table called domain.
-            const probe: Reader = { cursor: state.cursor, nodes: [] };
-            if (
-              (yield* take(probe, words.domain)) !== undefined &&
-              (yield* peek(probe, names.columnId))
-            ) {
-              return yield* rejectAt(state.cursor, notYet("COMMENT ON CONSTRAINT … ON DOMAIN"));
-            }
-          }
           const relation = yield* decodeQualifiedName(names, state);
           return {
-            kind,
+            kind: kind as "POLICY" | "RULE" | "TRIGGER",
             name,
             ...(relation.schema === undefined ? {} : { schema: relation.schema }),
             table: relation.name,
           };
         }
-        case "FUNCTION": {
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          const at = yield* tokenStart(state.cursor);
-          if ((yield* take(state, openParen)) === undefined) {
-            return yield* rejectAt(at, missingArguments);
+        case "constraint": {
+          const name = yield* need(state, names.columnId);
+          yield* need(state, words.on);
+          // `ON domain` alone names a table called domain.
+          const probe: Reader = { cursor: state.cursor, nodes: [] };
+          const onDomain =
+            (yield* take(probe, words.domain)) !== undefined &&
+            (yield* peek(probe, names.columnId));
+          if (onDomain) {
+            yield* need(state, words.domain);
           }
-          const parameters: CommentArgument[] = [];
-          if ((yield* take(state, closeParen)) === undefined) {
-            do {
-              parameters.push(yield* decodeArgument(state));
-            } while ((yield* take(state, comma)) !== undefined);
-            yield* need(state, closeParen);
-          }
+          const relation = yield* decodeQualifiedName(names, state);
+          const schema = relation.schema === undefined ? {} : { schema: relation.schema };
+          return onDomain
+            ? { domain: relation.name, kind: "DOMAIN CONSTRAINT" as const, name, ...schema }
+            : { kind: "CONSTRAINT" as const, name, ...schema, table: relation.name };
+        }
+        case "function": {
+          const { name, schema, ...rest } = yield* reference.decode(state);
           return {
-            arguments: parameters,
-            kind,
+            kind: kind as "FUNCTION" | "PROCEDURE" | "ROUTINE",
+            name,
+            ...(schema === undefined ? {} : { schema }),
+            ...("arguments" in rest ? { arguments: rest.arguments } : {}),
+          } as CommentTarget;
+        }
+        case "aggregate": {
+          const { name, schema, signature } = yield* reference.decode(state, true);
+          return {
+            kind: "AGGREGATE" as const,
+            name,
+            ...(schema === undefined ? {} : { schema }),
+            signature: signature!,
+          };
+        }
+        case "cast": {
+          yield* need(state, openParen);
+          const source = yield* need(state, typeName);
+          yield* need(state, words.as);
+          const target = yield* need(state, typeName);
+          yield* need(state, closeParen);
+          return { kind: "CAST" as const, source, target };
+        }
+        case "largeObject":
+          return { kind: "LARGE OBJECT" as const, oid: yield* decodeSigned(state) };
+        case "operator": {
+          const { name, schema } = yield* decodeOperatorName(state);
+          yield* need(state, openParen);
+          const at = yield* tokenStart(state.cursor);
+          const left = yield* decodeOperatorType(state);
+          if ((yield* take(state, comma)) === undefined) {
+            return yield* rejectAt(
+              at,
+              "supported syntax (missing argument: use NONE to denote the missing argument of a unary operator)",
+            );
+          }
+          const right = yield* decodeOperatorType(state);
+          yield* need(state, closeParen);
+          return {
+            kind: "OPERATOR" as const,
+            ...(left === undefined ? {} : { left }),
+            name,
+            ...(right === undefined ? {} : { right }),
+            ...(schema === undefined ? {} : { schema }),
+          };
+        }
+        case "operatorClass": {
+          const { name, schema } = yield* decodeQualifiedName(names, state);
+          yield* need(state, words.using);
+          return {
+            kind: kind as "OPERATOR CLASS" | "OPERATOR FAMILY",
+            method: yield* need(state, names.columnId),
             name,
             ...(schema === undefined ? {} : { schema }),
           };
         }
-        default: {
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          return { kind, name, ...(schema === undefined ? {} : { schema }) };
+        case "transform": {
+          yield* need(state, words.for);
+          const type = yield* need(state, typeName);
+          yield* need(state, words.language);
+          return { kind: "TRANSFORM" as const, language: yield* need(state, names.columnId), type };
         }
       }
     });
@@ -268,73 +400,99 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
   const decodeTarget = (state: Reader): Effect.Effect<CommentTarget, ParseError> =>
     Effect.gen(function* () {
       const at = yield* tokenStart(state.cursor);
-      for (const [kind, codec] of rejectedKinds) {
-        if (yield* peek(state, codec)) {
-          return yield* rejectAt(at, notYet(`COMMENT ON ${kind}`));
-        }
-      }
-      for (const [kind, codec] of kindWords) {
+      for (const [kind, shape, codec] of kindWords) {
         if ((yield* take(state, codec)) !== undefined) {
-          return yield* kind === "COLUMN" ? decodeColumn(state) : decodeNamed(kind, state);
+          return yield* decodeShape(kind, shape, state);
         }
       }
       return yield* rejectAt(at, expectedKind);
     });
 
-  const encodeArgument = (argument: CommentArgument): Effect.Effect<string, EncodeError> =>
-    Effect.gen(function* () {
-      const { mode, name } = argument;
-      if (mode !== undefined && !["IN", "INOUT", "VARIADIC"].includes(mode)) {
-        return yield* encodeError("A signature argument mode is IN, INOUT or VARIADIC");
-      }
-      return [
-        ...(mode === undefined ? [] : [mode]),
-        ...(name === undefined ? [] : [yield* names.columnId.encode(name)]),
-        yield* argumentType.encode(argument.type),
-      ].join(" ");
-    });
-
   const encodeTarget = (target: CommentTarget): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
-      switch (target?.kind) {
-        case "EXTENSION":
-          return yield* encodeExtensionName(names, { name: target.name });
-        case "SCHEMA":
-          return yield* names.columnId.encode(target.name);
-        case "COLUMN": {
-          const relation = yield* encodeQualifiedName(
-            names,
-            qualifiedName(target.table, target.schema),
-          );
-          return `${relation}.${yield* names.columnId.encode(target.column)}`;
+      const kind = target?.kind as string | undefined;
+      const shape = kind === "DOMAIN CONSTRAINT" ? "constraint" : shapeOf.get(kind ?? "");
+      const named = (schema: string | undefined, name: string) =>
+        encodeQualifiedName(names, qualifiedName(name, schema));
+      switch (shape) {
+        case "column": {
+          const column = target as Extract<CommentTarget, { readonly kind: "COLUMN" }>;
+          const relation = yield* named(column.schema, column.table);
+          return `COLUMN ${relation}.${yield* names.columnId.encode(column.column)}`;
         }
-        case "CONSTRAINT":
-        case "TRIGGER": {
-          const name = yield* names.columnId.encode(target.name);
-          const relation = yield* encodeQualifiedName(
-            names,
-            qualifiedName(target.table, target.schema),
-          );
-          return `${name} ON ${relation}`;
+        case "extension":
+          return `EXTENSION ${yield* encodeExtensionName(names, { name: (target as { name: string }).name })}`;
+        case "name": {
+          const item = target as Extract<CommentTarget, { readonly kind: NamedKind }>;
+          return `${item.kind} ${yield* names.columnId.encode(item.name)}`;
         }
-        case "FUNCTION": {
-          if (!Array.isArray(target.arguments)) {
-            return yield* encodeError("COMMENT ON FUNCTION needs an argument list");
+        case "qualified": {
+          const item = target as Extract<CommentTarget, { readonly kind: QualifiedKind }>;
+          return `${item.kind} ${yield* named(item.schema, item.name)}`;
+        }
+        case "onTable": {
+          const item = target as OnTableTarget;
+          return `${item.kind} ${yield* names.columnId.encode(item.name)} ON ${yield* named(item.schema, item.table)}`;
+        }
+        case "constraint": {
+          if (kind === "DOMAIN CONSTRAINT") {
+            const item = target as Extract<CommentTarget, { readonly kind: "DOMAIN CONSTRAINT" }>;
+            return `CONSTRAINT ${yield* names.columnId.encode(item.name)} ON DOMAIN ${yield* named(item.schema, item.domain)}`;
           }
-          const name = yield* encodeQualifiedName(names, qualifiedName(target.name, target.schema));
-          const parameters: string[] = [];
-          for (const argument of target.arguments as readonly CommentArgument[]) {
-            parameters.push(yield* encodeArgument(argument));
-          }
-          return `${name}(${parameters.join(", ")})`;
+          const item = target as OnTableTarget;
+          return `CONSTRAINT ${yield* names.columnId.encode(item.name)} ON ${yield* named(item.schema, item.table)}`;
         }
-        case "INDEX":
-        case "MATERIALIZED VIEW":
-        case "SEQUENCE":
-        case "TABLE":
-        case "TYPE":
-        case "VIEW":
-          return yield* encodeQualifiedName(names, qualifiedName(target.name, target.schema));
+        case "function": {
+          const item = target as RoutineTarget;
+          return `${item.kind} ${yield* reference.encode({
+            ...(item.arguments === undefined ? {} : { arguments: item.arguments }),
+            name: item.name,
+            ...(item.schema === undefined ? {} : { schema: item.schema }),
+          })}`;
+        }
+        case "aggregate": {
+          const item = target as Extract<CommentTarget, { readonly kind: "AGGREGATE" }>;
+          if (item.signature === undefined) {
+            return yield* encodeError("COMMENT ON AGGREGATE needs a signature");
+          }
+          return `AGGREGATE ${yield* reference.encode({
+            name: item.name,
+            ...(item.schema === undefined ? {} : { schema: item.schema }),
+            signature: item.signature,
+          })}`;
+        }
+        case "cast": {
+          const item = target as Extract<CommentTarget, { readonly kind: "CAST" }>;
+          return `CAST (${yield* typeName.encode(item.source)} AS ${yield* typeName.encode(item.target)})`;
+        }
+        case "largeObject": {
+          const { oid } = target as Extract<CommentTarget, { readonly kind: "LARGE OBJECT" }>;
+          const negative = typeof oid === "string" && oid.startsWith("-");
+          const digits = yield* numberValue.encode(negative ? oid.slice(1) : String(oid));
+          return `LARGE OBJECT ${negative ? "-" : ""}${digits}`;
+        }
+        case "operator": {
+          const item = target as Extract<CommentTarget, { readonly kind: "OPERATOR" }>;
+          const text = yield* anyOperator.encode(item.name);
+          const written =
+            item.schema === undefined
+              ? text
+              : `${yield* names.columnId.encode(item.schema)}.${text}`;
+          const side = (type: TypeName | undefined) =>
+            type === undefined ? Effect.succeed("NONE") : typeName.encode(type);
+          return `OPERATOR ${written}(${yield* side(item.left)}, ${yield* side(item.right)})`;
+        }
+        case "operatorClass": {
+          const item = target as Extract<
+            CommentTarget,
+            { readonly kind: "OPERATOR CLASS" | "OPERATOR FAMILY" }
+          >;
+          return `${item.kind} ${yield* named(item.schema, item.name)} USING ${yield* names.columnId.encode(item.method)}`;
+        }
+        case "transform": {
+          const item = target as Extract<CommentTarget, { readonly kind: "TRANSFORM" }>;
+          return `TRANSFORM FOR ${yield* typeName.encode(item.type)} LANGUAGE ${yield* names.columnId.encode(item.language)}`;
+        }
         default:
           return yield* encodeError("Unknown COMMENT ON target");
       }
@@ -369,7 +527,7 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
           }
           const target = yield* encodeTarget(value.target);
           const text = value.text === undefined ? "NULL" : yield* stringValue.encode(value.text);
-          return `COMMENT ON ${value.target.kind} ${target} IS ${text}`;
+          return `COMMENT ON ${target} IS ${text}`;
         }),
     }),
   );

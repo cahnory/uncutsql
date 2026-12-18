@@ -379,7 +379,7 @@ export type {
   ExtensionMember,
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
-export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type {
   AlterType,
   AlterTypeAction,

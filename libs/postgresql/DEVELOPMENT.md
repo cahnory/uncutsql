@@ -659,21 +659,22 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
 migrations write them ([Migrations](#comment-migrations)). Target names are reported by the
 [language service](#language-service).
 
-- Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `SEQUENCE`, `INDEX`, `TYPE`,
-  `EXTENSION`, `COLUMN [schema.]relation.column`, `CONSTRAINT name ON [schema.]table`,
-  `TRIGGER name ON [schema.]relation` and `FUNCTION [schema.]name ([[IN | INOUT | VARIADIC]
-  [argname] argtype [, …]])`. Argument types are read as in `CREATE FUNCTION` and written in
-  canonical spelling.
+- Targets (PGO-12-5, ADR 0061 Decisions 14.1 and 15): every kind of PostgreSQL's `CommentStmt`
+  is a typed `CommentTarget` that encodes canonically (`PROCEDURAL LANGUAGE` is `LANGUAGE`).
+  `FUNCTION`, `PROCEDURE` and `ROUTINE` read `[schema.]name [(args)]` and `AGGREGATE` a
+  signature, both with `routineReferenceCodec` of `ALTER` and `DROP` (modes, names, `OUT`, `*`,
+  `ORDER BY`); `CONSTRAINT name ON DOMAIN d` is `DOMAIN CONSTRAINT`; `OPERATOR` has `left` and
+  `right` types, absent for `NONE`; `LARGE OBJECT` keeps its number as text. Argument types are
+  written in canonical spelling.
 - Strings: `'…'`, `E'…'`, `$$…$$` and `$tag$…$tag$` (`commentString` in `codecs/lexical.ts`),
   decoded to their text and always written as a standard string. Adjacent strings and `U&'…'`
   are rejected by the lexer.
 - `IS NULL` gives a `CommentOn` without `text`.
 - Rejected by name ("… is not supported yet", at the offending token): `IS ''` ("write IS NULL to
-  remove a comment"), `FUNCTION`
-  without parentheses ("write the argument types"), `OUT` and `IN OUT` signature arguments,
-  `CONSTRAINT … ON DOMAIN`, a database-qualified column, and every other kind (`rejectedKinds`:
-  `PROCEDURE`, `ROUTINE`, `AGGREGATE`, `DATABASE`, `ROLE`, `TABLESPACE`, `DOMAIN` and the rest).
-- Tests: `tests/comment-syntax.test.ts`.
+  remove a comment") and a database-qualified column. An operator with one type is PostgreSQL's
+  "missing argument" error.
+- Tests: `tests/comment-syntax.test.ts`, `tests/comment-kinds.test.ts` (replay and write-back),
+  native `tests/native/comment-kinds.ts` (`pg_description` and refusals).
 
 ### Model
 
@@ -685,7 +686,25 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
   whose output names the declaration does not state accepts any column.
 - Constraints resolve by `namedConstraints` (`migration/names.ts`): written or derived names.
   Function signatures go through `functionModel`, without argument names and modes.
-- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredTable`,
+- Routines (PGO-12-5): comments of every routine kind go in the routine's `comment` (slot `function`),
+  found by `resolveRoutine`, as `DROP` does: a name without arguments must be unique
+  (`AmbiguousFunctionCall`, 42725); `PROCEDURE` of a function, `FUNCTION` of a procedure and
+  `AGGREGATE` of a function are `WrongObjectKind` (42809); `FUNCTION` and `ROUTINE` find an aggregate,
+  as PostgreSQL does (checked natively, `tests/native/comment-kinds.ts`).
+- Objects that carry their own comment: event triggers, rules, policies, statistics, domains and
+  collations hold `comment` on their map entry (`attachComment` in `database.ts`), so it follows renames,
+  moves and `CREATE OR REPLACE RULE`, and goes with a dropped object. A rule replaced keeps its comment.
+  **Decision (planner):** the comment of a domain constraint is a `comment` field on its entry in
+  the domain's `postgresql:checks` or `postgresql:notNull` definition, absent when none; core never
+  reads it and a change is a `DomainChanged`, because core does not know domain constraints (table
+  constraints keep their comment on the constraint). `RENAME CONSTRAINT` keeps it.
+- The kinds of later roadmaps (`ACCESS METHOD`, `CAST`, `CONVERSION`, `DATABASE`,
+  `FOREIGN DATA WRAPPER`, `FOREIGN TABLE`, `LANGUAGE`, `LARGE OBJECT`, `OPERATOR [CLASS | FAMILY]`,
+  `PUBLICATION`, `ROLE`, `SERVER`, `SUBSCRIPTION`, `TABLESPACE`, `TEXT SEARCH …`, `TRANSFORM`) replay as
+  `NotModelledYet`.
+- Diagnostics, at the target (`table`, and `column` for `COLUMN`): `UndeclaredEventTrigger`,
+  `UndeclaredRule`, `UndeclaredPolicy`, `UndeclaredStatistics`, `UndeclaredCollation` and
+  `UndeclaredConstraint` for the new kinds, with PostgreSQL's wording; `UndeclaredTable`,
   `UndeclaredColumn`, `UndeclaredFunction`, `UndeclaredType`, `UndeclaredNamespace`,
   `UndeclaredExtension` and `UndeclaredCommentTarget` (index, sequence, constraint, trigger), with
   "… is declared later" when a later statement declares the object;
@@ -694,7 +713,10 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
   constraint, constraint trigger as `CONSTRAINT`, derived name shared by several constraints,
   primary key or unique index, identity sequence, built-in type).
 - Statements apply in order: a later text replaces the earlier one, and `IS NULL` removes it.
-- `fromDatabaseSchema` writes each comment after the declaration of its object, `public`'s first;
+- `fromDatabaseSchema` writes the comments of rules, policies, statistics, event triggers, domains,
+  collations and domain constraints (`objectComments`) after the last of those objects, and a
+  procedure's or aggregate's with `PROCEDURE` or `AGGREGATE`; `generate` writes them in PGO-12-6.
+  It writes each other comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
 - Default comments: `standard public schema` on `public`, and the catalog `comment` on an
@@ -4249,11 +4271,11 @@ Collation users (`collationUsers`) include domains (their `COLLATE`, also inside
 
 **Fit checks and cost preview** (PGE-09-2, `model/data-flow.ts` `valueDomains`, `domainFit` in `model/data-flow-values.ts`, `domainScans` in `model/data-flow-costs.ts`). A column of a domain type holds its base type's value domain (`enumSchema` now carries the domains; `assignedValue` types a literal through them). On targets only, the domain chain (a domain over a domain adds up; arrays of a domain are skipped) makes the target not nullable under a `NOT NULL`, and sets `ColumnDomain.checks`: each `CHECK`, valid or `NOT VALID` (PostgreSQL checks new rows against both), lowered by `loweredCondition` over the column `writtenValue`. Lowering is exact only for base types `smallint`, `integer`, `bigint`, `numeric`, `text` and `character varying`; any other base type (`character` pads, floats have `NaN`, extension types) and any form `loweredCondition` does not read is an `OpaqueCondition`, hence `MayNotFit`. A domain with a collation lowers under it (only the deterministic ones compare). Reads keep `null: maybe` and ignore the constraints: existing rows may break a `NOT VALID` check. Table `CHECK` constraints are untouched. Costs: `ADD CHECK`, `ADD NOT NULL`/`SET NOT NULL` and `VALIDATE CONSTRAINT` of a `NOT VALID` check take SHARE and scan (`check`, `not null`) every table with a column of the domain, an array, a domain over it, a composite attribute or a range subtype of it (`get_rels_with_domain`, PostgreSQL 18.7 `domaincmds.c`); `NOT VALID`, a `NOT NULL` already set and a valid constraint scan nothing. Native: `tests/native/fit-differential.ts` family `domain checks`; unit: `tests/data-flow-domains.test.ts`, `tests/data-flow-costs.test.ts`. The SHARE lock mode is from the source; the `pg_locks` check is left to the runner's validation.
 
-**Open limits.** A `DEFAULT` that PostgreSQL refuses for its type (`DEFAULT 'x'` on an integer, 22P02) is not typed; a `nextval` call in a domain default is `UnsupportedSequenceFunction`; `DROP TYPE` and `ALTER TYPE` name a domain as a wrong kind or a missing type; `COMMENT ON DOMAIN` is not replayed; a column `COLLATE` over a domain is not checked.
+**Open limits.** A `DEFAULT` that PostgreSQL refuses for its type (`DEFAULT 'x'` on an integer, 22P02) is not typed; a `nextval` call in a domain default is `UnsupportedSequenceFunction`; `DROP TYPE` and `ALTER TYPE` name a domain as a wrong kind or a missing type; a column `COLLATE` over a domain is not checked.
 
 **Write-back.** `fromDatabaseSchema` writes each domain with every constraint named (`CONSTRAINT d_check CHECK …`), up to its first `NOT VALID` check, then `ALTER DOMAIN … ADD CONSTRAINT … NOT VALID` for the rest and `OWNER TO`. Types and domains are written in dependency order (`dependencyOrder`): a domain follows the types it uses and precedes the composite types that use it; a domain that reads a base type follows the base type. `sameModel` compares domains by key; the snapshot of `tests/native/catalog.ts` has a `domains` query (base type, collation, default, `NOT NULL`, each constraint with its validity).
 
-**Diff and generate** (PGE-09-3, `migration/domain-changes.ts`, ADR 0057 Decision 7.4). `domainOperations` turns the `CreateDomain`, `DropDomain`, `AlterDomain` and `RenameDomain` procedures into operations (`CreateDomain`, `AlterDomain`, `DropDomain`). Creation: each domain is written as `domainStatements` writes it (every constraint named, the `NOT VALID` ones and the owner by `ALTER DOMAIN`) and placed among the created types by `dependencyOrder`, so it follows the types it reads and precedes the composite types and domains that read it (phase 2d); without a created domain the order of the types is unchanged. Drops: after the tables (phase 9c), in the reverse order of the same dependency order. A rename and a move (`RENAME TO`, `SET SCHEMA`) run before the creations, and `enumRenames` carries them into every reference. A kept domain changes in place, in this order: `DROP CONSTRAINT` (a removed check, one whose expression changed, one that goes back to `NOT VALID`), `DROP NOT NULL`, `SET`/`DROP DEFAULT`, `ADD CONSTRAINT … NOT NULL` (always named) or `RENAME CONSTRAINT`, `ADD CONSTRAINT … CHECK` (`NOT VALID` when the model says so), `VALIDATE CONSTRAINT` for a `NOT VALID` check that is now valid, then `OWNER TO` (`CURRENT_USER` when the owner is no longer recorded). Checks are paired by name; a rename of a constraint is a drop and an add, but for the `NOT NULL`. Refused with `UnsupportedTypeChange`, naming the domain and the property: the base type, the comment (`COMMENT ON DOMAIN` is not replayed), and the collation when a column, domain, type, view or function of the original model uses the domain; an unused domain with a new collation is dropped and created. No decision produces a domain rename yet (`ObjectRenames.domains` is empty), so `RENAME TO` and `SET SCHEMA` are tested with a hand-built `RenameDomain`. Tests: `tests/domain-changes.test.ts`; native, up and down, in `fixtures/migrations-driver-pending/domains-create`, `domains-drop`, `domains-defaults`, `domains-checks`, `domains-collation`; refusals in `fixtures/migrations/unsupported/unsupported-domain-*`. Not guarded: a `SET NOT NULL` or `ADD CHECK` that existing rows break fails in PostgreSQL; the cost preview reports its scan (PGE-09-2).
+**Diff and generate** (PGE-09-3, `migration/domain-changes.ts`, ADR 0057 Decision 7.4). `domainOperations` turns the `CreateDomain`, `DropDomain`, `AlterDomain` and `RenameDomain` procedures into operations (`CreateDomain`, `AlterDomain`, `DropDomain`). Creation: each domain is written as `domainStatements` writes it (every constraint named, the `NOT VALID` ones and the owner by `ALTER DOMAIN`) and placed among the created types by `dependencyOrder`, so it follows the types it reads and precedes the composite types and domains that read it (phase 2d); without a created domain the order of the types is unchanged. Drops: after the tables (phase 9c), in the reverse order of the same dependency order. A rename and a move (`RENAME TO`, `SET SCHEMA`) run before the creations, and `enumRenames` carries them into every reference. A kept domain changes in place, in this order: `DROP CONSTRAINT` (a removed check, one whose expression changed, one that goes back to `NOT VALID`), `DROP NOT NULL`, `SET`/`DROP DEFAULT`, `ADD CONSTRAINT … NOT NULL` (always named) or `RENAME CONSTRAINT`, `ADD CONSTRAINT … CHECK` (`NOT VALID` when the model says so), `VALIDATE CONSTRAINT` for a `NOT VALID` check that is now valid, then `OWNER TO` (`CURRENT_USER` when the owner is no longer recorded). Checks are paired by name; a rename of a constraint is a drop and an add, but for the `NOT NULL`. Refused with `UnsupportedTypeChange`, naming the domain and the property: the base type, the comment (replayed since PGO-12-5, written by `generate` in PGO-12-6), and the collation when a column, domain, type, view or function of the original model uses the domain; an unused domain with a new collation is dropped and created. No decision produces a domain rename yet (`ObjectRenames.domains` is empty), so `RENAME TO` and `SET SCHEMA` are tested with a hand-built `RenameDomain`. Tests: `tests/domain-changes.test.ts`; native, up and down, in `fixtures/migrations-driver-pending/domains-create`, `domains-drop`, `domains-defaults`, `domains-checks`, `domains-collation`; refusals in `fixtures/migrations/unsupported/unsupported-domain-*`. Not guarded: a `SET NOT NULL` or `ADD CHECK` that existing rows break fails in PostgreSQL; the cost preview reports its scan (PGE-09-2).
 
 **Codegen.** `resolveColumnType` types a domain column through `throughDomains`, so the semantic schema and every generator (Kysely, Effect, Zod) give the base type's column; `CHECK` and `NOT NULL` of the domain are not translated (a later roadmap). A domain column used to resolve opaque, because the canonical data type read it as an enum; `canonicalDataType` now keeps the kind of a type of the schema. Tests: `apps/demo/tests/codegen-domain.test.ts`, `tests/semantic-column-type.test.ts`.
 

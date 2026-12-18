@@ -1,15 +1,23 @@
 // Comments of ADR 0029 Decision 1: the object a `COMMENT ON` names, the folding of its text into
 // the model, and the statements that write a model's comments back.
-import { functionKey, tableKey } from "@uncutsql/core";
+import { Effect, Result } from "effect";
+
+import { functionKey, NotModelledYet, policyKey, ruleKey, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
+  DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePolicy,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -23,19 +31,32 @@ import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { identitySequenceOf, namedConstraints } from "../migration/names.ts";
+import { aggregateSignatureOf } from "./aggregates.ts";
 import { hasOwnIndex } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { domainChecks, domainConstraintNames, notNullOf } from "./domains.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
-import { functionModel, typeSyntax } from "./functions.ts";
+import {
+  aggregateInputs,
+  functionModel,
+  isAggregate,
+  isProcedure,
+  resolveRoutine,
+  typeSyntax,
+} from "./functions.ts";
+import type { RoutineName } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { viewColumns } from "./triggers.ts";
 import { isMaterialized, viewIndexesOption } from "./views.ts";
 
 /** The objects of a schema document that a comment can name, as read so far. */
 export interface CommentState {
+  readonly collations: ReadonlyMap<string, DatabaseCollation>;
+  readonly domains: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
+  readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
   readonly extensions: readonly DatabaseExtension[];
   readonly externalEnums: ReadonlyMap<string, DatabaseEnum>;
   readonly externalExtensions: readonly DatabaseExtension[];
@@ -44,9 +65,12 @@ export interface CommentState {
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly policies: ReadonlyMap<string, DatabasePolicy>;
+  readonly rules: ReadonlyMap<string, DatabaseRule>;
   /** Every schema the whole document creates, with the predefined ones. */
   readonly schemas: ReadonlySet<string>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
+  readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
   readonly tables: ReadonlyMap<string, DatabaseTable>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
@@ -120,17 +144,72 @@ const relationKind = (identity: TableIdentity, state: CommentState): RelationKin
 const qualified = (name: string, schema: string | undefined): string =>
   `${schema ?? defaultNamespace}.${name}`;
 
-/** The `signature` of a function target: argument names and modes do not take part (ADR 0023). */
-const targetFunction = (target: Extract<CommentTarget, { readonly kind: "FUNCTION" }>) =>
+type RoutineTarget = Extract<
+  CommentTarget,
+  { readonly kind: "AGGREGATE" | "FUNCTION" | "PROCEDURE" | "ROUTINE" }
+>;
+
+/** The routine a target names, as `resolveRoutine` reads it. */
+const routineName = (target: RoutineTarget): RoutineName => ({
+  name: target.name,
+  ...(target.schema === undefined ? {} : { schema: target.schema }),
+  ...(target.kind === "AGGREGATE"
+    ? { signature: target.signature }
+    : target.arguments === undefined
+      ? {}
+      : { arguments: target.arguments }),
+});
+
+/** The input arguments of a target that names them: an aggregate's, or a written list. */
+const targetArguments = (target: RoutineTarget): RoutineName["arguments"] => {
+  if (target.kind !== "AGGREGATE") {
+    return target.arguments;
+  }
+  const inputs = aggregateInputs(target.signature);
+  return "inputs" in inputs ? inputs.inputs : undefined;
+};
+
+/** The `signature` of a routine target: argument names and modes (but `OUT`) do not take part (ADR 0023). */
+const targetFunction = (target: RoutineTarget) =>
   functionModel({
     _tag: "CreateFunction",
-    arguments: target.arguments.map(({ type }) => ({ type: type as TypeName })),
+    arguments: (targetArguments(target) ?? []).map(({ mode, type }) => ({
+      type: type as TypeName,
+      ...(mode === "OUT" ? { mode } : {}),
+    })),
     name: target.name,
     options: [],
     orReplace: false,
     ...(target.schema === undefined ? {} : { schema: target.schema }),
   });
 
+/** The kind words of a target as messages write them. */
+const kindText = (target: CommentTarget): string =>
+  target.kind === "DOMAIN CONSTRAINT" ? "CONSTRAINT" : target.kind;
+
+/** The target of a later-roadmap kind as messages write it. */
+const laterLabel = (target: CommentTarget): string => {
+  const typed = (type: TypeName | undefined) => (type === undefined ? "NONE" : typeLabelOf(type));
+  switch (target.kind) {
+    case "CAST":
+      return `(${typeLabelOf(target.source)} AS ${typeLabelOf(target.target)})`;
+    case "LARGE OBJECT":
+      return target.oid;
+    case "OPERATOR":
+      return `${qualified(target.name, target.schema)}(${typed(target.left)}, ${typed(target.right)})`;
+    case "OPERATOR CLASS":
+    case "OPERATOR FAMILY":
+      return `${qualified(target.name, target.schema)} USING ${target.method}`;
+    case "TRANSFORM":
+      return `FOR ${typeLabelOf(target.type)} LANGUAGE ${target.language}`;
+    default:
+      return "schema" in target && target.schema !== undefined
+        ? `${target.schema}.${(target as { name: string }).name}`
+        : (target as { name: string }).name;
+  }
+};
+
+const typeLabelOf = (type: TypeName): string => (type as { readonly name?: string }).name ?? "?";
 /** The object `target` names in `state` (ADR 0029 Decision 1, "Folding" and "Diagnostics"). */
 export const resolveComment = (target: CommentTarget, state: CommentState): CommentResolution => {
   let label: string;
@@ -141,7 +220,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
   const fail = (code: string, reason: string): CommentResolution => ({
     code,
     label,
-    message: `COMMENT ON ${target.kind} ${label}: ${reason}`,
+    message: `COMMENT ON ${kindText(target)} ${label}: ${reason}`,
   });
   const invalid = (reason: string) => fail("InvalidCommentTarget", reason);
   const external = (what: string) =>
@@ -227,16 +306,37 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
         ? fail("UndeclaredType", `no earlier CREATE TYPE declares ${label}`)
         : unmanaged(identity.schema!);
     }
-    case "FUNCTION": {
+    case "AGGREGATE":
+    case "FUNCTION":
+    case "PROCEDURE":
+    case "ROUTINE": {
       const { function: wanted } = targetFunction(target);
       const key = functionKey(wanted);
       const { schema } = wanted.identity;
+      const listed = target.kind === "AGGREGATE" || target.arguments !== undefined;
       const types = wanted.signature.map((type) => dataTypeLabel(type as unknown as DataType));
-      label = `${schema}.${wanted.name}(${types.join(", ")})`;
-      if (state.functions.has(key)) {
-        return found("function", key);
+      const lookup = resolveRoutine(state.functions, routineName(target), target.kind);
+      label = listed
+        ? `${schema}.${wanted.name}(${target.kind === "AGGREGATE" && target.signature.star === true ? "*" : types.join(", ")})`
+        : `${schema}.${wanted.name}`;
+      if ("found" in lookup) {
+        return found("function", lookup.key);
       }
-      if (state.externalFunctions.some((item) => functionKey(item) === key)) {
+      const { code } = lookup.problem;
+      // The messages of PostgreSQL, with the types as it prints them.
+      const noun = target.kind === "PROCEDURE" ? "procedure" : "function";
+      const reason =
+        code === "WrongObjectKind"
+          ? target.kind === "AGGREGATE"
+            ? `function ${label} is not an aggregate`
+            : `${label} is not a ${noun}`
+          : code === "UndeclaredFunction" && listed
+            ? `${target.kind === "AGGREGATE" ? "aggregate" : noun} ${label} does not exist, or no earlier statement declares it`
+            : lookup.problem.reason;
+      if (code !== "UndeclaredFunction") {
+        return fail(code, reason);
+      }
+      if (listed && state.externalFunctions.some((item) => functionKey(item) === key)) {
         return external(`function ${label} is external`);
       }
       const provided = extensionFunctions(target.name).find(({ extension }) =>
@@ -245,9 +345,130 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       if (provided !== undefined) {
         return extensionOwned(provided.extension.name);
       }
-      return state.schemas.has(schema!)
-        ? fail("UndeclaredFunction", `no earlier CREATE FUNCTION declares ${label}`)
-        : unmanaged(schema!);
+      return state.schemas.has(schema!) ? fail(code, reason) : unmanaged(schema!);
+    }
+    case "EVENT TRIGGER": {
+      label = target.name;
+      return state.eventTriggers.has(target.name)
+        ? found("eventTrigger", target.name)
+        : fail(
+            "UndeclaredEventTrigger",
+            `event trigger ${JSON.stringify(target.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
+          );
+    }
+    case "POLICY":
+    case "RULE": {
+      const identity = relationIdentity(target.schema, target.table);
+      const relation = qualified(target.table, target.schema);
+      label = `${target.name} ON ${relation}`;
+      if (relationKind(identity, state) === undefined) {
+        return missing(identity, "UndeclaredTable", "CREATE TABLE");
+      }
+      const owner = { name: target.name, target: identity };
+      if (target.kind === "POLICY") {
+        return state.policies.has(policyKey(owner))
+          ? found("policy", policyKey(owner))
+          : fail(
+              "UndeclaredPolicy",
+              `policy ${JSON.stringify(target.name)} for table ${JSON.stringify(target.table)} does not exist, or no earlier CREATE POLICY declares it`,
+            );
+      }
+      return state.rules.has(ruleKey(owner))
+        ? found("rule", ruleKey(owner))
+        : fail(
+            "UndeclaredRule",
+            `rule ${JSON.stringify(target.name)} for relation ${JSON.stringify(target.table)} does not exist, or no earlier CREATE RULE declares it`,
+          );
+    }
+    case "STATISTICS": {
+      const identity = relationIdentity(target.schema, target.name);
+      label = qualified(target.name, target.schema);
+      if (state.statistics.has(tableKey(identity))) {
+        return found("statistics", tableKey(identity));
+      }
+      return state.schemas.has(identity.schema!)
+        ? fail(
+            "UndeclaredStatistics",
+            `statistics object ${JSON.stringify(target.schema === undefined ? target.name : label)} does not exist, or no earlier CREATE STATISTICS declares it`,
+          )
+        : unmanaged(identity.schema!);
+    }
+    case "COLLATION": {
+      const identity = relationIdentity(target.schema, target.name);
+      label = qualified(target.name, target.schema);
+      if (state.collations.has(tableKey(identity))) {
+        return found("collation", tableKey(identity));
+      }
+      return state.schemas.has(identity.schema!)
+        ? fail(
+            "UndeclaredCollation",
+            `collation ${JSON.stringify(target.schema === undefined ? target.name : label)} for encoding "UTF8" does not exist, or no earlier CREATE COLLATION declares it`,
+          )
+        : unmanaged(identity.schema!);
+    }
+    case "DOMAIN":
+    case "DOMAIN CONSTRAINT": {
+      const name = "domain" in target ? target.domain : target.name;
+      const identity = relationIdentity(target.schema, name);
+      const key = tableKey(identity);
+      const written = qualified(name, target.schema);
+      label = target.kind === "DOMAIN" ? written : `${target.name} ON DOMAIN ${written}`;
+      const domain = state.domains.get(key);
+      if (domain === undefined) {
+        const holder =
+          state.enums.has(key) ||
+          state.types.has(key) ||
+          state.externalEnums.has(key) ||
+          relationKind(identity, state) !== undefined ||
+          ((target.schema === undefined || target.schema === "pg_catalog") && isBuiltinType(name));
+        return holder
+          ? fail(
+              "WrongObjectKind",
+              `${identity.schema === defaultNamespace ? name : written} is not a domain`,
+            )
+          : state.schemas.has(identity.schema!)
+            ? fail(
+                "UndeclaredType",
+                `type ${JSON.stringify(name)} does not exist, or no earlier CREATE DOMAIN declares it`,
+              )
+            : unmanaged(identity.schema!);
+      }
+      if (target.kind === "DOMAIN") {
+        return found("domain", key);
+      }
+      return domainConstraintNames(domain).includes(target.name)
+        ? found("domainConstraint", key, target.name)
+        : fail(
+            "UndeclaredConstraint",
+            `constraint ${JSON.stringify(target.name)} for domain ${name} does not exist, or no earlier declaration gives it`,
+          );
+    }
+    case "CAST":
+    case "LARGE OBJECT":
+    case "OPERATOR":
+    case "OPERATOR CLASS":
+    case "OPERATOR FAMILY":
+    case "TRANSFORM":
+    case "ACCESS METHOD":
+    case "CONVERSION":
+    case "DATABASE":
+    case "FOREIGN DATA WRAPPER":
+    case "FOREIGN TABLE":
+    case "LANGUAGE":
+    case "PUBLICATION":
+    case "ROLE":
+    case "SERVER":
+    case "SUBSCRIPTION":
+    case "TABLESPACE":
+    case "TEXT SEARCH CONFIGURATION":
+    case "TEXT SEARCH DICTIONARY":
+    case "TEXT SEARCH PARSER":
+    case "TEXT SEARCH TEMPLATE": {
+      label = laterLabel(target);
+      return fail(
+        NotModelledYet,
+        `comments on ${target.kind.toLowerCase()} objects are not modelled yet; ${target.kind.toLowerCase()} is a later roadmap's object`,
+      );
     }
     case "COLUMN": {
       const identity = relationIdentity(target.schema, target.table);
@@ -365,7 +586,10 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
 
 /** The problems of the argument types of a function target. */
 export const commentTypeProblems = (target: CommentTarget) =>
-  target.kind === "FUNCTION" ? targetFunction(target).problems : [];
+  (target.kind === "FUNCTION" || target.kind === "PROCEDURE" || target.kind === "ROUTINE") &&
+  target.arguments !== undefined
+    ? targetFunction(target).problems
+    : [];
 
 /** The comment a new cluster gives `public`. */
 const publicComment = "standard public schema";
@@ -586,12 +810,90 @@ export const viewComments = (view: DatabaseView): readonly CommentOn[] => {
   ];
 };
 
-/** The comment of a function, which its signature types name. */
-export const functionComments = (fn: DatabaseFunction): readonly CommentOn[] =>
-  commentStatements(fn.comment, () => ({
+/**
+ * The comment of a routine, which its signature types name: `COMMENT ON AGGREGATE` for an
+ * aggregate, `PROCEDURE` for a procedure and `FUNCTION` for the rest.
+ */
+export const functionComments = (fn: DatabaseFunction): readonly CommentOn[] => {
+  const name = { name: fn.name, schema: fn.identity.schema! };
+  if (isAggregate(fn)) {
+    // `routineSyntax` has refused the aggregates whose signature cannot be written.
+    const signature = Effect.runSync(Effect.result(aggregateSignatureOf(fn)));
+    return Result.isSuccess(signature)
+      ? commentStatements(fn.comment, () => ({
+          kind: "AGGREGATE",
+          ...name,
+          signature: signature.success,
+        }))
+      : [];
+  }
+  return commentStatements(fn.comment, () => ({
     // `functionSyntax` has refused the types that cannot be written.
     arguments: fn.signature.map((value) => ({ type: typeSyntax(value) as TypeName })),
-    kind: "FUNCTION",
-    name: fn.name,
-    schema: fn.identity.schema!,
+    kind: isProcedure(fn) ? "PROCEDURE" : "FUNCTION",
+    ...name,
   }));
+};
+
+/**
+ * The comments of the objects whose comment is a field of their model: rules, policies, statistics,
+ * event triggers, collations, domains and the constraints of domains. They follow every statement
+ * that creates one of these objects.
+ */
+export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
+  const list = <T>(items: readonly T[] | undefined): readonly T[] =>
+    Array.isArray(items) ? items : [];
+  return [
+    ...list(model.collations).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "COLLATION",
+        name: item.name,
+        schema: item.identity.schema!,
+      })),
+    ),
+    ...list(model.domains).flatMap((item) => [
+      ...commentStatements(item.comment, () => ({
+        kind: "DOMAIN",
+        name: item.name,
+        schema: item.identity.schema!,
+      })),
+      ...[
+        ...domainChecks(item),
+        ...(notNullOf(item) === undefined ? [] : [notNullOf(item)!]),
+      ].flatMap((constraint) =>
+        commentStatements(constraint.comment, () => ({
+          domain: item.name,
+          kind: "DOMAIN CONSTRAINT",
+          name: constraint.name,
+          schema: item.identity.schema!,
+        })),
+      ),
+    ]),
+    ...list(model.rules).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "RULE",
+        name: item.name,
+        schema: item.target.schema!,
+        table: item.target.name,
+      })),
+    ),
+    ...list(model.policies).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "POLICY",
+        name: item.name,
+        schema: item.target.schema!,
+        table: item.target.name,
+      })),
+    ),
+    ...list(model.statistics).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "STATISTICS",
+        name: item.name,
+        schema: item.identity.schema!,
+      })),
+    ),
+    ...list(model.eventTriggers).flatMap((item) =>
+      commentStatements(item.comment, () => ({ kind: "EVENT TRIGGER", name: item.name })),
+    ),
+  ];
+};

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **70.7%**. Of 1856 forms, 1311 are covered, 3 partial and 542 missing; 2596 of 3989 probes parse.
+Coverage: **72.5%**. Of 1856 forms, 1345 are covered, 3 partial and 508 missing; 2634 of 3989 probes parse.
 
-Modelled: **67.3%**. Of 3989 probes, 2480 are modelled, 0 refused by design, 3 not modelled yet, 113 blocked by setup and 0 defects; 1393 do not parse.
+Modelled: **68.0%**. Of 3989 probes, 2496 are modelled, 0 refused by design, 6 not modelled yet, 132 blocked by setup and 0 defects; 1355 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -69,7 +69,7 @@ Model defects: none.
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 27.7% | 47 | 13 | 0 | 34 | 15 / 53 | 27.7% | 15 / 53 | 0 | 0 | 0 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 3 | 19 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 70.7% | 1856 | 1311 | 3 | 542 | 2596 / 3989 | 67.3% | 2480 / 3989 | 0 | 3 | 113 | 0 |
+| **All** | 72.5% | 1856 | 1345 | 3 | 508 | 2634 / 3989 | 68.0% | 2496 / 3989 | 0 | 6 | 132 | 0 |
 
 ## CREATE TABLE
 
@@ -2446,94 +2446,83 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON AGGREGATE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON COLLATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON DOMAIN](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON AGGREGATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON COLLATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON DOMAIN](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON FUNCTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PROCEDURE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON ROUTINE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON PROCEDURE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON ROUTINE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SCHEMA](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SEQUENCE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TYPE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list)](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [COMMENT ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list)](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [COMMENT ON COLUMN relation_name.column_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COMMENT ON CONSTRAINT constraint_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON EXTENSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON INDEX](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TRIGGER trigger_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON … IS NULL](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- COMMENT ON ACCESS METHOD: `COMMENT ON ACCESS METHOD obj_am IS 'obj comment'`
-- COMMENT ON AGGREGATE: `COMMENT ON AGGREGATE obj_ag(int) IS 'obj comment'`
-- COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'`
-- COMMENT ON COLLATION: `COMMENT ON COLLATION obj_coll IS 'obj comment'`
-- COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'`
-- COMMENT ON DOMAIN: `COMMENT ON DOMAIN obj_dom IS 'obj comment'`
-- COMMENT ON EVENT TRIGGER: `COMMENT ON EVENT TRIGGER obj_evt_trg IS 'obj comment'`
-- COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'`
-- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'`
-- COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'`
-- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'`
-- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'`
-- COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'`
-- COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'`
-- COMMENT ON PROCEDURE: `COMMENT ON PROCEDURE obj_pr(int) IS 'obj comment'`
-- COMMENT ON ROUTINE: `COMMENT ON ROUTINE obj_fn(int) IS 'obj comment'`
-- COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'`
-- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'`
-- COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'`
-- COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'`
-- COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'`
-- COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag_star(*) IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag(IN a int) IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON FUNCTION obj_fn IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON PROCEDURE obj_pr IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON ROUTINE public.obj_fn IS 'obj comment'`
-- COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name: `COMMENT ON CONSTRAINT obj_dchk ON DOMAIN obj_dom IS 'obj comment'`
-- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'`
-- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'`
-- COMMENT ON POLICY policy_name ON table_name: `COMMENT ON POLICY obj_pol ON obj_tab IS 'obj comment'`
-- COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'`
-- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'`
-- COMMENT ON RULE rule_name ON table_name: `COMMENT ON RULE obj_rule ON obj_tab IS 'obj comment'`
-- COMMENT ON STATISTICS: `COMMENT ON STATISTICS obj_stat IS 'obj comment'`
-- COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'`
-- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'`
+- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
+- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
+- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- COMMENT ON ACCESS METHOD: `COMMENT ON ACCESS METHOD obj_am IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ACCESS METHOD ob"
+- COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CAST (obj_enum A"
+- COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "CONVERSION obj_c"
+- COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR === (FU"
+- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR CLASS o"
+- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR FAMILY "
+- COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "LANGUAGE obj_lan"
+- COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "LANGUAGE obj_lan"
+- COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH CONF"
+- COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH DICT"
+- COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH PARS"
+- COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH TEMP"
+- COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "PUBLICATION obj_"
+- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
+- COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "SUBSCRIPTION obj"
 
 </details>
 

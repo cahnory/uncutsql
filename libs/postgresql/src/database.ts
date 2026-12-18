@@ -257,6 +257,7 @@ import {
   commentTypeProblems,
   functionComments,
   isUndeclared,
+  objectComments,
   resolveComment,
   slotOf,
   tableComments,
@@ -297,6 +298,7 @@ import {
   notNullOf,
   orderDomains,
   referencedTypes,
+  withConstraintComment,
 } from "./model/domains.ts";
 import type { DomainScope } from "./model/domains.ts";
 import {
@@ -1468,15 +1470,34 @@ const isColumnChange = (action: AlterTableStatementAction): action is ColumnChan
 /** The object a `COMMENT ON` is reported on. */
 const commentIdentity = ({ target }: CommentOn): TableIdentity => {
   switch (target.kind) {
-    case "EXTENSION":
-    case "SCHEMA":
-      return { name: target.name };
     case "COLUMN":
     case "CONSTRAINT":
+    case "POLICY":
+    case "RULE":
     case "TRIGGER":
       return relationIdentity(target.schema, target.table);
-    default:
+    case "DOMAIN CONSTRAINT":
+      return relationIdentity(target.schema, target.domain);
+    case "CAST":
+    case "LARGE OBJECT":
+    case "TRANSFORM":
+      return { name: target.kind.toLowerCase() };
+    case "AGGREGATE":
+    case "COLLATION":
+    case "DOMAIN":
+    case "FUNCTION":
+    case "INDEX":
+    case "MATERIALIZED VIEW":
+    case "PROCEDURE":
+    case "ROUTINE":
+    case "SEQUENCE":
+    case "STATISTICS":
+    case "TABLE":
+    case "TYPE":
+    case "VIEW":
       return relationIdentity(target.schema, target.name);
+    default:
+      return { name: (target as { readonly name: string }).name };
   }
 };
 
@@ -7752,8 +7773,9 @@ const replayWalk = (
         );
         return;
       }
-      // PostgreSQL keeps the state of the rule it replaces.
+      // PostgreSQL keeps the state and the comment of the rule it replaces.
       rules.set(id, {
+        ...(existing?.comment === undefined ? {} : { comment: existing.comment }),
         definition: ruleDefinition(statement, {
           actions,
           enabled: existing === undefined ? undefined : ruleState(existing),
@@ -9514,7 +9536,10 @@ const replayWalk = (
       ...(from?.unresolved ?? []),
     ];
     const commentState = (): CommentState => ({
+      collations,
+      domains,
       enums,
+      eventTriggers,
       extensions,
       externalEnums: enumTypes.external,
       externalExtensions,
@@ -9523,8 +9548,11 @@ const replayWalk = (
       functions,
       indexes,
       namespaces,
+      policies,
+      rules,
       schemas: enumTypes.namespaces,
       sequences,
+      statistics,
       tables: relations,
       triggers,
       types,
@@ -9546,10 +9574,46 @@ const replayWalk = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
-      } else if (statement.text === undefined) {
-        comments.delete(resolution.slot);
-      } else {
-        comments.set(resolution.slot, statement.text);
+      } else if (!attachComment(resolution.slot, statement.text)) {
+        if (statement.text === undefined) {
+          comments.delete(resolution.slot);
+        } else {
+          comments.set(resolution.slot, statement.text);
+        }
+      }
+    };
+    /**
+     * Sets the comment of the objects that hold it themselves, so that it follows them through
+     * renames and moves and goes with them when they are dropped; `false` for any other slot.
+     */
+    const attachComment = (slot: string, text: string | undefined): boolean => {
+      const [kind, key, name] = JSON.parse(slot) as [string, string, string?];
+      const set = <T extends { readonly comment?: string }>(item: T): T => {
+        const { comment: _, ...rest } = item;
+        return (text === undefined ? rest : { ...rest, comment: text }) as T;
+      };
+      const update = <T extends { readonly comment?: string }>(map: Map<string, T>) => {
+        map.set(key, set(map.get(key)!));
+        return true;
+      };
+      switch (kind) {
+        case "collation":
+          return update(collations);
+        case "domain":
+          return update(domains);
+        case "domainConstraint":
+          domains.set(key, withConstraintComment(domains.get(key)!, name!, text));
+          return true;
+        case "eventTrigger":
+          return update(eventTriggers);
+        case "policy":
+          return update(policies);
+        case "rule":
+          return update(rules);
+        case "statistics":
+          return update(statistics);
+        default:
+          return false;
       }
     };
     /** Tells an object that is declared after its comment from one that is not declared. */
@@ -11535,6 +11599,8 @@ export const fromDatabaseSchema = (
       ...statisticsWritten,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
+      // The comments of the objects that carry theirs, once all of them are created.
+      ...objectComments(model),
       // Members join their extension once the member and the extension exist (Decision 13.3).
       ...memberWritten,
     ];

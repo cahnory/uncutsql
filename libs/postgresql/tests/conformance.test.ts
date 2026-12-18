@@ -834,7 +834,7 @@ const commentOn = {
     "COMMENT ON TABLE s.t IS NULL",
     "comment on function f(in a int) is $$x$$",
   ],
-  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON THING t IS 'x'", "CREATE TABLE t ()"],
 };
 const createType = {
   accepted: [

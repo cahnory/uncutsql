@@ -910,6 +910,14 @@ const assignment = (
         : [],
     ),
   );
+  // Statistics are written with their table (a comment names the statistics only).
+  const statisticsTables = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateStatistics" && item.name !== undefined
+        ? [[key(item.name, item.schema), relation(item.table, item.tableSchema)] as const]
+        : [],
+    ),
+  );
   return (statement) => {
     switch (statement._tag) {
       case "AlterSchemaOwner":
@@ -1084,8 +1092,21 @@ const assignment = (
             return category("2-types");
           case "SEQUENCE":
             return serialOwners.get(key(target.name, target.schema)) ?? category("4-sequences");
+          case "AGGREGATE":
           case "FUNCTION":
+          case "PROCEDURE":
+          case "ROUTINE":
             return functionCategory(target.name, target.schema);
+          case "COLLATION":
+            return category("1-collations");
+          case "DOMAIN":
+            return category("2-types");
+          case "DOMAIN CONSTRAINT":
+            return category("2-types");
+          case "EVENT TRIGGER":
+            return eventTriggers.get(target.name) ?? category("5-functions");
+          case "STATISTICS":
+            return statisticsTables.get(key(target.name, target.schema)) ?? category("0-schemas");
           case "TABLE":
             return table(target.name, target.schema);
           case "INDEX":
@@ -1095,8 +1116,13 @@ const assignment = (
             return category("8-views");
           case "COLUMN":
           case "CONSTRAINT":
+          case "POLICY":
+          case "RULE":
           case "TRIGGER":
             return relation(target.table, target.schema);
+          default:
+            // The objects of the later roadmaps are in no extracted schema.
+            return category("0-schemas");
         }
       }
     }

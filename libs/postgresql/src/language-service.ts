@@ -760,6 +760,8 @@ const walk = (
         break;
       }
       case "CONSTRAINT":
+      case "POLICY":
+      case "RULE":
       case "TRIGGER": {
         const { name, namespace } = addTarget(references, written!, statement, false);
         if (target.kind === "TRIGGER") {
