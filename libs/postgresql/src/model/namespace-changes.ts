@@ -1,5 +1,5 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
-import { functionKey, policyKey, ruleKey, tableKey } from "@uncutsql/core";
+import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
@@ -64,6 +64,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.collations.values()) {
     yield named("collation", item.identity);
+  }
+  for (const item of state.statistics?.values() ?? []) {
+    yield named("statistics object", item.identity);
   }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
@@ -153,6 +156,10 @@ const cascadeResidents = (
   const droppedFunctions = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
   if (droppedFunctions !== undefined) {
     return droppedFunctions;
+  }
+  // The statistics of the schemas, whatever their table: tables and views took their own already.
+  if (state.statistics !== undefined) {
+    keysIn(state.statistics, schemas).forEach((key) => state.statistics!.delete(key));
   }
   const domains = keysIn(state.domains, schemas);
   const types = [
@@ -337,6 +344,12 @@ const moveResidents = (
     rekey(state.policies, (_key, item) => {
       const next = value(item);
       return [policyKey(next), next];
+    });
+  }
+  if (state.statistics !== undefined) {
+    rekey(state.statistics, (_key, item) => {
+      const next = value(item);
+      return [statisticsKey(next), next];
     });
   }
   rekey(state.tableIndexes, (table, list) => [key(table), value(list)]);

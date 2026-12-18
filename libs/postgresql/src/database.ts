@@ -29,6 +29,7 @@ import type {
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -150,6 +151,7 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
@@ -246,7 +248,7 @@ import {
   resolveCollation,
 } from "./model/collations.ts";
 import type { CollationProblem, CollationReference, CollationScope } from "./model/collations.ts";
-import { definedEntries } from "./model/column-properties.ts";
+import { definedEntries, statisticsEntry } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import { commandTag } from "./model/command-tags.ts";
 import {
@@ -446,6 +448,7 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -522,6 +525,7 @@ import {
 } from "./model/rules.ts";
 import type { ListColumn } from "./model/rules.ts";
 import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
+import { systemColumns } from "./model/scopes.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -535,6 +539,17 @@ import {
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import {
+  byStatistics,
+  derivedStatisticsName,
+  maxStatisticsTerms,
+  modelKinds,
+  noBtreeClassMessage,
+  statisticsDefinition,
+  statisticsStatements,
+  statisticsTargetOption,
+  withoutQualifiers,
+} from "./model/statistics.ts";
 import {
   accessMethodOf,
   alteredTableOptions,
@@ -1778,6 +1793,13 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         : relationIdentity(statement.schema ?? temporarySchema, statement.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "CreateStatistics":
+      // Without a name, the statistics are reported on their table.
+      return statement.name === undefined
+        ? relationIdentity(statement.tableSchema, statement.table)
+        : relationIdentity(statement.schema, statement.name);
+    case "DropStatistics":
+      return relationIdentity(statement.names[0]!.schema, statement.names[0]!.name);
     case "DropType":
       return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
     case "AlterFunction":
@@ -2118,6 +2140,7 @@ interface ReplayCopy {
   readonly removedTypes: ReadonlySet<string>;
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
+  readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
@@ -7185,6 +7208,7 @@ const replayWalk = (
         relations: new Map(relations),
         rules: new Map(rules),
         sequences: new Map(sequences),
+        statistics: new Map(statistics),
         tableIndexes: new Map([...tableIndexes].map(([name, list]) => [name, [...list]])),
         triggers: new Map(triggers),
         views: new Map(views),
@@ -7216,6 +7240,7 @@ const replayWalk = (
         restoreMap(origin, saved.origin);
         restoreMap(relations, saved.relations);
         restoreMap(policies, saved.policies);
+        restoreMap(statistics, saved.statistics);
         restoreMap(rules, saved.rules);
         restoreMap(sequences, saved.sequences);
         restoreMap(tableIndexes, saved.tableIndexes);
@@ -8096,6 +8121,438 @@ const replayWalk = (
       }
       report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
     };
+    // Extended statistics, by schema and name (ADR 0061 Decision 14.2).
+    const statistics = new Map<string, DatabaseStatistics>(from?.statistics);
+    /**
+     * The table (or materialized view, typed as an index types it) a `CREATE STATISTICS` names, or
+     * `undefined` after reporting why PostgreSQL refuses it (`CreateStatistics`, statscmds.c).
+     */
+    const statisticsTable = (
+      target: TableIdentity,
+      report_: TableIdentity,
+      verb: string,
+    ): DatabaseTable | undefined => {
+      const key = tableKey(target);
+      const found = relations.get(key);
+      if (found !== undefined) {
+        return found;
+      }
+      consult?.(`relation:${key}`);
+      const view = views.get(key);
+      if (view !== undefined && isMaterialized(view)) {
+        const output = viewOutput(view);
+        if (output === undefined) {
+          report(
+            report_,
+            NotModelledYet,
+            `${verb}: materialized view ${target.schema}.${target.name} has columns UncutSQL cannot know; this is not supported yet`,
+          );
+          return undefined;
+        }
+        return {
+          columns: output.map(({ name, type }) => ({
+            constraints: [],
+            dataType: type as DataType,
+            key: name,
+            name,
+          })),
+          constraints: [],
+          identity: view.identity,
+          name: view.name,
+          options: {},
+        };
+      }
+      if (view !== undefined || indexes.has(key) || types.has(key) || sequences.has(key)) {
+        report(
+          report_,
+          "WrongObjectKind",
+          `${verb}: cannot define statistics for relation ${JSON.stringify(target.name)}`,
+        );
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        report(
+          report_,
+          "ExternalTriggerTarget",
+          `${verb}: ${target.schema}.${target.name} is external, and statistics on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        report(
+          report_,
+          NotModelledYet,
+          `${verb}: statistics on the temporary table ${JSON.stringify(target.name)} are not modelled yet`,
+        );
+      } else {
+        refused(report_, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+        });
+      }
+      return undefined;
+    };
+    const createStatistics = (statement: CreateStatistics) => {
+      const target = relationIdentity(statement.tableSchema, statement.table);
+      // A given name is placed in the first schema of the search path (or the one it names), an
+      // omitted name in the schema of the table (checked natively).
+      const schema =
+        statement.name === undefined
+          ? target.schema!
+          : relationIdentity(statement.schema, statement.name).schema!;
+      const at: TableIdentity = { name: statement.name ?? target.name, schema };
+      const verb = `CREATE STATISTICS ${statement.name === undefined ? `ON ${target.schema}.${target.name}` : `${schema}.${statement.name}`}`;
+      tooLong(at, `statistics ${at.name}`, [
+        statement.name,
+        ...statement.terms.flatMap((term) =>
+          term._tag === "StatisticsColumn" ? [term.column] : [],
+        ),
+      ]);
+      const owner = statisticsTable(target, at, verb);
+      if (owner === undefined) {
+        return;
+      }
+      if (statement.name !== undefined && !namespaces.has(schema)) {
+        report(
+          at,
+          "UndeclaredNamespace",
+          `${verb}: ${missingSchema(statement.schema, schema, `Statistics ${statement.name}`)}`,
+        );
+        return;
+      }
+      const existing = statement.name === undefined ? undefined : statistics.get(tableKey(at));
+      /** Whether PostgreSQL finds a default btree class for a column or expression type. */
+      const hasClass = (type: unknown): boolean =>
+        type === undefined ||
+        type === "untyped" ||
+        hasDefaultBtreeClass(type as DataType, {
+          domainBase: (domain) => {
+            const found = domains.get(tableKey({ name: domain.name, schema: domain.schema! }));
+            return found === undefined ? undefined : baseOf(found);
+          },
+          isBaseType: (named) =>
+            types.get(tableKey({ name: named.name, schema: named.schema! }))?.kind === "base",
+        });
+      /** The model of what the statement names, after the checks of `CreateStatistics`. */
+      const build = () => {
+        const problem = (code: string, message: string, column?: string) =>
+          report(at, code, `${verb}: ${message}`, column);
+        if (statement.terms.length > maxStatisticsTerms) {
+          // PostgreSQL: 54011, "cannot have more than 8 columns in statistics", counted over the
+          // columns and expressions together. A program limit has no code of its own in the
+          // dialect: it is an `IncompatibleChange` (ADR 0061 Decision 14.2 (a)).
+          problem("IncompatibleChange", "cannot have more than 8 columns in statistics");
+          return undefined;
+        }
+        const names = owner.columns.map((column) => column.name);
+        const before = diagnostics.length;
+        const columns: string[] = [];
+        const expressions: unknown[] = [];
+        const seen = new Set<string>();
+        for (const term of statement.terms) {
+          let column = term._tag === "StatisticsColumn" ? term.column : undefined;
+          let expression: unknown;
+          if (term._tag === "StatisticsExpression") {
+            const stripped = withoutQualifiers(term.expression, target);
+            if (stripped.foreign !== undefined) {
+              report(
+                at,
+                "UndeclaredTable",
+                `${verb}: missing FROM-clause entry for table ${JSON.stringify(stripped.foreign)}`,
+              );
+              continue;
+            }
+            const bare = stripped.node as Expression;
+            if (bare._tag === "ColumnReference" && bare.table === undefined) {
+              column = bare.column;
+            } else {
+              expression = bare;
+            }
+          }
+          if (column !== undefined) {
+            if (systemColumns.has(column)) {
+              problem(
+                "IncompatibleChange",
+                "statistics creation on system columns is not supported",
+              );
+            } else if (!names.includes(column)) {
+              problem(
+                "UndeclaredColumn",
+                `column ${JSON.stringify(column)} does not exist in ${target.schema}.${target.name}`,
+                column,
+              );
+            } else if (!hasClass(owner.columns.find((item) => item.name === column)?.dataType)) {
+              problem(
+                "IncompatibleChange",
+                noBtreeClassMessage(
+                  owner.columns.find((item) => item.name === column)!
+                    .dataType as unknown as DataType,
+                  column,
+                ),
+                column,
+              );
+            } else if (columns.includes(column)) {
+              problem("DuplicateColumn", "duplicate column name in statistics definition", column);
+            } else {
+              columns.push(column);
+            }
+            continue;
+          }
+          const unknown = undeclaredIndexColumns(
+            { terms: [{ expression }] } as unknown as CreateIndex,
+            target,
+            names,
+          );
+          for (const missing of unknown) {
+            problem(
+              "UndeclaredColumn",
+              `column ${JSON.stringify(missing)} does not exist`,
+              missing,
+            );
+          }
+          if (unknown.length) {
+            continue;
+          }
+          if (taggedNodes(expression, "Query").length > 0) {
+            problem("IncompatibleChange", "cannot use subquery in statistics expression");
+            continue;
+          }
+          scan(at, verb, expression);
+          const resolved = calls(
+            at,
+            "check",
+            `the expression of ${verb}`,
+            expression as Expression,
+            undefined,
+            () => owner,
+          );
+          const srf = setReturningCall(resolved, (name) =>
+            [...functions.values()].some((fn) => fn.name === name),
+          );
+          if (srf !== undefined) {
+            problem(
+              "SetReturningFunctionCall",
+              `set-returning functions are not allowed in statistics expressions (${srf})`,
+            );
+            continue;
+          }
+          // An expression among other terms needs a default btree class; a single one does not.
+          const type =
+            statement.terms.length > 1
+              ? analysed({
+                  _tag: "Query",
+                  body: {
+                    _tag: "SelectCore",
+                    columns: [{ _tag: "ExpressionColumn", expression: resolved }],
+                    distinct: false,
+                    from: { _tag: "TableReference", schema: target.schema!, table: target.name },
+                  },
+                } as unknown as Query).columns?.[0]?.type
+              : undefined;
+          if (type !== undefined && type !== "untyped" && !hasClass(type)) {
+            problem("IncompatibleChange", noBtreeClassMessage(type));
+            continue;
+          }
+          const text = JSON.stringify(resolved);
+          if (seen.has(text)) {
+            problem("DuplicateColumn", "duplicate expression in statistics definition");
+          } else {
+            seen.add(text);
+            expressions.push(resolved);
+          }
+        }
+        if (diagnostics.length > before) {
+          return undefined;
+        }
+        if (columns.length + expressions.length < 2 && expressions.length !== 1) {
+          problem("IncompatibleChange", "extended statistics require at least 2 columns");
+          return undefined;
+        }
+        if (statement.kinds !== undefined && columns.length === 0 && expressions.length === 1) {
+          problem(
+            "IncompatibleChange",
+            "when building statistics on a single expression, statistics kinds may not be specified",
+          );
+          return undefined;
+        }
+        return statisticsDefinition({
+          columns: columns.toSorted((left, right) => names.indexOf(left) - names.indexOf(right)),
+          expressions,
+          kinds: modelKinds(statement.kinds),
+        });
+      };
+      if (existing !== undefined) {
+        if (statement.ifNotExists !== true) {
+          report(at, "DuplicateStatistics", `${verb}: ${takenStatistics(statement.name!)}`);
+          return;
+        }
+        // The engine skips the statement before it checks the terms: nothing is lost when it is
+        // the same object, and a different one would be silently skipped.
+        const before = diagnostics.length;
+        const definition = build();
+        diagnostics.length = before;
+        const {
+          [ownerOption]: _owner,
+          [statisticsTargetOption]: _target,
+          ...kept
+        } = existing.definition as Record<string, SchemaValue>;
+        if (
+          definition === undefined ||
+          tableKey(existing.target) !== tableKey(target) ||
+          !schemaValueEqual(kept, definition)
+        ) {
+          report(
+            at,
+            "IgnoredIfNotExists",
+            `CREATE STATISTICS IF NOT EXISTS ${schema}.${statement.name} differs from the existing statistics and would be skipped`,
+          );
+        }
+        return;
+      }
+      const definition = build();
+      if (definition === undefined) {
+        return;
+      }
+      const name =
+        statement.name ??
+        derivedStatisticsName(target.name, statement.terms, (candidate) =>
+          statistics.has(tableKey({ name: candidate, schema })),
+        );
+      const identity = { name, schema };
+      if (statement.name === undefined) {
+        tooLong(at, `statistics ${name}`, [name]);
+      }
+      statistics.set(tableKey(identity), { definition, identity, name, target });
+    };
+    const takenStatistics = (name: string) =>
+      `statistics object ${JSON.stringify(name)} already exists`;
+    /**
+     * The statistics a name finds, `undefined` after reporting why not: a schema that is not there,
+     * or no such statistics, unless `ifExists`.
+     */
+    const findStatistics = (
+      written: { readonly name: string; readonly schema?: string },
+      verb: string,
+      ifExists: boolean,
+    ): DatabaseStatistics | undefined => {
+      const identity = relationIdentity(written.schema, written.name);
+      if (written.schema !== undefined && !namespaces.has(written.schema)) {
+        if (!ifExists) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(written.schema)} does not exist`,
+          );
+        }
+        return undefined;
+      }
+      const found = statistics.get(tableKey(identity));
+      if (found === undefined && !ifExists) {
+        report(
+          identity,
+          "UndeclaredStatistics",
+          `${verb}: statistics object ${JSON.stringify(written.schema === undefined ? written.name : `${written.schema}.${written.name}`)} does not exist`,
+        );
+      }
+      return found;
+    };
+    const alterStatistics = (statement: AlterStatistics) => {
+      const ifExists = statement._tag === "AlterStatisticsSetTarget" && statement.ifExists === true;
+      const label = `${relationIdentity(statement.schema, statement.name).schema}.${statement.name}`;
+      const verb = `ALTER STATISTICS ${label}`;
+      const found = findStatistics(statement, verb, ifExists);
+      if (found === undefined) {
+        return;
+      }
+      const id = tableKey(found.identity);
+      const definition = found.definition as Readonly<Record<string, SchemaValue>>;
+      const without = (key: string) => {
+        const { [key]: _removed, ...rest } = definition;
+        return rest;
+      };
+      switch (statement._tag) {
+        case "AlterStatisticsOwner":
+          statistics.set(id, {
+            ...found,
+            definition: isOwnerWord(statement.role)
+              ? without(ownerOption)
+              : { ...definition, [ownerOption]: statement.role },
+          });
+          return;
+        case "AlterStatisticsRename": {
+          tooLong(found.identity, `statistics ${statement.to}`, [statement.to]);
+          const next = { ...found.identity, name: statement.to };
+          // A rename onto its own name is a duplicate too (checked natively).
+          if (statistics.has(tableKey(next))) {
+            report(
+              found.identity,
+              "DuplicateStatistics",
+              `${verb} RENAME TO ${statement.to}: statistics object ${JSON.stringify(statement.to)} already exists in schema ${JSON.stringify(next.schema)}`,
+            );
+            return;
+          }
+          statistics.delete(id);
+          statistics.set(tableKey(next), { ...found, identity: next, name: statement.to });
+          return;
+        }
+        case "AlterStatisticsSetSchema": {
+          if (!namespaces.has(statement.target)) {
+            report(
+              found.identity,
+              "UndeclaredNamespace",
+              `${verb} SET SCHEMA ${statement.target}: schema ${JSON.stringify(statement.target)} does not exist`,
+            );
+            return;
+          }
+          const next = { ...found.identity, schema: statement.target };
+          if (statement.target === found.identity.schema) {
+            return;
+          }
+          if (statistics.has(tableKey(next))) {
+            report(
+              found.identity,
+              "DuplicateStatistics",
+              `${verb} SET SCHEMA ${statement.target}: statistics object ${JSON.stringify(found.name)} already exists in schema ${JSON.stringify(statement.target)}`,
+            );
+            return;
+          }
+          statistics.delete(id);
+          statistics.set(tableKey(next), { ...found, identity: next });
+          return;
+        }
+        case "AlterStatisticsSetTarget": {
+          const checked = statisticsEntry(statement.target);
+          if ("refusal" in checked) {
+            report(found.identity, "IncompatibleChange", `${verb}: ${checked.refusal}`);
+            return;
+          }
+          const level = checked.entry?.properties["target"] as number | undefined;
+          statistics.set(id, {
+            ...found,
+            definition:
+              level === undefined
+                ? without(statisticsTargetOption)
+                : { ...definition, [statisticsTargetOption]: level },
+          });
+          return;
+        }
+      }
+    };
+    const dropStatistics = (statement: DropStatistics) => {
+      const verb = `DROP STATISTICS ${statement.names
+        .map((item) => `${relationIdentity(item.schema, item.name).schema}.${item.name}`)
+        .join(", ")}`;
+      // A statement drops all its statistics or none.
+      const before = diagnostics.length;
+      const found = statement.names.map((item) =>
+        findStatistics(item, verb, statement.ifExists === true),
+      );
+      if (diagnostics.length > before) {
+        return;
+      }
+      for (const item of found) {
+        if (item !== undefined) {
+          statistics.delete(tableKey(item.identity));
+        }
+      }
+    };
     /** `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE name`. */
     const setRuleState = (target: TableIdentity, verb: string, action: AlterTableSetRule) => {
       const id = ruleKey({ name: action.name, target });
@@ -8635,6 +9092,7 @@ const replayWalk = (
             relations: new Map(relations),
             rules: new Map(rules),
             sequences: new Map(sequences),
+            statistics: new Map(statistics),
             tableIndexes: new Map([...tableIndexes].map(([item, list]) => [item, [...list]])),
             triggers: new Map(triggers),
             types: new Map(types),
@@ -8656,6 +9114,7 @@ const replayWalk = (
             restoreMap(indexes, saved.indexes);
             restoreMap(relations, saved.relations);
             restoreMap(policies, saved.policies);
+            restoreMap(statistics, saved.statistics);
             restoreMap(rules, saved.rules);
             restoreMap(sequences, saved.sequences);
             restoreMap(tableIndexes, saved.tableIndexes);
@@ -9474,6 +9933,7 @@ const replayWalk = (
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
       ...(rules.size ? { rules: [...rules.values()].sort(byRule) } : {}),
       ...(policies.size ? { policies: [...policies.values()].sort(byPolicy) } : {}),
+      ...(statistics.size ? { statistics: [...statistics.values()].sort(byStatistics) } : {}),
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
@@ -9713,6 +10173,7 @@ const replayWalk = (
       relations,
       rules,
       sequences,
+      statistics,
       tableIndexes,
       triggers,
       types,
@@ -10112,6 +10573,18 @@ const replayWalk = (
         case "DropPolicy":
           dropPolicy(statement);
           break;
+        case "CreateStatistics":
+          createStatistics(statement);
+          break;
+        case "AlterStatisticsOwner":
+        case "AlterStatisticsRename":
+        case "AlterStatisticsSetSchema":
+        case "AlterStatisticsSetTarget":
+          alterStatistics(statement);
+          break;
+        case "DropStatistics":
+          dropStatistics(statement);
+          break;
         case "CreateRule":
           createRule(statement);
           break;
@@ -10262,6 +10735,7 @@ const replayWalk = (
       removedTypes: enumTypes.removed,
       rules,
       sequences,
+      statistics,
       tableIndexes,
       temporaries,
       temporarySequences,
@@ -10633,6 +11107,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
       [...(restored.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
     ) &&
+    // Statistics are written by schema and name.
+    schemaValueEqual(
+      [...(model.statistics ?? [])].sort(byStatistics) as unknown as SchemaValue,
+      [...(restored.statistics ?? [])].sort(byStatistics) as unknown as SchemaValue,
+    ) &&
     // Rules are written by target and name.
     schemaValueEqual(
       [...(model.rules ?? [])].sort(byRule) as unknown as SchemaValue,
@@ -10670,17 +11149,7 @@ export const fromDatabaseSchema = (
     }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
-    // ADR 0061 Decision 14: extended statistics are refused until PGO-12-4 replays and writes them.
-    if (model.statistics?.length) {
-      return yield* refuse(
-        model.statistics
-          .map(
-            (item) =>
-              `Statistics ${item.name} on ${item.target.name} cannot be written: extended statistics are not supported in PostgreSQL yet`,
-          )
-          .join("; "),
-      );
-    }
+    const statisticsWritten = yield* statisticsStatements(model);
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }
@@ -11049,6 +11518,8 @@ export const fromDatabaseSchema = (
       ...ruleWritten,
       // Policies follow their table and every relation, function and type their expressions use.
       ...policyWritten,
+      // Statistics follow their table and every function their expressions call.
+      ...statisticsWritten,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // Members join their extension once the member and the extension exist (Decision 13.3).

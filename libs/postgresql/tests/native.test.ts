@@ -134,6 +134,7 @@ import {
 import { setSchemaTests } from "./native/set-schema.ts";
 import { specialSyntaxTests } from "./native/special-syntax.ts";
 import { sqlJsonTests } from "./native/sql-json.ts";
+import { statisticsTests } from "./native/statistics.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
@@ -2017,6 +2018,7 @@ eventTriggerTests(native, server);
 ruleFlowTests(native, server);
 ruleTests(native, server);
 policyTests(native, server);
+statisticsTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);
 usingIndexTests(native, server);

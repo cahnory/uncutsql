@@ -341,3 +341,50 @@ export const isDefaultOperatorClass = (
     !(ambiguousExtensionDefaults[method]?.includes(name) ?? false)
   );
 };
+
+/** What the schema declares about the types a lookup of the default class meets. */
+export interface DeclaredTypes {
+  /** The base type a domain names; `undefined` when the domain is not declared. */
+  readonly domainBase: (type: DataType) => DataType | undefined;
+  /** Whether `type` is a base type declared with `CREATE TYPE (INPUT = …)`, which has no class. */
+  readonly isBaseType: (type: DataType) => boolean;
+}
+
+/** The types with no built-in btree class of their own, binary coercible to one that has it. */
+const btreeCoercible = (type: DataType): DataType | undefined =>
+  type.schema !== undefined
+    ? undefined
+    : type.name === ("cidr" as string)
+      ? { name: "inet" }
+      : /^reg[a-z]+$/.test(type.name)
+        ? { name: "oid" }
+        : undefined;
+
+/**
+ * Whether PostgreSQL finds a default btree operator class for `type` (`lookup_type_cache` with
+ * `TYPECACHE_LT_OPR`). A domain follows its base type and an array its element type; an enum, a
+ * range and a composite type have one, and a declared base type none. A type the model does not
+ * know (an extension type, an external one) is taken to have one.
+ */
+export const hasDefaultBtreeClass = (type: DataType, declared: DeclaredTypes): boolean => {
+  if (type.dimensions !== undefined) {
+    const { dimensions: _dimensions, ...element } = type;
+    return hasDefaultBtreeClass(element as DataType, declared);
+  }
+  if (type.kind === "domain") {
+    const base = declared.domainBase(type);
+    return base === undefined || hasDefaultBtreeClass(base, declared);
+  }
+  if (type.kind === "composite") {
+    return !declared.isBaseType(type);
+  }
+  if (type.kind === "enum" || type.schema !== undefined) {
+    return true;
+  }
+  return (
+    defaultOperatorClass("btree", type) !== undefined ||
+    extensionColumnDefault("btree", type) !== undefined ||
+    (btreeCoercible(type) !== undefined &&
+      defaultOperatorClass("btree", btreeCoercible(type)!) !== undefined)
+  );
+};

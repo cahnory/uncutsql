@@ -12,6 +12,7 @@ import type {
   DatabasePolicy,
   DatabaseRule,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -120,6 +121,7 @@ import {
 import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
+import { dropStatisticsOn, retargetStatistics, rewriteStatistics } from "./statistics.ts";
 import {
   parametersOption,
   partitionByOption,
@@ -163,6 +165,8 @@ export interface Structure {
   /** The rules, by `ruleKey` (ADR 0061 Decision 11). */
   readonly rules?: Map<string, DatabaseRule>;
   readonly sequences: Map<string, DatabaseSequence>;
+  /** The extended statistics, by `statisticsKey` (ADR 0061 Decision 14.2). */
+  readonly statistics?: Map<string, DatabaseStatistics>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
@@ -460,11 +464,20 @@ const carryRules = (
   const policies = [...(state.policies ?? [])].map(
     ([id, policy]) => [id, policy, rewritePolicy(policy, change, read)] as const,
   );
+  const statistics = [...(state.statistics ?? [])].map(
+    ([id, item]) => [id, item, rewriteStatistics(item, change, read)] as const,
+  );
   const blocked =
     results.find(([, , result]) => result.unsupported !== undefined) ??
     policies.find(([, , result]) => result.unsupported !== undefined);
+  const blockedStatistics = statistics.find(([, , result]) => result.unsupported !== undefined);
   return {
     commit: () => {
+      for (const [id, item, result] of statistics) {
+        if (result.statistics !== item) {
+          state.statistics!.set(id, result.statistics);
+        }
+      }
       for (const [id, rule, result] of results) {
         if (result.rule !== rule) {
           state.rules!.set(id, result.rule);
@@ -476,14 +489,21 @@ const carryRules = (
         }
       }
     },
-    ...(blocked === undefined
-      ? {}
-      : {
+    ...(blocked !== undefined
+      ? {
           refusal: refusal(
             "IncompatibleChange",
             `${ruleLabel(state, blocked[1])} has ${blocked[2].unsupported}, which a rename cannot rewrite yet`,
           ),
-        }),
+        }
+      : blockedStatistics === undefined
+        ? {}
+        : {
+            refusal: refusal(
+              "IncompatibleChange",
+              `statistics ${label(blockedStatistics[1].identity)} has ${blockedStatistics[2].unsupported}, which a rename cannot rewrite yet`,
+            ),
+          }),
   };
 };
 
@@ -568,6 +588,7 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
   removeFromTriggers(state, gone);
   dropRulesOn(state.rules, gone);
   dropPoliciesOn(state.policies, gone);
+  dropStatisticsOn(state.statistics, gone);
   moveComments(state, (kind, owner, name) =>
     ((kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)) ||
     (kind === "index" && droppedIndexes.has(owner))
@@ -1058,6 +1079,7 @@ export const dropTables = (
   removeFromTriggers(state, dropped);
   dropRulesOn(state.rules, new Set(dropped));
   dropPoliciesOn(state.policies, new Set(dropped));
+  dropStatisticsOn(state.statistics, new Set(dropped));
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -2038,6 +2060,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   rules.commit();
   retargetRules(state.rules, key, identity);
   retargetPolicies(state.policies, key, identity);
+  retargetStatistics(state.statistics, key, identity);
   moveComments(state, (kind, owner, name) => {
     if (kind === "index" && movedIndexes.has(owner)) {
       return slot(kind, movedIndexes.get(owner)!, name);
@@ -2801,6 +2824,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   rules.commit();
   retargetRules(state.rules, key, carried);
   retargetPolicies(state.policies, key, carried);
+  retargetStatistics(state.statistics, key, carried);
   const renamedColumn = (name: string) => (name === change.column?.from ? change.column.to : name);
   for (const [sequenceKey, sequence] of state.sequences) {
     if (sequence.owner !== undefined && tableKey(sequence.owner.table) === key) {
@@ -3192,6 +3216,12 @@ export const dropColumn = (
       .map((index) => tableKey(relationIdentity(table.identity.schema, index.name))),
   ]);
   setIndexes(state, key, kept);
+  // The statistics that read the column go with it, as its indexes do (`CASCADE` or not).
+  for (const [id, item] of state.statistics ?? []) {
+    if (tableKey(item.target) === key && rewriteStatistics(item, change, found.read).used) {
+      state.statistics!.delete(id);
+    }
+  }
   state.relations.set(key, withSettledIndexProperties(state, next));
   for (const sequenceKey of owned) {
     state.sequences.delete(sequenceKey);

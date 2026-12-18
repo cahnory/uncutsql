@@ -1064,6 +1064,15 @@ const assignment = (
       case "DropRule":
       case "DropTrigger":
         return relation(statement.table, statement.schema);
+      case "CreateStatistics":
+        return relation(statement.table, statement.tableSchema);
+      // The table of a statistics object is not named: it goes with the schemas.
+      case "AlterStatisticsOwner":
+      case "AlterStatisticsRename":
+      case "AlterStatisticsSetSchema":
+      case "AlterStatisticsSetTarget":
+      case "DropStatistics":
+        return category("0-schemas");
       case "CommentOn": {
         const target = statement.target;
         switch (target.kind) {

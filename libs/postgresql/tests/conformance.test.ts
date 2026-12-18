@@ -502,6 +502,49 @@ const dropPolicy = {
     "DROP POLICY p, q ON t",
   ],
 };
+const createStatistics = {
+  accepted: [
+    "CREATE STATISTICS st ON a, b FROM t",
+    "create statistics if not exists s.st (ndistinct, mcv) on a, (b + 1) from only s.t",
+    "CREATE STATISTICS ON (a + b) FROM t",
+    "CREATE STATISTICS (dependencies) ON lower(a), b FROM t",
+  ],
+  rejected: [
+    "CREATE STATISTICS",
+    "CREATE STATISTICS st ON FROM t",
+    "CREATE STATISTICS st ON a, b",
+    "CREATE STATISTICS st (foo) ON a, b FROM t",
+    "CREATE STATISTICS st () ON a, b FROM t",
+    "CREATE STATISTICS st ON a, b + 1 FROM t",
+    "CREATE STATISTICS st ON t.a, b FROM t",
+    "CREATE STATISTICS st ON a, b FROM t, u",
+  ],
+};
+const alterStatistics = {
+  accepted: [
+    "ALTER STATISTICS st RENAME TO q",
+    "alter statistics s.st owner to current_user",
+    "ALTER STATISTICS st SET SCHEMA s",
+    "ALTER STATISTICS st SET STATISTICS 100",
+    "ALTER STATISTICS IF EXISTS st SET STATISTICS DEFAULT",
+  ],
+  rejected: [
+    "ALTER STATISTICS",
+    "ALTER STATISTICS st",
+    "ALTER STATISTICS st RENAME q",
+    "ALTER STATISTICS IF EXISTS st RENAME TO q",
+    "ALTER STATISTICS st SET STATISTICS",
+    "ALTER STATISTICS st SET STATISTICS 3000000000",
+  ],
+};
+const dropStatistics = {
+  accepted: [
+    "DROP STATISTICS st",
+    "DROP STATISTICS IF EXISTS st, s.q CASCADE",
+    "DROP STATISTICS st RESTRICT",
+  ],
+  rejected: ["DROP STATISTICS", "DROP STATISTICS IF st", "DROP STATISTICS st CASCADE RESTRICT"],
+};
 const createRule = {
   accepted: [
     "CREATE RULE r AS ON INSERT TO t DO NOTHING",
@@ -867,6 +910,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD CHECK (a > 0)",
     ],
   },
+  alterStatistics,
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -1211,6 +1255,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SEQUENCE s (INCREMENT 1)",
     ],
   },
+  createStatistics,
   createTable: {
     accepted: [
       table,
@@ -1337,6 +1382,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropRule,
   dropSchema,
   dropSequence,
+  dropStatistics,
   dropTable,
   dropTrigger,
   dropType,
@@ -1488,6 +1534,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART RESTART"],
   },
+  "statements.ALTER_STATISTICS.codec": alterStatistics,
   "statements.ALTER_TABLE.codec": {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
@@ -1542,6 +1589,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
+  "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
@@ -1607,6 +1655,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
+  "statements.STATISTICS.codec": createStatistics,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],

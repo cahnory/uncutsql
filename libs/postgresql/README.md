@@ -162,6 +162,14 @@ To apply those migrations, also install
   condition over its policies, with none a default deny. Checks assume the migration does not bypass row
   security, as it would as a superuser, a `BYPASSRLS` role or the table's owner without `FORCE`. Then they
   may ask a question that is not needed, never miss one.
+- **Extended statistics**: `CREATE STATISTICS [IF NOT EXISTS]` with a name or without (derived as
+  PostgreSQL derives it), kinds, columns and expressions; `ALTER STATISTICS` (`RENAME TO`,
+  `SET SCHEMA`, `OWNER TO`, `SET STATISTICS`) and `DROP STATISTICS [IF EXISTS]` lists, replayed with
+  PostgreSQL's checks and dropped with their table or column. Statistics are written back by
+  `fromDatabaseSchema`. Refused as PostgreSQL refuses: more than 8 columns and expressions, a type
+  with no default btree operator class (`json`, `point`) in a column or among several terms. Not yet:
+  `generate` and `diff` refuse a schema with statistics; an expression's functions and types are not
+  tracked as dependencies.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

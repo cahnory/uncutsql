@@ -309,6 +309,10 @@ export const callPlacementProblem = (
         labelled(value, { check: "policy expressions", using: "policy expressions" }, place);
         return;
       }
+      case "CreateStatistics": {
+        labelled(value, { terms: "statistics expressions" }, place);
+        return;
+      }
       case "CreateTrigger": {
         labelled(value, { when: "trigger WHEN conditions" }, place);
         return;

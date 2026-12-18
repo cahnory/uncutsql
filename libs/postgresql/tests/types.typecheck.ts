@@ -30,6 +30,7 @@ import type {
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
+  AlterStatistics,
   AlterTable,
   AlterTableMoveAll,
   AlterTrigger,
@@ -65,6 +66,7 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateShellType,
+  CreateStatistics,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
@@ -86,6 +88,7 @@ import type {
   DropRule,
   DropSchema,
   DropSequence,
+  DropStatistics,
   DropTable,
   DropTrigger,
   DropType,
@@ -166,6 +169,7 @@ assertType<
     | AlterEventTrigger
     | AlterPolicyChange
     | AlterPolicyRename
+    | AlterStatistics
     | AlterRuleRename
     | AlterTrigger
     | AlterTypeAddValue
@@ -199,6 +203,7 @@ assertType<
     | CreateTable
     | CreateEventTrigger
     | CreatePolicy
+    | CreateStatistics
     | CreateRule
     | CreateTrigger
     | CreateView
@@ -212,6 +217,7 @@ assertType<
     | DropFunction
     | DropIndex
     | DropPolicy
+    | DropStatistics
     | DropRule
     | DropSchema
     | DropSequence

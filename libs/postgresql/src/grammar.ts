@@ -166,6 +166,12 @@ import type {
   Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import {
+  alterStatisticsRule,
+  createStatisticsRule,
+  dropStatisticsRule,
+} from "./codecs/statistics.ts";
+import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -191,6 +197,8 @@ export interface PostgresqlGrammar {
   readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
+  /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
+  readonly alterStatistics: Codec<AlterStatistics>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
   readonly alterTrigger: Codec<AlterTrigger>;
@@ -236,6 +244,8 @@ export interface PostgresqlGrammar {
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
   readonly createSequence: Codec<CreateSequence>;
+  /** `CREATE STATISTICS [IF NOT EXISTS] [name] [(kinds)] ON terms FROM table`. */
+  readonly createStatistics: Codec<CreateStatistics>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
@@ -284,6 +294,8 @@ export interface PostgresqlGrammar {
   readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
+  /** `DROP STATISTICS [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropStatistics: Codec<DropStatistics>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
   readonly dropTrigger: Codec<DropTrigger>;
@@ -540,6 +552,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterPolicy = alterPolicyRule(names, expression);
   const createPolicy = createPolicyRule(names, expression);
   const dropPolicy = dropPolicyRule(names);
+  const alterStatistics = alterStatisticsRule(names);
+  const createStatistics = createStatisticsRule(names, expression);
+  const dropStatistics = dropStatisticsRule(names);
   const alterRule = alterRuleRule(names);
   const createRule = createRuleRule({
     delete: deleteStatement,
@@ -607,6 +622,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterRule,
       alterSchema,
       alterSequence,
+      alterStatistics,
       alterTable,
       alterTableMoveAll,
       alterTrigger,
@@ -626,6 +642,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createRule,
       createSchema,
       createSequence,
+      createStatistics,
       createTable,
       createTableAs,
       createTemporaryTable,
@@ -647,6 +664,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropRule,
       dropSchema,
       dropSequence,
+      dropStatistics,
       dropTable,
       dropTrigger,
       dropType,
@@ -674,6 +692,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterRule,
     alterSchema,
     alterSequence,
+    alterStatistics,
     alterTable,
     alterTrigger,
     alterType,
@@ -695,6 +714,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createRule,
     createSchema,
     createSequence,
+    createStatistics,
     createTable,
     createTableAs,
     createTemporaryTable,
@@ -717,6 +737,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropRule,
     dropSchema,
     dropSequence,
+    dropStatistics,
     dropTable,
     dropTrigger,
     dropType,

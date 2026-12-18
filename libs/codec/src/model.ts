@@ -40,7 +40,6 @@ type Expected = string | readonly string[] | readonly [ParseError, ParseError];
 export class ParseError {
   readonly _tag = "ParseError";
   /** With `message`, satisfies the structural `Error` type that dialect contracts require. */
-  // fallow-ignore-next-line unused-class-member
   readonly name = "ParseError";
   readonly committed: boolean;
   readonly offset: number;
@@ -111,7 +110,6 @@ export class ParseError {
     });
   }
 
-  // fallow-ignore-next-line unused-class-member
   toString(): string {
     return `ParseError: ${this.message}`;
   }

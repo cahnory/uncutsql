@@ -331,6 +331,19 @@ export type {
   PolicyCommand,
 } from "./codecs/policy.ts";
 export type {
+  AlterStatistics,
+  AlterStatisticsOwner,
+  AlterStatisticsRename,
+  AlterStatisticsSetSchema,
+  AlterStatisticsSetTarget,
+  CreateStatistics,
+  DropStatistics,
+  StatisticsColumn,
+  StatisticsExpression,
+  StatisticsKind,
+  StatisticsTerm,
+} from "./codecs/statistics.ts";
+export type {
   AlterRuleRename,
   CreateRule,
   DropRule,

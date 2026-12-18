@@ -60,7 +60,7 @@ export type RuleWrite = Delete | Insert | Update;
 export type RewrittenStatement = QueryStatement | RuleWrite;
 
 /** The kind of rule that made a query (`querySource`); a query of the statement itself has none. */
-export type Origin = "also" | "conditional" | "instead";
+type Origin = "also" | "conditional" | "instead";
 
 export interface RewrittenQuery {
   /** Set when the query could not be built exactly: its rows and values are opaque. */
