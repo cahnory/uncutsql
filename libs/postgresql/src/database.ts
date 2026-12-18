@@ -483,7 +483,7 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
-import { rewrittenFacts, ruleRewrite } from "./model/rule-rewrite.ts";
+import { rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
 import {
   byRule,
   firingRules,
@@ -551,7 +551,6 @@ import type {
   TemporaryTable,
 } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
-import { firesOnlyOutsideOrigin } from "./model/trigger-states.ts";
 import {
   orderTriggers,
   triggerDependencies,
@@ -7755,80 +7754,47 @@ const replayWalk = (
       rules.set(id, withRuleState(found, ruleStateOfMode(action.mode)));
     };
     /**
-     * Why the rule rewrite refuses a data statement, or why it waits, or `undefined` (ADR 0061
-     * Decisions 11.3 and 11.5). `INSERT`, `UPDATE` and `DELETE` are rewritten; a cycle is
-     * PostgreSQL's 42P17. `MERGE`, `RETURNING`, `ON CONFLICT` and data-modifying `WITH` parts on a
-     * relation with rules wait for PGO-09-5, as do rules an automatic view update reaches.
+     * Why PostgreSQL's rule rewrite refuses a data statement, or why it waits, or `undefined` (ADR
+     * 0061 Decisions 11.3 and 11.5): `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`
+     * parts and a `WITH` rewritten into several queries are refused as PostgreSQL refuses them
+     * (0A000), a cycle as 42P17. Only the rules an automatic view update reaches wait.
      */
     const ruleRewriteRefusal = (
       statement: DataStatement,
-      facts: DataFacts,
     ): { readonly code: string; readonly reason: string } | undefined => {
       if (rules.size === 0) {
         return undefined;
       }
-      const waiting = (reason: string) => ({ code: NotModelledYet, reason });
+      const refusal = rulesRefusal(structure, temporaries, statement);
+      if (refusal !== undefined) {
+        return { code: "IncompatibleChange", reason: refusal.reason };
+      }
       if (
-        (statement._tag === "Delete" ||
-          statement._tag === "Insert" ||
-          statement._tag === "Update") &&
-        facts.parts === undefined
+        statement._tag !== "Delete" &&
+        statement._tag !== "Insert" &&
+        statement._tag !== "Update"
       ) {
-        const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
-        if (rewrite?._tag === "Refused") {
-          return { code: "IncompatibleChange", reason: rewrite.reason };
-        }
-        if (rewrite?._tag === "Waits") {
-          return waiting(rewrite.reason);
-        }
-        const queries = rewrite?.queries ?? [{ statement }];
-        for (const { statement: query } of queries) {
-          if (query._tag === "QueryStatement") {
-            continue;
-          }
-          const own = relationIdentity(query.schema, query.name);
-          if (!views.has(tableKey(own))) {
-            continue;
-          }
-          const { facts: through } = resolveDataStatement(structure, temporaries, query);
-          for (const table of through.writes === "every table" ? [] : through.writes.tables) {
-            const [rule] = firingRules(rules, table, query._tag.toLowerCase());
-            if (tableKey(table) !== tableKey(own) && rule !== undefined) {
-              return waiting(
-                `rule ${rule.name} on ${table.schema}.${table.name} applies to it through the automatically updatable view ${own.schema}.${own.name}, and that rewrite is not modelled yet`,
-              );
-            }
-          }
-        }
         return undefined;
       }
-      const writing =
-        statement._tag === "Delete" ||
-        statement._tag === "Insert" ||
-        statement._tag === "Merge" ||
-        statement._tag === "Update";
-      const named = writing ? [statementIdentity(statement)] : [];
-      const written = new Set(
-        [...named, ...(facts.writes === "every table" ? [] : facts.writes.tables)].map(tableKey),
-      );
-      // A data-modifying `WITH` writes with other events: any rule of its tables counts.
-      const event =
-        (statement._tag === "Delete" ||
-          statement._tag === "Insert" ||
-          statement._tag === "Update") &&
-        facts.parts === undefined
-          ? statement._tag.toLowerCase()
-          : undefined;
-      for (const rule of rules.values()) {
-        const at = (rule.definition as { readonly event?: string }).event;
-        if (
-          written.has(tableKey(rule.target)) &&
-          (event === undefined || at === event) &&
-          !firesOnlyOutsideOrigin(ruleState(rule))
-        ) {
-          return waiting(
-            `rule ${rule.name} on ${rule.target.schema}.${rule.target.name} applies to it, and the rule rewrite of ${statement._tag === "Merge" ? "MERGE" : "a data-modifying WITH"} is not modelled yet`,
-          );
+      const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
+      const queries = rewrite?._tag === "Rewritten" ? rewrite.queries : [{ statement }];
+      for (const { statement: query } of queries) {
+        if (query._tag === "QueryStatement") {
+          continue;
+        }
+        const own = relationIdentity(query.schema, query.name);
+        if (!views.has(tableKey(own))) {
+          continue;
+        }
+        const { facts: through } = resolveDataStatement(structure, temporaries, query);
+        for (const table of through.writes === "every table" ? [] : through.writes.tables) {
+          const [rule] = firingRules(rules, table, query._tag.toLowerCase());
+          if (tableKey(table) !== tableKey(own) && rule !== undefined) {
+            return {
+              code: NotModelledYet,
+              reason: `rule ${rule.name} on ${table.schema}.${table.name} applies to it through the automatically updatable view ${own.schema}.${own.name}, and that rewrite is not modelled yet`,
+            };
+          }
         }
       }
       return undefined;
@@ -8964,7 +8930,7 @@ const replayWalk = (
       for (const { identity, refusal, verb } of refusals) {
         refused(identity, verb, refusal);
       }
-      const rewritten = refusals.length === 0 ? ruleRewriteRefusal(statement, facts) : undefined;
+      const rewritten = refusals.length === 0 ? ruleRewriteRefusal(statement) : undefined;
       if (rewritten !== undefined) {
         const identity = statementIdentity(statement);
         refused(

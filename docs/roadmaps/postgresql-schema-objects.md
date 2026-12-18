@@ -279,7 +279,8 @@ Decided (planner): view properties, column properties and indexes are `postgresq
       Done: rules follow their relation on drop, rename and move; the report shows `RULE` 10/10 and the 4 state probes modelled.
 - [x] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, on one snapshot, a query that reads an earlier query's writes getting opaque rows and values (Decision 11.4), recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
       Done: `model/rule-rewrite.ts`, native differential tests pass; rules an automatic view update reaches stay `NotModelledYet` (`libs/postgresql/DEVELOPMENT.md` "Rule rewrite in data flows").
-- [ ] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
+- [x] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
+      Done: each refusal has PostgreSQL's message (0A000 → `IncompatibleChange`), checked natively; an unconditional `INSTEAD` rule with `RETURNING` and a single `INSTEAD` action under `WITH` are modelled (`libs/postgresql/DEVELOPMENT.md` "Rule refusals").
 - [ ] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
 
 **Acceptance:** the coverage report shows `RULE` covered and modelled, and the 4 `ENABLE` and `DISABLE RULE` probes of `ALTER TABLE: triggers, rules and row security` modelled. Differential tests compare the rows PostgreSQL writes with the flows for an `ALSO` rule on `INSERT`, an `ALSO` rule on `DELETE`, a conditional `INSTEAD` rule and an `INSTEAD` rule on a view.

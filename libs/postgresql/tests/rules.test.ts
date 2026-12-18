@@ -417,7 +417,7 @@ test("dropping, renaming or moving a relation drops or moves its rules", () => {
   );
 });
 
-test("data statements on a relation with an enabled rule are rewritten; MERGE and WITH parts wait", () => {
+test("data statements on a relation with an enabled rule are rewritten; MERGE and WITH parts are refused", () => {
   const rules = `CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (NEW.a, NEW.b);
     CREATE RULE d AS ON DELETE TO v DO INSTEAD DELETE FROM t WHERE a = OLD.a;`;
   for (const sql of [
@@ -425,8 +425,12 @@ test("data statements on a relation with an enabled rule are rewritten; MERGE an
     "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE",
   ]) {
     const found = failures(`${base} ${rules} ${sql}`);
-    assert.equal(found[0]![0], "NotModelledYet", sql);
-    assert.match(found[0]![1], /the rule rewrite of .* is not modelled yet/, sql);
+    assert.equal(found[0]![0], "IncompatibleChange", sql);
+    assert.match(
+      found[0]![1],
+      /rules are not supported for data-modifying statements in WITH|MERGE is not supported/,
+      sql,
+    );
   }
   // The rewrite (PGO-09-4), other events, disabled rules and replica rules.
   for (const sql of [

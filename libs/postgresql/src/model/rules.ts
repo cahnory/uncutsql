@@ -195,6 +195,27 @@ export const firingRules = (
     )
     .toSorted((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 
+/** The rules of every event on a relation that fire under `origin`, as `matchLocks` takes them for a `MERGE`. */
+export const firingRulesOfAnyEvent = (
+  rules: ReadonlyMap<string, DatabaseRule> | undefined,
+  identity: TableIdentity,
+): readonly DatabaseRule[] =>
+  [...(rules?.values() ?? [])].filter(
+    (rule) =>
+      tableKey(rule.target) === tableKey(identity) && !firesOnlyOutsideOrigin(ruleState(rule)),
+  );
+
+/** Whether the relation has a rule for `event`, in any state (`hasUpdate` of `matchLocks`). */
+export const hasRuleFor = (
+  rules: ReadonlyMap<string, DatabaseRule> | undefined,
+  identity: TableIdentity,
+  event: string,
+): boolean =>
+  [...(rules?.values() ?? [])].some(
+    (rule) =>
+      tableKey(rule.target) === tableKey(identity) && ruleDefinitionOf(rule).event === event,
+  );
+
 /**
  * Whether an enabled `INSTEAD` rule applies to `event` on the relation: an unconditional one, or with
  * `conditional` one with a condition.

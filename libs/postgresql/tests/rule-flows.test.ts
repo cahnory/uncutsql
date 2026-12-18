@@ -39,6 +39,10 @@ const literals = (flow: DataFlow) =>
         : unconverted(value)._tag,
     ]),
   );
+const accepts = (script: string) =>
+  Result.isSuccess(
+    Effect.runSync(Effect.result(Effect.flatMap(dialect.parse(script), dialect.toDatabaseSchema))),
+  );
 const refusal = (sql: string) => {
   const result = Effect.runSync(
     Effect.result(Effect.flatMap(dialect.parse(`${base}${sql};`), dialect.toDatabaseSchema)),
@@ -201,16 +205,75 @@ test("a volatile call in a fired action writes every table", () => {
   assert.equal(flows[1]!.sideWrites, "every table");
 });
 
-test("MERGE, RETURNING, ON CONFLICT and data-modifying WITH on a relation with rules wait for PGO-09-5", () => {
-  const rule = "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES ('x', 1);";
-  for (const sql of [
-    "INSERT INTO t VALUES (1, 'x') RETURNING a",
-    "INSERT INTO t VALUES (1, 'x') ON CONFLICT DO NOTHING",
-    "WITH x AS (INSERT INTO t VALUES (1, 'x') RETURNING a) SELECT a FROM x",
-    "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT VALUES (u.a)",
-  ]) {
-    const [found] = refusal(`${rule} ${sql}`);
-    assert.equal(found![0], "NotModelledYet", sql);
-    assert.match(found![1], /is not modelled yet/, sql);
+test("RETURNING, ON CONFLICT, MERGE and data-modifying WITH are refused as PostgreSQL refuses them", () => {
+  const also = "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES ('x', 1);";
+  const instead = "CREATE RULE r AS ON INSERT TO t DO INSTEAD INSERT INTO u VALUES (NEW.a);";
+  const cases: readonly (readonly [string, string, string])[] = [
+    [
+      instead,
+      "INSERT INTO t VALUES (1, 'x') RETURNING a",
+      'INSERT INTO public.t: cannot perform INSERT RETURNING on relation "t". You need an unconditional ON INSERT DO INSTEAD rule with a RETURNING clause.',
+    ],
+    [
+      also,
+      "INSERT INTO t VALUES (1, 'x') ON CONFLICT DO NOTHING",
+      "INSERT INTO public.t: INSERT with ON CONFLICT clause cannot be used with table that has INSERT or UPDATE rules",
+    ],
+    [
+      also,
+      "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT VALUES (u.a)",
+      'MERGE INTO public.t: cannot execute MERGE on relation "t". MERGE is not supported for relations with rules.',
+    ],
+    [
+      also,
+      "WITH x AS (INSERT INTO t VALUES (1, 'x')) SELECT 1",
+      "SELECT: DO ALSO rules are not supported for data-modifying statements in WITH",
+    ],
+    [
+      also,
+      "WITH c AS (SELECT 1 AS a) INSERT INTO t SELECT a, 'z' FROM c",
+      "INSERT INTO public.t: WITH cannot be used in a query that is rewritten by rules into multiple queries",
+    ],
+  ];
+  for (const [rule, sql, message] of cases) {
+    assert.deepEqual(refusal(`${rule} ${sql}`), [["IncompatibleChange", message]], sql);
   }
+});
+
+test("a disabled or replica rule does not refuse RETURNING or MERGE, a disabled UPDATE rule refuses ON CONFLICT", () => {
+  const rule = "CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING;";
+  for (const state of ["DISABLE RULE r", "ENABLE REPLICA RULE r"]) {
+    for (const sql of [
+      "INSERT INTO t VALUES (1, 'x') RETURNING a",
+      "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DO NOTHING",
+      "WITH x AS (INSERT INTO t VALUES (1, 'x')) SELECT 1",
+    ]) {
+      assert.ok(accepts(`${base}${rule} ALTER TABLE t ${state}; ${sql};`), `${state} ${sql}`);
+    }
+  }
+  assert.equal(
+    refusal(`CREATE RULE r AS ON UPDATE TO t DO ALSO NOTHING; ALTER TABLE t DISABLE RULE r;
+      INSERT INTO t VALUES (1, 'x') ON CONFLICT DO NOTHING`).length,
+    1,
+  );
+});
+
+test("a single unconditional INSTEAD action is modelled under a WITH and with a RETURNING", () => {
+  const instead = "CREATE RULE r AS ON INSERT TO t DO INSTEAD INSERT INTO u VALUES (NEW.a);";
+  const part = flowsOf(`${instead} WITH x AS (INSERT INTO t VALUES (1, 'x')) SELECT 1`);
+  assert.deepEqual(written(part.filter((flow) => flow.write !== "none")), [["insert", "u"]]);
+  assert.deepEqual(literals(part.find((flow) => flow.write === "insert")!), { a: 1 });
+  const returning = flowsOf(`CREATE TABLE t2 (a int, b text);
+    CREATE RULE r AS ON INSERT TO t DO INSTEAD INSERT INTO t2 VALUES (NEW.a, NEW.b) RETURNING *;
+    INSERT INTO t VALUES (1, 'x') RETURNING a`);
+  assert.deepEqual(written(returning), [["insert", "t2"]]);
+  const read = flowsOf(`CREATE TABLE t2 (a int, b text);
+    CREATE RULE r AS ON INSERT TO t DO INSTEAD INSERT INTO t2 VALUES (NEW.a, NEW.b) RETURNING *;
+    WITH x AS (INSERT INTO t VALUES (1, 'x') RETURNING a) INSERT INTO u SELECT a FROM x`);
+  assert.deepEqual(written(read), [
+    ["insert", "t2"],
+    ["insert", "u"],
+  ]);
+  // What the statement does with the rows of the rule's RETURNING is not known.
+  assert.equal(read[1]!.rows.shape._tag, "Opaque");
 });

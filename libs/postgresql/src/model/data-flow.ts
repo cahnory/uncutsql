@@ -121,7 +121,7 @@ import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
-import { ruleRewrite } from "./rule-rewrite.ts";
+import { partsRewrite, ruleRewrite } from "./rule-rewrite.ts";
 import type { RewrittenQuery } from "./rule-rewrite.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
@@ -2229,19 +2229,23 @@ const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow
   if (statement._tag === "RefreshMaterializedView") {
     return refreshFlows(statement, state);
   }
-  if (statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update") {
-    const rewrite = ruleRewrite(state.structure, qualified(statement, state.temporaries));
-    // A refused rewrite fails the replay, which drops the flows.
-    if (rewrite?._tag === "Rewritten") {
-      return rewrittenFlows(rewrite.queries, state);
-    }
-  }
+  const rewrite =
+    statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
+      ? ruleRewrite(state.structure, qualified(statement, state.temporaries))
+      : undefined;
+  // A refused rewrite fails the replay, which drops the flows.
+  const inParts = partsRewrite(state.structure, state.temporaries, statement);
+  const replaced = inParts?._tag === "Rewritten" ? inParts : undefined;
   const holder: WithClause =
     statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
   const ctes = holder.with ?? [];
-  const parts = ctes.flatMap((cte, at) => {
+  const parts = ctes.flatMap((cte, at): readonly Flow[] => {
     if (!isCteWrite(cte.query)) {
       return [];
+    }
+    const rewrittenPart = replaced?.parts.get(at);
+    if (rewrittenPart !== undefined) {
+      return rewrittenFlows(rewrittenPart, state);
     }
     const visible = partCtes(holder, cte, at);
     return [
@@ -2258,9 +2262,15 @@ const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow
         state,
         at,
       ),
-    ];
+    ].flat();
   });
-  return [...parts, dataFlow(statement, state, ctes.length)].flat();
+  const own: readonly Flow[] =
+    rewrite?._tag === "Rewritten"
+      ? rewrittenFlows(rewrite.queries, state)
+      : [dataFlow(statement, state, ctes.length)].flat();
+  // A part a rule replaced answers with the `RETURNING` of the rule's action, which the statement
+  // reads as written: what the statement does with those rows is not known.
+  return [...parts, ...(replaced?.returning === true ? own.map(opaqueFlow) : own)];
 };
 
 export const flowLowering = (statements: readonly Statement[]) => {

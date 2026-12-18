@@ -144,8 +144,9 @@ To apply those migrations, also install
   several actions and `NOTIFY`, `ALTER RULE … RENAME TO` and `DROP RULE [IF EXISTS]`, replayed with
   PostgreSQL's checks and kept with their table or view when it is renamed, moved or dropped. The
   `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
-  back by `fromDatabaseSchema`. Not yet: `generate` and `diff` refuse a schema with rules, and a data
-  statement on a relation with an enabled rule for its event is refused as not modelled yet.
+  back by `fromDatabaseSchema`. Data statements on a relation with rules are rewritten as PostgreSQL rewrites
+  them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`). Not
+  yet: `generate` and `diff` refuse a schema with rules.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

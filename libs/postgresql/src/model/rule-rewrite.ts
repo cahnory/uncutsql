@@ -16,6 +16,10 @@
 // - An `INSERT` runs before its actions, an `UPDATE` or `DELETE` after them. Each action is
 //   rewritten again by the rules of the relation it writes; an event already being rewritten on
 //   the same relation is PostgreSQL's infinite recursion (42P17).
+// - PostgreSQL's refusals (ADR 0061 Decision 11.5): `RETURNING` that no unconditional `INSTEAD` rule
+//   with `RETURNING` answers, `ON CONFLICT` on a relation with `INSERT` rules that act or any
+//   `UPDATE` rule, `MERGE` on a relation with rules, a `WITH` on a statement rewritten into
+//   several queries, and a data-modifying `WITH` part that is not rewritten into exactly one query.
 // - A query that cannot be built exactly (a partial or row-subquery assignment, a column whose
 //   default is not an expression, a whole-row reference to an `UPDATE`'s rows) is marked `opaque`:
 //   its flows get opaque rows and values.
@@ -43,8 +47,8 @@ import { qualified, resolveDataStatement } from "./data-resolution.ts";
 import type { DataFacts, DataStatement } from "./data-resolution.ts";
 import { conjunction } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
-import { mapChildren, tableBodyCore } from "./query-nodes.ts";
-import { firingRules, ruleDefinitionOf } from "./rules.ts";
+import { mapChildren, partCtes, tableBodyCore } from "./query-nodes.ts";
+import { firingRules, firingRulesOfAnyEvent, hasRuleFor, ruleDefinitionOf } from "./rules.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import { writtenViewColumns } from "./view-writes.ts";
 import { viewDefaults } from "./views.ts";
@@ -55,19 +59,35 @@ export type RuleWrite = Delete | Insert | Update;
 /** A query of a rewrite. */
 export type RewrittenStatement = QueryStatement | RuleWrite;
 
+/** The kind of rule that made a query (`querySource`); a query of the statement itself has none. */
+export type Origin = "also" | "conditional" | "instead";
+
 export interface RewrittenQuery {
   /** Set when the query could not be built exactly: its rows and values are opaque. */
   readonly opaque?: true;
+  readonly origin?: Origin;
   readonly statement: RewrittenStatement;
 }
 
+/** A `NOTIFY` action: PostgreSQL's utility query, which gives no flow. */
+interface Notification {
+  readonly notify: true;
+  readonly origin: Origin;
+}
+
+type Entry = Notification | RewrittenQuery;
+
+const isNotification = (entry: Entry): entry is Notification => "notify" in entry;
+
 export type RuleRewrite =
-  /** The queries PostgreSQL runs, in its order. */
-  | { readonly _tag: "Rewritten"; readonly queries: readonly RewrittenQuery[] }
-  /** PostgreSQL refuses the statement (42P17), in its words. */
-  | { readonly _tag: "Refused"; readonly identity: TableIdentity; readonly reason: string }
-  /** What PGO-09-5 refuses as PostgreSQL does: a `RETURNING`, `ON CONFLICT` or `WITH` part. */
-  | { readonly _tag: "Waits"; readonly identity: TableIdentity; readonly reason: string };
+  /** The queries PostgreSQL runs, in its order; `entries` also holds the `NOTIFY` ones. */
+  | {
+      readonly _tag: "Rewritten";
+      readonly entries: readonly Entry[];
+      readonly queries: readonly RewrittenQuery[];
+    }
+  /** PostgreSQL refuses the statement (0A000, 42P17), in its words. */
+  | { readonly _tag: "Refused"; readonly identity: TableIdentity; readonly reason: string };
 
 type Event = "delete" | "insert" | "update";
 
@@ -512,8 +532,10 @@ const union = (sets: readonly DataStatementSet[]): DataStatementSet => {
 
 /**
  * What a statement its rules rewrite reads and writes (ADR 0061 Decision 11.4): what every query of
- * the rewrite reads and writes; the writes other than the statement's own are its parts, as those
- * of a data-modifying `WITH` are. `facts` are the statement's own, returned when no rule fires.
+ * the rewrite reads and writes, those of its data-modifying `WITH` parts included; the writes
+ * other than the statement's own are its parts, as those of a data-modifying `WITH` are. `facts` are
+ * the statement's own, kept for what the rules do not replace (a writes set larger than PostgreSQL's
+ * is sound).
  */
 export const rewrittenFacts = (
   state: Structure,
@@ -521,21 +543,26 @@ export const rewrittenFacts = (
   statement: DataStatement,
   facts: DataFacts,
 ): DataFacts => {
-  if (
-    (statement._tag !== "Delete" && statement._tag !== "Insert" && statement._tag !== "Update") ||
-    facts.parts !== undefined
-  ) {
-    return facts;
-  }
-  const rewrite = ruleRewrite(state, qualified(statement, temporaries));
-  if (rewrite?._tag !== "Rewritten") {
-    return facts;
-  }
   const own = (query: RewrittenStatement) =>
+    query._tag !== "QueryStatement" &&
     query._tag === statement._tag &&
     facts.target !== undefined &&
     tableKey(relationIdentity(query.schema, query.name)) === tableKey(facts.target);
-  const resolved = rewrite.queries.map(({ statement: query }) => ({
+  const rewrite =
+    statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
+      ? ruleRewrite(state, qualified(statement, temporaries))
+      : undefined;
+  const inParts = partsRewrite(state, temporaries, statement);
+  const queries = [
+    ...(rewrite?._tag === "Rewritten" ? rewrite.queries.map(({ statement: query }) => query) : []),
+    ...(inParts?._tag === "Rewritten"
+      ? [...inParts.parts.values()].flatMap((found) => found.map(({ statement: query }) => query))
+      : []),
+  ];
+  if (queries.length === 0) {
+    return facts;
+  }
+  const resolved = queries.map((query) => ({
     facts: resolveDataStatement(state, temporaries, query).facts,
     query,
   }));
@@ -550,11 +577,12 @@ export const rewrittenFacts = (
           },
         ],
   );
+  const all = [...(facts.parts ?? []), ...parts];
   return {
     ...facts,
-    reads: union(resolved.map(({ facts: found }) => found.reads)),
+    reads: union([facts.reads, ...resolved.map(({ facts: found }) => found.reads)]),
     writes: union([facts.writes, ...resolved.map(({ facts: found }) => found.writes)]),
-    ...(parts.length === 0 ? {} : { parts }),
+    ...(all.length === 0 ? {} : { parts: all }),
   };
 };
 
@@ -569,24 +597,15 @@ const withCtes = (statement: RewrittenStatement, from: WithClause): RewrittenSta
     : { ...statement, ...shared(statement) };
 };
 
-/** Why a statement on a relation with rules waits for PGO-09-5, or `undefined`. */
-const waits = (statement: RuleWrite): string | undefined => {
-  if (statement.returning !== undefined) {
-    return "RETURNING";
-  }
-  if (statement._tag === "Insert" && statement.onConflict !== undefined) {
-    return "ON CONFLICT";
-  }
-  return statement.with?.some((part) => isCteWrite(part.query)) === true
-    ? "a data-modifying WITH"
-    : undefined;
-};
+const sentence = (message: string, hint: string) => `${message}. ${hint}`;
 
-const label = ({ name, schema }: TableIdentity) => `${schema}.${name}`;
+/** Whether a rule action has a `RETURNING`. */
+const hasReturning = (action: unknown): boolean =>
+  isRecord(action) && action["returning"] !== undefined;
 
 /**
  * The queries PostgreSQL runs for `statement`, its table names qualified; `undefined` when no rule
- * fires on the relation it writes.
+ * changes it. A refusal is PostgreSQL's, in its words (ADR 0061 Decision 11.5).
  */
 export const ruleRewrite = (state: Structure, statement: RuleWrite): RuleRewrite | undefined => {
   type Stopped = Exclude<RuleRewrite, { readonly _tag: "Rewritten" }>;
@@ -594,29 +613,56 @@ export const ruleRewrite = (state: Structure, statement: RuleWrite): RuleRewrite
     query: RuleWrite,
     events: readonly string[],
     inexact: boolean,
-  ): readonly RewrittenQuery[] | Stopped => {
+    origin?: Origin,
+  ): readonly Entry[] | Stopped => {
     const identity = relationIdentity(query.schema, query.name);
     const event = query._tag.toLowerCase() as Event;
     const fired = firingRules(state.rules, identity, event);
-    const own: RewrittenQuery = { statement: query, ...(inexact ? { opaque: true as const } : {}) };
+    const refuse = (reason: string): Stopped => ({ _tag: "Refused", identity, reason });
+    const name = JSON.stringify(identity.name);
+    const verb = event.toUpperCase();
+    // `RewriteQuery`: an `INSTEAD` rule, conditional or not, drops the statement, so a `RETURNING`
+    // needs the `RETURNING` of an unconditional one.
+    if (
+      query.returning !== undefined &&
+      fired.some((rule) => ruleDefinitionOf(rule).instead === true) &&
+      !fired.some(
+        (rule) =>
+          ruleDefinitionOf(rule).instead === true &&
+          ruleDefinitionOf(rule).where === undefined &&
+          ruleDefinitionOf(rule).actions.some(hasReturning),
+      )
+    ) {
+      return refuse(
+        sentence(
+          `cannot perform ${verb} RETURNING on relation ${name}`,
+          `You need an unconditional ON ${verb} DO INSTEAD rule with a RETURNING clause.`,
+        ),
+      );
+    }
+    // `ON CONFLICT` refuses the rules that act (a `NOTIFY` too) and every `UPDATE` rule, whatever its
+    // state; a view is updated automatically unless a rule acts.
+    if (
+      query._tag === "Insert" &&
+      query.onConflict !== undefined &&
+      (fired.some((rule) => ruleDefinitionOf(rule).actions.length > 0) ||
+        (!state.views.has(tableKey(identity)) && hasRuleFor(state.rules, identity, "update")))
+    ) {
+      return refuse(
+        "INSERT with ON CONFLICT clause cannot be used with table that has INSERT or UPDATE rules",
+      );
+    }
+    const own: RewrittenQuery = {
+      statement: query,
+      ...(origin === undefined ? {} : { origin }),
+      ...(inexact ? { opaque: true as const } : {}),
+    };
     if (fired.length === 0) {
       return [own];
     }
-    const part = waits(query);
-    if (part !== undefined) {
-      return {
-        _tag: "Waits",
-        identity,
-        reason: `rule ${fired[0]!.name} on ${label(identity)} applies to it, and the rule rewrite of ${part} is not modelled yet`,
-      };
-    }
     const key = `${tableKey(identity)}\u0000${event}`;
     if (events.includes(key)) {
-      return {
-        _tag: "Refused",
-        identity,
-        reason: `infinite recursion detected in rules for relation ${JSON.stringify(identity.name)}`,
-      };
+      return refuse(`infinite recursion detected in rules for relation ${name}`);
     }
     const target = targetOf(state, identity);
     if (target === undefined) {
@@ -624,16 +670,24 @@ export const ruleRewrite = (state: Structure, statement: RuleWrite): RuleRewrite
       return [{ opaque: true, statement: query }];
     }
     const rows = query._tag === "Insert" ? insertRows(query, target) : changeRows(query, target);
-    const products: RewrittenQuery[] = [];
+    const products: Entry[] = [];
     let kept: RuleWrite | undefined = query;
     let keptInexact = inexact;
+    // The statement's `RETURNING` becomes the first one an unconditional `INSTEAD` rule has.
+    let returned = query.returning === undefined;
     for (const rule of fired) {
       const { actions, instead, where } = ruleDefinitionOf(rule);
+      const made: Origin =
+        instead === true ? (where === undefined ? "instead" : "conditional") : "also";
       for (const action of actions) {
-        if (!isRecord(action) || action["_tag"] === "Notify") {
+        if (!isRecord(action)) {
           continue;
         }
-        const { returning: _returning, ...written } = action as unknown as RuleWrite;
+        if (action["_tag"] === "Notify") {
+          products.push({ notify: true, origin: made });
+          continue;
+        }
+        const { returning, ...written } = action as unknown as RuleWrite;
         const reads = readsRows([written, where], ["old", "new"]);
         const condition = where === undefined ? undefined : (rows.inAction(where) as Expression);
         const built = injected(
@@ -641,16 +695,25 @@ export const ruleRewrite = (state: Structure, statement: RuleWrite): RuleRewrite
           rows.source(reads),
           conjunction(rows.where, condition),
         );
+        const answers = !returned && made === "instead" && returning !== undefined;
+        returned ||= answers;
+        const answering =
+          answers && built.statement._tag !== "QueryStatement"
+            ? { ...built.statement, returning }
+            : built.statement;
         // The action takes the statement's CTEs (`rewriteRuleAction`).
-        const statement =
-          query.with === undefined ? built.statement : withCtes(built.statement, query);
+        const statement = query.with === undefined ? answering : withCtes(answering, query);
         const opaque =
           inexact ||
           !built.exact ||
           rows.inexact(
             (["old", "new"] as const).filter((row) => readsRows([written, where], [row])),
           );
-        products.push({ statement, ...(opaque ? { opaque: true as const } : {}) });
+        products.push({
+          origin: made,
+          statement,
+          ...(opaque ? { opaque: true as const } : {}),
+        });
       }
       if (instead === true) {
         if (where === undefined) {
@@ -663,33 +726,182 @@ export const ruleRewrite = (state: Structure, statement: RuleWrite): RuleRewrite
         }
       }
     }
-    const rewritten: RewrittenQuery[] = [];
+    const rewritten: Entry[] = [];
     for (const product of products) {
-      if (product.statement._tag === "QueryStatement") {
+      if (isNotification(product) || product.statement._tag === "QueryStatement") {
         rewritten.push(product);
         continue;
       }
-      const found = rewrite(product.statement, [...events, key], product.opaque === true);
+      const found = rewrite(
+        product.statement,
+        [...events, key],
+        product.opaque === true,
+        product.origin,
+      );
       if ("_tag" in found) {
         return found;
       }
       rewritten.push(...found);
     }
-    if (kept === undefined) {
-      return rewritten;
-    }
     const original: RewrittenQuery = {
-      statement: kept,
+      statement: kept ?? query,
+      ...(origin === undefined ? {} : { origin }),
       ...(keptInexact ? { opaque: true as const } : {}),
     };
-    return query._tag === "Insert" ? [original, ...rewritten] : [...rewritten, original];
+    const result =
+      kept === undefined
+        ? rewritten
+        : query._tag === "Insert"
+          ? [original, ...rewritten]
+          : [...rewritten, original];
+    // The statement's CTEs are copied into every query, so they cannot be evaluated once.
+    if (
+      (query.with?.length ?? 0) > 0 &&
+      result.filter((entry) => !isNotification(entry)).length > 1
+    ) {
+      return refuse(
+        "WITH cannot be used in a query that is rewritten by rules into multiple queries",
+      );
+    }
+    return result;
   };
-  const identity = relationIdentity(statement.schema, statement.name);
-  if (firingRules(state.rules, identity, statement._tag.toLowerCase()).length === 0) {
+  const found = rewrite(statement, [], false);
+  if ("_tag" in found) {
+    return found;
+  }
+  const queries = found.filter((entry): entry is RewrittenQuery => !isNotification(entry));
+  return found.length === 1 && queries[0]?.statement === statement
+    ? undefined
+    : { _tag: "Rewritten", entries: found, queries };
+};
+
+/** `MERGE` on a relation with rules that fire: PostgreSQL refuses it (`RewriteQuery`). */
+const mergeRefusal = (
+  state: Structure,
+  merge: { name: string; schema?: string },
+): RuleRewrite | undefined => {
+  const identity = relationIdentity(merge.schema, merge.name);
+  return firingRulesOfAnyEvent(state.rules, identity).length === 0
+    ? undefined
+    : {
+        _tag: "Refused",
+        identity,
+        reason: `cannot execute MERGE on relation ${JSON.stringify(identity.name)}. MERGE is not supported for relations with rules.`,
+      };
+};
+
+export type PartsRewrite =
+  | Extract<RuleRewrite, { readonly _tag: "Refused" }>
+  | {
+      readonly _tag: "Rewritten";
+      /** The queries a data-modifying `WITH` part is rewritten into, by its position, when a rule changes it. */
+      readonly parts: ReadonlyMap<number, readonly RewrittenQuery[]>;
+      /** Whether such a part had a `RETURNING`, which its rule's replaces. */
+      readonly returning: boolean;
+    };
+
+const partMessage = (origins: readonly (Origin | undefined)[]): string => {
+  const first = origins.find((origin) => origin === "conditional" || origin === "also");
+  return first === "conditional"
+    ? "conditional DO INSTEAD rules are not supported for data-modifying statements in WITH"
+    : first === "also"
+      ? "DO ALSO rules are not supported for data-modifying statements in WITH"
+      : "multi-statement DO INSTEAD rules are not supported for data-modifying statements in WITH";
+};
+
+/**
+ * What rules do to the data-modifying `WITH` parts of `statement` (`RewriteQuery`): each part is
+ * rewritten as a statement of its own and must stay one query, which replaces the part; `undefined`
+ * when no part is changed. The queries see the CTEs the part could.
+ */
+export const partsRewrite = (
+  state: Structure,
+  temporaries: Temporaries,
+  statement: DataStatement,
+): PartsRewrite | undefined => {
+  if (state.rules === undefined || state.rules.size === 0) {
     return undefined;
   }
-  const found = rewrite(statement, [], false);
-  return "_tag" in found ? found : { _tag: "Rewritten", queries: found };
+  const holder: WithClause =
+    statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
+  const parts = new Map<number, readonly RewrittenQuery[]>();
+  let returning = false;
+  for (const [at, cte] of (holder.with ?? []).entries()) {
+    if (!isCteWrite(cte.query)) {
+      continue;
+    }
+    const part = qualified(cte.query, temporaries);
+    if (part._tag === "Merge") {
+      const refused = mergeRefusal(state, part);
+      if (refused !== undefined) {
+        return refused as PartsRewrite;
+      }
+      continue;
+    }
+    const found = ruleRewrite(state, part as RuleWrite);
+    if (found === undefined) {
+      continue;
+    }
+    if (found._tag === "Refused") {
+      return found;
+    }
+    const identity = relationIdentity(part.schema, part.name);
+    const refuse = (reason: string): PartsRewrite => ({ _tag: "Refused", identity, reason });
+    const [only] = found.entries;
+    if (found.entries.length === 0) {
+      return refuse(
+        "DO INSTEAD NOTHING rules are not supported for data-modifying statements in WITH",
+      );
+    }
+    if (found.entries.length > 1) {
+      return refuse(partMessage(found.entries.map((entry) => entry.origin)));
+    }
+    if (isNotification(only!)) {
+      return refuse(
+        "DO INSTEAD NOTIFY rules are not supported for data-modifying statements in WITH",
+      );
+    }
+    const visible = partCtes(holder, cte, at);
+    const shared: WithClause = {
+      ...(holder.recursive === true ? { recursive: true as const } : {}),
+      with: visible,
+    };
+    returning ||= part.returning !== undefined;
+    parts.set(
+      at,
+      found.queries.map((query) => ({
+        ...query,
+        statement: visible.length === 0 ? query.statement : withCtes(query.statement, shared),
+      })),
+    );
+  }
+  return parts.size === 0 ? undefined : { _tag: "Rewritten", parts, returning };
+};
+
+/**
+ * Why PostgreSQL refuses `statement` on relations with rules, or `undefined` (ADR 0061 Decision
+ * 11.5): its data-modifying `WITH` parts first, then the statement itself.
+ */
+export const rulesRefusal = (
+  state: Structure,
+  temporaries: Temporaries,
+  statement: DataStatement,
+): Extract<RuleRewrite, { readonly _tag: "Refused" }> | undefined => {
+  if (state.rules === undefined || state.rules.size === 0) {
+    return undefined;
+  }
+  const parts = partsRewrite(state, temporaries, statement);
+  if (parts?._tag === "Refused") {
+    return parts;
+  }
+  const own = qualified(statement, temporaries);
+  const found =
+    own._tag === "Merge"
+      ? mergeRefusal(state, own)
+      : own._tag === "Delete" || own._tag === "Insert" || own._tag === "Update"
+        ? ruleRewrite(state, own)
+        : undefined;
+  return found?._tag === "Refused" ? found : undefined;
 };
 
 /** The statement kept under a conditional `INSTEAD` rule: `(condition) IS NOT TRUE` added. */
