@@ -417,21 +417,21 @@ test("dropping, renaming or moving a relation drops or moves its rules", () => {
   );
 });
 
-test("a data statement on a relation with an enabled rule is refused until the rewrite is modelled", () => {
+test("data statements on a relation with an enabled rule are rewritten; MERGE and WITH parts wait", () => {
   const rules = `CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (NEW.a, NEW.b);
     CREATE RULE d AS ON DELETE TO v DO INSTEAD DELETE FROM t WHERE a = OLD.a;`;
   for (const sql of [
-    "INSERT INTO t VALUES (1, 'x')",
     "WITH x AS (INSERT INTO t VALUES (1, 'x') RETURNING a) SELECT a FROM x",
-    "DELETE FROM v WHERE a = 1",
     "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE",
   ]) {
     const found = failures(`${base} ${rules} ${sql}`);
     assert.equal(found[0]![0], "NotModelledYet", sql);
-    assert.match(found[0]![1], /rewrite of data statements by rules is not modelled yet/, sql);
+    assert.match(found[0]![1], /the rule rewrite of .* is not modelled yet/, sql);
   }
-  // Other events, disabled rules and replica rules leave the statement alone.
+  // The rewrite (PGO-09-4), other events, disabled rules and replica rules.
   for (const sql of [
+    "INSERT INTO t VALUES (1, 'x')",
+    "DELETE FROM v WHERE a = 1",
     "UPDATE t SET a = 1",
     "DELETE FROM t",
     "SELECT * FROM v",

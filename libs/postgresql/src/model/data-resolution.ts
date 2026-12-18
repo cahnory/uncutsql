@@ -755,6 +755,17 @@ export const resolveDataStatement = (
     if (path._tag !== "Table") {
       if (path._tag === "Refused") {
         viewRefused = { identity: place.identity, refusal: path.refusal, verb };
+      } else if (path._tag === "Rule" && tableKey(path.on) !== tableKey(place.identity)) {
+        // The rules of a view an automatic update reaches rewrite that update (ADR 0061 Decision
+        // 4.1); the model rewrites a statement by the rules of the relation it names only.
+        viewRefused = {
+          identity: place.identity,
+          refusal: {
+            code: NotModelledYet,
+            reason: `the rules of view ${labelOf(path.on)} apply to it through the automatically updatable view ${labelOf(place.identity)}, and that rewrite is not modelled yet`,
+          },
+          verb,
+        };
       }
       return { own, path };
     }

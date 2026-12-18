@@ -1,11 +1,14 @@
 // Writes through views (ADR 0054 Decision 5.2, amended by ADR 0061 Decision 4), in PostgreSQL's
-// order, one view at a time:
+// order (`RewriteQuery`, rewriteHandler.c), one view at a time:
 //
-// 1. `INSTEAD` rules of the view rewrite the write first (ADR 0061 Decision 11; they arrive at
-//    PGO-09, until then a view has none).
-// 2. Else an `INSTEAD OF` trigger for each operation writes (`viewPath` looks at them first).
-// 3. Else an automatically updatable view writes the relation it selects from, which is a table or
-//    the next view, taken again from step 1; anything else is refused.
+// 1. Rules of the view rewrite the write first (ADR 0061 Decision 11, `model/rule-rewrite.ts`): an
+//    enabled unconditional `INSTEAD` rule for each operation replaces it (`Rule`); `ALSO` rules add
+//    their actions and leave the write to the next steps. A `MERGE` on a view with rules waits for
+//    PGO-09-5.
+// 2. Else an `INSTEAD OF` trigger for each operation writes.
+// 3. Else a view with a conditional `INSTEAD` rule is refused; an automatically updatable view
+//    writes the relation it selects from, which is a table or the next view, taken again from step
+//    1; anything else is refused.
 //
 // An automatic update checks the `WHERE` of the views with a check option, and of every view under
 // a `CASCADED` one, on each row it inserts or updates (`ViewLevel.checked`). An `INSERT` fills each
@@ -24,6 +27,7 @@ import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-funct
 import { dataTypeOf } from "./data-flow-values.ts";
 import { selectBody } from "./derived-tables.ts";
 import { returnsSet } from "./function-calls.ts";
+import { insteadRule } from "./rules.ts";
 import { namingColumn, systemColumns } from "./scopes.ts";
 import { externalTable } from "./temporary-tables.ts";
 import { checkOptionKey, isMaterialized, viewDefaults } from "./views.ts";
@@ -56,6 +60,8 @@ export interface ViewLevel {
 }
 
 export type ViewPath =
+  /** `on` is the view whose unconditional `INSTEAD` rules replace the write. */
+  | { readonly _tag: "Rule"; readonly on: TableIdentity }
   /** `on` is the view whose `INSTEAD OF` trigger writes. */
   | { readonly _tag: "Trigger"; readonly on: TableIdentity }
   | { readonly _tag: "Refused"; readonly refusal: Refusal }
@@ -269,6 +275,9 @@ export const viewPath = (
 ): ViewPath => {
   const key = tableKey(identity);
   const view = state.views.get(key)!;
+  if (!merge && operations.every((operation) => insteadRule(state.rules, identity, operation))) {
+    return { _tag: "Rule", on: identity };
+  }
   const triggered = new Set(
     [...state.triggers.values()].flatMap(({ definition, target }) => {
       const { events, timing } = definition as {
@@ -287,6 +296,10 @@ export const viewPath = (
     _tag: "Refused",
     refusal: viewRefusal(missing, identity.name, detail, merge),
   });
+  // Without an unconditional `INSTEAD` rule or a trigger, a conditional one forbids the update.
+  if (!merge && insteadRule(state.rules, identity, missing, true)) {
+    return refused("Views with conditional DO INSTEAD rules are not automatically updatable.");
+  }
   const detail = notUpdatable(state, query);
   if (detail !== undefined) {
     return refused(detail);

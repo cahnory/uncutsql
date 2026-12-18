@@ -277,7 +277,8 @@ Decided (planner): view properties, column properties and indexes are `postgresq
       PGO-09-3 done: what a rule reads or writes is a dependency (drops refused with 2BP01 or cascaded, a column retype refused with 0A000), and renames and moves rewrite the stored rule (`libs/postgresql/DEVELOPMENT.md` "Rule dependencies").
 - [x] `ALTER RULE … RENAME TO`, `DROP RULE [IF EXISTS] … [CASCADE | RESTRICT]`; `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` modelled, the `NotModelledYet` of ADR 0056 Decision 11.2 removed.
       Done: rules follow their relation on drop, rename and move; the report shows `RULE` 10/10 and the 4 state probes modelled.
-- [ ] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, on one snapshot, a query that reads an earlier query's writes getting opaque rows and values (Decision 11.4), recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
+- [x] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, on one snapshot, a query that reads an earlier query's writes getting opaque rows and values (Decision 11.4), recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
+      Done: `model/rule-rewrite.ts`, native differential tests pass; rules an automatic view update reaches stay `NotModelledYet` (`libs/postgresql/DEVELOPMENT.md` "Rule rewrite in data flows").
 - [ ] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
 - [ ] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
 

@@ -121,6 +121,8 @@ import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
+import { ruleRewrite } from "./rule-rewrite.ts";
+import type { RewrittenQuery } from "./rule-rewrite.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -2163,13 +2165,76 @@ const refreshFlows = (statement: RefreshMaterializedView, state: ReplayState): r
   ];
 };
 
+/** The columns a value reads. */
+const valueReads = (value: ValueExpression): readonly ColumnRef[] => [
+  ...taggedNodes(value, "Column").map(
+    (node) => ({ column: node["column"], table: node["table"] }) as ColumnRef,
+  ),
+  ...taggedNodes(value, "Opaque").flatMap((node) => node["reads"] as readonly ColumnRef[]),
+];
+
+/** A flow whose rows and values cannot be known: opaque over what they read. */
+const opaqueFlow = (flow: Flow): Flow => ({
+  ...flow,
+  assignments: flow.assignments.map((assignment) => ({
+    ...assignment,
+    value: opaque(columnRefs(valueReads(assignment.value))),
+  })),
+  rows: { ...flow.rows, shape: { _tag: "Opaque" } },
+});
+
+/**
+ * The flows of the queries of a rule rewrite (ADR 0061 Decision 11.4), in PostgreSQL's order, all on
+ * the statement's snapshot. A query that reads a table an earlier one writes, or that could not be
+ * built exactly, gets opaque rows and values.
+ */
+const rewrittenFlows = (
+  queries: readonly RewrittenQuery[],
+  state: ReplayState,
+): readonly Flow[] => {
+  const written = new Set<string>();
+  let everything = false;
+  return queries.flatMap(({ opaque: inexact, statement }) => {
+    const { facts } = resolveDataStatement(state.structure, state.temporaries, statement);
+    const late =
+      (everything || written.size > 0) &&
+      (everything ||
+        facts.reads === "every table" ||
+        facts.reads.tables.some((table) => written.has(tableKey(table))));
+    const flows = [dataFlow(statement, state)].flat();
+    for (const flow of flows) {
+      if (flow.write !== "none" && flow.target !== undefined) {
+        written.add(tableKey(flow.target));
+      }
+      if (flow.sideWrites === "every table") {
+        everything = true;
+      } else {
+        flow.sideWrites.forEach((table) => written.add(tableKey(table)));
+      }
+    }
+    if (facts.writes === "every table") {
+      everything = true;
+    } else {
+      facts.writes.tables.forEach((table) => written.add(tableKey(table)));
+    }
+    return late || inexact === true ? flows.map(opaqueFlow) : flows;
+  });
+};
+
 /**
  * The flows of a data statement: those of its data-modifying CTEs first, all on the statement's
- * snapshot, then its own.
+ * snapshot, then its own; or those of the queries its rules rewrite it into.
  */
 const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow[] => {
   if (statement._tag === "RefreshMaterializedView") {
     return refreshFlows(statement, state);
+  }
+  if (statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update") {
+    const rewrite = ruleRewrite(state.structure, qualified(statement, state.temporaries));
+    // A refused rewrite fails the replay, which drops the flows.
+    if (rewrite?._tag === "Rewritten") {
+      return rewrittenFlows(rewrite.queries, state);
+    }
   }
   const holder: WithClause =
     statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};

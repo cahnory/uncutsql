@@ -13,7 +13,12 @@ import type { RelationChange } from "./column-uses.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
-import { enabledKey, isTriggerState, triggerStateOf } from "./trigger-states.ts";
+import {
+  enabledKey,
+  firesOnlyOutsideOrigin,
+  isTriggerState,
+  triggerStateOf,
+} from "./trigger-states.ts";
 import type { TriggerState } from "./trigger-states.ts";
 import { queryRelations } from "./views.ts";
 
@@ -162,6 +167,49 @@ export const withRuleState = (
 
 /** The state of a rule, absent for `origin`. */
 export const ruleState = (rule: DatabaseRule): TriggerState | undefined => triggerStateOf(rule);
+
+/** The definition of a rule, as `ruleDefinition` writes it. */
+export const ruleDefinitionOf = (rule: DatabaseRule) =>
+  rule.definition as unknown as {
+    readonly actions: readonly unknown[];
+    readonly event: string;
+    readonly instead?: true;
+    readonly where?: Expression;
+  };
+
+/**
+ * The rules that fire for `event` on a relation, in name order (ADR 0061 Decision 11.3): a disabled
+ * or replica rule does not fire under the default `origin` role.
+ */
+export const firingRules = (
+  rules: ReadonlyMap<string, DatabaseRule> | undefined,
+  identity: TableIdentity,
+  event: string,
+): readonly DatabaseRule[] =>
+  [...(rules?.values() ?? [])]
+    .filter(
+      (rule) =>
+        tableKey(rule.target) === tableKey(identity) &&
+        ruleDefinitionOf(rule).event === event &&
+        !firesOnlyOutsideOrigin(ruleState(rule)),
+    )
+    .toSorted((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+
+/**
+ * Whether an enabled `INSTEAD` rule applies to `event` on the relation: an unconditional one, or with
+ * `conditional` one with a condition.
+ */
+export const insteadRule = (
+  rules: ReadonlyMap<string, DatabaseRule> | undefined,
+  identity: TableIdentity,
+  event: string,
+  conditional = false,
+): boolean =>
+  firingRules(rules, identity, event).some(
+    (rule) =>
+      ruleDefinitionOf(rule).instead === true &&
+      (ruleDefinitionOf(rule).where !== undefined) === conditional,
+  );
 
 const rowTags = new Set(["AllColumns", "ColumnReference", "WholeRowReference"]);
 

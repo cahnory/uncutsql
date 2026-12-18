@@ -483,8 +483,10 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import { rewrittenFacts, ruleRewrite } from "./model/rule-rewrite.ts";
 import {
   byRule,
+  firingRules,
   readsRow,
   ruleDefinition,
   ruleListRefusal,
@@ -7752,9 +7754,52 @@ const replayWalk = (
       }
       rules.set(id, withRuleState(found, ruleStateOfMode(action.mode)));
     };
-    /** Why a data statement waits for the rule rewrite, or `undefined` (ADR 0061 Decision 11.3). */
-    const ruleRewriteRefusal = (statement: DataStatement, facts: DataFacts): string | undefined => {
+    /**
+     * Why the rule rewrite refuses a data statement, or why it waits, or `undefined` (ADR 0061
+     * Decisions 11.3 and 11.5). `INSERT`, `UPDATE` and `DELETE` are rewritten; a cycle is
+     * PostgreSQL's 42P17. `MERGE`, `RETURNING`, `ON CONFLICT` and data-modifying `WITH` parts on a
+     * relation with rules wait for PGO-09-5, as do rules an automatic view update reaches.
+     */
+    const ruleRewriteRefusal = (
+      statement: DataStatement,
+      facts: DataFacts,
+    ): { readonly code: string; readonly reason: string } | undefined => {
       if (rules.size === 0) {
+        return undefined;
+      }
+      const waiting = (reason: string) => ({ code: NotModelledYet, reason });
+      if (
+        (statement._tag === "Delete" ||
+          statement._tag === "Insert" ||
+          statement._tag === "Update") &&
+        facts.parts === undefined
+      ) {
+        const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
+        if (rewrite?._tag === "Refused") {
+          return { code: "IncompatibleChange", reason: rewrite.reason };
+        }
+        if (rewrite?._tag === "Waits") {
+          return waiting(rewrite.reason);
+        }
+        const queries = rewrite?.queries ?? [{ statement }];
+        for (const { statement: query } of queries) {
+          if (query._tag === "QueryStatement") {
+            continue;
+          }
+          const own = relationIdentity(query.schema, query.name);
+          if (!views.has(tableKey(own))) {
+            continue;
+          }
+          const { facts: through } = resolveDataStatement(structure, temporaries, query);
+          for (const table of through.writes === "every table" ? [] : through.writes.tables) {
+            const [rule] = firingRules(rules, table, query._tag.toLowerCase());
+            if (tableKey(table) !== tableKey(own) && rule !== undefined) {
+              return waiting(
+                `rule ${rule.name} on ${table.schema}.${table.name} applies to it through the automatically updatable view ${own.schema}.${own.name}, and that rewrite is not modelled yet`,
+              );
+            }
+          }
+        }
         return undefined;
       }
       const writing =
@@ -7781,7 +7826,9 @@ const replayWalk = (
           (event === undefined || at === event) &&
           !firesOnlyOutsideOrigin(ruleState(rule))
         ) {
-          return `rule ${rule.name} on ${rule.target.schema}.${rule.target.name} applies to it, and the rewrite of data statements by rules is not modelled yet`;
+          return waiting(
+            `rule ${rule.name} on ${rule.target.schema}.${rule.target.name} applies to it, and the rule rewrite of ${statement._tag === "Merge" ? "MERGE" : "a data-modifying WITH"} is not modelled yet`,
+          );
         }
       }
       return undefined;
@@ -8925,10 +8972,14 @@ const replayWalk = (
           statement._tag === "QueryStatement"
             ? queryVerb(statement)
             : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
-          { code: NotModelledYet, reason: rewritten },
+          rewritten,
         );
       }
-      dataFacts.push({ facts, position, statement: statements[position]! });
+      dataFacts.push({
+        facts: rewrittenFacts(structure, temporaries, statement, facts),
+        position,
+        statement: statements[position]!,
+      });
       if (refusals.length === 0 && runs) {
         const identity = statementIdentity(statement);
         readUnpopulated(
