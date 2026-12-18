@@ -240,6 +240,16 @@ export const lostMembers = (
     return { extensions };
   }
   const kept = new Set(now.map(({ key, slot }) => `${slot}\u0000${key}`));
+  // A lost member whose object is still in the state lost its mark by a replay bug: no cascade.
+  const gone = new Set(
+    before
+      .filter(
+        (member) =>
+          !kept.has(`${member.slot}\u0000${member.key}`) &&
+          !(mapOf(after, member.slot)?.has(member.key) ?? false),
+      )
+      .map(({ extension }) => extension),
+  );
   const names = dropTags.has(statement._tag) ? written(statement) : [];
   const named = before.find(
     (member) =>
@@ -252,7 +262,7 @@ export const lostMembers = (
       ),
   );
   return named === undefined
-    ? { extensions }
+    ? { extensions: extensions.filter((name) => gone.has(name)) }
     : {
         extensions: [],
         refusal: {

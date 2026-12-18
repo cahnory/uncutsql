@@ -410,3 +410,54 @@ test("members of other kinds keep the key through the writer", () => {
   assert.match(written, /ADD TYPE public\.r;/);
   assert.match(written, /ADD TYPE public\.sh;/);
 });
+
+test("CREATE OR REPLACE of a member keeps its membership, the extension and the other members", () => {
+  const head = "CREATE EXTENSION pg_trgm; CREATE TABLE ledger (id int); ";
+  const cases: readonly [string, string, string, (db: DatabaseSchema) => unknown][] = [
+    [
+      "function",
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'; ALTER EXTENSION pg_trgm ADD FUNCTION f();",
+      "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 2'",
+      (db) => db.functions?.find((item) => item.name === "f")?.definition,
+    ],
+    [
+      "procedure",
+      "CREATE PROCEDURE p() LANGUAGE sql AS 'SELECT 1'; ALTER EXTENSION pg_trgm ADD PROCEDURE p();",
+      "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS 'SELECT 2'",
+      (db) => db.functions?.find((item) => item.name === "p")?.definition,
+    ],
+    [
+      "aggregate",
+      "CREATE AGGREGATE a(int) (sfunc = int4pl, stype = int); ALTER EXTENSION pg_trgm ADD AGGREGATE a(int);",
+      "CREATE OR REPLACE AGGREGATE a(int) (sfunc = int4pl, stype = int, initcond = '0')",
+      (db) => db.functions?.find((item) => item.name === "a")?.definition,
+    ],
+    [
+      "view",
+      "CREATE VIEW v AS SELECT 1 AS x; ALTER EXTENSION pg_trgm ADD VIEW v;",
+      "CREATE OR REPLACE VIEW v AS SELECT 2 AS x",
+      (db) => db.views?.find((item) => item.name === "v")?.options,
+    ],
+  ];
+  for (const [kind, create, replace, find] of cases) {
+    const db = model(`${head}${create} ALTER EXTENSION pg_trgm ADD TABLE ledger; ${replace}`);
+    assert.deepEqual(
+      db.extensions?.map((item) => item.name),
+      ["plpgsql", "pg_trgm"],
+      kind,
+    );
+    assert.equal(db.tables.length, 1, kind);
+    assert.equal((find(db) as Record<string, unknown> | undefined)?.[memberOfKey], "pg_trgm", kind);
+  }
+});
+
+test("a cascade that removes a member still drops its extension", () => {
+  const db = model(
+    "CREATE EXTENSION pg_trgm; CREATE TABLE t (a int PRIMARY KEY); CREATE VIEW v AS SELECT a FROM t; ALTER EXTENSION pg_trgm ADD VIEW v; DROP TABLE t CASCADE",
+  );
+  assert.deepEqual(
+    db.extensions?.map((item) => item.name),
+    ["plpgsql"],
+  );
+  assert.deepEqual([db.tables, db.views ?? []], [[], []]);
+});

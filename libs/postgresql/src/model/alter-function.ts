@@ -23,7 +23,7 @@ import {
   supportFunction,
 } from "./functions.ts";
 import type { Properties } from "./functions.ts";
-import { relationIdentity } from "./identity.ts";
+import { memberOfKey, relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
 import { mapChildren } from "./query-nodes.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -383,12 +383,12 @@ const dependsOf = (fn: DatabaseFunction): readonly string[] => {
 };
 
 /**
- * The properties that `CREATE OR REPLACE` keeps, as PostgreSQL does: the owner and the dependency
- * on an extension.
+ * The properties that `CREATE OR REPLACE` keeps, as PostgreSQL does: the owner, the dependency on
+ * an extension, and membership of an extension.
  */
 export const keptByReplace = (existing: DatabaseFunction, replacing: DatabaseFunction) => {
   const kept: Properties = {};
-  for (const key of [ownerKey, dependsOnOption]) {
+  for (const key of [ownerKey, dependsOnOption, memberOfKey]) {
     const value = existing.definition[key];
     if (value !== undefined) {
       kept[key] = value;
