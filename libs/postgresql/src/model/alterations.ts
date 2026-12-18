@@ -1,6 +1,6 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
+import { ruleKey, schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -109,7 +109,7 @@ import {
   partitionLinkOf,
   withRenamedPartitionParent,
 } from "./partitions.ts";
-import { dropRulesOn, retargetRules } from "./rules.ts";
+import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import {
@@ -400,6 +400,62 @@ export const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string
 const readerOf = (state: Structure, key: string, except?: string): DatabaseView | undefined =>
   readersOf(state, key, except)[0];
 
+/**
+ * The rules that read or write the relation `key` (ADR 0061 Decision 11.1), other than those on
+ * `key` or on a relation of `except`, which go with their relation.
+ */
+const ruleReadersOf = (
+  state: Structure,
+  key: string,
+  except: ReadonlySet<string> = new Set(),
+): DatabaseRule[] =>
+  [...(state.rules?.values() ?? [])].filter(
+    (rule) =>
+      !except.has(tableKey(rule.target)) &&
+      ruleRelations(rule).some((relation) => tableKey(relation) === key),
+  );
+
+/** A rule as PostgreSQL's messages name it: `rule r on table t`. */
+const ruleLabel = (state: Structure, rule: DatabaseRule): string =>
+  `rule ${rule.name} on ${state.views.has(tableKey(rule.target)) ? "view" : "table"} ${label(rule.target)}`;
+
+/** Removes `found` from the rules: what `CASCADE` drops of a rule that reads what goes. */
+const removeRules = (state: Structure, found: readonly DatabaseRule[]) => {
+  found.forEach((rule) => state.rules?.delete(ruleKey(rule)));
+};
+
+/**
+ * `change` applied to every rule, as it is to the view queries: the rewritten rules, or why a rule
+ * cannot be rewritten. `commit` stores them under their keys, before `retargetRules` moves them.
+ */
+const carryRules = (
+  state: Structure,
+  change: RelationChange,
+  read: ColumnsOf,
+): { readonly commit: () => void; readonly refusal?: Refusal } => {
+  const results = [...(state.rules ?? [])].map(
+    ([id, rule]) => [id, rule, rewriteRule(rule, change, read)] as const,
+  );
+  const blocked = results.find(([, , result]) => result.unsupported !== undefined);
+  return {
+    commit: () => {
+      for (const [id, rule, result] of results) {
+        if (result.rule !== rule) {
+          state.rules!.set(id, result.rule);
+        }
+      }
+    },
+    ...(blocked === undefined
+      ? {}
+      : {
+          refusal: refusal(
+            "IncompatibleChange",
+            `${ruleLabel(state, blocked[1])} has ${blocked[2].unsupported}, which a rename cannot rewrite yet`,
+          ),
+        }),
+  };
+};
+
 /** The column defaults outside `dropped` that use the sequence `key`. */
 const defaultsUsing = (
   state: Structure,
@@ -430,6 +486,10 @@ const sequenceUser = (
   if (view !== undefined) {
     return `view ${label(view.identity)}`;
   }
+  const rule = ruleReadersOf(state, key)[0];
+  if (rule !== undefined) {
+    return ruleLabel(state, rule);
+  }
   const use = defaultsUsing(state, key, dropped)[0];
   return use === undefined
     ? undefined
@@ -448,6 +508,10 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
       gone.add(key);
       queue.push(...readersOf(state, key).map((view) => tableKey(view.identity)));
     }
+  }
+  // The rules that read a view that goes go with it, those on it with the view.
+  for (const key of gone) {
+    removeRules(state, ruleReadersOf(state, key));
   }
   // The indexes of a materialized view go with it, and their comments.
   const droppedIndexes = new Set<string>();
@@ -517,6 +581,7 @@ export const releaseSequence = (state: Structure, key: string) => {
     state,
     readersOf(state, key).map((view) => tableKey(view.identity)),
   );
+  removeRules(state, ruleReadersOf(state, key));
   for (const { column, table } of defaultsUsing(state, key, () => false)) {
     const tableName = tableKey(table.identity);
     const current = state.relations.get(tableName)!;
@@ -869,6 +934,7 @@ export const dropTables = (
   const dropped = new Set(keys);
   const owned: string[] = [];
   const readers: string[] = [];
+  const ruleReaders: DatabaseRule[] = [];
   const bodyReaders = new Map<string, string>();
   const foreignKeys: ForeignKeyOf[] = [];
   for (const key of keys) {
@@ -880,6 +946,12 @@ export const dropTables = (
       return depends(`view ${label(views[0]!.identity)}`);
     }
     readers.push(...views.map((view) => tableKey(view.identity)));
+    // A rule on a table that goes too goes with it, whatever it reads.
+    const ruled = ruleReadersOf(state, key, dropped);
+    if (ruled.length && !cascade) {
+      return depends(ruleLabel(state, ruled[0]!));
+    }
+    ruleReaders.push(...ruled);
     const bodies = bodyReadersOf(state, key);
     if (bodies.size && !cascade) {
       return depends(`function ${[...bodies.values()][0]}`);
@@ -928,6 +1000,7 @@ export const dropTables = (
   }
   if (cascade) {
     removeViews(state, readers);
+    removeRules(state, ruleReaders);
     if (bodyReaders.size) {
       const refused = dropFunctions(state, bodyReaders);
       if (refused !== undefined) {
@@ -1069,6 +1142,10 @@ export const relocateSequence = (
       `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
+  const rules = carryRules(state, change, read);
+  if (rules.refusal !== undefined) {
+    return rules.refusal;
+  }
   const next = tableKey(identity);
   const renamed = (item: Constraint): Constraint => {
     const expression = properties(item)["expression"] as
@@ -1089,6 +1166,7 @@ export const relocateSequence = (
       state.views.set(viewKey, { ...view, query: result.node });
     }
   }
+  rules.commit();
   state.sequences.delete(key);
   state.sequences.set(next, { ...sequence, identity, name: identity.name });
   moveComments(state, (kind, owner, item) =>
@@ -1384,6 +1462,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "rule":
+      return `rule ${dependent.rule} on ${dependent.on} ${of}`;
     case "trigger":
       return `trigger ${dependent.trigger} on ${of}`;
     case "column default":
@@ -1465,6 +1545,9 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "rule":
+      state.rules?.delete(ruleKey({ name: caller.rule!, target: caller.identity }));
+      return undefined;
     case "trigger":
       state.triggers.delete(JSON.stringify([key, caller.trigger]));
       moveComments(state, (kind, owner, name) =>
@@ -1519,6 +1602,7 @@ export const dropFunctions = (
     eventTriggers: [...(state.eventTriggers?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
+    rules: [...(state.rules?.values() ?? [])],
     tables: [...state.relations].map(([key, table]) => ({
       ...table,
       indexes: state.tableIndexes.get(key) ?? [],
@@ -1734,6 +1818,13 @@ export const dropViews = (
         `view ${label(reading.identity)} depends on view ${label(identity)}`,
       );
     }
+    const ruled = ruleReadersOf(state, key, listed)[0];
+    if (ruled !== undefined && !cascade) {
+      return refusal(
+        "DependentObject",
+        `${ruleLabel(state, ruled)} depends on ${wanted} ${label(identity)}`,
+      );
+    }
     const bodies = bodyReadersOf(state, key);
     if (bodies.size && !cascade) {
       return refusal(
@@ -1783,6 +1874,10 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
       "IncompatibleChange",
       `function ${label(unreadable.fn.identity)} has ${unreadable.result.unsupported}, which a rename cannot rewrite yet`,
     );
+  }
+  const rules = carryRules(state, moved, read);
+  if (rules.refusal !== undefined) {
+    return rules.refusal;
   }
   const identity = {
     ...view.identity,
@@ -1901,6 +1996,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   state.triggers.clear();
   triggers.forEach(([id, trigger]) => state.triggers.set(id, trigger));
   retargetFrom(state, key, identity);
+  rules.commit();
   retargetRules(state.rules, key, identity);
   moveComments(state, (kind, owner, name) => {
     if (kind === "index" && movedIndexes.has(owner)) {
@@ -2566,6 +2662,10 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       `function ${label(unreadable.fn.identity)} has ${unreadable.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
+  const rules = carryRules(state, change, read);
+  if (rules.refusal !== undefined) {
+    return rules.refusal;
+  }
   const next = tableKey({
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
@@ -2658,6 +2758,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     ...(change.schema === undefined ? {} : { schema: change.schema }),
   };
   retargetFrom(state, key, carried);
+  rules.commit();
   retargetRules(state.rules, key, carried);
   const renamedColumn = (name: string) => (name === change.column?.from ? change.column.to : name);
   for (const [sequenceKey, sequence] of state.sequences) {
@@ -2829,6 +2930,10 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
       .filter(([, { mergeWritten, used }]) => mergeWritten && !used)
       .map(([fn]) => label(fn.identity)),
     read,
+    /** The rules that read the column, those on its table through `OLD` and `NEW` included. */
+    rules: [...(state.rules?.values() ?? [])].filter(
+      (rule) => rewriteRule(rule, change, read).used,
+    ),
     triggers: [...state.triggers].filter(([, item]) => {
       const definition = triggerCondition(item);
       return (
@@ -2899,6 +3004,7 @@ export const dropColumn = (
       state,
       found.views.map((view) => tableKey(view.identity)),
     );
+    removeRules(state, found.rules);
     removeForeignKeys(state, found.foreign);
     if (found.functions.size) {
       const refused = dropFunctions(state, found.functions, true);
@@ -2933,6 +3039,10 @@ export const dropColumn = (
   const view = found.views[0];
   if (view !== undefined) {
     return depends(`view ${label(view.identity)}`);
+  }
+  const ruled = found.rules[0];
+  if (ruled !== undefined) {
+    return depends(ruleLabel(state, ruled));
   }
   const foreign = found.foreign[0];
   if (foreign !== undefined) {
@@ -3435,6 +3545,15 @@ const alteredColumn = (
         return refusal("DependentObject", `${dependent} depends on column ${name}`, {
           column: name,
         });
+      }
+      // PostgreSQL 18.7 refuses it with 0A000 (`ATExecAlterColumnType`, tablecmds.c).
+      const ruled = columnDependents(state, tableKey(table.identity), table, name).rules[0];
+      if (ruled !== undefined) {
+        return refusal(
+          "IncompatibleChange",
+          `cannot alter type of a column used by a view or rule: ${ruleLabel(state, ruled)} depends on column ${name}`,
+          { column: name },
+        );
       }
       const merging = mergeLimit(
         name,

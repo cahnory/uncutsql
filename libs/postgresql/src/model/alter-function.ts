@@ -230,6 +230,9 @@ const followCallers = (
       return next === trigger.definition ? trigger : { ...trigger, definition: next };
     },
   );
+  if (state.rules !== undefined) {
+    store(state.rules, (rule) => `rule ${rule.name} on ${named(rule.target)}`);
+  }
   if (state.eventTriggers !== undefined) {
     // An event trigger runs the overload without input parameters.
     store(

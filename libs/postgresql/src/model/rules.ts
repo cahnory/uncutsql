@@ -8,10 +8,14 @@ import { isRecord } from "@uncutsql/core/utils";
 import type { AlterTable, AlterTableSetRule } from "../codecs/alter-table.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { CreateRule, RuleAction, RuleEvent } from "../codecs/rule.ts";
+import { rewriteRelation } from "./column-uses.ts";
+import type { RelationChange } from "./column-uses.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import type { ColumnsOf, Entry } from "./scopes.ts";
 import { enabledKey, isTriggerState, triggerStateOf } from "./trigger-states.ts";
 import type { TriggerState } from "./trigger-states.ts";
+import { queryRelations } from "./views.ts";
 
 /*
  * Rules of ADR 0061 Decision 11. A rule's name is unique on its target, so the model identity is
@@ -76,6 +80,68 @@ export const retargetRules = (
   });
   rules.clear();
   moved.forEach(([id, rule]) => rules.set(id, rule));
+};
+
+/** What a rule reads: its condition and its actions, as the model holds them resolved. */
+export const ruleParts = (rule: DatabaseRule): readonly unknown[] => {
+  const definition = rule.definition as Readonly<Record<string, unknown>>;
+  return [definition["where"], definition["actions"]];
+};
+
+/**
+ * The relations a rule reads or writes, qualified (ADR 0061 Decision 11.1): PostgreSQL records a
+ * dependency on each. The relation the rule is on is not counted, nor are `OLD` and `NEW`.
+ */
+export const ruleRelations = (
+  rule: DatabaseRule,
+): readonly { readonly name: string; readonly schema: string }[] =>
+  queryRelations(ruleParts(rule)).filter(
+    (relation) => tableKey(relation) !== tableKey(rule.target),
+  );
+
+/**
+ * The rule with `change` applied to what it reads, as the view queries are rewritten: a renamed or
+ * moved relation, or a renamed column, of the relation it is on included (`OLD` and `NEW`). `used`
+ * says whether it reads the changed column. The condition of an `INSERT` rule sees `NEW` only, and
+ * that of a `DELETE` rule `OLD` only, which bare column names reach.
+ */
+export const rewriteRule = (
+  rule: DatabaseRule,
+  change: RelationChange,
+  read: ColumnsOf,
+): { readonly rule: DatabaseRule; readonly unsupported?: string; readonly used: boolean } => {
+  const definition = rule.definition as Readonly<Record<string, SchemaValue>>;
+  const columns = read(rule.target.schema!, rule.target.name);
+  const rows = (names: readonly string[]): readonly Entry[] =>
+    names.map((name) => ({ columns, name, relation: tableKey(rule.target) }));
+  const event = definition["event"];
+  const where =
+    definition["where"] === undefined
+      ? undefined
+      : rewriteRelation(
+          definition["where"],
+          change,
+          read,
+          rows(event === "insert" ? ["new"] : event === "delete" ? ["old"] : ["old", "new"]),
+        );
+  const actions = rewriteRelation(definition["actions"], change, read, rows(["old", "new"]));
+  const unsupported = where?.unsupported ?? actions.unsupported;
+  return {
+    rule:
+      (where === undefined || where.node === definition["where"]) &&
+      actions.node === definition["actions"]
+        ? rule
+        : {
+            ...rule,
+            definition: {
+              ...definition,
+              ...(where === undefined ? {} : { where: where.node }),
+              actions: actions.node as SchemaValue,
+            },
+          },
+    ...(unsupported === undefined ? {} : { unsupported }),
+    used: (where?.used ?? false) || actions.used,
+  };
 };
 
 /** Rules by target, then name. */

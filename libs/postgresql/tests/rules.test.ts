@@ -441,3 +441,274 @@ test("a data statement on a relation with an enabled rule is refused until the r
     assert.doesNotThrow(() => convert(`${base} ${rules} ${sql}`), sql);
   }
 });
+
+// PGO-09-3: a rule depends on everything its condition and actions read or write.
+const reading = (from: string, extra = "") =>
+  `${extra} CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log SELECT ${from};`;
+const withRule = (setup: string, rule: string) => `${base} ${setup} ${rule}`;
+/** Tables with no view on them, which would be the first dependent. */
+const plain =
+  "CREATE TABLE t (a int, b text); CREATE TABLE log (a int, b text); CREATE TABLE u (a int);";
+
+test("dropping what a rule reads is refused with the rule named, and CASCADE drops the rule", () => {
+  const cases: readonly (readonly [name: string, setup: string, drop: string, message: string])[] =
+    [
+      [
+        "a table read",
+        "CREATE TABLE x (a int);",
+        "DROP TABLE x",
+        "rule r on table public.t depends on table public.x",
+      ],
+      [
+        "a table written",
+        "CREATE TABLE x (a int, b text);",
+        "DROP TABLE x",
+        "rule r on table public.t depends on table public.x",
+      ],
+      [
+        "a view read",
+        "CREATE VIEW w AS SELECT a FROM u;",
+        "DROP VIEW w",
+        "rule r on table public.t depends on view public.w",
+      ],
+      [
+        "a materialized view read",
+        "CREATE MATERIALIZED VIEW w AS SELECT a FROM u;",
+        "DROP MATERIALIZED VIEW w",
+        "rule r on table public.t depends on materialized view public.w",
+      ],
+      [
+        "a sequence read",
+        "CREATE SEQUENCE x;",
+        "DROP SEQUENCE x",
+        "rule r on table public.t depends on sequence public.x",
+      ],
+      [
+        "a function called",
+        "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;",
+        "DROP FUNCTION f(int)",
+        "rule r on table public.t depends on function public.f",
+      ],
+      [
+        "an aggregate called",
+        "CREATE TABLE x (a int); CREATE AGGREGATE ag(int) (sfunc = int4pl, stype = int, initcond = '0');",
+        "DROP AGGREGATE ag(int)",
+        "rule r on table public.t depends on function public.ag",
+      ],
+      [
+        "a type cast to",
+        "CREATE TYPE mood AS ENUM ('a');",
+        "DROP TYPE mood",
+        "rule r on table public.t depends on type public.mood",
+      ],
+      [
+        "a domain cast to",
+        "CREATE DOMAIN dom AS int;",
+        "DROP DOMAIN dom",
+        "rule r on table public.t depends on type public.dom",
+      ],
+      [
+        "a column read",
+        "CREATE TABLE x (a int, b int);",
+        "ALTER TABLE x DROP COLUMN a",
+        "rule r on table public.t depends on column a",
+      ],
+    ];
+  const rules: Readonly<Record<string, string>> = {
+    "a column read": reading("x.a, 'x' FROM x"),
+    "a domain cast to": reading("NEW.a::dom, 'x'"),
+    "a function called": "CREATE RULE r AS ON INSERT TO t WHERE f(NEW.a) > 1 DO ALSO NOTHING;",
+    "a materialized view read": reading("w.a, 'x' FROM w"),
+    "an aggregate called": reading("ag(x.a), 'x' FROM x"),
+    "a sequence read": reading("last_value, 'x' FROM x"),
+    "a table read": reading("x.a, 'x' FROM x"),
+    "a table written":
+      "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO x VALUES (NEW.a, NEW.b);",
+    "a type cast to": reading("1, 'x' WHERE NEW.b::mood IS NULL").replace(
+      "NEW.b::mood",
+      "NULL::mood",
+    ),
+    "a view read": reading("w.a, 'x' FROM w"),
+  };
+  for (const [name, setup, drop, message] of cases) {
+    const sql = withRule(setup, rules[name]!);
+    const refused = failures(`${sql} ${drop};`);
+    assert.equal(refused[0]![0], "DependentObject", name);
+    assert.match(refused[0]![1], new RegExp(message.replace(/\./g, "\\.")), name);
+    const kept = convert(`${sql} ${drop} CASCADE;`);
+    assert.equal(kept.rules, undefined, name);
+  }
+});
+
+test("a column a rule reads through OLD and NEW or writes is a dependency, its own relation included", () => {
+  for (const [rule, column] of [
+    ["CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (NEW.b, 'x')", "b"],
+    ["CREATE RULE r AS ON INSERT TO t WHERE b <> 'x' DO ALSO NOTHING", "b"],
+    ["CREATE RULE r AS ON DELETE TO t WHERE OLD.a > 1 DO ALSO NOTHING", "a"],
+    ["CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log (b) VALUES ('x')", "b"],
+  ] as const) {
+    const table = rule.includes("INTO log") && rule.includes("(b)") ? "log" : "t";
+    const refused = failures(`${plain} ${rule}; ALTER TABLE ${table} DROP COLUMN ${column};`);
+    assert.equal(refused[0]![0], "DependentObject", rule);
+    assert.match(refused[0]![1], /rule r on table public\.t depends on column/, rule);
+    assert.equal(
+      convert(`${plain} ${rule}; ALTER TABLE ${table} DROP COLUMN ${column} CASCADE;`).rules,
+      undefined,
+      rule,
+    );
+  }
+  // A column the rule does not read goes without it.
+  assert.equal(
+    convert(
+      `${plain} CREATE RULE r AS ON INSERT TO t DO ALSO NOTHING; ALTER TABLE t DROP COLUMN b;`,
+    ).rules?.length,
+    1,
+  );
+});
+
+test("a type change of a column a rule reads is refused as PostgreSQL refuses it", () => {
+  for (const [rule, alter] of [
+    [
+      "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (NEW.a, 'x')",
+      "ALTER TABLE t",
+    ],
+    [
+      "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log SELECT u.a, 'x' FROM u",
+      "ALTER TABLE u",
+    ],
+  ] as const) {
+    const found = failures(`${plain} ${rule}; ${alter} ALTER COLUMN a TYPE bigint;`);
+    assert.equal(found[0]![0], "IncompatibleChange", rule);
+    assert.match(
+      found[0]![1],
+      /cannot alter type of a column used by a view or rule: rule r on table public\.t depends on column a/,
+      rule,
+    );
+  }
+  // A column the rule does not read changes type freely.
+  assert.doesNotThrow(() =>
+    convert(
+      `${plain} CREATE RULE r AS ON INSERT TO t DO ALSO NOTHING; ALTER TABLE t ALTER COLUMN b TYPE varchar;`,
+    ),
+  );
+});
+
+test("DROP SCHEMA … CASCADE drops the rules that read what it drops", () => {
+  const model = convert(`${base} CREATE SCHEMA s; CREATE TABLE s.x (a int);
+    CREATE FUNCTION s.f(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;
+    CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log SELECT x.a, 'x' FROM s.x;
+    CREATE RULE q AS ON INSERT TO u WHERE s.f(NEW.a) > 1 DO ALSO NOTHING;
+    CREATE RULE k AS ON INSERT TO u DO ALSO NOTHING;
+    DROP SCHEMA s CASCADE;`);
+  assert.deepEqual(
+    model.rules!.map((item) => item.name),
+    ["k"],
+  );
+});
+
+test("a rule follows the renames and moves of what it reads, as a view does", () => {
+  /** The script with the change, and the script that wrote the result directly. */
+  const same = (name: string, changed: string, direct: string) => {
+    const left = convert(changed);
+    const right = convert(direct);
+    assert.deepEqual(left.rules, right.rules, name);
+    assert.ok(left.rules !== undefined, name);
+    roundTrip(left);
+  };
+  const rule = (parts: string) => `CREATE RULE r AS ON INSERT TO t ${parts};`;
+  const insertFrom = (from: string) => rule(`DO ALSO INSERT INTO log SELECT ${from}`);
+  same(
+    "a table read, renamed",
+    `${base} CREATE TABLE x (a int); ${insertFrom("x.a, 'x' FROM x")} ALTER TABLE x RENAME TO y;`,
+    `${base} CREATE TABLE y (a int); ${insertFrom("y.a, 'x' FROM y")}`,
+  );
+  same(
+    "a table written, moved",
+    `${base} CREATE SCHEMA s; CREATE TABLE x (a int, b text);
+      ${rule("DO ALSO INSERT INTO x VALUES (NEW.a, NEW.b)")} ALTER TABLE x SET SCHEMA s;`,
+    `${base} CREATE SCHEMA s; CREATE TABLE s.x (a int, b text);
+      ${rule("DO ALSO INSERT INTO s.x VALUES (NEW.a, NEW.b)")}`,
+  );
+  same(
+    "a column read, renamed",
+    `${base} CREATE TABLE x (a int); ${insertFrom("x.a, 'x' FROM x")} ALTER TABLE x RENAME COLUMN a TO c;`,
+    `${base} CREATE TABLE x (c int); ${insertFrom("x.c AS a, 'x' FROM x")}`,
+  );
+  same(
+    "a column of its own relation, renamed",
+    `CREATE TABLE t (a int, b text); CREATE TABLE log (a int, b text);
+      CREATE RULE r AS ON UPDATE TO t WHERE NEW.a <> OLD.a DO ALSO INSERT INTO log VALUES (NEW.a, OLD.b);
+      ALTER TABLE t RENAME COLUMN a TO c; ALTER TABLE t RENAME COLUMN b TO d;`,
+    `CREATE TABLE t (c int, d text); CREATE TABLE log (a int, b text);
+      CREATE RULE r AS ON UPDATE TO t WHERE NEW.c <> OLD.c DO ALSO INSERT INTO log VALUES (NEW.c, OLD.d);`,
+  );
+  same(
+    "a bare column of the condition, renamed",
+    `CREATE TABLE t (a int); CREATE RULE r AS ON INSERT TO t WHERE a > 1 DO ALSO NOTHING;
+      ALTER TABLE t RENAME COLUMN a TO c;`,
+    `CREATE TABLE t (c int); CREATE RULE r AS ON INSERT TO t WHERE c > 1 DO ALSO NOTHING;`,
+  );
+  same(
+    "a view read, renamed, moved and its column renamed",
+    `${base} CREATE SCHEMA s; CREATE VIEW w AS SELECT a FROM u; ${insertFrom("w.a, 'x' FROM w")}
+      ALTER VIEW w RENAME TO y; ALTER VIEW y SET SCHEMA s; ALTER VIEW s.y RENAME COLUMN a TO c;`,
+    `${base} CREATE SCHEMA s; CREATE VIEW s.y (c) AS SELECT a FROM u; ${insertFrom("y.c AS a, 'x' FROM s.y")}`,
+  );
+  same(
+    "a rule on a view, its column renamed",
+    `${base} CREATE RULE r AS ON INSERT TO v DO INSTEAD INSERT INTO t VALUES (NEW.a, NEW.b);
+      ALTER VIEW v RENAME COLUMN a TO c;`,
+    `CREATE TABLE t (a int, b text); CREATE TABLE log (a int, b text); CREATE TABLE u (a int);
+      CREATE VIEW v (c, b) AS SELECT a, b FROM t;
+      CREATE RULE r AS ON INSERT TO v DO INSTEAD INSERT INTO t VALUES (NEW.c, NEW.b);`,
+  );
+  same(
+    "a sequence read, renamed and moved",
+    `${base} CREATE SCHEMA s; CREATE SEQUENCE q; ${insertFrom("last_value, 'x' FROM q")}
+      ALTER SEQUENCE q RENAME TO q2; ALTER SEQUENCE q2 SET SCHEMA s;`,
+    `${base} CREATE SCHEMA s; CREATE SEQUENCE s.q2; ${insertFrom("last_value, 'x' FROM s.q2")}`,
+  );
+  same(
+    "a schema, renamed",
+    `${base} CREATE SCHEMA s; CREATE TABLE s.x (a int); ${insertFrom("x.a, 'x' FROM s.x")}
+      ALTER SCHEMA s RENAME TO s2;`,
+    `${base} CREATE SCHEMA s2; CREATE TABLE s2.x (a int); ${insertFrom("x.a, 'x' FROM s2.x")}`,
+  );
+  const call = (name: string) => rule(`WHERE ${name}(NEW.a) > 1 DO ALSO NOTHING`);
+  same(
+    "a function, renamed and moved",
+    `${base} CREATE SCHEMA s; CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;
+      ${call("f")} ALTER FUNCTION f(int) RENAME TO g; ALTER FUNCTION g(int) SET SCHEMA s;`,
+    `${base} CREATE SCHEMA s; CREATE FUNCTION s.g(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;
+      ${call("s.g")}`,
+  );
+  const cast = (type: string) =>
+    rule(`DO ALSO INSERT INTO log SELECT NEW.a, CAST(NULL AS ${type})::text`);
+  same(
+    "a type, renamed and moved",
+    `${base} CREATE SCHEMA s; CREATE TYPE mood AS ENUM ('a'); ${cast("mood")}
+      ALTER TYPE mood RENAME TO feel; ALTER TYPE feel SET SCHEMA s;`,
+    `${base} CREATE SCHEMA s; CREATE TYPE s.feel AS ENUM ('a'); ${cast("s.feel")}`,
+  );
+  same(
+    "a domain, renamed and moved",
+    `${base} CREATE SCHEMA s; CREATE DOMAIN dom AS int; ${cast("dom")}
+      ALTER DOMAIN dom RENAME TO d2; ALTER DOMAIN d2 SET SCHEMA s;`,
+    `${base} CREATE SCHEMA s; CREATE DOMAIN s.d2 AS int; ${cast("s.d2")}`,
+  );
+  same(
+    "the relation it is on, renamed",
+    `${base} ${insertFrom("t.a, 'x' FROM u, t")} ALTER TABLE t RENAME TO t2;`,
+    `CREATE TABLE t2 (a int, b text); CREATE TABLE log (a int, b text); CREATE TABLE u (a int);
+      CREATE VIEW v AS SELECT a, b FROM t2;
+      CREATE RULE r AS ON INSERT TO t2 DO ALSO INSERT INTO log SELECT t2.a, 'x' FROM u, t2;`,
+  );
+});
+
+test('the "_RETURN" rule of a view keeps the dependencies of the view', () => {
+  const sql = `${base} CREATE TABLE x (a int, b text);
+    CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO v DO INSTEAD SELECT a, b FROM x;`;
+  assert.equal(failures(`${sql} DROP TABLE x;`)[0]![0], "DependentObject");
+  assert.equal(convert(`${sql} DROP TABLE x CASCADE;`).views, undefined);
+  assert.ok(convert(`${sql} ALTER TABLE x RENAME TO y;`).views![0]!.query);
+});

@@ -1,6 +1,6 @@
 import { Result } from "effect";
 
-import { functionKey } from "@uncutsql/core";
+import { functionKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseEventTrigger,
   DatabaseFunction,
@@ -37,6 +37,7 @@ import {
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
+import { ruleParts } from "./rules.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
@@ -664,6 +665,7 @@ export type FunctionDependentKind =
   | "generated column"
   | "index"
   | "materialized view"
+  | "rule"
   | "trigger"
   | "view";
 
@@ -684,6 +686,10 @@ export interface FunctionDependent {
   /** The name of an index. */
   readonly index?: string;
   readonly kind: FunctionDependentKind;
+  /** What a `rule` is on, as messages write it. */
+  readonly on?: "table" | "view";
+  /** The name of a rule, on the relation `identity`. */
+  readonly rule?: string;
   /** The name of a trigger. */
   readonly trigger?: string;
 }
@@ -735,8 +741,8 @@ export const calledFunctionKeys = (
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
  * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
- * executed function and the `WHEN` calls) and the functions that name it as their `SUPPORT`
- * function (`function support`). A
+ * executed function and the `WHEN` calls), rules (condition and actions) and the functions that
+ * name it as their `SUPPORT` function (`function support`). A
  * call with several candidates depends on all of them. Built-in calls and calls to functions the
  * model does not declare have no entry.
  */
@@ -818,6 +824,16 @@ export const functionDependents = (
       new Set([...run.map(functionKey), ...calledFunctionKeys(definition["when"], functions)]),
       { identity: trigger.target, kind: "trigger", trigger: trigger.name },
     );
+  }
+  for (const rule of model.rules ?? []) {
+    add(ruleParts(rule), {
+      identity: rule.target,
+      kind: "rule",
+      on: (model.views ?? []).some((view) => tableKey(view.identity) === tableKey(rule.target))
+        ? "view"
+        : "table",
+      rule: rule.name,
+    });
   }
   for (const item of model.eventTriggers ?? []) {
     // The executed function is the overload without input parameters.

@@ -70,12 +70,101 @@ const scripts: readonly (readonly [name: string, sql: string])[] = [
     "a schema rename moves its rules",
     `CREATE SCHEMA s; CREATE TABLE s.x (a int); CREATE RULE r AS ON INSERT TO s.x DO NOTHING; ALTER SCHEMA s RENAME TO s2;`,
   ],
+  [
+    "renames and moves of what a rule reads rewrite the stored rule",
+    `CREATE SCHEMA s; CREATE TABLE x (a int, b int); CREATE SEQUENCE q; CREATE VIEW w AS SELECT a FROM u;
+     CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;
+     CREATE TYPE mood AS ENUM ('a'); CREATE DOMAIN dom AS int;
+     CREATE RULE r1 AS ON INSERT TO t DO ALSO INSERT INTO log SELECT x.a, 'x' FROM x, w, q
+       WHERE f(NEW.a) > 0 AND NULL::mood IS NULL AND NULL::dom IS NULL;
+     CREATE RULE r2 AS ON UPDATE TO t WHERE NEW.a <> OLD.a AND NEW.b IS NOT NULL DO ALSO INSERT INTO log VALUES (NEW.a, OLD.b);
+     CREATE RULE r3 AS ON INSERT TO v DO INSTEAD INSERT INTO t VALUES (NEW.a, NEW.b);
+     ALTER TABLE x RENAME TO x2; ALTER TABLE x2 RENAME COLUMN a TO c; ALTER TABLE x2 SET SCHEMA s;
+     ALTER VIEW w RENAME TO w2; ALTER VIEW w2 SET SCHEMA s; ALTER VIEW s.w2 RENAME COLUMN a TO c;
+     ALTER SEQUENCE q RENAME TO q2; ALTER SEQUENCE q2 SET SCHEMA s;
+     ALTER FUNCTION f(int) RENAME TO g; ALTER FUNCTION g(int) SET SCHEMA s;
+     ALTER TYPE mood RENAME TO feel; ALTER TYPE feel SET SCHEMA s;
+     ALTER DOMAIN dom RENAME TO d2; ALTER DOMAIN d2 SET SCHEMA s;
+     ALTER VIEW v RENAME COLUMN a TO a3; ALTER TABLE t RENAME COLUMN a TO a2; ALTER TABLE t RENAME TO t2;
+     ALTER SCHEMA s RENAME TO s2;`,
+  ],
+  [
+    "CASCADE drops the rules that read what goes",
+    `CREATE TABLE x (a int, b int); CREATE SEQUENCE q; CREATE VIEW w AS SELECT a FROM u; CREATE TABLE y (a int, b int);
+     CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;
+     CREATE TYPE mood AS ENUM ('a'); CREATE DOMAIN dom AS int; CREATE SCHEMA s; CREATE TABLE s.z (a int);
+     CREATE RULE r1 AS ON INSERT TO t DO ALSO INSERT INTO log SELECT x.a, 'x' FROM x;
+     CREATE RULE r2 AS ON INSERT TO t DO ALSO INSERT INTO log SELECT last_value, 'x' FROM q;
+     CREATE RULE r3 AS ON INSERT TO t DO ALSO INSERT INTO log SELECT w.a, 'x' FROM w;
+     CREATE RULE r4 AS ON INSERT TO t WHERE f(NEW.a) > 0 DO ALSO NOTHING;
+     CREATE RULE r5 AS ON INSERT TO t WHERE NULL::mood IS NULL DO ALSO NOTHING;
+     CREATE RULE r6 AS ON INSERT TO t WHERE NULL::dom IS NULL DO ALSO NOTHING;
+     CREATE RULE r7 AS ON INSERT TO u DO ALSO INSERT INTO log SELECT y.a, 'x' FROM y;
+     CREATE RULE r8 AS ON INSERT TO u DO ALSO INSERT INTO log SELECT z.a, 'x' FROM s.z;
+     CREATE RULE keep AS ON INSERT TO u DO ALSO NOTHING;
+     DROP TABLE x CASCADE; DROP SEQUENCE q CASCADE; DROP VIEW w CASCADE; DROP FUNCTION f(int) CASCADE;
+     DROP TYPE mood CASCADE; DROP DOMAIN dom CASCADE; ALTER TABLE y DROP COLUMN a CASCADE; DROP SCHEMA s CASCADE;`,
+  ],
 ];
+
+/** What a rule reads and the drop that PostgreSQL refuses because of it: name, setup, drop, the dependency it names. */
+const dependents: readonly (readonly [name: string, setup: string, drop: string, what: string])[] =
+  [
+    ["a table read", "CREATE TABLE x (a int);", "DROP TABLE x", "table x"],
+    ["a view read", "CREATE VIEW x AS SELECT a FROM u;", "DROP VIEW x", "view x"],
+    [
+      "a materialized view read",
+      "CREATE MATERIALIZED VIEW x AS SELECT a FROM u;",
+      "DROP MATERIALIZED VIEW x",
+      "materialized view x",
+    ],
+    ["a sequence read", "CREATE SEQUENCE x;", "DROP SEQUENCE x", "sequence x"],
+    [
+      "a function called",
+      "CREATE FUNCTION x(int) RETURNS int LANGUAGE sql IMMUTABLE RETURN $1;",
+      "DROP FUNCTION x(int)",
+      "function x(integer)",
+    ],
+    [
+      "an aggregate called",
+      "CREATE AGGREGATE x(int) (sfunc = int4pl, stype = int, initcond = '0');",
+      "DROP AGGREGATE x(int)",
+      "function x(integer)",
+    ],
+    ["a type cast to", "CREATE TYPE x AS ENUM ('a');", "DROP TYPE x", "type x"],
+    ["a domain cast to", "CREATE DOMAIN x AS int;", "DROP DOMAIN x", "type x"],
+    [
+      "a column read",
+      "CREATE TABLE x (a int, b int);",
+      "ALTER TABLE x DROP COLUMN a",
+      "column a of table x",
+    ],
+  ];
+
+/** The action of the rule `r` on `t` for each of the `dependents`. */
+const readsX: Readonly<Record<string, string>> = {
+  "a column read": "INSERT INTO log SELECT x.a, 'x' FROM x",
+  "a domain cast to": "INSERT INTO log SELECT NEW.a::x, 'x'",
+  "a function called": "INSERT INTO log SELECT x(NEW.a), 'x'",
+  "a materialized view read": "INSERT INTO log SELECT x.a, 'x' FROM x",
+  "an aggregate called": "INSERT INTO log SELECT x(u.a), 'x' FROM u",
+  "a sequence read": "INSERT INTO log SELECT last_value, 'x' FROM x",
+  "a table read": "INSERT INTO log SELECT x.a, 'x' FROM x",
+  "a type cast to": "INSERT INTO log SELECT NEW.a, (NULL::x)::text",
+  "a view read": "INSERT INTO log SELECT x.a, 'x' FROM x",
+};
 
 const rows = `SELECT c.relnamespace::regnamespace::text AS schema, c.relname AS "table", r.rulename,
   r.ev_type, r.is_instead, r.ev_enabled, pg_get_ruledef(r.oid) AS definition
   FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class
   WHERE r.rulename <> '_RETURN' ORDER BY 1, 2, 3`;
+/** What each rule depends on (`pg_depend`), described by name so that OIDs do not matter. */
+const depends = `SELECT c.relnamespace::regnamespace::text AS schema, c.relname AS "table", r.rulename,
+  pg_describe_object(d.refclassid, d.refobjid, d.refobjsubid) AS referenced, d.deptype
+  FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+  WHERE r.rulename <> '_RETURN' AND c.relnamespace::regnamespace::text NOT IN ('pg_catalog', 'information_schema')
+  ORDER BY 1, 2, 3, 4, 5`;
 const views = `SELECT c.relnamespace::regnamespace::text AS schema, c.relname, c.reloptions::text,
   regexp_replace(regexp_replace(pg_get_viewdef(c.oid), '\\m\\w+\\.(?=\\w)', '', 'g'), '\\s+', ' ', 'g') AS definition
   FROM pg_class c
@@ -424,7 +513,7 @@ export const ruleTests = (native: Native, server: NativeServer): void => {
         const written = await throughModel(`${base}${sql}`);
         await server.withDatabase(async (other) => {
           await other.query(written);
-          for (const query of [rows, views]) {
+          for (const query of [rows, views, depends]) {
             assert.deepEqual(
               (await other.query(query)).rows,
               (await client.query(query)).rows,
@@ -458,6 +547,76 @@ export const ruleTests = (native: Native, server: NativeServer): void => {
       }),
     );
   }
+
+  for (const [name, setup, drop, what] of dependents) {
+    native(`rules: ${name} holds back its drop and CASCADE drops the rule, as in PostgreSQL`, () =>
+      server.withDatabase(async (client) => {
+        const script = `${base}${setup} CREATE RULE r AS ON INSERT TO t DO ALSO ${readsX[name]};`;
+        await client.query(script);
+        const failed = async (sql: string) => {
+          const error = await client.query(sql).then(
+            () => undefined,
+            (failure: unknown) => failure,
+          );
+          assert.ok(error instanceof pg.DatabaseError, sql);
+          return error;
+        };
+        const error = await failed(drop);
+        assert.equal(error.code, "2BP01", drop);
+        assert.ok(error.detail?.includes(`rule r on table t depends on ${what}`), error.detail);
+        const diagnostics = (
+          (await Effect.runPromise(Effect.flip(replay(`${script} ${drop};`)))) as unknown as {
+            diagnostics: readonly { code: string; message: string }[];
+          }
+        ).diagnostics;
+        assert.ok(
+          diagnostics.some(
+            (item) =>
+              item.code === "DependentObject" &&
+              item.message.includes("rule r on table public.t depends on"),
+          ),
+          JSON.stringify(diagnostics),
+        );
+        // CASCADE drops the rule and nothing else of the table.
+        await client.query(`${drop} CASCADE`);
+        const left = await client.query(
+          "SELECT count(*)::int AS n FROM pg_rewrite WHERE rulename = 'r'",
+        );
+        assert.equal(left.rows[0].n, 0, drop);
+      }),
+    );
+  }
+
+  native("rules: a retype of a column a rule reads is refused as PostgreSQL refuses it", () =>
+    server.withDatabase(async (client) => {
+      const sql = `CREATE TABLE t (a int, b text); CREATE TABLE log (a int, b text);
+        CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES (NEW.a, 'x');`;
+      await client.query(sql);
+      const error = await client.query("ALTER TABLE t ALTER COLUMN a TYPE bigint").then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      assert.ok(error instanceof pg.DatabaseError);
+      assert.equal(error.code, "0A000");
+      assert.equal(error.message, "cannot alter type of a column used by a view or rule");
+      assert.ok(error.detail?.includes('rule r on table t depends on column "a"'), error.detail);
+      const diagnostics = (
+        (await Effect.runPromise(
+          Effect.flip(replay(`${sql} ALTER TABLE t ALTER COLUMN a TYPE bigint;`)),
+        )) as unknown as { diagnostics: readonly { code: string; message: string }[] }
+      ).diagnostics;
+      assert.ok(
+        diagnostics.some(
+          (item) =>
+            item.code === "IncompatibleChange" &&
+            item.message.includes("cannot alter type of a column used by a view or rule"),
+        ),
+        JSON.stringify(diagnostics),
+      );
+      // A column the rule does not read changes type.
+      await client.query("ALTER TABLE t ALTER COLUMN b TYPE varchar");
+    }),
+  );
 
   native(
     "rules: the states ENABLE, REPLICA, ALWAYS and DISABLE are the engine's, on every kind of table",
