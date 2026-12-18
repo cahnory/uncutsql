@@ -109,7 +109,7 @@ for (const [name, sql] of cases) {
   );
 }
 
-/** The canonical replay of `sql`, whose comments are dropped as the script check refuses them. */
+/** The canonical replay of `sql`, the model `inspectedModel` is compared with. */
 const canonicalReplayed = async (sql: string): Promise<DatabaseSchema> =>
   Effect.runPromise(canonicalDatabaseSchema(await replayedModel(sql)));
 

@@ -261,16 +261,26 @@ test("the allowlist accepts ALTER and REFRESH MATERIALIZED VIEW inside the trans
   assert.match(failure(wrap("REFRESH app.v;")), /not allowed in a migration/);
 });
 
-test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
+test("COMMENT ON is accepted for every target kind of ADR 0029 and ADR 0061 Decision 14.1", () => {
   const statements = [
+    "AGGREGATE app.a(integer)",
+    "COLLATION app.c",
     "COLUMN app.t.a",
     "CONSTRAINT t_pkey ON app.t",
+    "CONSTRAINT c ON DOMAIN app.d",
+    "DOMAIN app.d",
+    "EVENT TRIGGER e",
     "EXTENSION citext",
     "FUNCTION app.f(integer)",
     "INDEX app.i",
     "MATERIALIZED VIEW app.m",
+    "POLICY p ON app.t",
+    "PROCEDURE app.p()",
+    "ROUTINE app.r",
+    "RULE r ON app.t",
     "SCHEMA app",
     "SEQUENCE app.s",
+    "STATISTICS app.s",
     "TABLE app.t",
     "TRIGGER r ON app.t",
     "TYPE app.e",
@@ -287,8 +297,8 @@ test("the allowlist refuses every other statement", () => {
     "COMMENT ON DATABASE other IS 'x'",
     "COMMENT ON ROLE someone IS 'x'",
     "COMMENT ON TABLESPACE s IS 'x'",
-    "COMMENT ON DOMAIN app.d IS 'x'",
     "COMMENT ON MATERIALIZED TABLE app.t IS 'x'",
+    "COMMENT ON EVENT app.e IS 'x'",
     "COMMENT ON \"TABLE\" app.t IS 'x'",
     "BEGIN",
     "ROLLBACK",

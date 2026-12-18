@@ -224,15 +224,26 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
   return undefined;
 };
 
-/** The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` is the other one. */
+/**
+ * The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` and `EVENT TRIGGER` are the two-word
+ * ones. Every kind `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE) are not.
+ */
 const commentKinds: ReadonlySet<string> = new Set([
+  "aggregate",
+  "collation",
   "column",
   "constraint",
+  "domain",
   "extension",
   "function",
   "index",
+  "policy",
+  "procedure",
+  "routine",
+  "rule",
   "schema",
   "sequence",
+  "statistics",
   "table",
   "trigger",
   "type",
@@ -348,10 +359,13 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "with":
       return true;
     case "comment":
-      // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
+      // ADR 0029 Decision 3 and ADR 0061 Decision 14.1: the target kinds of its Decision 1 and the
+      // kinds `generate` writes, never a shared object.
       return (
         second === "on" &&
-        (commentKinds.has(third ?? "") || (third === "materialized" && fourth === "view"))
+        (commentKinds.has(third ?? "") ||
+          (third === "materialized" && fourth === "view") ||
+          (third === "event" && fourth === "trigger"))
       );
     default:
       return false;
