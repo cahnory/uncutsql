@@ -285,7 +285,24 @@ type PopularParams = ParamsOfWhere<typeof db, "posts", typeof popular>; // { min
 | `ParamsOfValues<D, T, V>`            | The params a row of `values` takes.                     |
 | `ParamsOfSet<D, T, S>`               | The params a `set` takes.                               |
 
-`D` is the type of the database (`typeof db`). These types are fixed by the table, not computed from
+`D` is the type of the database (`typeof db`). The generated schema module also exports each of
+these types bound to its schema, without `D`: `SelectOf<"users">`, `RowOfTable<"users">`,
+`TableName`. Import them from the module beside `schema`; the database itself stays yours to
+create, with its targets:
+
+```ts
+import { database } from "@uncutsql/query";
+
+import { schema } from "./graph-schema.ts";
+import type { RowOfSelect, SelectOf } from "./graph-schema.ts";
+
+export const db = database(schema);
+
+const userFields = { id: "id", name: "first_name" } as const satisfies SelectOf<"users">;
+type UserRow = RowOfSelect<"users", typeof userFields>; // { id: number; name: string }
+```
+
+These types are fixed by the table, not computed from
 the fragment: they check what the table alone decides, and leave the rest to the definition that
 uses the fragment, which checks it again completely.
 

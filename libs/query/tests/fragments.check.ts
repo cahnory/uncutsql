@@ -20,6 +20,7 @@ import type {
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import type { PostsId, UsersId } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
+import type * as Bound from "./generated/schema.ts";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -300,3 +301,42 @@ assertType<
   Equal<ParamsOfWhere<typeof db, "posts", typeof byAuthor, "users">, { author: number }>
 >();
 assertType<Equal<ParamsOfSelect<typeof db, "posts", typeof withAuthor, "users">, {}>>();
+
+// ---------------------------------------------------------------------------
+// the fragment types the generated module binds to its schema
+
+assertType<Equal<Bound.TableName, TableName<typeof db>>>();
+assertType<Equal<Bound.SelectOf<"posts", "users">, SelectOf<typeof db, "posts", "users">>>();
+assertType<Equal<Bound.WhereOf<"posts">, WhereOf<typeof db, "posts">>>();
+assertType<Equal<Bound.ValuesOf<"posts">, ValuesOf<typeof db, "posts">>>();
+assertType<Equal<Bound.SourceValuesOf<"posts">, SourceValuesOf<typeof db, "posts">>>();
+assertType<Equal<Bound.SetOf<"posts">, SetOf<typeof db, "posts">>>();
+assertType<Equal<Bound.RowOfTable<"users">, RowOfTable<typeof db, "users">>>();
+const boundFields = { id: "id", name: "first_name" } as const satisfies Bound.SelectOf<"users">;
+assertType<
+  Equal<
+    Bound.RowOfSelect<"users", typeof boundFields>,
+    RowOfSelect<typeof db, "users", typeof boundFields>
+  >
+>();
+assertType<
+  Equal<
+    Bound.ParamsOfWhere<"posts", typeof byAuthor, "users">,
+    ParamsOfWhere<typeof db, "posts", typeof byAuthor, "users">
+  >
+>();
+assertType<
+  Equal<
+    Bound.ParamsOfSelect<"users", typeof userFields>,
+    ParamsOfSelect<typeof db, "users", typeof userFields>
+  >
+>();
+assertType<
+  Equal<
+    Bound.ParamsOfValues<"posts", typeof newPost>,
+    { authorId: number; content: string; first: string }
+  >
+>();
+assertType<Equal<Bound.ParamsOfSet<"posts", typeof likeBy>, { by: number }>>();
+// @ts-expect-error
+({ id: "nope" }) satisfies Bound.SelectOf<"users">;
