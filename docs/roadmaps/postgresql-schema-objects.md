@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done    |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done    |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done    |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done    |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done    |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done        |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done        |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done        |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done        |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done        |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | 🚧 In progress |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -105,6 +105,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10 done
+    class O11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -303,6 +304,8 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 **Design:** ADR 0061 Decisions 12 and 1.5; ADR 0056 Decision 2.
 
 ### PGO-11 — Extensions
+
+Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:memberOf`); catalog relocatability and default version; CASCADE, UPDATE and SET SCHEMA of unlisted extensions (ADR 0061 Decision 13). How the model records a dropped `plpgsql` (Decision 13.4) awaits the user's decision.
 
 - [ ] `CREATE EXTENSION … CASCADE` (the catalog's requirements declared in the same schema); `ALTER EXTENSION … UPDATE` without `TO`, `SET SCHEMA` with relocatability from the catalog (ADR 0061 Decisions 13.1, 13.2).
 - [ ] `ALTER EXTENSION … ADD | DROP` of every member kind this dialect models (schemas, tables, sequences, views, materialized views, functions, procedures, routines, aggregates, types, domains, collations, event triggers); members recorded, written after their objects, dropped with the extension; a dropped catalog member becomes an external object (Decision 13.3). The other member kinds parse and are `NotModelledYet` (Decision 15.2).
