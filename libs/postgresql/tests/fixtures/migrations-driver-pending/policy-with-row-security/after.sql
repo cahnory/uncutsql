@@ -1,0 +1,7 @@
+CREATE TABLE notes (id integer);
+CREATE TABLE tags (id integer);
+CREATE TABLE docs (id integer);
+ALTER TABLE docs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE docs FORCE ROW LEVEL SECURITY;
+CREATE POLICY p ON docs USING (id IN (SELECT id FROM tags));
+CREATE POLICY p ON notes USING (id > 0);

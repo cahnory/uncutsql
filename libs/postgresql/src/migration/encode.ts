@@ -392,6 +392,17 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           schema: operation.table.schema ?? defaultNamespace,
           table: operation.table.name,
         });
+      case "CreatePolicy":
+        return yield* grammar.createPolicy.encode(operation.definition);
+      case "AlterPolicy":
+        return yield* grammar.alterPolicy.encode(operation.statement);
+      case "DropPolicy":
+        return yield* grammar.dropPolicy.encode({
+          _tag: "DropPolicy",
+          name: operation.name,
+          schema: operation.table.schema ?? defaultNamespace,
+          table: operation.table.name,
+        });
       case "CreateEventTrigger":
         return yield* grammar.createEventTrigger.encode(operation.definition);
       case "AlterEventTrigger":

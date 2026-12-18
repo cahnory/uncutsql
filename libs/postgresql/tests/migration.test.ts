@@ -154,7 +154,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedGeneratedChange: true,
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
-  UnsupportedPolicy: true,
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
   UnsupportedTypeChange: true,

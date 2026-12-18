@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { fromDatabaseSchema, lowerMigration, schema, toDatabaseSchema } from "../src/index.ts";
+import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { Statement } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -476,40 +476,4 @@ test("a malformed policy is refused when written", () => {
   assert.ok(refused({ roles: [] }));
   assert.ok(refused({ roles: [1] }));
   assert.ok(!refused({ command: "select", roles: ["a"] }));
-});
-
-// ADR 0061 Decision 2.1: `lowerMigration` refuses policies by name until PGO-10-4.
-test("lowerMigration refuses policies by name", () => {
-  const namespaces = [{ identity: { name: "s" }, name: "s", options: {} }];
-  const model: DatabaseSchema = {
-    namespaces,
-    policies: [
-      {
-        definition: {},
-        identity: { name: "tenant", schema: "s" },
-        name: "tenant",
-        target: { name: "t", schema: "s" },
-      },
-    ],
-    tables: [],
-  };
-  const empty: DatabaseSchema = { namespaces, tables: [] };
-  for (const [before, after] of [
-    [empty, model],
-    [model, empty],
-    [model, model],
-  ] as const) {
-    const lowered = run(Effect.result(lowerMigration({ procedures: [] }, before, after)));
-    assert.ok(Result.isFailure(lowered));
-    const error = lowered.failure as Error & { diagnostics?: { code: string; message: string }[] };
-    assert.deepEqual(
-      error.diagnostics?.map((item) => [item.code, item.message]),
-      [
-        [
-          "UnsupportedPolicy",
-          "Policy tenant on t cannot be written: policies are not supported in PostgreSQL yet; remove the policy",
-        ],
-      ],
-    );
-  }
 });

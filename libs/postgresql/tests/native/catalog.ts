@@ -293,6 +293,13 @@ const queries = {
     JOIN pg_namespace pn ON pn.oid = p.relnamespace
     WHERE c.relispartition AND c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The policies, as PostgreSQL deparses their expressions (ADR 0061 Decision 12).
+  policies: `
+    SELECT schemaname AS schema, tablename AS relation, policyname AS name, permissive,
+      roles::text AS roles, cmd, qual, with_check
+    FROM pg_policies
+    WHERE ${userSchema("schemaname")}
+    ORDER BY 1, 2, 3`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence

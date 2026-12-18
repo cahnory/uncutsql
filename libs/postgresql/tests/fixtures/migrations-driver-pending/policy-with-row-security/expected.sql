@@ -1,0 +1,12 @@
+BEGIN;
+ALTER TABLE public.notes DISABLE ROW LEVEL SECURITY;
+CREATE TABLE public.tags (
+  id INTEGER
+);
+CREATE TABLE public.docs (
+  id INTEGER
+);
+ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.docs FORCE ROW LEVEL SECURITY;
+CREATE POLICY p ON public.docs USING (id IN (SELECT id FROM public.tags));
+COMMIT;

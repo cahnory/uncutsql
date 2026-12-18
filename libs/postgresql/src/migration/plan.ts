@@ -67,6 +67,7 @@ import type {
   CreateEventTrigger,
 } from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { AlterPolicyChange, CreatePolicy } from "../codecs/policy.ts";
 import type { CreateRule } from "../codecs/rule.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
@@ -199,6 +200,12 @@ export type MigrationOperation =
   | { readonly _tag: "CreateRule"; readonly definition: CreateRule }
   /** Never `IF EXISTS` or `CASCADE`; dropped with the triggers, before what the rule reads. */
   | { readonly _tag: "DropRule"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE POLICY`, after the rules (ADR 0061 Decision 2.5). */
+  | { readonly _tag: "CreatePolicy"; readonly definition: CreatePolicy }
+  /** `ALTER POLICY` for what it changes in place, after the rules. */
+  | { readonly _tag: "AlterPolicy"; readonly statement: AlterPolicyChange }
+  /** Never `IF EXISTS` or `CASCADE`; dropped with the rules, before what the policy reads. */
+  | { readonly _tag: "DropPolicy"; readonly name: string; readonly table: TableIdentity }
   /** `CREATE EVENT TRIGGER`, after the structure work (ADR 0061 Decision 10.3). */
   | { readonly _tag: "CreateEventTrigger"; readonly definition: CreateEventTrigger }
   /** `ALTER EVENT TRIGGER` for its state or its owner. */
@@ -376,7 +383,6 @@ export type MigrationDiagnosticCode =
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
-  | "UnsupportedPolicy"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"

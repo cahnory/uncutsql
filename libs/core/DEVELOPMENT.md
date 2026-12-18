@@ -209,8 +209,8 @@ unique. There is no `comment` yet (PGO-12).
   `PolicyChanged`.
 - Procedures: `CreatePolicy`, `DropPolicy` and `AlterPolicy`; `planDownMigration` swaps them.
   `policyObjects(...models)` lists policies once by key.
-- SQLite, MySQL, MariaDB, DuckDB and, until PGO-10-2 and PGO-10-4, PostgreSQL refuse the list in
-  `fromDatabaseSchema` and in lowering (`UnsupportedPolicy`).
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedPolicy`); PostgreSQL writes it (PGO-10-4).
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `policies` key. Breaking for exhaustive consumers.
 

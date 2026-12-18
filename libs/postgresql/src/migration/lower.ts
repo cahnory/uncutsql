@@ -3,7 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
-  policyObjects,
+  policyKey,
   ruleKey,
   schemaValueEqual,
   tableKey,
@@ -205,6 +205,7 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { policyOperations } from "./policies.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
@@ -1503,17 +1504,6 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    // ADR 0061 Decision 2.1: policies are refused by name until PGO-10-4 lowers them.
-    const policies = policyObjects(declaredBefore, afterModel);
-    if (policies.length) {
-      return yield* fail(
-        policies.map((item): MigrationDiagnostic => ({
-          code: "UnsupportedPolicy",
-          message: `Policy ${item.name} on ${item.target.name} cannot be written: policies are not supported in PostgreSQL yet; remove the policy`,
-          table: item.identity,
-        })),
-      );
-    }
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
     // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.
@@ -4210,6 +4200,28 @@ export const lowerMigration = (
       statements: afterStatements,
     });
 
+    // Policies (ADR 0061 Decision 2.5): dropped with the rules, written after them.
+    const policies = policyOperations({
+      after,
+      before,
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "policy" && dependent.policy !== undefined
+              ? [policyKey({ name: dependent.policy, target: dependent.identity })]
+              : [],
+          ),
+        ),
+      ),
+      changed: new Set([...droppedKeys, ...viewDrops, ...viewSeeds]),
+      gone: new Set(droppedKeys),
+      procedures,
+      removedColumns,
+      renamedBefore,
+      retypedColumns: retyped,
+      statements: afterStatements,
+    });
+
     // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
     const eventTriggers = eventTriggerOperations({
       blocked: new Set(
@@ -4513,6 +4525,17 @@ export const lowerMigration = (
             refuse(`rule ${rule.name} on ${label(rule.target)}`, resolvedIdentity(rule.target));
           }
         }
+        for (const policy of before.policies ?? []) {
+          if (
+            !policies.released.has(policyKey(policy)) &&
+            usesEnum(policy.definition, rebuiltKeys)
+          ) {
+            refuse(
+              `policy ${policy.name} on ${label(policy.target)}`,
+              resolvedIdentity(policy.target),
+            );
+          }
+        }
         for (const trigger of before.triggers ?? []) {
           const dropped = triggerDrops.some(
             (item) =>
@@ -4630,6 +4653,7 @@ export const lowerMigration = (
     // table takes them silently.
     drop(triggerDrops);
     drop(rules.drops);
+    drop(policies.drops);
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
@@ -5171,6 +5195,8 @@ export const lowerMigration = (
     }
     // Phase 12a, continued: rules, once every relation, column and function they name is final.
     operations.push(...rules.writes);
+    // Phase 12a, continued: policies, once the row-security property and what they read are final.
+    operations.push(...policies.writes);
     // Phase 12a, continued: event triggers last of the structure, with their state and owner.
     operations.push(...eventTriggers.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
