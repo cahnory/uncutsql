@@ -55,6 +55,8 @@ import { treeDescendantKeys } from "./inheritance.ts";
 import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
+import { hasRowSecurity, policiesFor } from "./policies.ts";
+import type { PolicyOn } from "./policies.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
@@ -160,6 +162,14 @@ export type ViewWrite =
       readonly statement: Delete | Insert | Merge | Update;
     };
 
+/** What filters the rows of a table with row security enabled (ADR 0061 Decision 12.2). */
+export interface RowSecurity {
+  /** What the `USING` of the policies of the statement's command read: the rows it matches. */
+  readonly matched: readonly { readonly column: string; readonly table: TableIdentity }[];
+  /** What the `USING` of the `SELECT` policies read: the rows a read sees. */
+  readonly select: readonly { readonly column: string; readonly table: TableIdentity }[];
+}
+
 export interface DataResolution {
   /** Every call the statement runs (`runCalls`): what the volatile-call rule reads. */
   readonly calls: readonly unknown[];
@@ -175,6 +185,8 @@ export interface DataResolution {
     scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The tables of the statement with row security enabled, by `tableKey`. */
+  readonly rowSecurity: ReadonlyMap<string, RowSecurity>;
   /** The scope of a `FROM` item alone, for `readsOf`. */
   readonly scopeOf: (item: unknown) => NodeScope;
   /** The scope of a clause of a `MERGE` that sees `sides`, for `readsOf`. */
@@ -1592,8 +1604,95 @@ export const resolveDataStatement = (
       }
     }
   }
+  // Row security (ADR 0061 Decision 12.2): the policies of each enabled table the statement reads
+  // or matches join its reads and calls; `rowSecurity` tells the flows what filters the rows.
+  const rowSecurity = new Map<string, RowSecurity>();
+  const policyCalls: unknown[] = [];
+  {
+    const run = viewWrite?._tag === "Table" ? viewWrite.statement : statement;
+    const targetKey = target === undefined ? undefined : tableKey(target);
+    const targetRead = [...readColumns.values()].some((item) => tableKey(item.table) === targetKey);
+    const matching = (): ReadonlySet<PolicyOn> => {
+      const commands = new Set<PolicyOn>();
+      // The statement reads existing rows where it names a column, returns rows or upserts.
+      if (targetRead || ("returning" in run && run.returning !== undefined)) {
+        commands.add("select");
+      }
+      if (run._tag === "Insert") {
+        commands.add("insert");
+        if (run.onConflict !== undefined) {
+          commands.add("select");
+          if (run.onConflict.update !== undefined) {
+            commands.add("update");
+          }
+        }
+      } else if (run._tag === "Update") {
+        commands.add("update");
+      } else if (run._tag === "Delete") {
+        commands.add("delete");
+      } else if (run._tag === "Merge") {
+        // `MERGE` reads its target.
+        commands.add("select");
+        for (const { action } of run.whens) {
+          commands.add(
+            action._tag === "MergeInsert"
+              ? "insert"
+              : action._tag === "MergeUpdate"
+                ? "update"
+                : "delete",
+          );
+        }
+      }
+      return commands;
+    };
+    const done = new Set<string>();
+    const pending = [...readTables.keys(), ...(targetKey === undefined ? [] : [targetKey])];
+    while (pending.length > 0) {
+      const key = pending.pop()!;
+      const table = state.relations.get(key);
+      if (done.has(key) || table === undefined || !hasRowSecurity(table)) {
+        done.add(key);
+        continue;
+      }
+      done.add(key);
+      const own = tableEntry(table);
+      /** What the `USING` of `commands`' policies read; every part joins the statement's reads. */
+      const policiesRead = (commands: ReadonlySet<PolicyOn>) => {
+        const filter = collector();
+        for (const policy of policiesFor(state.policies?.values(), table.identity, commands)) {
+          const { check, using } = policy.definition as Readonly<Record<string, unknown>>;
+          for (const part of [using, check]) {
+            if (part !== undefined) {
+              policyCalls.push(part);
+              reads(part, { entries: [own] }, false, statementReads);
+            }
+          }
+          if (using !== undefined) {
+            reads(using, { entries: [own] }, false, filter);
+          }
+        }
+        return [...filter.columns.values()];
+      };
+      const isTarget =
+        key === targetKey &&
+        (run._tag === "Insert" ||
+          run._tag === "Update" ||
+          run._tag === "Delete" ||
+          run._tag === "Merge");
+      const select = policiesRead(new Set<PolicyOn>(["select"]));
+      const info: RowSecurity = { matched: isTarget ? policiesRead(matching()) : select, select };
+      rowSecurity.set(key, info);
+      for (const below of treeDescendantKeys(tree, key)) {
+        if (!rowSecurity.has(below)) {
+          rowSecurity.set(below, info);
+        }
+      }
+      pending.push(...readTables.keys());
+    }
+  }
   const unknown = refusals.length > 0 || partReadsEvery;
   const calls = [
+    ...policyCalls,
     ...runCalls(state, statement, {
       followed,
       ...(viewWrite?._tag === "Table"
@@ -1636,6 +1735,7 @@ export const resolveDataStatement = (
     opaque,
     readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    rowSecurity,
     ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({
       entries: [],

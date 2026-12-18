@@ -152,7 +152,11 @@ To apply those migrations, also install
   with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their
   expressions read. Roles are recorded as written (`CURRENT_ROLE` is `CURRENT_USER`, a list with
   `PUBLIC` is `PUBLIC`) and never checked. Policies are written back by `fromDatabaseSchema`. Not yet:
-  `generate` and `diff` refuse a schema with policies, and data statements ignore row security.
+  `generate` and `diff` refuse a schema with policies. Data statements treat a table with row-level
+  security enabled (forced or not) as filtered: its rows, read or matched, are filtered by an opaque
+  condition over its policies, with none a default deny. Checks assume the migration does not bypass row
+  security, as it would as a superuser, a `BYPASSRLS` role or the table's owner without `FORCE`. Then they
+  may ask a question that is not needed, never miss one.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

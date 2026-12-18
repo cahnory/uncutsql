@@ -96,7 +96,7 @@ import {
   qualified,
   resolveDataStatement,
 } from "./data-resolution.ts";
-import type { DataStatement } from "./data-resolution.ts";
+import type { DataStatement, RowSecurity } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import {
@@ -119,6 +119,7 @@ import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
+import { hasRowSecurity } from "./policies.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
 import { partsRewrite, ruleRewrite } from "./rule-rewrite.ts";
@@ -1418,7 +1419,7 @@ const valueDomains = (
 };
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
-const dataFlow = (
+const unsecuredFlow = (
   authored: Exclude<DataStatement, RefreshMaterializedView>,
   state: ReplayState,
   /** The group of the flows of a `MERGE`: one per `MERGE` of a statement. */
@@ -2110,6 +2111,63 @@ const dataFlow = (
       });
     }
   }
+};
+
+/**
+ * The flows of `flow` with the rows of the tables that have row security filtered (ADR 0061
+ * Decision 12.2): by an `OpaqueCondition` over the reads of the policies, none when no policy
+ * applies (default deny). The matched rows of an `UPDATE` and `DELETE` follow the policies of
+ * their command; every other read, those of `SELECT`. `TRUNCATE` is not filtered.
+ */
+const secured = (flow: Flow, rowSecurity: ReadonlyMap<string, RowSecurity>): Flow => {
+  if (flow.write === "truncate") {
+    return flow;
+  }
+  const matching = flow.write === "update" || flow.write === "delete";
+  const found = flow.rows.sources.flatMap((source) => {
+    const info = rowSecurity.get(tableKey(source));
+    if (info === undefined) {
+      return [];
+    }
+    const matched =
+      matching && flow.target !== undefined && tableKey(flow.target) === tableKey(source);
+    return [matched ? info.matched : info.select];
+  });
+  if (found.length === 0) {
+    return flow;
+  }
+  const condition: Condition = { _tag: "OpaqueCondition", reads: columnRefs(found.flat()) };
+  const { shape } = flow.rows;
+  const next: RowShape =
+    shape._tag === "Total"
+      ? { _tag: "Filtered", condition }
+      : shape._tag === "Filtered"
+        ? { _tag: "Filtered", condition: { _tag: "And", conditions: [shape.condition, condition] } }
+        : shape._tag === "MayMultiply" && matching
+          ? // The update question of a row that may be matched more than once stays.
+            shape
+          : { _tag: "Opaque" };
+  return { ...flow, rows: { ...flow.rows, shape: next } };
+};
+
+/** The flows of a data statement, the rows of tables with row security filtered. */
+const dataFlow = (
+  authored: Exclude<DataStatement, RefreshMaterializedView>,
+  state: ReplayState,
+  disjointGroup = 0,
+): Flow | readonly Flow[] => {
+  const flows = unsecuredFlow(authored, state, disjointGroup);
+  // Schemas without row security keep their flows as they are.
+  if (![...state.structure.relations.values()].some(hasRowSecurity)) {
+    return flows;
+  }
+  const { rowSecurity } = resolveDataStatement(state.structure, state.temporaries, authored);
+  if (rowSecurity.size === 0) {
+    return flows;
+  }
+  return Array.isArray(flows)
+    ? (flows as readonly Flow[]).map((flow) => secured(flow, rowSecurity))
+    : secured(flows as Flow, rowSecurity);
 };
 
 /**

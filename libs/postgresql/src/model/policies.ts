@@ -19,6 +19,7 @@ import { rewriteRelation } from "./column-uses.ts";
 import type { RelationChange } from "./column-uses.ts";
 import { byRule, dropRulesOn, retargetRules } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
+import { rowSecurityOption } from "./table-options.ts";
 import { queryRelations } from "./views.ts";
 
 /*
@@ -110,6 +111,32 @@ export const rewritePolicy = (
     used: (using?.used ?? false) || (check?.used ?? false),
   };
 };
+
+/** The commands a policy is for; a policy without one is for all. */
+export type PolicyOn = "delete" | "insert" | "select" | "update";
+
+/**
+ * The policies of `table` that apply to a statement whose row security checks are those of
+ * `commands` (ADR 0061 Decision 12.2): the permissive and the restrictive ones, roles ignored.
+ */
+export const policiesFor = (
+  policies: Iterable<DatabasePolicy> | undefined,
+  table: TableIdentity,
+  commands: ReadonlySet<PolicyOn>,
+): readonly DatabasePolicy[] => {
+  const key = tableKey(table);
+  return [...(policies ?? [])].filter((policy) => {
+    const command = (policy.definition as { readonly command?: unknown }).command;
+    return (
+      tableKey(policy.target) === key &&
+      (command === undefined || commands.has(command as PolicyOn))
+    );
+  });
+};
+
+/** Whether row-level security is enabled on `table`, forced or not (ADR 0056 Decision 2.1). */
+export const hasRowSecurity = (table: { readonly options?: Readonly<Record<string, unknown>> }) =>
+  table.options?.[rowSecurityOption] === true;
 
 /** Policies by table, then name, as rules are (`byRule`). */
 export const byPolicy: (left: DatabasePolicy, right: DatabasePolicy) => number = byRule;
