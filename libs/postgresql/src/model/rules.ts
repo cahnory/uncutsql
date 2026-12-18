@@ -45,7 +45,7 @@ export const ruleStateOfMode = (mode: AlterTableSetRule["mode"]): TriggerState |
         ? "replica"
         : "always";
 
-const modeOfRuleState = (state: TriggerState | undefined): AlterTableSetRule["mode"] =>
+export const modeOfRuleState = (state: TriggerState | undefined): AlterTableSetRule["mode"] =>
   state === undefined
     ? "ENABLE"
     : state === "disabled"

@@ -13,6 +13,7 @@ import type {
   AlterTableNotOf,
   AlterTableOf,
   AlterTablePropertyAction,
+  AlterTableSetRule,
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
 import { encodeRole } from "../codecs/alter-table.ts";
@@ -51,6 +52,7 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableColumnPropertyAction["_tag"]
   | AlterTablePropertyAction["_tag"]
   | AlterTableSetTriggerState["_tag"]
+  | AlterTableSetRule["_tag"]
   | AlterTableConstraintPropertyAction["_tag"]
   | AlterTableInherit["_tag"]
   | AlterTableNoInherit["_tag"]
@@ -85,6 +87,7 @@ const propertyTags: ReadonlySet<string> = new Set<
   "SetCompression",
   "SetStatistics",
   "SetStorage",
+  "SetRule",
   "SetTriggerState",
 ]);
 
@@ -190,6 +193,7 @@ const isPropertyAction = (
   | AlterTableOf
   | AlterTableAttachPartition
   | AlterTableDetachPartition
+  | AlterTableSetRule
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
@@ -207,6 +211,7 @@ const encodeAction = (
     | AlterTableOf
     | AlterTableAttachPartition
     | AlterTableDetachPartition
+    | AlterTableSetRule
     | AlterTableSetTriggerState
   >,
 ): Effect.Effect<string, EncodeError> =>
@@ -378,6 +383,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.createTrigger.encode(operation.definition);
       case "DropTrigger":
         return `DROP TRIGGER ${yield* name(operation.name)} ON ${yield* qualified(operation.table)}`;
+      case "CreateRule":
+        return yield* grammar.createRule.encode(operation.definition);
+      case "DropRule":
+        return yield* grammar.dropRule.encode({
+          _tag: "DropRule",
+          name: operation.name,
+          schema: operation.table.schema ?? defaultNamespace,
+          table: operation.table.name,
+        });
       case "CreateEventTrigger":
         return yield* grammar.createEventTrigger.encode(operation.definition);
       case "AlterEventTrigger":

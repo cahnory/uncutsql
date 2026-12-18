@@ -300,6 +300,16 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The rules of relations but the `"_RETURN"` rule of a view (which is its query), as PostgreSQL
+  // deparses them, with their event, `INSTEAD` flag and `ev_enabled` state (ADR 0061 Decision 11).
+  rules: `
+    SELECT n.nspname AS schema, c.relname AS relation, r.rulename AS name, r.ev_type AS event,
+      r.is_instead AS instead, r.ev_enabled AS enabled, pg_get_ruledef(r.oid) AS definition
+    FROM pg_rewrite r
+    JOIN pg_class c ON c.oid = r.ev_class
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE r.rulename <> '_RETURN' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   schemas: `
     -- The owner is null for the role that runs the statements.
     SELECT nspname AS name,

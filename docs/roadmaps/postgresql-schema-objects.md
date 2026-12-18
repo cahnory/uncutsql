@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done        |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done        |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done        |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | 🚧 In progress |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done    |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done    |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done    |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done    |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4,O5,O6,O7,O8 done
-    class O9 active
+    class O1,O2,O3,O4,O5,O6,O7,O8,O9 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -271,7 +270,7 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 ### PGO-09 — Rules and their rewrite
 
 - [x] Core: the `rules` list.
-      Done: `DatabaseSchema.rules` with changes and procedures; other dialects and, until PGO-09-2 and PGO-09-6, PostgreSQL refuse them (`libs/core/DEVELOPMENT.md` "Rules").
+      Done: `DatabaseSchema.rules` with changes and procedures; other dialects refuse them (`libs/core/DEVELOPMENT.md` "Rules").
 - [x] `CREATE [OR REPLACE] RULE` with every event, `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`, one or several actions, `NOTIFY` as a rule action; the `"_RETURN"` `ON SELECT` rule of a view, its target list matching the view's columns exactly (ADR 0061 Decisions 11.1, 11.2).
       Done: codec, model, replay checks (native-tested) and write-back; data statements on a relation with an enabled rule are `NotModelledYet` until PGO-09-4 (`libs/postgresql/DEVELOPMENT.md` "Rules").
       PGO-09-3 done: what a rule reads or writes is a dependency (drops refused with 2BP01 or cascaded, a column retype refused with 0A000), and renames and moves rewrite the stored rule (`libs/postgresql/DEVELOPMENT.md` "Rule dependencies").
@@ -281,7 +280,8 @@ Decided (planner): view properties, column properties and indexes are `postgresq
       Done: `model/rule-rewrite.ts`, native differential tests pass; rules an automatic view update reaches stay `NotModelledYet` (`libs/postgresql/DEVELOPMENT.md` "Rule rewrite in data flows").
 - [x] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
       Done: each refusal has PostgreSQL's message (0A000 → `IncompatibleChange`), checked natively; an unconditional `INSTEAD` rule with `RETURNING` and a single `INSTEAD` action under `WITH` are modelled (`libs/postgresql/DEVELOPMENT.md` "Rule refusals").
-- [ ] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
+- [x] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
+      Done: `migration/rules.ts` drops rules with the triggers and writes them after them; four fixtures run natively up and down (`libs/postgresql/DEVELOPMENT.md` "Rules in a migration"). `RULE` is 10/10 and the 4 state probes are modelled.
 
 **Acceptance:** the coverage report shows `RULE` covered and modelled, and the 4 `ENABLE` and `DISABLE RULE` probes of `ALTER TABLE: triggers, rules and row security` modelled. Differential tests compare the rows PostgreSQL writes with the flows for an `ALSO` rule on `INSERT`, an `ALSO` rule on `DELETE`, a conditional `INSTEAD` rule and an `INSTEAD` rule on a view.
 **Depends on:** PGO-04, PGO-07

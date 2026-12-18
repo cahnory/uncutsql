@@ -190,7 +190,7 @@ unique. There is no `comment` yet (PGO-12).
 - Procedures: `CreateRule`, `DropRule` and `ReplaceRule`; `planDownMigration` swaps them.
   `ruleObjects(...models)` lists rules once by key.
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
-  (`UnsupportedRule`). PostgreSQL refuses it in both until PGO-09-2 and PGO-09-6.
+  (`UnsupportedRule`). PostgreSQL lowers it (`migration/rules.ts`).
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `rules` key. Breaking for exhaustive consumers.
 

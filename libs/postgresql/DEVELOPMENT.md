@@ -4636,9 +4636,9 @@ The tags are `model/event-trigger-tags.ts`: `eventTriggerTags` (`event_trigger_o
 
 **Refusals on data statements.** See "Rule refusals" below (PGO-09-5); no data statement on a relation with rules is `NotModelledYet` except through a view's automatic update ("Rule rewrite in data flows", limit 1).
 
-**Write-back.** `fromDatabaseSchema` writes `CREATE RULE` for each rule after the triggers and their states, so after every relation, function and type it reads, then `ALTER TABLE … ENABLE | DISABLE RULE` when `enabled` is set. `canonicalDatabaseSchema` keeps the rules sorted. `extract` puts a rule in the part of its relation. `lowerMigration` still refuses rules (`UnsupportedRule`, PGO-09-6).
+**Write-back.** `fromDatabaseSchema` writes `CREATE RULE` for each rule after the triggers and their states, so after every relation, function and type it reads, then `ALTER TABLE … ENABLE | DISABLE RULE` when `enabled` is set. `canonicalDatabaseSchema` keeps the rules sorted. `extract` puts a rule in the part of its relation. `lowerMigration` writes them ("Rules in a migration").
 
-**Known limits.** (1) The enum literals of a rule do not follow `ALTER TYPE … RENAME VALUE` ("Rule dependencies"). (2) A rule on a temporary table is `NotModelledYet`, on an external table `ExternalTriggerTarget`. (3) `OLD` and `NEW` are found by name, so a `FROM` alias named `old` or `new` counts as a use. (4) The type of the condition is not checked to be `boolean`. (5) `applyRenames` leaves the rules of a renamed table alone (PGO-09-6). (6) PostgreSQL's `rule WHERE condition cannot contain references to other relations` is not reached by any form (a subquery is a sublink); no check is made for it.
+**Known limits.** (1) The enum literals of a rule do not follow `ALTER TYPE … RENAME VALUE` ("Rule dependencies"). (2) A rule on a temporary table is `NotModelledYet`, on an external table `ExternalTriggerTarget`. (3) `OLD` and `NEW` are found by name, so a `FROM` alias named `old` or `new` counts as a use. (4) The type of the condition is not checked to be `boolean`. (5) `applyRenames` retargets the rules of a renamed table but does not rewrite their text (the diff then replaces them). (6) PostgreSQL's `rule WHERE condition cannot contain references to other relations` is not reached by any form (a subquery is a sublink); no check is made for it.
 
 ### Rule dependencies (PGO-09-3)
 
@@ -4679,6 +4679,16 @@ ADR 0061 Decision 11.5. PostgreSQL 18.7's refusals (`RewriteQuery`, rewriteHandl
 - **Limit.** `RETURNING` of a rule action reached through a view's automatic update is not modelled (limit 1 of "Rule rewrite in data flows").
 
 **Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_RULE`, `DROP_RULE` and `RULE`, and `Statement` the rule statements; `ENABLE | DISABLE RULE` no longer gives `NotModelledYet`; `fromDatabaseSchema` no longer refuses `rules`; `Structure` and `State` gain `rules`; `analyseQuery` takes one or several outer relations, `resolveDataStatement` takes the rows of a rule; `withTriggerState` and `triggerStateOf` take any object with a `definition`.
+
+### Rules in a migration (PGO-09-6)
+
+ADR 0061 Decision 2.5. `ruleOperations` (`migration/rules.ts`, called by `lowerMigration`) works on the `rules` procedures and writes:
+
+- **Phases.** Drops go in phase 2c with the triggers, before any statement that could change what the rule reads, writes or is on; writes go in phase 12a after the triggers and before the event triggers, once every relation, column, function and view is in its final form. Reason: a rule is a leaf (nothing depends on it), PostgreSQL refuses to drop or retype what a rule uses (2BP01, 0A000), and a rule is never needed by another statement of the migration.
+- **Statements.** `CreateRule` is `CREATE RULE`; `DropRule` is `DROP RULE name ON t` (never `IF EXISTS` or `CASCADE`), none when its relation is dropped in the migration (the relation takes it); `ReplaceRule` is `CREATE OR REPLACE RULE` when the definition differs, `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` when only `enabled` does (`ENABLE` for a removed state). `OR REPLACE` keeps the state of the rule, so a replaced rule whose state differs is followed by the state. A created rule is followed by its state. `"_RETURN"` is never listed.
+- **Recreated rules.** A kept or replaced rule is dropped before and created again after when its relation, or a relation it reads or writes, is dropped, recreated (a view in `viewDrops`) or changed in a way that seeds the view closure (`viewSeeds`: rename, move, column removal or retype), or when it calls a function the migration drops or recreates (`dependents` of kind `rule`). A rule that stays but uses a rebuilt enum is `UnsatisfiableOrder`, as for triggers.
+- **Changed.** `UnsupportedRule` is gone; `MigrationOperation` gains `CreateRule` and `DropRule`, and `ENABLE | DISABLE RULE` joins the `ALTER TABLE` actions it writes; `applyRenames` retargets rules; the native catalog snapshot gains `rules` (`pg_rewrite` but `"_RETURN"`: name, relation, event, `is_instead`, `ev_enabled`, `pg_get_ruledef`).
+- **Tests.** `tests/rule-migrations.test.ts`; fixtures `migrations-driver-pending/rule-create`, `rule-replace`, `rule-state` and `rule-recreate-dependency` (the driver still refuses rules) run natively up and down.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

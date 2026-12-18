@@ -10,6 +10,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -512,6 +513,18 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
   };
 };
 
+/** A rule with its target, and the schema of its identity, renamed with its relation. */
+const renameRule = (rule: DatabaseRule, renames: Renames): DatabaseRule => {
+  const moved = renames.tables?.get(resolvedTableKey(rule.target));
+  return moved === undefined
+    ? rule
+    : {
+        ...rule,
+        identity: { ...rule.identity, schema: moved.schema ?? defaultNamespace },
+        target: retarget(rule.target, moved),
+      };
+};
+
 /**
  * A model with the renames of a migration applied to its tables: table names, column names,
  * constraint and index columns, referenced tables and columns, and the column references of
@@ -547,6 +560,9 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   ...(model.triggers === undefined
     ? {}
     : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
+  ...(model.rules === undefined
+    ? {}
+    : { rules: model.rules.map((rule) => renameRule(rule, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {

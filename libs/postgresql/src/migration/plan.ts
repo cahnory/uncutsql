@@ -21,6 +21,7 @@ import type {
   AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetCompression,
+  AlterTableSetRule,
   AlterTableSetStatistics,
   AlterTableSetStorage,
   AlterTableSetTriggerState,
@@ -66,6 +67,7 @@ import type {
   CreateEventTrigger,
 } from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { CreateRule } from "../codecs/rule.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
 
@@ -193,6 +195,10 @@ export type MigrationOperation =
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
   | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE [OR REPLACE] RULE`, after the triggers (ADR 0061 Decision 2.5). */
+  | { readonly _tag: "CreateRule"; readonly definition: CreateRule }
+  /** Never `IF EXISTS` or `CASCADE`; dropped with the triggers, before what the rule reads. */
+  | { readonly _tag: "DropRule"; readonly name: string; readonly table: TableIdentity }
   /** `CREATE EVENT TRIGGER`, after the structure work (ADR 0061 Decision 10.3). */
   | { readonly _tag: "CreateEventTrigger"; readonly definition: CreateEventTrigger }
   /** `ALTER EVENT TRIGGER` for its state or its owner. */
@@ -326,7 +332,9 @@ export type AlterTableAction =
   | AlterTableAttachPartition
   | AlterTableDetachPartition
   /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
-  | AlterTableSetTriggerState;
+  | AlterTableSetTriggerState
+  /** `ENABLE | DISABLE RULE` (ADR 0061 Decision 2.5), written by the codec of `ALTER TABLE`. */
+  | AlterTableSetRule;
 
 /** The in-place changes of a constraint (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
 export type AlterTableConstraintPropertyAction =
@@ -368,7 +376,6 @@ export type MigrationDiagnosticCode =
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
-  | "UnsupportedRule"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"
