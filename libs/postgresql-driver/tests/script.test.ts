@@ -60,6 +60,24 @@ test("splitting keeps function bodies whole", () => {
   ]);
 });
 
+// psql reads the semicolons inside parentheses as part of the statement (multi-action rules).
+test("splitting keeps the semicolons of a multi-action rule inside its statement", () => {
+  const rule =
+    "CREATE RULE r AS ON UPDATE TO app.t DO ALSO (INSERT INTO app.log VALUES (old.a); NOTIFY c)";
+  const script = `BEGIN; CREATE TABLE app.t (a integer); CREATE TABLE app.log (a integer); ${rule}; COMMIT;`;
+  assert.deepEqual(split(script), [
+    "BEGIN",
+    "CREATE TABLE app.t (a integer)",
+    "CREATE TABLE app.log (a integer)",
+    rule,
+    "COMMIT",
+  ]);
+  assert.deepEqual(
+    parsed(script).body.map(({ sql }) => sql),
+    ["CREATE TABLE app.t (a integer)", "CREATE TABLE app.log (a integer)", rule],
+  );
+});
+
 test("splitting numbers statements and skips empty ones", () => {
   assert.deepEqual(Effect.runSync(splitScript(";; BEGIN ;; COMMIT")), [
     { number: 1, sql: "BEGIN" },

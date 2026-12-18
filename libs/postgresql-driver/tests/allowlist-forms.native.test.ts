@@ -57,6 +57,7 @@ native("apply runs the PGO-13-3 forms and verifies the schema with history", () 
         ?.rolsuper === true;
     const statements = [
       "CREATE TABLE public.account (id integer, name text)",
+      "CREATE TABLE public.account_log (id integer)",
       "CREATE FUNCTION public.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
       "CREATE TRIGGER account_note BEFORE INSERT ON public.account FOR EACH ROW EXECUTE FUNCTION public.note()",
       "CREATE OR REPLACE TRIGGER account_note AFTER INSERT ON public.account FOR EACH ROW EXECUTE FUNCTION public.note()",
@@ -66,6 +67,9 @@ native("apply runs the PGO-13-3 forms and verifies the schema with history", () 
       "CREATE RULE account_ins AS ON INSERT TO public.account DO ALSO NOTHING",
       "ALTER RULE account_ins ON public.account RENAME TO account_ins2",
       "DROP RULE account_ins2 ON public.account",
+      // A multi-action rule is dropped in the migration: inspect refuses a remaining rule.
+      "CREATE RULE account_upd AS ON UPDATE TO public.account DO ALSO (INSERT INTO public.account_log VALUES (old.id); NOTIFY account_changed)",
+      "DROP RULE account_upd ON public.account",
       "ALTER TABLE public.account ENABLE ROW LEVEL SECURITY",
       "CREATE POLICY account_read ON public.account FOR SELECT USING (true)",
       "ALTER POLICY account_read ON public.account RENAME TO account_read2",

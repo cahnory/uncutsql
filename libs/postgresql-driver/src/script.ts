@@ -98,13 +98,15 @@ const createsRoutine = (tokens: readonly Token[]): boolean => {
 };
 
 /**
- * Splits a script into statements at the semicolons outside comments, strings and identifiers.
- * The semicolons of a `BEGIN ATOMIC … END` body belong to the routine, as `psql` reads them
- * (`CASE … END` nests inside it).
+ * Splits a script into statements at the semicolons outside comments, strings, identifiers and
+ * parentheses. The semicolons of a `BEGIN ATOMIC … END` body belong to the routine, as `psql`
+ * reads them (`CASE … END` nests inside it). So do the semicolons inside parentheses, such as the
+ * actions of a multi-action `CREATE RULE … DO (…)`.
  */
 const split = (source: string): Effect.Effect<readonly Statement[], PostgresExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
+  let parenDepth = 0;
   const flush = () => {
     if (tokens.length > 0) {
       statements.push({
@@ -114,6 +116,7 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       });
     }
     tokens = [];
+    parenDepth = 0;
   };
   let offset = 0;
   let atomicDepth = 0;
@@ -123,7 +126,7 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
     if (source.startsWith("/*", start)) {
       return Effect.fail(invalid(`unterminated block comment at offset ${start}`));
     }
-    if (char === ";" && atomicDepth === 0) {
+    if (char === ";" && atomicDepth === 0 && parenDepth === 0) {
       flush();
       offset++;
       continue;
@@ -182,6 +185,11 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       const digits = match(number, source, start);
       offset = start + (digits?.length ?? 1);
       tokens.push({ end: offset, kind: "symbol", start, value: source.slice(start, offset) });
+      if (char === "(") {
+        parenDepth++;
+      } else if (char === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+      }
     }
   }
   flush();
