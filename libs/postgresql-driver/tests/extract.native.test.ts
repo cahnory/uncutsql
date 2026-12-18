@@ -459,7 +459,15 @@ test("the self-check names the entries that do not read back", async () => {
   const missing = { columns: [], constraints: [], identity: { name: "b", schema: "public" } };
   const failure = await Effect.runPromise(
     Effect.flip(
-      checkReadBack([part], { namespaces, tables: [{ ...missing, name: "b", options: {} }] }, {}),
+      checkReadBack(
+        [part],
+        {
+          extensions: [{ name: "plpgsql" }],
+          namespaces,
+          tables: [{ ...missing, name: "b", options: {} }],
+        },
+        {},
+      ),
     ),
   );
   assert.equal(

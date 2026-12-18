@@ -33,7 +33,12 @@ import type { MemberDrops } from "./extension-members.ts";
 import { notManaged } from "./extension-structure.ts";
 import type { ExtensionStructure } from "./extension-structure.ts";
 import { accessMethodExtension, extensionByName } from "./extensions/catalog.ts";
-import { writtenName } from "./extensions/declarations.ts";
+import {
+  defaultExtension,
+  defaultExtensionSchema,
+  extensionSchema,
+  writtenName,
+} from "./extensions/declarations.ts";
 import type { ExtensionEntry } from "./extensions/entry.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { writtenClassExtension } from "./extensions/indexes.ts";
@@ -179,6 +184,10 @@ export const setExtensionSchema = (
   if (refusal !== undefined) {
     return refusal;
   }
+  // `plpgsql` is in `pg_catalog`, which exists although no document declares it.
+  if (name === defaultExtension.name && schema === defaultExtensionSchema) {
+    return undefined;
+  }
   if (!state.namespaces.has(schema)) {
     return {
       code: "UndeclaredNamespace",
@@ -187,12 +196,13 @@ export const setExtensionSchema = (
     };
   }
   const extension = state.extensions.find((item) => item.name === name)!;
-  const from = extension.schema ?? defaultNamespace;
+  const from = extensionSchema(extension);
   if (from === schema) {
     return undefined;
   }
   const entry = lookup(name);
-  if (entry !== undefined && !entry.relocatable) {
+  // `plpgsql` is not relocatable: its control file fixes `pg_catalog`.
+  if ((entry !== undefined && !entry.relocatable) || name === defaultExtension.name) {
     return {
       code: "IncompatibleChange",
       reason: `extension "${name}" does not support SET SCHEMA`,
@@ -294,6 +304,18 @@ const indexUses = (
   });
 };
 
+/**
+ * The functions and procedures written in a language that `extension` provides. `plpgsql` is the
+ * only one the model knows (ADR 0061 Decision 13.4); PostgreSQL's dependency is on the language.
+ */
+const languageUsers = (
+  state: ExtensionStructure,
+  extension: DatabaseExtension,
+): readonly DatabaseFunction[] =>
+  extension.name === defaultExtension.name
+    ? [...state.functions.values()].filter((fn) => fn.definition["language"] === "plpgsql")
+    : [];
+
 /** The first object that uses the extension, as messages write it. */
 const userOf = (
   state: ExtensionStructure,
@@ -307,11 +329,15 @@ const userOf = (
   if (requiring !== undefined) {
     return `extension ${writtenName(requiring.name)}`;
   }
+  const language = languageUsers(state, extension)[0];
+  if (language !== undefined) {
+    return `function ${label(language.identity)}`;
+  }
   const entry = extensionByName(extension.name);
   if (entry === undefined) {
     return undefined;
   }
-  const provision = { entry, schema: extension.schema ?? defaultNamespace };
+  const provision = { entry, schema: extensionSchema(extension) };
   for (const [key, indexes] of state.tableIndexes) {
     // The default class of a materialized view column follows its type, which the table that the
     // view reads already holds (a view with such a column depends on that table's column).
@@ -370,10 +396,13 @@ const dependentsOf = (
     rules: [] as DatabaseRule[],
     views: [] as string[],
   };
+  for (const fn of languageUsers(state, extension)) {
+    found.functions.set(functionKey(fn), label(fn.identity));
+  }
   if (entry === undefined) {
     return found;
   }
-  const provision = { entry, schema: extension.schema ?? defaultNamespace };
+  const provision = { entry, schema: extensionSchema(extension) };
   const named = new Set(indexes.map(tableKey));
   for (const [key, list] of state.tableIndexes) {
     const table = state.relations.get(key);
@@ -476,7 +505,12 @@ const dropOne = (
       return (
         found ?? {
           code: "DependentObject",
-          reason: `${user} depends on extension ${writtenName(name)}`,
+          // PostgreSQL's dependency of a routine is on its language, not on the extension.
+          reason: languageUsers(without, extension).some(
+            (fn) => user === `function ${label(fn.identity)}`,
+          )
+            ? `${user} depends on language ${writtenName(name)}`
+            : `${user} depends on extension ${writtenName(name)}`,
         }
       );
     }

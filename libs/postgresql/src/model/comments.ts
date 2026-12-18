@@ -27,6 +27,7 @@ import { hasOwnIndex } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
+import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
 import { functionModel, typeSyntax } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { viewColumns } from "./triggers.ts";
@@ -157,7 +158,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     );
   const declaresExtension = (extension: string, schema: string) =>
     [...state.extensions, ...state.externalExtensions].some(
-      (item) => item.name === extension && (item.schema ?? defaultNamespace) === schema,
+      (item) => item.name === extension && extensionSchema(item) === schema,
     );
   /** Why no managed relation has the name: external, in an unmanaged schema or undeclared. */
   const missing = (identity: TableIdentity, code: string, creator: string) => {
@@ -369,6 +370,9 @@ export const commentTypeProblems = (target: CommentTarget) =>
 /** The comment a new cluster gives `public`. */
 const publicComment = "standard public schema";
 
+/** The comment `plpgsql` has in every database. */
+const plpgsqlComment = "PL/pgSQL procedural language";
+
 /**
  * The comment a schema or extension has without any `COMMENT ON`: that of `public`, or the one
  * `CREATE EXTENSION` gives (ADR 0029 Decision 1, "Default comments").
@@ -378,7 +382,9 @@ export const defaultComment = (
   name: string,
 ): string | undefined =>
   kind === "extension"
-    ? extensionByName(name)?.comment
+    ? name === defaultExtension.name
+      ? plpgsqlComment
+      : extensionByName(name)?.comment
     : name === defaultNamespace
       ? publicComment
       : undefined;

@@ -247,7 +247,7 @@ test("a member cannot be dropped but with its extension", () => {
   );
   assert.deepEqual(
     cascaded.extensions?.map((item) => item.name),
-    ["hstore"],
+    ["plpgsql", "hstore"],
   );
   assert.deepEqual(cascaded.tables ?? [], []);
   assert.deepEqual(cascaded.views ?? [], []);
@@ -320,7 +320,7 @@ test("DROP EXTENSION drops its members and what depends on them", () => {
   assert.deepEqual(without.views ?? [], []);
   assert.deepEqual(
     without.extensions?.map((item) => item.name),
-    ["hstore"],
+    ["plpgsql", "hstore"],
   );
   fails(
     `${base}ALTER EXTENSION citext ADD TABLE t; DROP EXTENSION citext`,
@@ -344,7 +344,7 @@ test("DROP EXTENSION drops its members and what depends on them", () => {
   const inSchema = `CREATE SCHEMA e; CREATE EXTENSION citext SCHEMA e; CREATE TABLE e.m (a int); CREATE TABLE t (a int); ALTER EXTENSION citext ADD TABLE e.m; ALTER EXTENSION citext ADD TABLE t;`;
   const gone = model(`${inSchema} DROP SCHEMA e CASCADE`);
   assert.deepEqual(gone.tables, []);
-  assert.equal(gone.extensions, undefined);
+  assert.deepEqual(gone.extensions, [{ name: "plpgsql" }]);
   fails(`${inSchema} DROP SCHEMA e`, "DependentObject", /depends on schema e/);
 });
 

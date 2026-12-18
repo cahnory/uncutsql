@@ -1,4 +1,4 @@
--- uncutsql-chain v1 root f5aa9deffe7c7a49893c3fbcacae9f98a557a973bbd6bbe8478a629f516d54d2
+-- uncutsql-chain v1 root aed0162e23ab1ab352dc564ebf51816c59ccdfb476159d7e6a2216c9e5ce99dc
 BEGIN;
 CREATE EXTENSION pg_trgm SCHEMA public VERSION '1.6';
 CREATE TYPE public."MockServerAction" AS ENUM ('CREATED', 'DELETED', 'ACTIVATED', 'DEACTIVATED');

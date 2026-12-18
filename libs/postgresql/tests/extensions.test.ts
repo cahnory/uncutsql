@@ -30,6 +30,9 @@ import { modelOf } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
 
+/** The extension every model starts with (ADR 0061 Decision 13.4). */
+const defaultEntry = { name: "plpgsql" };
+
 const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
 
 const format = (sql: string): string => Effect.runSync(schemaDocument.encode(parse(sql)));
@@ -108,6 +111,7 @@ test("declarations map to managed and external extensions, in public without SCH
     CREATE EXTENSION hstore VERSION "1.8" SCHEMA tools;
     DECLARE EXTERNAL EXTENSION citext SCHEMA extensions VERSION '1.6'`);
   assert.deepEqual(model.extensions, [
+    defaultEntry,
     { name: "uuid-ossp", schema: "public" },
     { name: "hstore", schema: "tools", version: "1.8" },
   ]);
@@ -115,17 +119,29 @@ test("declarations map to managed and external extensions, in public without SCH
     extensions: [{ name: "citext", schema: "extensions", version: "1.6" }],
   });
   const empty = modelOf("CREATE TABLE t (a integer)");
-  assert.equal(empty.extensions, undefined);
+  assert.deepEqual(empty.extensions, [defaultEntry]);
   assert.equal(empty.externals, undefined);
 });
 
 test("declaration diagnostics are located at the extension name", () => {
   for (const [sql, code, name, message] of [
     [
-      "CREATE EXTENSION IF NOT EXISTS plpgsql",
-      "BuiltinExtension",
+      "CREATE EXTENSION plpgsql",
+      "DuplicateExtension",
       "plpgsql",
-      /^Extension plpgsql is installed in every database; remove the declaration$/,
+      /^CREATE EXTENSION plpgsql: extension "plpgsql" already exists$/,
+    ],
+    [
+      "CREATE EXTENSION IF NOT EXISTS plpgsql VERSION '1.1'",
+      "IgnoredIfNotExists",
+      "plpgsql",
+      /would be skipped/,
+    ],
+    [
+      "DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql SCHEMA public",
+      "IncompatibleChange",
+      "plpgsql",
+      /^CREATE EXTENSION plpgsql: extension "plpgsql" must be installed in schema "pg_catalog"$/,
     ],
     [
       "CREATE EXTENSION citext SCHEMA tools; CREATE SCHEMA tools",
@@ -287,7 +303,7 @@ test("the canonical form keeps managed extensions and drops external ones", () =
   );
   assert.deepEqual(
     canonical.extensions?.map((item) => item.name),
-    ["citext", "pg_trgm"],
+    ["citext", "pg_trgm", "plpgsql"],
   );
   assert.equal(canonical.externals, undefined);
 });
@@ -308,7 +324,10 @@ test("CASCADE is a flag of CREATE EXTENSION, written last", () => {
 test("extensions the catalog does not list are accepted and recorded", () => {
   const model = modelOf(`CREATE SCHEMA tools; CREATE EXTENSION postgis SCHEMA tools VERSION '3.4';
     DECLARE EXTERNAL EXTENSION supabase_vault SCHEMA vault`);
-  assert.deepEqual(model.extensions, [{ name: "postgis", schema: "tools", version: "3.4" }]);
+  assert.deepEqual(model.extensions, [
+    defaultEntry,
+    { name: "postgis", schema: "tools", version: "3.4" },
+  ]);
   assert.deepEqual(model.externals?.extensions, [{ name: "supabase_vault", schema: "vault" }]);
 });
 
@@ -320,9 +339,98 @@ test("CREATE EXTENSION … CASCADE declares the required extensions in the same 
   );
   // CASCADE adds nothing for an extension that requires nothing, nor for one the catalog does not list.
   assert.deepEqual(modelOf("CREATE EXTENSION citext CASCADE").extensions, [
+    defaultEntry,
     { name: "citext", schema: "public" },
   ]);
   assert.deepEqual(modelOf("CREATE EXTENSION postgis CASCADE").extensions, [
+    defaultEntry,
     { name: "postgis", schema: "public" },
   ]);
+});
+
+// ADR 0061 Decision 13.4: `plpgsql` is present by default, like `public`.
+
+const fn = "CREATE FUNCTION f() RETURNS integer LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';";
+
+test("plpgsql is present by default and IF NOT EXISTS has no effect", () => {
+  assert.deepEqual(modelOf("").extensions, [defaultEntry]);
+  assert.deepEqual(modelOf("CREATE EXTENSION IF NOT EXISTS plpgsql").extensions, [defaultEntry]);
+  assert.deepEqual(modelOf("CREATE EXTENSION IF NOT EXISTS plpgsql SCHEMA pg_catalog").extensions, [
+    defaultEntry,
+  ]);
+});
+
+test("DROP EXTENSION plpgsql removes the entry and CREATE EXTENSION restores it", () => {
+  assert.equal(modelOf("DROP EXTENSION plpgsql").extensions, undefined);
+  assert.deepEqual(modelOf("DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql").extensions, [
+    defaultEntry,
+  ]);
+  assert.deepEqual(
+    modelOf("DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql SCHEMA pg_catalog").extensions,
+    [defaultEntry],
+  );
+  assert.deepEqual(
+    diagnosticsOf("DROP EXTENSION plpgsql; DROP EXTENSION plpgsql")[0]?.code,
+    "UndeclaredExtension",
+  );
+});
+
+test("DROP EXTENSION plpgsql with a plpgsql routine needs CASCADE", () => {
+  const [refused] = diagnosticsOf(`${fn} DROP EXTENSION plpgsql`);
+  assert.equal(refused?.code, "DependentObject");
+  assert.match(refused!.message, /function public\.f depends on language plpgsql/);
+  const model = modelOf(`${fn} DROP EXTENSION plpgsql CASCADE`);
+  assert.equal(model.extensions, undefined);
+  assert.equal(model.functions, undefined);
+  const procedure = "CREATE PROCEDURE p() LANGUAGE plpgsql AS 'BEGIN END';";
+  assert.equal(diagnosticsOf(`${procedure} DROP EXTENSION plpgsql`)[0]?.code, "DependentObject");
+});
+
+test("without plpgsql, a plpgsql routine and DEPENDS ON EXTENSION plpgsql are refused", () => {
+  for (const sql of [
+    `DROP EXTENSION plpgsql; ${fn}`,
+    "DROP EXTENSION plpgsql; CREATE PROCEDURE p() LANGUAGE plpgsql AS 'BEGIN END'",
+    "DROP EXTENSION plpgsql; CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE plpgsql AS 'BEGIN RETURN 1; END'",
+  ]) {
+    const [found, ...more] = diagnosticsOf(sql);
+    assert.equal(found?.code, "UndeclaredExtension", sql);
+    assert.equal(more.length, 0, sql);
+    assert.match(
+      found!.message,
+      /language "plpgsql" does not exist \(hint: Use CREATE EXTENSION to load the language into the database\.\)$/,
+    );
+  }
+  const [depends] = diagnosticsOf(
+    "DROP EXTENSION plpgsql; CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'select 1'; ALTER FUNCTION f() DEPENDS ON EXTENSION plpgsql",
+  );
+  assert.equal(depends?.code, "UndeclaredExtension");
+  assert.match(depends!.message, /extension "plpgsql" does not exist/);
+  // Other language names stay as written, and the extension restores the language.
+  assert.ok(modelOf(`DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql; ${fn}`).functions);
+});
+
+test("a model without plpgsql is written with DROP EXTENSION plpgsql and reads back", () => {
+  for (const sql of [
+    "DROP EXTENSION plpgsql",
+    "DROP EXTENSION plpgsql; CREATE EXTENSION citext",
+    "COMMENT ON EXTENSION plpgsql IS 'procedural'",
+  ]) {
+    const model = modelOf(sql);
+    const text = written(model);
+    assert.equal(text.startsWith("DROP EXTENSION plpgsql;") || sql.startsWith("COMMENT"), true);
+    const again = modelOf(text);
+    assert.deepEqual(again.extensions, model.extensions, sql);
+    assert.equal(written(again), text);
+  }
+  assert.equal(written(modelOf("")), "");
+});
+
+test("plpgsql is not relocatable and always in pg_catalog", () => {
+  assert.deepEqual(modelOf("ALTER EXTENSION plpgsql SET SCHEMA pg_catalog").extensions, [
+    defaultEntry,
+  ]);
+  assert.match(
+    diagnosticsOf("CREATE SCHEMA s; ALTER EXTENSION plpgsql SET SCHEMA s")[0]!.message,
+    /extension "plpgsql" does not support SET SCHEMA/,
+  );
 });

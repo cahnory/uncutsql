@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done        |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done        |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done        |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done        |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done        |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | 🚧 In progress |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done    |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done    |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done    |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done    |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done    |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ✅ Done    |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10 done
-    class O11 active
+    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -305,14 +304,14 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 
 ### PGO-11 — Extensions
 
-Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:memberOf`); catalog relocatability and default version; CASCADE, UPDATE and SET SCHEMA of unlisted extensions (ADR 0061 Decision 13). Decided 2026-12-18 (operator, Decision 13.4): option (a), present by default like `public`. Every PostgreSQL model's `extensions` holds `{ name: "plpgsql", schema: "pg_catalog" }`; a dropped `plpgsql` is absent; `DROP EXTENSION plpgsql` removes it (`DependentObject` if functions use it), `CREATE EXTENSION plpgsql` adds it back (42710 while present). `generate` and `fromDatabaseSchema` never write the default entry; they write `DROP EXTENSION plpgsql` (down: `CREATE EXTENSION plpgsql`) or the reverse only when its presence changes. The driver reads it from `pg_extension`. The change to every model's JSON, snapshots and fingerprints is accepted: no backward compatibility, no upgrade path. No core change.
+Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:memberOf`); catalog relocatability and default version; CASCADE, UPDATE and SET SCHEMA of unlisted extensions (ADR 0061 Decision 13). Decided 2026-12-18 (operator, Decision 13.4): option (a), present by default like `public`. Every PostgreSQL model's `extensions` holds `{ name: "plpgsql" }` with no `schema` (amended 2026-12-18 at PGO-11-5: core `validateDatabase` refuses an extension schema that is not a declared namespace, and `plpgsql` is not relocatable and always lives in `pg_catalog`, so the schema carries no information; replay, write-back and the driver read a schema-less `plpgsql` as `pg_catalog`); a dropped `plpgsql` is absent; `DROP EXTENSION plpgsql` removes it (`DependentObject` if functions use it), `CREATE EXTENSION plpgsql` adds it back (42710 while present). `generate` and `fromDatabaseSchema` never write the default entry; they write `DROP EXTENSION plpgsql` (down: `CREATE EXTENSION plpgsql`) or the reverse only when its presence changes. The driver reads it from `pg_extension`. The change to every model's JSON, snapshots and fingerprints is accepted: no backward compatibility, no upgrade path. No core change.
 
 - [x] `CREATE EXTENSION … CASCADE` (the catalog's requirements declared in the same schema); `ALTER EXTENSION … UPDATE` without `TO`, `SET SCHEMA` with relocatability from the catalog (ADR 0061 Decisions 13.1, 13.2). PGO-11-2 done: [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Extensions: CASCADE, UPDATE, SET SCHEMA, DROP".
 - [x] `ALTER EXTENSION … ADD | DROP` of every member kind this dialect models (schemas, tables, sequences, views, materialized views, functions, procedures, routines, aggregates, types, domains, collations, event triggers); members recorded, written after their objects, dropped with the extension. The other member kinds parse and are `NotModelledYet` (Decision 15.2). PGO-11-3: the 14 modelled kinds are done (`postgresql:memberOf`, 55000 and 2BP01 checks, `DROP EXTENSION` and `SET SCHEMA` of members, write-back, native `pg_depend` tests; [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Extension members"). Known limit (decided 2026-12-18, ADR 0061 Decisions 13.3 and 15.3): dropping a catalog member (a type or function of a listed extension) is `NotModelledYet`, because the model has no external type but enums.
-- [ ] `plpgsql` present in every database: `CREATE EXTENSION plpgsql` refused as PostgreSQL refuses it, `DROP EXTENSION plpgsql` modelled, `BuiltinExtension` removed; the model's record chosen so that generated output stays unchanged (Decision 13.4).
+- [x] `plpgsql` present in every database: `CREATE EXTENSION plpgsql` refused as PostgreSQL refuses it, `DROP EXTENSION plpgsql` modelled, `BuiltinExtension` removed; the model's record chosen so that generated output stays unchanged (Decision 13.4). Done (PGO-11-5): [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "plpgsql present by default".
 - [x] Extensions the catalog does not list are accepted and recorded; their objects are declared through `DECLARE EXTERNAL` (ADR 0061 Decision 13.5). PGO-11-2 done; `UnknownExtension` is gone.
 - [x] `DROP EXTENSION` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`, members and their dependents (Decision 13.6). Lists, options and the dependents `dropExtension` finds are done (PGO-11-2); members are done (PGO-11-3).
-- [x] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively. PGO-11-4 done: [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Generate for extension members and moves"; four `extension-*` fixtures run up and down. PGO-11 stays in progress: plpgsql decided (option (a)), not implemented yet.
+- [x] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively. PGO-11-4 done: [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Generate for extension members and moves"; four `extension-*` fixtures run up and down.
 
 **Acceptance:** the coverage report shows `EXTENSION` covered, and modelled except the 32 member forms owned by the catalog objects roadmap. A native test per member kind compares `pg_depend` after `ADD` and `DROP`.
 **Depends on:** PGO-03, PGO-05, PGO-07, PGO-08

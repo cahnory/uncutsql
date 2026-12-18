@@ -333,10 +333,14 @@ import {
   memberStatements,
 } from "./model/extension-members.ts";
 import {
+  defaultExtension,
+  defaultExtensionSchema,
   extensionModel,
   extensionPositions,
   extensionProblems,
+  extensionSchema,
   extensionStatements,
+  isDefaultExtension,
   orderExtensions,
   requiredExtensions,
   requirementProblems,
@@ -2275,8 +2279,13 @@ const replayWalk = (
     // Functions do not share the relation namespace: a table and a function can have one name.
     const functions = new Map<string, DatabaseFunction>(from?.functions);
     // Duplicates are kept, for `validateDatabase` to report them.
-    const extensions: DatabaseExtension[] = [...(from?.extensions ?? [])];
+    // Every database starts with `plpgsql`, as with `public` (ADR 0061 Decision 13.4).
+    const extensions: DatabaseExtension[] = [...(from?.extensions ?? [defaultExtension])];
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    /** Whether an earlier statement, or the database, declares the extension, managed or external. */
+    const isDeclaredExtension = (name: string) =>
+      extensions.some((item) => item.name === name) ||
+      externalExtensions.some((item) => item.name === name);
     const externalTables: DatabaseTable[] = [...(from?.externalTables ?? [])];
     const externalFunctions: DatabaseFunction[] = [...(from?.externalFunctions ?? [])];
     // Extension types and functions resolve against the extensions declared before their statement
@@ -2763,10 +2772,7 @@ const replayWalk = (
       const identity = relationIdentity(statement.schema, statement.name);
       const verb = `ALTER ${statement.routine} ${writtenRoutine(statement)}`;
       const refusal = alterRoutine(structure, statement, {
-        declaredExtension: (name) =>
-          name === "plpgsql" ||
-          extensions.some((item) => item.name === name) ||
-          externalExtensions.some((item) => item.name === name),
+        declaredExtension: isDeclaredExtension,
         declaredSchema: (name) => namespaces.has(name),
       });
       if (refusal !== undefined) {
@@ -2845,7 +2851,10 @@ const replayWalk = (
       }
       const { function: fn, problems } = aggregateModel(statement, {
         declared: [...functions.values(), ...externalFunctions],
-        extensions: extensions.length > 0 || externalExtensions.length > 0,
+        // `plpgsql` provides no operator.
+        extensions: [...extensions, ...externalExtensions].some(
+          (item) => !isDefaultExtension(item),
+        ),
         hasNamespace: (name) => namespaces.has(name),
       });
       for (const problem of problems) {
@@ -3308,6 +3317,17 @@ const replayWalk = (
         );
         return;
       }
+      // The language `plpgsql` is the extension of that name: without it PostgreSQL refuses the
+      // function (ADR 0061 Decision 13.4). Other language names stay as written (Decision 7.4).
+      const language = statement.options.find((option) => option._tag === "Language");
+      if (language?.name === defaultExtension.name && !isDeclaredExtension(language.name)) {
+        refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
+          code: "UndeclaredExtension",
+          missing: JSON.stringify(["extension", language.name]),
+          reason: `language "${language.name}" does not exist (hint: Use CREATE EXTENSION to load the language into the database.)`,
+        });
+        return;
+      }
       registerRoutine(fn, statement.orReplace, noun, identity, position);
     };
     /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
@@ -3677,9 +3697,9 @@ const replayWalk = (
         declaredExtensions.delete(name);
       }
     };
-    const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
-      name,
-      schema: schema!,
+    const extensionIdentity = (extension: DatabaseExtension): TableIdentity => ({
+      name: extension.name,
+      schema: extensionSchema(extension),
     });
     /** The model of an extension declaration, with its diagnostics at the extension's name. */
     const declaredExtension = (statement: CreateExtension | DeclareExternalExtension) => {
@@ -3691,7 +3711,17 @@ const replayWalk = (
     };
     const createExtension = (statement: CreateExtension) => {
       const extension = declaredExtension(statement);
-      if (!namespaces.has(extension.schema!)) {
+      const existing = extensions.find((item) => item.name === extension.name);
+      // `plpgsql` is installed in `pg_catalog` only, which no document declares (checked natively).
+      if (extension.name === defaultExtension.name) {
+        if (existing === undefined && extension.schema !== undefined) {
+          refused(extensionIdentity(extension), `CREATE EXTENSION ${extension.name}`, {
+            code: "IncompatibleChange",
+            reason: `extension "${extension.name}" must be installed in schema "${defaultExtensionSchema}"`,
+          });
+          return;
+        }
+      } else if (!namespaces.has(extension.schema!)) {
         report(
           extensionIdentity(extension),
           "UndeclaredNamespace",
@@ -3700,16 +3730,20 @@ const replayWalk = (
             : `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
         );
       }
-      const existing = extensions.find((item) => item.name === extension.name);
-      if (existing === undefined || !statement.ifNotExists) {
-        // `validateDatabase` reports the duplicates that are kept.
+      if (existing !== undefined && !statement.ifNotExists) {
+        report(
+          extensionIdentity(extension),
+          "DuplicateExtension",
+          `CREATE EXTENSION ${writtenName(extension.name)}: extension "${extension.name}" already exists`,
+        );
+      } else if (existing === undefined) {
         extensions.push(extension);
         if (statement.cascade === true) {
           // The required extensions that are not declared yet, in the same schema.
           for (const required of requiredExtensions(extension.name)) {
             if (![...extensions, ...externalExtensions].some((item) => item.name === required)) {
               consult?.(`extension:${required}`);
-              extensions.push({ name: required, schema: extension.schema! });
+              extensions.push({ name: required, schema: extensionSchema(extension) });
             }
           }
         }
@@ -5378,11 +5412,7 @@ const replayWalk = (
         );
         return;
       }
-      if (
-        statement.extension !== "plpgsql" &&
-        !extensions.some((item) => item.name === statement.extension) &&
-        !externalExtensions.some((item) => item.name === statement.extension)
-      ) {
+      if (!isDeclaredExtension(statement.extension)) {
         refused(identity, verb, {
           code: "UndeclaredExtension",
           missing: JSON.stringify(["extension", statement.extension]),
@@ -5975,11 +6005,6 @@ const replayWalk = (
       }
     };
     /** `ALTER INDEX`: the properties of one index, or the name of one. */
-    /** `plpgsql` is installed with every database; the others are declared, managed or external. */
-    const isDeclaredExtension = (name: string) =>
-      name === "plpgsql" ||
-      extensions.some((item) => item.name === name) ||
-      externalExtensions.some((item) => item.name === name);
     const alterIndexStatement = (
       statement: Exclude<AlterIndexStatement, { readonly _tag: "AlterIndexMoveAll" }>,
     ) => {
@@ -10948,6 +10973,11 @@ export const fromDatabaseSchema = (
             )
           : []),
       ]),
+      // The default entry is not written, but a comment on it is.
+      ...commentStatements(model.extensions?.find(isDefaultExtension)?.comment, () => ({
+        kind: "EXTENSION",
+        name: defaultExtension.name,
+      })),
       ...collationList,
       ...enums.flatMap((statement) => {
         const item = model.enums!.find(

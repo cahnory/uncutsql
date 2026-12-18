@@ -102,7 +102,7 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'extension', n.nspname, e.extname, NULL, ${extensionComment("e")}
       FROM pg_extension e
       JOIN pg_namespace n ON n.oid = e.extnamespace
-      WHERE ${managedNamespace("n", scope)}
+      WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
     ) found
     WHERE comment IS NOT NULL
     ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
@@ -155,12 +155,13 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionOwned("pg_type", "t.oid")}
     GROUP BY n.nspname, t.typname
     ORDER BY 1, 2`,
-  // ADR 0026 Decision 6: the extensions of managed namespaces. Their members are not read.
+  // ADR 0026 Decision 6: the extensions of managed namespaces, and `plpgsql` (ADR 0061 Decision
+  // 13.4). Their members are not read.
   extensions: `
-    SELECT n.nspname AS schema, e.extname AS name, e.extversion AS version
+    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)}
+    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
     ORDER BY e.extname`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.

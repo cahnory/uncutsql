@@ -242,7 +242,12 @@ test("COMMENT ON … IS NULL failures", () => {
   fails("COMMENT ON INDEX i IS NULL", "UndeclaredCommentTarget", /public\.i/);
 });
 
-const state = (sql: string) => model(sql);
+/** The model without the default `plpgsql`, which these tests leave alone. */
+const state = (sql: string): DatabaseSchema => {
+  const { extensions, ...rest } = model(sql);
+  const others = extensions?.filter((item) => item.name !== "plpgsql") ?? [];
+  return others.length === 0 ? rest : { ...rest, extensions: others };
+};
 
 test("ALTER EXTENSION … UPDATE without TO pins the catalog's default version", () => {
   assert.deepEqual(

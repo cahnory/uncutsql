@@ -85,6 +85,7 @@ test("the canonical shape keeps only the facts the catalog states", () => {
       CREATE UNIQUE INDEX x ON z.t (a);
       CREATE VIEW a.v (n) AS SELECT a FROM z.t`),
     {
+      extensions: [{ name: "plpgsql" }],
       namespaces: [
         { identity: { name: "a" }, name: "a", options: {} },
         publicNamespace,

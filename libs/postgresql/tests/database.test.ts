@@ -61,7 +61,11 @@ test("identities omit the catalog, use the namespace as schema and keep semantic
 });
 
 test("public is always a predefined namespace; IF NOT EXISTS on an existing object adds nothing", () => {
-  assert.deepEqual(convert(""), { namespaces: [publicNamespace], tables: [] });
+  assert.deepEqual(convert(""), {
+    extensions: [{ name: "plpgsql" }],
+    namespaces: [publicNamespace],
+    tables: [],
+  });
   assert.deepEqual(convert("CREATE SCHEMA IF NOT EXISTS public"), convert(""));
   assert.deepEqual(
     convert("CREATE SCHEMA app; CREATE SCHEMA IF NOT EXISTS app"),

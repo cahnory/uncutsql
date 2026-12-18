@@ -3826,6 +3826,9 @@
     ],
     "extensions": [
       {
+        "name": "plpgsql"
+      },
+      {
         "name": "pg_trgm",
         "schema": "public",
         "version": "1.6"
@@ -3872,5 +3875,5 @@
   "dialect": "postgresql",
   "formatVersion": 3,
   "lastMigrationId": 2,
-  "lastMigrationSha256": "2b9e59d505264872d371264fced55991b0362c1fdb519d9037e4e141fc903717"
+  "lastMigrationSha256": "3683e50f70a556c3c8f2d2582621435aaf225ac5a2e34c5364ad0de5852f6b89"
 }

@@ -969,6 +969,16 @@ const withExtensions = (
   });
 };
 
+/** `plpgsql`, in `pg_catalog`, is the model's default entry (ADR 0061 Decision 13.4). */
+const modelExtension = (name: string, versions: ReadonlyMap<string, string>) =>
+  name === "plpgsql" ? { name } : { name, schema: "public", version: versions.get(name)! };
+
+const fingerprintExtension = (name: string, versions: ReadonlyMap<string, string>) => ({
+  name,
+  schema: name === "plpgsql" ? "pg_catalog" : "public",
+  version: versions.get(name)!,
+});
+
 /** The installed version of each extension, by name. */
 const installedVersions = async (client: pg.Client): Promise<ReadonlyMap<string, string>> => {
   const { rows } = await client.query("SELECT extname, extversion FROM pg_extension");
@@ -983,15 +993,15 @@ withExtensions(
     const { fingerprint, model } = await read(client, ["public"]);
     assert.deepEqual(model, {
       ...declared(""),
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => modelExtension(name, versions)),
     });
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1015,17 +1025,12 @@ withExtensions(
     assert.deepEqual(model.sequences, undefined);
     assert.deepEqual(
       model.extensions?.map((extension) => extension.name),
-      ["citext"],
+      ["citext", "plpgsql"],
     );
+    const versions = await installedVersions(client);
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [
-        {
-          name: "citext",
-          schema: "public",
-          version: (await installedVersions(client)).get("citext")!,
-        },
-      ],
+      extensions: ["citext", "plpgsql"].map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1038,7 +1043,12 @@ const unpinned = (model: DatabaseSchema): DatabaseSchema => ({
   ...model,
   ...(model.extensions === undefined
     ? {}
-    : { extensions: model.extensions.map(({ name, schema }) => ({ name, schema: schema! })) }),
+    : {
+        extensions: model.extensions.map(({ name, schema }) => ({
+          name,
+          ...(schema === undefined ? {} : { schema }),
+        })),
+      }),
 });
 
 /** The model of the statements `fromDatabaseSchema` writes for `model`, as formatted text. */
@@ -1101,7 +1111,7 @@ withExtensions(
     const { model } = await read(client, ["public"]);
     assert.deepEqual(
       model.extensions,
-      publicExtensions.map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+      [...publicExtensions, "plpgsql"].toSorted().map((name) => modelExtension(name, versions)),
     );
     assert.deepEqual(unpinned(model), declared(`${publicDeclarations}${typedSchema}`));
     assert.deepEqual(rewritten(model), model);
@@ -1155,7 +1165,7 @@ native("an external extension in an unmanaged schema types managed objects", asy
   await server.withDatabase(async (client) => {
     await client.query(`${setup}; ${managed}`);
     const typed = (await read(client, ["public"])).model;
-    assert.equal(typed.extensions, undefined);
+    assert.deepEqual(typed.extensions, [{ name: "plpgsql" }]);
     assert.deepEqual(typed, declared(`${declarations}${managed}`));
     assert.deepEqual(rewritten({ ...typed, externals }), typed);
     // Live spelling under the migrations' search_path.
@@ -1957,6 +1967,7 @@ withAvailableExtensions(
     const tip = (await historyRows(client)).at(-1)!;
     assert.deepEqual(JSON.parse(tip.catalog_json).extensions, [
       { name: "citext", schema: "public", version: "1.8" },
+      { name: "plpgsql", schema: "pg_catalog", version: versions.get("plpgsql") },
     ]);
     // The down script recreates the unpinned extension at the server's default version.
     await Effect.runPromise(
@@ -2056,10 +2067,10 @@ withAvailableExtensions(
     const target = await urlOf(client);
     await apply(target, files, models[1]!);
     await removeFingerprintEntries(client, ["extensions"]);
-    // Without an extension, the missing entry is empty, not drift.
-    assert.deepEqual(
-      await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel)),
-      { appliedIds: [], lastAppliedId: 1 },
+    // A missing entry is empty, so the default `plpgsql` is a hand-installed extension too.
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
     );
     await client.query("CREATE EXTENSION citext");
     assert.equal(
@@ -2068,10 +2079,13 @@ withAvailableExtensions(
     );
     assert.equal(
       await fingerprintFailure(target, files, models[1]!),
-      catalogDrift("unexpected extension citext"),
+      catalogDrift("unexpected extension citext", "unexpected extension plpgsql"),
     );
     await client.query("DROP EXTENSION citext");
-    await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
+    );
   },
 );
 
@@ -2228,7 +2242,7 @@ native(
     await server.withDatabase(async (client) => {
       const target = await urlOf(client);
       await apply(target, files.slice(0, 1), models[1]!);
-      await removeFingerprintEntries(client, ["extensions", "functions", "sequences"]);
+      await removeFingerprintEntries(client, ["functions", "sequences"]);
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,

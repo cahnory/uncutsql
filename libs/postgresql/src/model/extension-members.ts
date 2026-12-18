@@ -30,7 +30,7 @@ import type { DataType } from "./data-type.ts";
 import { notManaged } from "./extension-structure.ts";
 import type { ExtensionStructure } from "./extension-structure.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { writtenName } from "./extensions/declarations.ts";
+import { extensionSchema, writtenName } from "./extensions/declarations.ts";
 import { isAggregate, isProcedure, resolveRoutine, typeSyntax } from "./functions.ts";
 import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
@@ -248,7 +248,7 @@ export const lostMembers = (
       names.some(
         (item) =>
           item.name === member.name &&
-          (member.schema === undefined || (item.schema ?? defaultNamespace) === member.schema),
+          (member.schema === undefined || extensionSchema(item) === member.schema),
       ),
   );
   return named === undefined
@@ -293,7 +293,7 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
   const holds = (slot: Slot, key: string) => mapOf(state, slot)?.has(key) === true;
   const declares = (extension: string, schema: string) =>
     [...state.extensions, ...state.externalExtensions].some(
-      (item) => item.name === extension && (item.schema ?? defaultNamespace) === schema,
+      (item) => item.name === extension && extensionSchema(item) === schema,
     );
   switch (member.kind) {
     case "SCHEMA":
@@ -456,7 +456,7 @@ export const changeMember = (
   if (
     adding &&
     statement.member.kind === "SCHEMA" &&
-    (extension.schema ?? defaultNamespace) === statement.member.name
+    extensionSchema(extension) === statement.member.name
   ) {
     return {
       code: "IncompatibleChange",

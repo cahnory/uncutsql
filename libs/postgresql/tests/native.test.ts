@@ -1468,7 +1468,8 @@ const assertDescriptions = async (client: pg.Client, model: DatabaseSchema): Pro
   }
   for (const { comment, name } of model.extensions ?? []) {
     await describes(
-      comment ?? extensionByName(name)!.comment,
+      comment ??
+        (name === "plpgsql" ? "PL/pgSQL procedural language" : extensionByName(name)!.comment),
       "SELECT obj_description(oid, 'pg_extension') AS comment FROM pg_extension WHERE extname = $1",
       name,
     );

@@ -340,7 +340,11 @@ test("another text is the comment of public or of an extension", () => {
   );
   assert.deepEqual(
     model.extensions!.map((item) => item.comment),
-    ["cryptographic functions", "track execution statistics of all SQL statements executed"],
+    [
+      undefined,
+      "cryptographic functions",
+      "track execution statistics of all SQL statements executed",
+    ],
   );
   assert.deepEqual(modelOf(written(model)), model);
 });
@@ -351,7 +355,10 @@ test("canonical output never writes a default comment", () => {
     ...plain,
     extensions: plain.extensions!.map((item) => ({
       ...item,
-      comment: "data type for case-insensitive character strings",
+      comment:
+        item.name === "plpgsql"
+          ? "PL/pgSQL procedural language"
+          : "data type for case-insensitive character strings",
     })),
     namespaces: plain.namespaces!.map((item) => ({ ...item, comment: "standard public schema" })),
   };

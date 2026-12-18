@@ -33,6 +33,7 @@ import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
+import { defaultExtension } from "./extensions/declarations.ts";
 import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { rangeConstructors } from "./range-types.ts";
@@ -373,8 +374,11 @@ const resultRules = (
     ...(structure.functions ?? []),
     ...rangeConstructors(structure.types ?? []),
   ];
+  // `plpgsql`, present in every database, provides no type, function or operator.
   const declaredExtensions = new Map(
-    extensionObjects(structure).map((extension) => [extension.name, extension]),
+    extensionObjects(structure)
+      .filter((extension) => extension.name !== defaultExtension.name)
+      .map((extension) => [extension.name, extension]),
   );
 
   /**

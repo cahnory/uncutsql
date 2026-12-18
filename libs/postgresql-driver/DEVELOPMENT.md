@@ -153,7 +153,7 @@ External means outside `scope`; for relations this includes `pg_catalog` and
   types; the result may also be `trigger` or `void`. Otherwise `external function` with a detail.
 - Type: enums are declared; any other is `external type`.
 - Extension: declared without version when a unit, or a declaration, uses a member and it is
-  installed outside `scope`, except `plpgsql`. Outside the catalog: `external extension`.
+  installed outside `scope`, except `plpgsql` (the model's default entry). Outside the catalog: `external extension`.
 - External table column of any other unlisted type: `external column type <type>`.
 - Not declared: what only function bodies use. A column default reading an unmanaged sequence is
   refused earlier, by the inspection.
@@ -202,7 +202,7 @@ transaction settings and rolls it back.
 - **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
   declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
   `information_schema`); extensions (`CREATE EXTENSION name SCHEMA s` without a version, each after
-  the declared ones it requires, `plpgsql` skipped); enums; tables (declared columns, types,
+  the declared ones it requires, an external `plpgsql` skipped); enums; tables (declared columns, types,
   `NOT NULL`, `PRIMARY KEY` and `UNIQUE`); functions (declared signature and volatility, body
   `SELECT NULL::<result>`, with `WHERE false` for `SETOF`; a `trigger` result gets a PL/pgSQL body,
   since SQL functions cannot return it). Their schemas exist before migration 1, so they never
@@ -499,8 +499,10 @@ their time, and the fingerprint entries are the same.
 Introspection (`src/inspect.ts`) checks live objects against the catalog of `@uncutsql/postgresql`.
 
 - `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
-  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql` is in
-  `pg_catalog`, so it is never read.
+  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql`, in
+  `pg_catalog`, is read as the default entry `{ name }` (no schema, no version, a comment only when
+  it is not the default one); a database where it was dropped has no entry. The fingerprint holds
+  it, `isNonempty` and the empty-replay check ignore it, and `emptySchema` holds it.
 - A column, function argument or result of a type that a catalog extension owns, in any
   namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the
   element type for an array), so they do not depend on `search_path`, and modifiers from

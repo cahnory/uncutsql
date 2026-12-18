@@ -11,6 +11,7 @@ type Entry = keyof CatalogFingerprint;
 
 const state = (entries: Partial<Record<Entry, readonly Row[]>>): CatalogFingerprint => ({
   ...emptyFingerprint,
+  extensions: [],
   schemas: [],
   ...entries,
 });

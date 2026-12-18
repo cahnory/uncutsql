@@ -366,7 +366,7 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
   const refuse = (id: string, kind: string, name: string, suffix?: string) =>
     add(id, () => refused(id, kind, name, suffix));
 
-  /** An extension installed outside the scope; `plpgsql` is always there. */
+  /** An extension installed outside the scope; `plpgsql` is the model's default entry. */
   const extension = (name: string): readonly string[] => {
     const schema = catalog.extensions.get(name)!;
     if (name === "plpgsql" || scope.includes(schema)) {

@@ -901,7 +901,7 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
   `codecs/declare-external.ts`, dispatched under `EXTENSION` and `DECLARE_EXTENSION`. The AST has
   `quoted` on a name or version written in quotes that canonical text leaves out, and
   `versionFirst` when `VERSION` precedes `SCHEMA`.
-- `toDatabaseSchema` reports at identity `{ name, schema }`: `BuiltinExtension`, `ExtensionRequirementMissing` (any declaration order; no catalog entry
+- `toDatabaseSchema` reports at identity `{ name, schema }`: `ExtensionRequirementMissing` (any declaration order; no catalog entry
   requires another, so only tests reach it), `UndeclaredNamespace`, `NameTooLong` and
   `IgnoredIfNotExists` for a differing repeat; core reports duplicates and
   `ExternalInManagedNamespace`.
@@ -4764,6 +4764,16 @@ ADR 0061 Decisions 13.3, 13.6, 13.7 and 15.2; code in `model/extension-members.t
 - **Moves.** `MoveExtension` is `SetExtensionSchema`, after creates and updates (phase 2b). Before lowering, the members in the old schema and the catalog types, functions and operator classes are read as moved (`followed`), and the drop and create (or rename) procedures that then match are removed. A catalog extension with `relocatable: false` is `UnsupportedExtensionChange` (`extensionMoveDiagnostics`); an unlisted one is written and PostgreSQL decides. The down migration is the reverse move. Known gap: an index on a catalog operator class of a moved extension fails in `fromDatabaseSchema` (the operator class is written without its schema), as before this task.
 - **Tests.** `tests/extension-migrations.test.ts`; fixtures `migrations-driver-pending/extension-{member-add,member-drop,drop-with-members,set-schema}`, applied up and down natively; the catalog snapshot gains `extensionMembers` (`pg_depend`, deptype `e`).
 - **Breaking changes.** `MigrationOperation` gains `SetExtensionSchema` and `AlterExtensionMember`; the `UnsupportedExtensionChange` message of a move changed; `memberStatements` is built on `modelObjects`.
+
+### plpgsql present by default (PGO-11-5)
+
+ADR 0061 Decision 13.4; messages checked natively on PostgreSQL 18.7 (`tests/native/extensions.ts`, fixture `migrations-driver-pending/extension-plpgsql-drop`, `tests/extensions.test.ts`).
+
+- **Model.** `defaultExtension` (`model/extensions/declarations.ts`) is `{ name: "plpgsql" }`, with no schema, because core `validateDatabase` refuses an extension in an undeclared namespace and `pg_catalog` never is; `extensionSchema` reads it as `pg_catalog`. Replay's initial state and `emptyDatabaseSchema` hold it; a dropped `plpgsql` is absent. No core change.
+- **Replay.** `CREATE EXTENSION plpgsql` while present is `DuplicateExtension` (`IF NOT EXISTS`: no effect); after a drop it records the default entry, and with a `SCHEMA` other than `pg_catalog` it is `IncompatibleChange` (0A000). `ALTER EXTENSION plpgsql SET SCHEMA pg_catalog` is a no-op, any other schema `does not support SET SCHEMA`. `DROP EXTENSION plpgsql` is `DependentObject` (2BP01, `function f() depends on language plpgsql`) while a `plpgsql` function or procedure exists; `CASCADE` drops them. `isDeclaredExtension` looks `plpgsql` up like any extension.
+- **Planner decision (do not reinterpret).** `CREATE [OR REPLACE] FUNCTION | PROCEDURE … LANGUAGE plpgsql` while `plpgsql` is absent is `UndeclaredExtension` (`missing` `["extension","plpgsql"]`), with PostgreSQL's 42704 `language "plpgsql" does not exist` and hint `Use CREATE EXTENSION to load the language into the database.`. Other language names stay as written (Decision 7.4); `DO` stays `OpaqueStatement`.
+- **Generate and write-back.** `extensionOperations` writes nothing while the default entry is on both sides; a drop is `DROP EXTENSION plpgsql` after what uses it, a return is `CREATE EXTENSION plpgsql` (no `SCHEMA`) before it. `fromDatabaseSchema` never writes the entry, writes `DROP EXTENSION plpgsql` first when the model lacks it, and writes a comment on it.
+- **Breaking changes.** Every PostgreSQL model's JSON, snapshot and fingerprint holds the default entry. `BuiltinExtension` is gone; `builtinExtension` is `defaultExtension`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

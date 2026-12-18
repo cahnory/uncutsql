@@ -54,7 +54,7 @@ import { dependencyOrder, referencedTypes } from "../model/domains.ts";
 import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
-import { orderExtensions } from "../model/extensions/declarations.ts";
+import { isDefaultExtension, orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { resolveSetting } from "../model/function-settings.ts";
@@ -692,7 +692,10 @@ export const extensionOperations = (
             _tag: "CreateExtension",
             ifNotExists: false,
             name,
-            schema: schema ?? defaultNamespace,
+            // `plpgsql` lives in `pg_catalog`, which `SCHEMA` cannot name here (Decision 13.4).
+            ...(isDefaultExtension(procedure.extension)
+              ? {}
+              : { schema: schema ?? defaultNamespace }),
             ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
           },
         },

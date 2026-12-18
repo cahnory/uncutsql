@@ -293,7 +293,7 @@ To apply those migrations, also install
   PostgreSQL does: an index that nothing declares (`IF EXISTS` skips it), another kind of relation,
   a parameter the index method does not have, a statistics target below -1, a column that is not an
   expression column (statistics need an expression, not a plain or included column), an extension
-  that is not declared (`plpgsql` always is). Several actions apply all or none. The index of a
+  that is not declared (`plpgsql` is, unless dropped). Several actions apply all or none. The index of a
   `PRIMARY KEY` or `UNIQUE` constraint takes parameters, tablespace and an extension dependency;
   renaming it renames the constraint. `DROP EXTENSION` drops the indexes that depend on it, and is
   refused while a constraint's index does. `ALTER COLUMN … TYPE` rebuilds the indexes of the column:
@@ -790,8 +790,8 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
   `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Any other
   extension is accepted and recorded, and provides nothing: declare its objects with
   `DECLARE EXTERNAL`. `CREATE EXTENSION … CASCADE` declares the required extensions of a listed
-  one. Remove `CREATE EXTENSION plpgsql`, which every database has
-  (`BuiltinExtension`).
+  one. `plpgsql` is present by default and can be dropped
+  with `DROP EXTENSION plpgsql`; `CREATE EXTENSION plpgsql` while it is present is refused.
 - `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
   or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use
   `DECLARE EXTERNAL EXTENSION`, whose schema is required and must not be `public` or a schema the

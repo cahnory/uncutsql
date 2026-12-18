@@ -10,6 +10,7 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -391,13 +392,14 @@ const queries = (scope: readonly string[]) => ({
     WHERE t.typtype = 'e' AND ${managedNamespace("n", scope)}
     GROUP BY n.nspname, t.typname, t.oid
     ORDER BY n.nspname, t.typname`,
-  // ADR 0026 Decision 6: the extensions installed in managed namespaces, so never `plpgsql`.
+  // ADR 0026 Decision 6: the extensions installed in managed namespaces, and `plpgsql`, which the
+  // model holds as its default entry (ADR 0061 Decision 13.4).
   extensions: `
     SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version,
       ${extensionComment("e")} AS comment
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)}
+    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
     ORDER BY e.extname`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
@@ -2687,12 +2689,17 @@ const buildModel = (
       })
       .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
     const extensions = rows.extensions
-      .map((row) => ({
-        ...commentOf(row),
-        name: text(row["name"]),
-        schema: text(row["schema"]),
-        version: text(row["version"]),
-      }))
+      .map((row): DatabaseExtension =>
+        // The default entry has no schema and no version, as replay holds it.
+        row["name"] === "plpgsql" && row["schema"] === "pg_catalog"
+          ? { ...commentOf(row), name: "plpgsql" }
+          : {
+              ...commentOf(row),
+              name: text(row["name"]),
+              schema: text(row["schema"]),
+              version: text(row["version"]),
+            },
+      )
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const enums = rows.enums
       .filter((row) => !isOmitted(collection, row))

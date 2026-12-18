@@ -48,7 +48,7 @@ const extensionRows = async (client: { query: (sql: string) => Promise<{ rows: u
   (
     await client.query(
       `SELECT e.extname AS name, n.nspname AS schema FROM pg_extension e
-      JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname <> 'plpgsql' ORDER BY 1`,
+      JOIN pg_namespace n ON n.oid = e.extnamespace ORDER BY 1`,
     )
   ).rows;
 
@@ -90,7 +90,7 @@ export const extensionTests = (native: Native, server: NativeServer): void => {
         replay("CREATE EXTENSION citext VERSION '1.5'; ALTER EXTENSION citext UPDATE"),
       );
       assert.deepEqual(
-        model.extensions?.map((item) => item.version),
+        model.extensions?.filter((item) => item.name === "citext").map((item) => item.version),
         live.rows.map((row) => row.extversion),
       );
     }),
@@ -98,23 +98,32 @@ export const extensionTests = (native: Native, server: NativeServer): void => {
 
   native("extensions the catalog does not list are accepted and recorded", () =>
     server.withDatabase(async (client) => {
-      // `plpgsql` is no declaration, but a contrib extension outside the catalog is one.
+      // `plpgsql` is the default entry; a contrib extension outside the catalog is a declaration.
       await client.query("CREATE EXTENSION tablefunc SCHEMA public");
       const model = await Effect.runPromise(replay("CREATE EXTENSION tablefunc SCHEMA public"));
-      assert.deepEqual(model.extensions, [{ name: "tablefunc", schema: "public" }]);
+      assert.deepEqual(model.extensions, [
+        { name: "plpgsql" },
+        { name: "tablefunc", schema: "public" },
+      ]);
       await client.query("CREATE SCHEMA s; ALTER EXTENSION tablefunc SET SCHEMA s");
       const moved = await Effect.runPromise(
         replay(
           "CREATE SCHEMA s; CREATE EXTENSION tablefunc; ALTER EXTENSION tablefunc SET SCHEMA s",
         ),
       );
-      assert.deepEqual(moved.extensions, [{ name: "tablefunc", schema: "s" }]);
-      assert.deepEqual(await extensionRows(client), [{ name: "tablefunc", schema: "s" }]);
+      assert.deepEqual(moved.extensions, [{ name: "plpgsql" }, { name: "tablefunc", schema: "s" }]);
+      assert.deepEqual(await extensionRows(client), [
+        { name: "plpgsql", schema: "pg_catalog" },
+        { name: "tablefunc", schema: "s" },
+      ]);
       await client.query("ALTER EXTENSION tablefunc UPDATE");
       const unpinned = await Effect.runPromise(
         replay("CREATE EXTENSION tablefunc VERSION '1.0'; ALTER EXTENSION tablefunc UPDATE"),
       );
-      assert.deepEqual(unpinned.extensions, [{ name: "tablefunc", schema: "public" }]);
+      assert.deepEqual(unpinned.extensions, [
+        { name: "plpgsql" },
+        { name: "tablefunc", schema: "public" },
+      ]);
     }),
   );
 
@@ -168,6 +177,7 @@ export const extensionTests = (native: Native, server: NativeServer): void => {
       assert.deepEqual(await extensionRows(client), [
         { name: "citext", schema: "public" },
         { name: "pg_trgm", schema: "public" },
+        { name: "plpgsql", schema: "pg_catalog" },
       ]);
     }),
   );
