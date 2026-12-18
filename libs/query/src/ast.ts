@@ -83,7 +83,7 @@ export interface NodeExpr {
    * in that order (keyset pagination).
    */
   readonly after?: readonly Expr[];
-  readonly from: string;
+  readonly from: string | NodeExpr;
   /**
    * The paths the rows are grouped by: the node's rows are then its groups, one per distinct value
    * of those paths. A column the groupBy does not list is a set of values, to aggregate.
@@ -126,6 +126,11 @@ export interface Conflict {
  * relation. A `one` relation whose foreign key the row holds creates its row first.
  */
 export interface NestedCreate {
+  /**
+   * The rows to read, one row written for each (`INSERT ... SELECT`), as a create's `from`:
+   * `rows` is then the one row of `values`.
+   */
+  readonly from?: string | NodeExpr;
   readonly onConflict?: Conflict;
   readonly rows: readonly CreateRow[];
   readonly single: boolean;
@@ -184,6 +189,11 @@ export interface CreateRow {
 }
 
 export interface Create {
+  /**
+   * The rows to read, one row written for each (`INSERT ... SELECT`): a path, or a node. `values`
+   * is then one row whose expressions read the source row.
+   */
+  readonly from?: string | NodeExpr;
   readonly kind: "create";
   readonly onConflict?: Conflict;
   readonly select?: Readonly<Record<string, Expr>>;

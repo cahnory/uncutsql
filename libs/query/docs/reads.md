@@ -75,6 +75,138 @@ db.query({
 their keys, which also break the orderBy's ties; `offset` and `after` need an orderBy that covers
 every key of the `groupBy`.
 
+## Derived sources
+
+A node's `from` takes a node as well as a path: its rows are the rows of that source, with its
+`where`, `groupBy`, `orderBy` and `limit` applied first. The source needs a `select`, and its
+fields are the columns the reader sees. A field is a value: a column, an expression, an aggregate.
+One that gives several values (a path through a `many` relation, a nested node) is refused: take
+the relation as the source instead.
+
+An aggregate of aggregates (the mean of the comments each user wrote per post):
+
+```ts
+db.query({
+  byUser: {
+    from: {
+      from: "comments",
+      groupBy: ["user_id", "post_id"],
+      select: { comments: { count: "." }, user: "user_id" },
+    },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { mean: { avg: "comments" }, user: "user" },
+  },
+});
+// { byUser: { mean: number | null; user: number }[] }
+```
+
+A correlated source reads the row around the node with `..`, like any node: here the latest
+comments of each post, from the table, then their authors. A source of a source reads the fields
+of the inner one. A source is read as a whole: only the head of a path may be a source
+(`"$recent/id"`, never `"$posts/$recent"`), and `lock` and `onMissing` on a source are refused.
+
+```ts
+db.query({
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: "id" }],
+    select: {
+      latest: {
+        from: {
+          from: "/comments",
+          limit: 3,
+          orderBy: [{ desc: "id" }],
+          select: { author: "author/nickname", id: "id" },
+          where: { eq: ["post_id", "../id"] },
+        },
+        orderBy: [{ asc: "id" }],
+        select: { author: "author" },
+      },
+    },
+  },
+});
+// { posts: { latest: { author: string | null }[] }[] }
+```
+
+### Keys and relations of a derived row
+
+A derived row keeps what it copies unchanged. A field **copies a column** when it is a plain path
+to a column of the source's table (`id: "id"`, or renamed: `postId: "id"`); an expression, an
+aggregate, a literal, a param or a path through a relation copies nothing. Then:
+
+- A key of the table is kept when all its columns are copied, each by one field (a column copied
+  twice loses its key). A `limit` does not remove it. A grouped source's key is the fields
+  copying all its group keys.
+- A `one` relation is kept when its foreign-key columns are all copied; a `many` relation that
+  points at the table, when the key it references is kept. Any other relation is unknown on the
+  row: reach it from the root (`"/table"`, with `..`).
+- A keyed source reads like a keyed table: a `where` that fixes the key gives one row or `null`,
+  rows come in key order, `offset` and `after` work. Without a key it reads like a table without
+  one: no `Row | null`, the engine's order without `orderBy`, and `offset` and `after` are
+  refused (a grouped node over it pages its groups by its `groupBy`, as over a table).
+
+```ts
+db.query({
+  post: {
+    from: { from: "posts", select: { id: "id", likes: "likes", u: "user_id" } },
+    where: { eq: ["id", { param: "id" }] }, // `id` is copied: one row or null
+    select: { likes: "likes", name: "author/first_name" }, // `user_id` is copied: `author` is kept
+  },
+});
+// { post: { likes: number; name: string } | null }
+```
+
+## Many-to-many
+
+A link table (`article_tags`, whose key is its two foreign keys) is a table like the others: the
+tags of an article are read through it, the `many` relation that holds its key, then the `one`
+relation of each link:
+
+```ts
+db.query({
+  articles: {
+    from: "articles",
+    where: { in: [{ param: "tag" }, "article_tags/tag/name"] }, // the articles with this tag
+    select: {
+      title: "title",
+      tags: { from: "article_tags/tag", orderBy: [{ asc: "name" }], select: { name: "name" } },
+      tagCount: { count: "article_tags" },
+    },
+  },
+});
+// { articles: { title: string; tags: { name: string }[]; tagCount: number }[] }
+```
+
+A derived row that copies `tag_id` keeps the `one` relation `tag`, so the tags are read through it
+too: here the two newest links of each article (a `limit` in the source), then their tags:
+
+```ts
+db.query({
+  articles: {
+    from: "articles",
+    select: {
+      title: "title",
+      latest: {
+        from: {
+          from: "article_tags",
+          orderBy: [{ desc: "tag_id" }],
+          limit: 2,
+          select: { t: "tag_id" },
+        },
+        select: { name: "tag/name" },
+      },
+    },
+  },
+});
+// { articles: { title: string; latest: { name: string }[] }[] }
+```
+
+That source copies `tag_id` only, so it keeps no key of `article_tags`: no `offset` or `after` over
+it, no `Row | null` by key (see [Derived sources](#derived-sources)).
+
+To write the links, see [writes](writes.md#many-to-many).
+
 ## Composing definitions
 
 An optional key written `undefined` is absent, so a definition can be composed with conditions

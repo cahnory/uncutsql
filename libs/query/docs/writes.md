@@ -242,6 +242,122 @@ db.mutation({
 });
 ```
 
+## Many-to-many
+
+The links of a link table are its rows: adding one is creating it, removing one is deleting it.
+`onConflict` with `set: "nothing"` keeps a link that is already there, and through the `one`
+relation of a link, it takes a row that exists rather than create it again:
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      delete: { where: { in: ["tag_id", { param: "removed" }] } },
+      create: [
+        { tag_id: { param: "added" } },
+        // The tag of this name, created when there is none.
+        {
+          tag: {
+            create: { name: { param: "name" } },
+            onConflict: { on: ["name"], set: "nothing" },
+          },
+        },
+      ],
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+```
+
+To replace the links, write `delete` without `where` beside the `create`: `delete` runs first.
+`connect` is refused through a link table: the foreign key it would write is in the key of the
+links, so it would take them from the row they belong to instead of adding new ones.
+
+To link an article to a list of tags given as a param, create the links from the tags: a create
+with `from` under the relation fills `article_id` from the article, and `onConflict` needs a
+source with a key (`/tags` has one):
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      create: {
+        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+// { count: number; set: { article_tags: { create: number } } }, with tagIds: readonly number[]
+```
+
+To make the links of an article exactly that list, delete the others and create the missing ones
+in one mutation (`delete` runs first):
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      delete: { where: { not: [{ in: ["tag_id", { param: "tagIds" }] }] } },
+      create: {
+        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+```
+
+The tags are read back through `article_tags/tag`, from the table or from a derived row
+([reads](reads.md#many-to-many)).
+
+## Create from rows
+
+A create with `from` writes one row for each row of its source, in one statement
+(`INSERT ... SELECT`). `from` is a path or a node, read as in a query; `values` is one object whose
+expressions read the source's fields (its columns, or the fields of its `select`):
+
+```ts
+db.mutation({
+  create: "readings",
+  from: { from: "articles", where: { eq: ["category_id", { param: "category" }] } },
+  values: { article_id: "id", note: { value: "to read" } },
+});
+```
+
+A value is checked against its column like any other: a field that may be NULL into a `NOT NULL`
+column is refused, `coalesce` or `required` fix it. `values` is not a list, and writes no nested
+rows (create them in another mutation). `from` takes no `onMissing` (a source with no row writes
+none) and no `lock`. `onConflict` takes `set: "nothing"` only, and needs a source with a key (a
+table with one, or a source that keeps one). A source's rows are read in a total order, so the first row of each key is the one written on every database: a node without `select` in its `orderBy`, then its key's order; a source with a `select` in the order of the key it keeps (its `orderBy` only decides which rows a `limit` keeps). A source without a key is refused.
+
+```ts
+db.mutation({
+  create: "documents",
+  from: "/articles",
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: "id", version: { value: 1 } },
+});
+```
+
+Without `select`, the result is the number of rows written. With one, it is a list of the rows
+written, **in no guaranteed order**; a `select` through relations reads the rows back by their key,
+so the table needs one. A table that reads itself (`create: "documents", from: "/documents"`)
+reads the rows as they were before the statement, so the rows it writes are not read again.
+
+Under a `many` relation, put `{ from, values }` inside the relation's `create`. The parent must
+be a single-row create or an update whose `where` fixes a key. The relation fills its foreign-key
+columns, and the source can read the parent with `..`. Put `onConflict` beside the nested
+`create`. Without a parent `select`, the nested `create` count reports how many rows were inserted.
+
 ## Results and statements
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives

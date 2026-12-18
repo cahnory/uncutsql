@@ -5,6 +5,20 @@
 // Definitions and their types.
 export { database, run } from "./database.ts";
 export type {
+  ParamsOfSelect,
+  ParamsOfSet,
+  ParamsOfValues,
+  ParamsOfWhere,
+  RowOfSelect,
+  RowOfTable,
+  SelectOf,
+  SetOf,
+  SourceValuesOf,
+  TableName,
+  ValuesOf,
+  WhereOf,
+} from "./typing/fragments.ts";
+export type {
   Database,
   DatabaseOptions,
   GraphMutation,

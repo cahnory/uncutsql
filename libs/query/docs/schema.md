@@ -32,6 +32,11 @@ query's params take. The generator reads the database's facts the mapper passes
 through ([ADR 0059](../../../docs/adr/0059-database-facts-in-the-application-contract.md)): keys,
 foreign keys, each column's declared domain, the dialect (SQLite or PostgreSQL).
 
+Beside `schema`, the module exports the [fragment types](grammar.md#fragments) bound to it:
+`SelectOf<"users">` for `SelectOf<typeof db, "users">`, and so on for every fragment type and
+`TableName`. It does not create the database: `database(schema, options)` stays in the application,
+which chooses its targets.
+
 `@uncutsql/query` never derives the schema: it receives the module the generator writes, and
 depends neither on the generator nor on the mapper. Without the CLI, the generator's
 `graphSchemaFromSql` derives the same module in a script (see

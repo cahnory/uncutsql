@@ -1,5 +1,15 @@
 # @uncutsql/postgresql-driver
 
+## 0.10.1
+
+### Patch Changes
+
+- 44e90a9: `extract` writes one part per table, and its self-check reads the parts back in their load order.
+- Updated dependencies [44e90a9]
+- Updated dependencies [44e90a9]
+  - @uncutsql/core@0.18.0
+  - @uncutsql/postgresql@0.13.0
+
 ## 0.10.0
 
 ### Minor Changes

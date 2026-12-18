@@ -146,11 +146,31 @@ test("the module declares Brand, the mapper's types and the columns' types besid
   assert.match(module, /\n {4}readonly "likes": bigint;\n/);
   assert.match(
     module,
-    /\nexport const schema: typeof graph & \{ readonly "~columns"\?: Columns \} = graph;\n$/,
+    /\nexport const schema: typeof graph & \{ readonly "~columns"\?: Columns \} = graph;\n/,
   );
   // Without a profile, nothing is read with a representation: the schema alone.
   const plain = Result.getOrThrow(renderGraphSchemaModule(derive("sqlite", sqliteSql)));
   assert.doesNotMatch(plain, /Columns|Brand/);
+});
+
+test("the module binds the fragment types of @uncutsql/query to its schema", () => {
+  for (const module of [
+    Result.getOrThrow(renderGraphSchemaModule(derive("sqlite", sqliteSql))),
+    Result.getOrThrow(renderGraphSchemaModule(derive("sqlite", sqliteSql, { runtime: "bigint" }))),
+  ]) {
+    assert.match(module, /\ntype Schema = \{ readonly schema: typeof schema \};\n/);
+    assert.match(module, /\nexport type TableName = Query\.TableName<Schema>;\n/);
+    assert.match(
+      module,
+      /\nexport type SelectOf<T extends TableName, Parent extends TableName = never> = Query\.SelectOf<\s*Schema,\s*T,\s*Parent\s*>;\n/,
+    );
+    assert.match(
+      module,
+      /\nexport type ParamsOfSet<T extends TableName, S> = Query\.ParamsOfSet<Schema, T, S>;\n$/,
+    );
+    // The database is the application's to create, with its targets.
+    assert.doesNotMatch(module, /database\(/);
+  }
 });
 
 test("a dialect the graph does not compile for is refused", () => {

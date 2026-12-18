@@ -1,7 +1,7 @@
 {
   "name": "uncutsql-vscode",
   "displayName": "UncutSQL",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "private": true,
   "description": "Schema diagnostics, hover, Outline, and foreign key navigation and references for UncutSQL, from the project's configured dialect.",
   "categories": [
