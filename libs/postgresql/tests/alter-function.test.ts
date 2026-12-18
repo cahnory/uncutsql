@@ -628,3 +628,13 @@ test("a rename or move of the SUPPORT function updates the routines that name it
     { name: "gs_support", schema: "s" },
   );
 });
+
+test("a rename of an overload of the SUPPORT function leaves the routines that name it alone", () => {
+  const sql = `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs_support(integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  assert.deepEqual(
+    definitionOf(`${sql}ALTER FUNCTION gs_support(integer) RENAME TO x;`, "gs")["support"],
+    { name: "gs_support", schema: "public" },
+  );
+});

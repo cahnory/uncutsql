@@ -34,6 +34,7 @@ import {
   declaredResultColumns,
   isAggregate,
   isProcedure,
+  isSupportFunction,
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -908,11 +909,8 @@ export const functionDependents = (
     if (isRecord(support)) {
       addKeys(
         functions
-          .filter(
-            (callee) =>
-              callee.name === support["name"] &&
-              callee.identity.schema === support["schema"] &&
-              callee.signature.length === 1,
+          .filter((callee) =>
+            isSupportFunction(callee, { name: support["name"], schema: support["schema"] }),
           )
           .map(functionKey),
         { function: functionKey(fn), identity: fn.identity, kind: "function support" },

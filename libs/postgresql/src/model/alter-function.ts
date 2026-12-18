@@ -19,6 +19,7 @@ import {
   canonicalDecimal,
   isAggregate,
   isProcedure,
+  isSupportFunction,
   resolveRoutine,
   supportFunction,
 } from "./functions.ts";
@@ -269,9 +270,7 @@ const followCallers = (
       const support = walked["support"];
       let definition: Properties =
         isRecord(support) &&
-        support["name"] === from.name &&
-        support["schema"] === from.identity.schema &&
-        from.signature.length === 1
+        isSupportFunction(from, { name: support["name"], schema: support["schema"] })
           ? { ...walked, support: { name: to.name, schema: to.identity.schema! } }
           : walked;
       // An aggregate holds its support functions by OID, found by the arity it looks each up with.

@@ -398,3 +398,12 @@ test("a SUPPORT function is a dependency: DROP refuses, CASCADE drops the routin
   fails(`${support} DROP FUNCTION gs_support(internal) RESTRICT`, "DependentObject", /depends on/);
   equal(`${support} DROP FUNCTION gs_support(internal) CASCADE`, "");
 });
+
+test("an overload of the SUPPORT function without the internal argument is no dependency", () => {
+  const support = `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs_support(integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  const kept = support.replace(/\n\s*CREATE FUNCTION gs_support\(integer\)[^;]*;/, "");
+  equal(`${support} DROP FUNCTION gs_support(integer)`, kept);
+  equal(`${support} DROP FUNCTION gs_support(integer) CASCADE`, kept);
+});

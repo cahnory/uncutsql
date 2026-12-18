@@ -196,6 +196,25 @@ export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunc
   replacementRefusals(before, after).length === 0;
 
 /**
+ * Whether `fn` is the declared function a `SUPPORT` reference `{ name, schema }` resolves to: same
+ * name and schema, and the one `internal` argument PostgreSQL looks the support function up by.
+ * An overload with another argument type is not it.
+ */
+export const isSupportFunction = (
+  fn: DatabaseFunction,
+  support: { readonly name: unknown; readonly schema: unknown },
+): boolean => {
+  const [only, ...others] = fn.signature;
+  return (
+    fn.name === support.name &&
+    fn.identity.schema === support.schema &&
+    others.length === 0 &&
+    isProperties(only) &&
+    only["name"] === "internal"
+  );
+};
+
+/**
  * The function a `SUPPORT` option names, in the schema it is found: `(internal) RETURNS internal`,
  * a built-in (qualified `pg_catalog`, or unqualified: `pg_catalog` comes first on the search path)
  * or a declared one. Otherwise PostgreSQL's refusal and the diagnostic code of ADR 0061.
@@ -226,14 +245,7 @@ export const supportFunction = (
   }
   const { schema } = relationIdentity(option.schema, option.name);
   for (const fn of declared) {
-    const [only, ...others] = fn.signature;
-    if (
-      fn.name === option.name &&
-      fn.identity.schema === schema &&
-      others.length === 0 &&
-      isProperties(only) &&
-      only["name"] === "internal"
-    ) {
+    if (isSupportFunction(fn, { name: option.name, schema })) {
       const returns = fn.definition["returns"];
       const type = isProperties(returns) ? returns["type"] : undefined;
       return isProperties(type) &&
