@@ -94,6 +94,12 @@ export const retargetStatistics = (
   }
 };
 
+/** The expressions a statistics object reads, as the model holds them. */
+export const statisticsExpressions = (item: DatabaseStatistics): readonly unknown[] =>
+  ((item.definition as Readonly<Record<string, unknown>>)["expressions"] as
+    | readonly unknown[]
+    | undefined) ?? [];
+
 /** What a statistics object holds, as the model keeps it. */
 const statisticsParts = (item: DatabaseStatistics) => {
   const definition = item.definition as Readonly<Record<string, unknown>>;

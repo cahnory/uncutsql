@@ -880,6 +880,29 @@ export const mapEnumLiterals = (
               : definition,
           );
         });
+      case "statistics":
+        return mapChildren(item, (value) => {
+          const statistics = value as NonNullable<DatabaseSchema["statistics"]>[number];
+          const table = tables.get(tableKey(statistics.target));
+          const environment = over({
+            columns:
+              table === undefined ? undefined : tableColumns(table.columns ?? [], database.domains),
+            name: statistics.target.name,
+            schema: statistics.target.schema!,
+          });
+          const owner = {
+            identity: statistics.target,
+            place: `statistics object ${statistics.identity.schema}.${statistics.name}`,
+            source: statistics,
+          };
+          return mapChildren(statistics, (definition, field) =>
+            field === "definition"
+              ? mapChildren(definition, (part, name) =>
+                  name === "expressions" ? walked(part, owner, environment) : part,
+                )
+              : definition,
+          );
+        });
       case "functions":
         return mapChildren(item, (value) => {
           const fn = value as NonNullable<DatabaseSchema["functions"]>[number];

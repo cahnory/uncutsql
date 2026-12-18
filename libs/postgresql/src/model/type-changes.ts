@@ -1,6 +1,6 @@
 // `DROP TYPE` and the `ALTER TYPE` renames over the structure that the statements before them give
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
-import { functionKey, policyKey, ruleKey, tableKey } from "@uncutsql/core";
+import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseDomain,
   DatabaseEnum,
@@ -8,6 +8,7 @@ import type {
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseType,
   TableIdentity,
@@ -29,6 +30,7 @@ import {
   subtypeKey,
 } from "./range-types.ts";
 import { ruleParts } from "./rules.ts";
+import { statisticsExpressions } from "./statistics.ts";
 import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
 import { attributesKey, attributesOf } from "./types.ts";
 
@@ -74,6 +76,7 @@ export type TypeUser =
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
+  | { readonly kind: "statistics"; readonly statistics: DatabaseStatistics }
   | { readonly kind: "typedTable"; readonly table: string }
   | { readonly key: string; readonly kind: "view" };
 
@@ -118,6 +121,13 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       `policy ${policy.name} on table ${label(policy.target)}`,
       policyParts(policy),
       { kind: "policy", policy },
+    ];
+  }
+  for (const item of state.statistics?.values() ?? []) {
+    yield [
+      `statistics object ${label(item.identity)}`,
+      statisticsExpressions(item),
+      { kind: "statistics", statistics: item },
     ];
   }
   for (const rule of state.rules?.values() ?? []) {
@@ -209,6 +219,7 @@ export const dropTypes = (
   const externals = new Set<DatabaseFunction>();
   const rules: DatabaseRule[] = [];
   const policies: DatabasePolicy[] = [];
+  const statistics: DatabaseStatistics[] = [];
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -235,6 +246,9 @@ export const dropTypes = (
       } else if (owner?.kind === "rule") {
         // The engine drops the rule; it is no column, default or constraint.
         rules.push(owner.rule);
+      } else if (owner?.kind === "statistics") {
+        // The engine drops the statistics object, as it does a policy.
+        statistics.push(owner.statistics);
       } else if (owner?.kind === "function") {
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
       } else if (owner?.kind === "typedTable") {
@@ -253,6 +267,7 @@ export const dropTypes = (
   if (cascade) {
     rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
     policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
+    statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
     for (const { column, table } of columns) {
       // A typed table goes whole, with the columns it takes from the type.
       if (typedTables.has(table) || !state.relations.has(table)) {
@@ -336,6 +351,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
       functions: [...state.functions.values()],
       policies: [...(state.policies?.values() ?? [])],
       rules: [...(state.rules?.values() ?? [])],
+      statistics: [...(state.statistics?.values() ?? [])],
       tables: [...state.relations].map(([key, table]) => {
         const indexes = state.tableIndexes.get(key);
         return indexes === undefined ? table : { ...table, indexes };
@@ -358,6 +374,13 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     refill(
       state.policies,
       (model.policies ?? []).map((policy, at) => [policyKeys[at]!, policy]),
+    );
+  }
+  if (state.statistics !== undefined) {
+    const statisticsKeys = [...state.statistics.keys()];
+    refill(
+      state.statistics,
+      (model.statistics ?? []).map((item, at) => [statisticsKeys[at]!, item]),
     );
   }
   model.tables.forEach((item, at) => {

@@ -1,6 +1,6 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { policyKey, ruleKey, schemaValueEqual, tableKey } from "@uncutsql/core";
+import { policyKey, ruleKey, schemaValueEqual, statisticsKey, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -1521,6 +1521,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `policy ${dependent.policy} on table ${of}`;
     case "rule":
       return `rule ${dependent.rule} on ${dependent.on} ${of}`;
+    case "statistics":
+      return `statistics object ${of}`;
     case "trigger":
       return `trigger ${dependent.trigger} on ${of}`;
     case "column default":
@@ -1608,6 +1610,9 @@ const removeCaller = (
     case "rule":
       state.rules?.delete(ruleKey({ name: caller.rule!, target: caller.identity }));
       return undefined;
+    case "statistics":
+      state.statistics?.delete(statisticsKey(caller));
+      return undefined;
     case "trigger":
       state.triggers.delete(JSON.stringify([key, caller.trigger]));
       moveComments(state, (kind, owner, name) =>
@@ -1664,6 +1669,7 @@ export const dropFunctions = (
     namespaces: [],
     policies: [...(state.policies?.values() ?? [])],
     rules: [...(state.rules?.values() ?? [])],
+    statistics: [...(state.statistics?.values() ?? [])],
     tables: [...state.relations].map(([key, table]) => ({
       ...table,
       indexes: state.tableIndexes.get(key) ?? [],

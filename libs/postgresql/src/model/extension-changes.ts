@@ -1,13 +1,14 @@
 // `ALTER EXTENSION … UPDATE`, `SET SCHEMA` and `DROP EXTENSION` (ADR 0036 slice S5-5, ADR 0061
 // Decision 13), and what uses an extension: its types, functions, index access methods and operator
 // classes (ADR 0026).
-import { functionKey, policyKey, ruleKey, tableKey } from "@uncutsql/core";
+import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
   DatabasePolicy,
   DatabaseRule,
+  DatabaseStatistics,
   DatabaseTable,
   TableIdentity,
 } from "@uncutsql/core";
@@ -372,6 +373,7 @@ interface Dependents {
   readonly indexes: readonly TableIdentity[];
   readonly policies: readonly DatabasePolicy[];
   readonly rules: readonly DatabaseRule[];
+  readonly statistics: readonly DatabaseStatistics[];
   readonly views: readonly string[];
 }
 
@@ -394,6 +396,7 @@ const dependentsOf = (
     indexes: [...indexes],
     policies: [] as DatabasePolicy[],
     rules: [] as DatabaseRule[],
+    statistics: [] as DatabaseStatistics[],
     views: [] as string[],
   };
   for (const fn of languageUsers(state, extension)) {
@@ -436,6 +439,8 @@ const dependentsOf = (
       found.policies.push(owner.policy);
     } else if (owner?.kind === "rule") {
       found.rules.push(owner.rule);
+    } else if (owner?.kind === "statistics") {
+      found.statistics.push(owner.statistics);
     } else {
       return {
         code: "DependentObject",
@@ -494,6 +499,7 @@ const dropOne = (
     indexes: plain,
     policies: [],
     rules: [],
+    statistics: [],
     views: [],
   };
   if (user !== undefined) {
@@ -518,6 +524,7 @@ const dropOne = (
   }
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
+  dependents.statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
   const dropping_ = dropIndexes(state, dependents.indexes, false, cascade);
   if (dropping_ !== undefined) {
     return dropping_;

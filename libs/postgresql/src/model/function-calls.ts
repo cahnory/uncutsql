@@ -39,6 +39,7 @@ import {
 import { defaultNamespace } from "./identity.ts";
 import { policyParts } from "./policies.ts";
 import { ruleParts } from "./rules.ts";
+import { statisticsExpressions } from "./statistics.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
@@ -668,6 +669,7 @@ export type FunctionDependentKind =
   | "materialized view"
   | "policy"
   | "rule"
+  | "statistics"
   | "trigger"
   | "view";
 
@@ -694,6 +696,8 @@ export interface FunctionDependent {
   readonly policy?: string;
   /** The name of a rule, on the relation `identity`. */
   readonly rule?: string;
+  /** The name of a statistics object, which `identity` names too. */
+  readonly statistics?: string;
   /** The name of a trigger. */
   readonly trigger?: string;
 }
@@ -831,6 +835,13 @@ export const functionDependents = (
   }
   for (const policy of model.policies ?? []) {
     add(policyParts(policy), { identity: policy.target, kind: "policy", policy: policy.name });
+  }
+  for (const item of model.statistics ?? []) {
+    add(statisticsExpressions(item), {
+      identity: item.identity,
+      kind: "statistics",
+      statistics: item.name,
+    });
   }
   for (const rule of model.rules ?? []) {
     add(ruleParts(rule), {

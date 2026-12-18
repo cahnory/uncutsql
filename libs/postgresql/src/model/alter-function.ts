@@ -233,6 +233,9 @@ const followCallers = (
   if (state.policies !== undefined) {
     store(state.policies, (policy) => `policy ${policy.name} on ${named(policy.target)}`);
   }
+  if (state.statistics !== undefined) {
+    store(state.statistics, (item) => `statistics object ${named(item.identity)}`);
+  }
   if (state.rules !== undefined) {
     store(state.rules, (rule) => `rule ${rule.name} on ${named(rule.target)}`);
   }

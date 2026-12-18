@@ -96,6 +96,36 @@ const scripts: readonly (readonly [name: string, sql: string])[] = [
     `CREATE SCHEMA r; CREATE TABLE r.x (a int, b int); CREATE STATISTICS inr ON a, b FROM r.x;
      CREATE STATISTICS r.keep ON a, b FROM t; DROP SCHEMA r CASCADE;`,
   ],
+  [
+    "functions of expressions renamed and moved",
+    `CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';
+     CREATE FUNCTION g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';
+     CREATE STATISTICS fs ON a, f(b) FROM t; CREATE STATISTICS gs ON (g(a) + 1), b FROM t;
+     ALTER FUNCTION f(int) RENAME TO f2; ALTER FUNCTION g(int) SET SCHEMA s; ALTER ROUTINE s.g(int) RENAME TO g2;`,
+  ],
+  [
+    "types and labels of expressions renamed and moved",
+    `CREATE TYPE color AS ENUM ('r', 'g'); CREATE TABLE x (e color, a int, b int);
+     CREATE STATISTICS ts ON a, (e = 'r'), (e = 'g') FROM x; CREATE STATISTICS us ON (e::text), b FROM x;
+     ALTER TYPE color RENAME VALUE 'r' TO 'red'; ALTER TYPE color RENAME TO colour; ALTER TYPE colour SET SCHEMA s;
+     ALTER TYPE s.colour RENAME VALUE 'g' TO 'green';`,
+  ],
+  [
+    "a schema of a function renamed",
+    `CREATE SCHEMA r; CREATE FUNCTION r.f(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';
+     CREATE STATISTICS rs ON a, r.f(b) FROM t; ALTER SCHEMA r RENAME TO r2;`,
+  ],
+  [
+    "DROP FUNCTION, DROP TYPE, DROP SCHEMA and DROP EXTENSION with CASCADE drop the statistics",
+    `CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1'; CREATE FUNCTION g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';
+     CREATE TYPE color AS ENUM ('r', 'g'); CREATE TABLE x (e color, a int, b int);
+     CREATE SCHEMA r; CREATE FUNCTION r.h(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';
+     CREATE EXTENSION citext; CREATE TYPE pair AS (p int);
+     CREATE STATISTICS k1 ON a, f(b) FROM t; CREATE STATISTICS k2 ON a, g(b) FROM t; CREATE STATISTICS k3 ON a, (e = 'r') FROM x;
+     CREATE STATISTICS k4 ON a, r.h(b) FROM t; CREATE STATISTICS k5 ON a, (c::citext) FROM t; CREATE STATISTICS k6 ON a, b FROM t;
+     DROP FUNCTION f(int) CASCADE; DROP ROUTINE g(int) CASCADE; DROP TYPE color CASCADE; DROP SCHEMA r CASCADE;
+     DROP EXTENSION citext CASCADE;`,
+  ],
 ];
 
 /** The statistics as the catalog shows them, by names and definitions PostgreSQL prints. */
@@ -406,6 +436,36 @@ const refusals: readonly (readonly [
   ],
 ];
 
+/**
+ * What an expression names, how to drop it, and the object the engine's detail names (the
+ * statistics object unqualified, as it is on the search path; the diagnostic qualifies it).
+ */
+const dependencies: readonly (readonly [
+  name: string,
+  setup: string,
+  drop: string,
+  what: string,
+])[] = [
+  [
+    "a function",
+    "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1'; CREATE STATISTICS st ON a, f(b) FROM t;",
+    "DROP FUNCTION f(int)",
+    "function f(integer)",
+  ],
+  [
+    "a function dropped as a routine",
+    "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1'; CREATE STATISTICS st ON a, (f(b) + 1) FROM t;",
+    "DROP ROUTINE f(int)",
+    "function f(integer)",
+  ],
+  [
+    "a type",
+    "CREATE TYPE pair AS (p int, q int); CREATE STATISTICS st ON ((a, b)::pair) FROM t;",
+    "DROP TYPE pair",
+    "type pair",
+  ],
+];
+
 export const statisticsTests = (native: Native, server: NativeServer): void => {
   for (const [name, sql] of scripts) {
     native(`statistics: ${name}, replayed and written back, match the catalog`, () =>
@@ -464,6 +524,45 @@ export const statisticsTests = (native: Native, server: NativeServer): void => {
         assert.ok(diagnostics.some((item) => item.code === "IgnoredIfNotExists"));
       }),
   );
+
+  for (const [name, setup, drop, what] of dependencies) {
+    native(
+      `statistics: ${name} holds back its drop and CASCADE drops the statistics, as in PostgreSQL`,
+      () =>
+        server.withDatabase(async (client) => {
+          const script = `${base}${setup}`;
+          await client.query(script);
+          const error = await client.query(drop).then(
+            () => undefined,
+            (failure: unknown) => failure,
+          );
+          assert.ok(error instanceof pg.DatabaseError, drop);
+          assert.equal(error.code, "2BP01", drop);
+          assert.ok(
+            error.detail?.includes(`statistics object st depends on ${what}`),
+            error.detail,
+          );
+          const diagnostics = (
+            (await Effect.runPromise(Effect.flip(replay(`${script} ${drop};`)))) as unknown as {
+              diagnostics: readonly { code: string; message: string }[];
+            }
+          ).diagnostics;
+          assert.ok(
+            diagnostics.some(
+              (item) =>
+                item.code === "DependentObject" &&
+                item.message.includes("statistics object public.st depends on"),
+            ),
+            JSON.stringify(diagnostics),
+          );
+          await client.query(`${drop} CASCADE`);
+          const left = await client.query("SELECT count(*)::int AS n FROM pg_statistic_ext");
+          assert.equal(left.rows[0].n, 0, drop);
+          const model = await Effect.runPromise(replay(`${script} ${drop} CASCADE;`));
+          assert.equal(model.statistics, undefined, drop);
+        }),
+    );
+  }
 
   native("statistics: a DROP list drops all or none", () =>
     server.withDatabase(async (client) => {

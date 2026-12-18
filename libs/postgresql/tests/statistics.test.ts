@@ -566,3 +566,53 @@ test("a type with no default btree operator class is refused in a column or amon
     /its type bt has no default/,
   );
 });
+
+const fn = (name: string, schema = "") =>
+  `CREATE FUNCTION ${schema}${name}(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1';`;
+const stats = (model: DatabaseSchema) => JSON.stringify(model.statistics ?? []);
+
+test("the functions of an expression hold back their drop, and CASCADE drops the statistics", () => {
+  const setup = `${base} ${fn("f")} CREATE STATISTICS st ON a, f(b) FROM t;`;
+  for (const drop of ["DROP FUNCTION f(int)", "DROP ROUTINE f(int)"]) {
+    assert.deepEqual(codes(`${setup} ${drop};`), ["DependentObject"], drop);
+    assert.ok(
+      messages(`${setup} ${drop};`)[0]!.includes("statistics object public.st depends on"),
+      drop,
+    );
+    assert.equal(convert(`${setup} ${drop} CASCADE;`).statistics, undefined, drop);
+  }
+  assert.ok(convert(`${setup} CREATE STATISTICS st2 ON a, b FROM t;`).statistics!.length === 2);
+});
+
+test("a function named by an expression is renamed and moved with it", () => {
+  const setup = `${base} ${fn("f")} CREATE STATISTICS st ON a, f(b) FROM t;`;
+  const renamed = convert(`${setup} ALTER FUNCTION f(int) RENAME TO g;`);
+  assert.ok(stats(renamed).includes('"name":"g"'), stats(renamed));
+  assert.ok(!stats(renamed).includes('"name":"f"'), stats(renamed));
+  const moved = convert(`${setup} ALTER FUNCTION f(int) SET SCHEMA s;`);
+  assert.ok(stats(moved).includes('"schema":"s"'), stats(moved));
+  assert.ok(stats(moved).includes('"name":"f"'), stats(moved));
+});
+
+test("a type named by an expression holds back its drop and follows its rename and move", () => {
+  const setup = `${base} CREATE TYPE pair AS (p int, q int); CREATE STATISTICS st ON ((a, b)::pair) FROM t;`;
+  assert.deepEqual(codes(`${setup} DROP TYPE pair;`), ["DependentObject"]);
+  assert.equal(convert(`${setup} DROP TYPE pair CASCADE;`).statistics, undefined);
+  assert.ok(stats(convert(`${setup} ALTER TYPE pair RENAME TO duo;`)).includes('"name":"duo"'));
+  assert.ok(stats(convert(`${setup} ALTER TYPE pair SET SCHEMA s;`)).includes('"schema":"s"'));
+});
+
+test("the labels an expression reads follow ALTER TYPE … RENAME VALUE", () => {
+  const setup = `${base} CREATE TYPE color AS ENUM ('r', 'g'); CREATE TABLE x (e color, a int);
+    CREATE STATISTICS st ON a, (e = 'r') FROM x;`;
+  const renamed = stats(convert(`${setup} ALTER TYPE color RENAME VALUE 'r' TO 'red';`));
+  assert.ok(renamed.includes('"red"'), renamed);
+  assert.ok(!renamed.includes('"r"'), renamed);
+});
+
+test("DROP SCHEMA CASCADE drops the statistics that name a function of the schema", () => {
+  const setup = `${base} CREATE SCHEMA r; ${fn("f", "r.")} CREATE STATISTICS st ON a, r.f(b) FROM t;`;
+  assert.deepEqual(codes(`${setup} DROP SCHEMA r;`), ["DependentObject"]);
+  assert.equal(convert(`${setup} DROP SCHEMA r CASCADE;`).statistics, undefined);
+  assert.ok(stats(convert(`${setup} ALTER SCHEMA r RENAME TO r2;`)).includes('"schema":"r2"'));
+});

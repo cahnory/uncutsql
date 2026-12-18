@@ -4734,7 +4734,9 @@ Codec `codecs/statistics.ts` (`CreateStatistics`, `AlterStatistics*`, `DropStati
 
 **Write-back.** `fromDatabaseSchema` writes `CREATE STATISTICS schema.name [(kinds)] ON columns, (expressions) FROM schema.table` after the policies, then `ALTER STATISTICS … SET STATISTICS n` and `OWNER TO` when recorded. `diff` and `generate` stay PGO-12-4's: lowering refuses statistics (`UnsupportedStatistics`, from PGO-12-1).
 
-**Open.** (1) The functions, types and enum labels that an expression reads are not recorded as dependencies: dropping or renaming one does not touch the statistics (policies do); PGO-12-2-c adds them. (2) Comments on statistics, `LIKE … INCLUDING STATISTICS`, `diff` and `generate` are PGO-12-3 to PGO-12-6.
+**Dependencies of expressions.** The functions, types and enum labels an expression names are dependencies, through the walkers of policies: `functionDependents` has a `statistics` kind (`statisticsExpressions`), `typeUsers` a `statistics` owner, and `mapEnumLiterals` maps the expressions as it does policies. `DROP FUNCTION`, `DROP ROUTINE`, `DROP TYPE`, `DROP SCHEMA` and `DROP EXTENSION` without `CASCADE` are `DependentObject` (2BP01, `statistics object public.st depends on …`; the engine's detail leaves the schema off when it is on the search path), and with it drop the statistics. `ALTER FUNCTION`/`ROUTINE` and `ALTER TYPE` rename and move rewrite the expression, `RENAME VALUE` the labels, and `ALTER SCHEMA … RENAME` the schema in it (native tests).
+
+**Open.** Comments on statistics, `LIKE … INCLUDING STATISTICS`, `diff` and `generate` are PGO-12-3 to PGO-12-6.
 
 **Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_STATISTICS`, `DROP_STATISTICS` and `STATISTICS`, and `Statement` the statistics statements; `fromDatabaseSchema` no longer refuses `statistics`; `Structure` and the replay state gain `statistics`.
 
