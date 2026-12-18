@@ -2843,7 +2843,22 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       });
     }
   }
+  // The comment of an index is keyed by its schema, so it follows a move.
+  const movedSlots = new Map(
+    change.schema === undefined
+      ? []
+      : (state.tableIndexes.get(next) ?? state.tableIndexes.get(key) ?? []).map(
+          (index) =>
+            [
+              tableKey(relationIdentity(table.identity.schema, index.name)),
+              tableKey(relationIdentity(change.schema, index.name)),
+            ] as const,
+        ),
+  );
   moveComments(state, (kind, owner, name) => {
+    if (kind === "index" && movedSlots.has(owner)) {
+      return slot(kind, movedSlots.get(owner)!, name);
+    }
     if (owner !== key) {
       return slot(kind, owner, name);
     }

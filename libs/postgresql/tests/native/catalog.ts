@@ -69,6 +69,18 @@ const queries = {
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The comment of every object that initdb did not create (an oid from FirstNormalObjectId) (ADR 0061 Decision 14.1), by the object as
+  // PostgreSQL describes it. Extensions and their members are left out: their comments come from the
+  // extension script, and a recreated extension (plpgsql) gets a new oid.
+  comments: `
+    SELECT pg_describe_object(d.classoid, d.objoid, d.objsubid) AS object, d.description AS comment
+    FROM pg_description d
+    WHERE d.objoid >= 16384
+      AND d.classoid <> 'pg_extension'::regclass
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_depend m
+        WHERE m.classid = d.classoid AND m.objid = d.objoid AND m.deptype = 'e')
+    ORDER BY 1`,
   constraints: `
     -- Validity, enforcement and inheritability (ADR 0056 Decisions 2.4 and 8): NOT NULL constraints
     -- (type n) are rows too, with their names.

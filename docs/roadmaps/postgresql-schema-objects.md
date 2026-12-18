@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11 done
-    class O12 active
+    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11,O12 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -324,8 +323,8 @@ Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:me
 - [x] `COMMENT ON` every kind: `AGGREGATE` with aggregate signatures, `PROCEDURE`, `ROUTINE`, routine names without arguments when unique, `EVENT TRIGGER`, `POLICY`, `RULE`, `STATISTICS`, `DOMAIN`, `COLLATION`, `CONSTRAINT … ON DOMAIN`; the kinds of later roadmaps parse and are `NotModelledYet` (ADR 0061 Decisions 14.1, 15). Phase 12c writes the new kinds; the driver allowlist's `commentKinds` follows. PGO-12-5 done: typed targets, replay and `fromDatabaseSchema` write-back, checked natively; `generate` is PGO-12-6. `COMMENT ON FUNCTION` finds an aggregate, as the engine does ([libs/postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Comments").
 - [x] `CREATE STATISTICS` with every form, derived names, kinds and expressions; `ALTER STATISTICS` and `DROP STATISTICS` in every form; statistics dropped with their column or table (Decision 14.2). Decided 2026-12-18 (planner): 54011 and a type with no default btree class are `IncompatibleChange`; expressions' functions, types and labels are dependencies; terms read `stats_param` (ADR 0061 Decision 14.2). PGO-12-2-b: statements, replay, 54011, btree-class checks and shared bare terms done and checked natively ([libs/postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Extended statistics"); dependencies of expressions are PGO-12-2-c. PGO-12-2 done: codec, model, PostgreSQL's checks, derived names, lifecycle, expression dependencies, write-back; [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), section "Extended statistics". diff/generate in PGO-12-4.
 - [x] `LIKE … INCLUDING STATISTICS` copies extended statistics (Decision 14.3; ADR 0056 Decision 10.1 amended). PGO-12-3 done: derived names, kinds and expressions copied, target and owner not; native check in `tests/native/statistics.ts` ([libs/postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "LIKE").
-- [ ] `diff` and `generate` for statistics and every comment kind. Migration fixtures applied natively; the native suite compares `pg_description` and `pg_statistic_ext`.
-      Statistics part done (PGO-12-4): created after their table, columns and functions, dropped before them, target and owner in place, renames follow; native fixtures `statistics-*`. Comments come with PGO-12-6 ([libs/postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Statistics in a migration").
+- [x] `diff` and `generate` for statistics and every comment kind. Migration fixtures applied natively; the native suite compares `pg_description` and `pg_statistic_ext`.
+      Statistics part done (PGO-12-4): created after their table, columns and functions, dropped before them, target and owner in place, renames follow; native fixtures `statistics-*`. PGO-12-6 done: phase 12c writes every new comment kind and again for created or recreated objects; native fixtures `comments-objects-*` ([libs/postgresql DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Comment migrations").
 
 **Acceptance:** the coverage report shows `COMMENT ON` and `STATISTICS` covered, and modelled except the forms owned by the roles and catalog objects roadmaps.
 **Depends on:** PGO-09, PGO-10, PGO-11

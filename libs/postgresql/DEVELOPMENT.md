@@ -715,7 +715,8 @@ migrations write them ([Migrations](#comment-migrations)). Target names are repo
 - Statements apply in order: a later text replaces the earlier one, and `IS NULL` removes it.
 - `fromDatabaseSchema` writes the comments of rules, policies, statistics, event triggers, domains,
   collations and domain constraints (`objectComments`) after the last of those objects, and a
-  procedure's or aggregate's with `PROCEDURE` or `AGGREGATE`; `generate` writes them in PGO-12-6.
+  procedure's or aggregate's with `PROCEDURE` or `AGGREGATE`; `generate` writes them too
+  ("Comment migrations").
   It writes each other comment after the declaration of its object, `public`'s first;
   a serial sequence's follows its table's comments. A comment on a constraint that has no
   commentable name (`NOT NULL`, `Default`) fails with `EncodeError`.
@@ -743,6 +744,23 @@ unchanged, with no dialect tag ([ADR 0029, Decision 5](../../docs/adr/0029-postg
 Phase 12c (ADR 0029 Decision 3; `migration/comments.ts`), after 12b and before `DROP SCHEMA`,
 writes at most one `COMMENT ON` per object: namespaces, extensions, enums, sequences, functions,
 then each table (itself, columns, constraints, indexes), each view (itself, columns) and triggers.
+PGO-12-6 adds collations, domains and their constraints (after the functions), then rules,
+policies, statistics and event triggers (last). A function target is `PROCEDURE` for a procedure
+and `AGGREGATE name(signature)` for an aggregate (`functionComments`).
+
+- The new kinds follow the same rule: `SetComment` (rules, policies, statistics, event triggers) and
+  the comment of a domain, a collation or a domain constraint that an `AlterDomain`,
+  `RenameDomain`, `AlterCollation` or `RenameCollation` procedure changes write the after text or
+  `IS NULL`. `CommentPhase.written` lists the statements that create objects (`CreateCollation`,
+  `CreateDomain`, `AlterDomain … ADD CONSTRAINT`, `CreateRule` without `OR REPLACE`, `CreatePolicy`,
+  `CreateStatistics`, `CreateEventTrigger`): those objects get their comment again, never `IS NULL`.
+  `CREATE OR REPLACE RULE`, `ALTER POLICY` and `ALTER STATISTICS` keep the comment.
+- **Changed.** A domain or collation whose only change is its comment is no longer refused
+  (`UnsupportedTypeChange` / `UnsupportedCollationChange`), and `MigrationDiagnosticCode` loses
+  `UnsupportedComment` again (PGO-12-1's interim refusal for rules, policies and event triggers).
+- Tests: `tests/comment-migrations.test.ts`; fixtures `migrations-driver-pending/comments-objects-add`,
+  `-change` and `-recreate` run natively up and down. The native catalog snapshot gains `comments`
+  (`pg_description` of every object that is not pinned, by `pg_describe_object`).
 
 - Created objects with a comment get `IS '…'`: those of create procedures, added columns and
   indexes, and added or changed constraints.

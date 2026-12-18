@@ -147,7 +147,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedCollationChange: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
-  UnsupportedComment: true,
   UnsupportedEnumValueOrder: true,
   UnsupportedEnumValueRemoval: true,
   UnsupportedExtensionChange: true,

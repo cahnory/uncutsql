@@ -460,3 +460,41 @@ test("a recreated view whose commented column is gone writes no IS NULL for it",
   const lines = upOf(document("a", "COMMENT ON COLUMN v.a IS 'a';"), document("b", ""));
   assert.deepEqual(comments(lines), []);
 });
+
+const objects = `
+  CREATE TABLE t (a integer, b integer);
+  CREATE FUNCTION int_plus(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;
+  CREATE AGGREGATE total(integer) (SFUNC = int_plus, STYPE = integer);
+  CREATE PROCEDURE clear() LANGUAGE sql AS 'SELECT 1';
+  CREATE DOMAIN positive AS integer CONSTRAINT above CHECK (VALUE > 0);
+  CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING;
+  CREATE STATISTICS s ON a, b FROM t;`;
+
+test("the comments of the later kinds are written for created objects, changed and removed", () => {
+  const commentsOn = `
+    COMMENT ON AGGREGATE total(integer) IS 'sums';
+    COMMENT ON PROCEDURE clear() IS 'clears';
+    COMMENT ON DOMAIN positive IS 'above zero';
+    COMMENT ON CONSTRAINT above ON DOMAIN positive IS 'strict';
+    COMMENT ON RULE r ON t IS 'skips';
+    COMMENT ON STATISTICS s IS 'pair';`;
+  const created = comments(upOf("", objects + commentsOn));
+  assert.deepEqual(created, [
+    "COMMENT ON AGGREGATE public.total(INTEGER) IS 'sums';",
+    "COMMENT ON PROCEDURE public.clear() IS 'clears';",
+    "COMMENT ON DOMAIN public.positive IS 'above zero';",
+    "COMMENT ON CONSTRAINT above ON DOMAIN public.positive IS 'strict';",
+    "COMMENT ON RULE r ON public.t IS 'skips';",
+    "COMMENT ON STATISTICS public.s IS 'pair';",
+  ]);
+  const { down, up } = migrations(objects + commentsOn, objects);
+  assert.deepEqual(comments(up), [
+    "COMMENT ON AGGREGATE public.total(INTEGER) IS NULL;",
+    "COMMENT ON PROCEDURE public.clear() IS NULL;",
+    "COMMENT ON DOMAIN public.positive IS NULL;",
+    "COMMENT ON CONSTRAINT above ON DOMAIN public.positive IS NULL;",
+    "COMMENT ON RULE r ON public.t IS NULL;",
+    "COMMENT ON STATISTICS public.s IS NULL;",
+  ]);
+  assert.deepEqual(comments(down), created);
+});

@@ -1539,27 +1539,6 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
-    // ADR 0061 Decision 14: comments on rules, policies and event triggers are refused by name
-    // until PGO-12-6 writes them.
-    const unwritten = [declaredBefore, afterModel].flatMap((model) => [
-      ...[...(model.rules ?? []), ...(model.policies ?? [])]
-        .filter((item) => item.comment !== undefined)
-        .map((item): MigrationDiagnostic => ({
-          code: "UnsupportedComment",
-          message: `The comment on ${item.name} on ${item.target.name} cannot be written yet; remove the comment`,
-          table: item.identity,
-        })),
-      ...(model.eventTriggers ?? [])
-        .filter((item) => item.comment !== undefined)
-        .map((item): MigrationDiagnostic => ({
-          code: "UnsupportedComment",
-          message: `The comment on event trigger ${item.name} cannot be written yet; remove the comment`,
-          table: { name: item.name },
-        })),
-    ]);
-    if (unwritten.length) {
-      return yield* fail(unwritten);
-    }
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
     // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.
@@ -5305,6 +5284,20 @@ export const lowerMigration = (
           createdIndexes,
           procedures,
           recreatedFunctions,
+          written: [
+            ...collations.create,
+            ...domains.create.flatMap((group) => group.items),
+            ...domains.kept.flatMap((item) =>
+              item.statements.map((statement): MigrationOperation => ({
+                _tag: "AlterDomain",
+                statement,
+              })),
+            ),
+            ...rules.writes,
+            ...policies.writes,
+            ...statistics.writes,
+            ...eventTriggers.writes,
+          ],
           writtenTriggers: triggerCreates,
           writtenViews: viewCreates,
         }),

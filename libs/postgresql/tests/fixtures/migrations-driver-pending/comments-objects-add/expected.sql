@@ -1,0 +1,13 @@
+BEGIN;
+COMMENT ON FUNCTION public.int_plus(INTEGER, INTEGER) IS 'adds';
+COMMENT ON AGGREGATE public.total(INTEGER) IS 'sums';
+COMMENT ON PROCEDURE public.clear_log() IS 'empties the log';
+COMMENT ON COLLATION public.libc_c IS 'bytewise';
+COMMENT ON DOMAIN public.positive IS 'above zero';
+COMMENT ON CONSTRAINT above_zero ON DOMAIN public.positive IS 'strict';
+COMMENT ON CONSTRAINT present ON DOMAIN public.positive IS 'required';
+COMMENT ON RULE t_log ON public.t IS 'logs inserts';
+COMMENT ON POLICY own ON public.t IS 'own rows';
+COMMENT ON STATISTICS public.st_ab IS 'a with b';
+COMMENT ON EVENT TRIGGER on_end IS 'audits';
+COMMIT;
