@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done        |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done        |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done        |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done        |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done        |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ✅ Done        |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ✅ Done        |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | 🚧 In progress |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status  |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ✅ Done |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ✅ Done |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11,O12 done
-    class O13 active
+    class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11,O12,O13 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -341,7 +340,7 @@ Driver scope (decided 2026-12-18): extended statistics only; `comments-objects-*
 - [x] `pnpm bench:dialects` is within the PGO-01 budget; `pnpm coverage:syntax` within its 4 s budget. Done (PGO-13-5): parse 1.01, analyze 1.01, toDatabaseSchema 1.03 (budget 1.25); `coverage:syntax --check` median 2.76 s, within the 3 s budget set at PGO-02 ([parser speed](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgo-13-2026-12-18), [coverage time](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
 - [x] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them (ADR 0046 Decision 2.1). `CALL`, `DO` and `EXECUTE` stay refused. Done (PGO-13-3): the allowlist takes aggregates, event triggers, rules, policies, `CREATE OR REPLACE TRIGGER` and temporary sequences; `COMMENT ON` is unchanged ([driver record](../../libs/postgresql-driver/DEVELOPMENT.md#script-protocol)).
 - [x] `libs/postgresql/README.md` covers views, materialized views, routines, aggregates, triggers, event triggers, rules, policies, extensions, comments and statistics, their effects on data statements and the known limits of ADR 0061 Decision 15; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. Done (PGO-13-4): stale "not yet" statements removed, aggregates, event triggers, call rule and a Known limits section added to the README; root README figures 72.5% / 68.0%.
-- [ ] Changesets for each changed package; `.changeset/postgresql-schema-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, `DataFlow.step` if added, `REFRESH` class, `OR REPLACE` in schema files, `UnknownExtension` and `BuiltinExtension`, the removed refusal of an index on a materialized view, row security and call outcomes).
+- [x] Changesets for each changed package; `.changeset/postgresql-schema-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, `DataFlow.step` if added, `REFRESH` class, `OR REPLACE` in schema files, `UnknownExtension` and `BuiltinExtension`, the removed refusal of an index on a materialized view, row security and call outcomes). Done (PGO-13-6): `postgresql-schema-objects-with-postgresql.md` (major), `postgresql-schema-objects-core.md`, `postgresql-schema-objects-postgresql-driver.md` (major), `postgresql-schema-objects-core-refusals-{mysql,duckdb}.md` (major) and `postgresql-schema-objects-core-refusals-sqlite.md` (patch).
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 72.5% parsed and 68.0% modelled.
 **Depends on:** PGO-02, PGO-03, PGO-04, PGO-05, PGO-06, PGO-07, PGO-08, PGO-09, PGO-10, PGO-11, PGO-12
