@@ -89,6 +89,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",
   "UnsupportedPolicy",
+  "UnsupportedStatistics",
   "UnsupportedSequence",
   "UnsupportedTableOption",
   "UnsupportedTrigger",

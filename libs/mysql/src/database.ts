@@ -1026,6 +1026,17 @@ const fromSchema = (
           .join("; "),
       );
     }
+    // ADR 0061 Decision 14: extended statistics are refused by name, never written without them.
+    if (model.statistics?.length) {
+      return yield* refuse(
+        model.statistics
+          .map(
+            (item) =>
+              `Statistics ${item.name} on ${item.target.name} cannot be written: the ${rules.subsetName} subset has no extended statistics`,
+          )
+          .join("; "),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(model);
     if (extensions.length) {

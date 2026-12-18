@@ -160,6 +160,8 @@ export interface DatabaseExtension {
 
 /** An event trigger. Names are unique per database. */
 export interface DatabaseEventTrigger {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /** The dialect-normalized definition. */
   readonly definition: SchemaValue;
   readonly name: string;
@@ -167,6 +169,8 @@ export interface DatabaseEventTrigger {
 
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /**
    * Dialect-normalized event, condition, instead flag and actions. Core compares it with
    * `schemaValueEqual` and never interprets its keys.
@@ -181,6 +185,8 @@ export interface DatabaseRule {
 
 /** A row-level security policy (PostgreSQL): a name per table. */
 export interface DatabasePolicy {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
   /**
    * Dialect-normalized command, roles, permissive flag, `USING` and `WITH CHECK`. Core compares it
    * with `schemaValueEqual` and never interprets its keys.
@@ -190,6 +196,22 @@ export interface DatabasePolicy {
   readonly identity: TableIdentity;
   readonly name: string;
   /** Normalized identity of the table that owns this policy. */
+  readonly target: TableIdentity;
+}
+
+/** Extended statistics (PostgreSQL): a name per schema, on one table. */
+export interface DatabaseStatistics {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized kinds, columns and expressions. Core compares it with `schemaValueEqual`
+   * and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema and the name of the statistics. */
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** Normalized identity of the table the statistics describe. */
   readonly target: TableIdentity;
 }
 
@@ -287,6 +309,8 @@ export interface DatabaseSchema {
   readonly rules?: readonly DatabaseRule[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly sequences?: readonly DatabaseSequence[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly statistics?: readonly DatabaseStatistics[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -307,6 +331,10 @@ export const ruleKey = (rule: Pick<DatabaseRule, "name" | "target">): string =>
 
 export const policyKey = (policy: Pick<DatabasePolicy, "name" | "target">): string =>
   JSON.stringify([tableKey(policy.target), policy.name]);
+
+/** The key of statistics is their identity: names are unique per schema. */
+export const statisticsKey = (statistics: Pick<DatabaseStatistics, "identity">): string =>
+  tableKey(statistics.identity);
 
 export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
   JSON.stringify([
@@ -405,6 +433,17 @@ export const policyObjects = (
   ).values(),
 ];
 
+/** The statistics of the models, each listed once by its key. */
+export const statisticsObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseStatistics[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.statistics ?? [])
+      .map((item) => [statisticsKey(item), item]),
+  ).values(),
+];
+
 /** The managed and external extensions of the models, each listed once by its name. */
 export const extensionObjects = (
   ...databases: readonly DatabaseSchema[]
@@ -438,6 +477,9 @@ export type CommentTarget =
       readonly signature: readonly SchemaValue[];
     }
   | { readonly kind: "trigger"; readonly name: string; readonly target: TableIdentity }
+  | { readonly kind: "eventTrigger"; readonly name: string }
+  | { readonly kind: "policy" | "rule"; readonly name: string; readonly target: TableIdentity }
+  | { readonly identity: TableIdentity; readonly kind: "statistics" }
   | { readonly identity: NamespaceIdentity; readonly kind: "namespace" }
   | { readonly kind: "extension"; readonly name: string };
 
@@ -474,6 +516,13 @@ const commentObject = (target: CommentTarget): CommentObject => {
       return on(target.identity, `function ${functionLabel(target)}`);
     case "trigger":
       return on(target.target, `trigger ${target.name} on ${dotted(target.target)}`);
+    case "eventTrigger":
+      return on({ name: target.name }, `event trigger ${target.name}`);
+    case "rule":
+    case "policy":
+      return on(target.target, `${target.kind} ${target.name} on ${dotted(target.target)}`);
+    case "statistics":
+      return on(target.identity, `statistics ${dotted(target.identity)}`);
     case "namespace":
       return on(target.identity, `schema ${dotted(target.identity)}`);
     case "extension":
@@ -530,6 +579,18 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.sequences ?? []) {
     add(item, () => ({ identity: item.identity, kind: "sequence" }));
+  }
+  for (const item of database.eventTriggers ?? []) {
+    add(item, () => ({ kind: "eventTrigger", name: item.name }));
+  }
+  for (const item of database.rules ?? []) {
+    add(item, () => ({ kind: "rule", name: item.name, target: item.target }));
+  }
+  for (const item of database.policies ?? []) {
+    add(item, () => ({ kind: "policy", name: item.name, target: item.target }));
+  }
+  for (const item of database.statistics ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "statistics" }));
   }
   for (const item of database.functions ?? []) {
     add(item, () => ({ identity: item.identity, kind: "function", signature: item.signature }));

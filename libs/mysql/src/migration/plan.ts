@@ -107,6 +107,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedEventTrigger"
   | "UnsupportedRule"
   | "UnsupportedPolicy"
+  | "UnsupportedStatistics"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

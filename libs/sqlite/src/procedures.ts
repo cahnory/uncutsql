@@ -76,6 +76,8 @@ export const resolveProcedures = (
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||
         procedure._tag === "AlterPolicy" ||
+        "statistics" in procedure ||
+        procedure._tag === "AlterStatistics" ||
         ("after" in procedure && !("changes" in procedure))
       ) {
         continue;

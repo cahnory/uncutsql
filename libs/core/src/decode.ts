@@ -262,7 +262,8 @@ const extension = (value: unknown, path: string): Check =>
 const eventTrigger = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["name", "definition"], path);
+    yield* fields(item, ["name", "definition", "comment"], path);
+    yield* comment(item, path);
     yield* text(item.name, `${path}.name`);
     yield* semanticValue(item.definition, `${path}.definition`);
   });
@@ -270,14 +271,15 @@ const eventTrigger = (value: unknown, path: string): Check =>
 const rule = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["identity", "name", "target", "definition"], path);
+    yield* fields(item, ["identity", "name", "target", "definition", "comment"], path);
+    yield* comment(item, path);
     yield* identity(item.identity, `${path}.identity`);
     yield* text(item.name, `${path}.name`);
     yield* identity(item.target, `${path}.target`);
     yield* properties(item.definition, `${path}.definition`);
   });
 
-// A policy has the fields of a rule: its owner, name, target and definition.
+// Policies and statistics have the fields of a rule: owner, name, target, definition and comment.
 const policy = rule;
 
 const databaseEnum = (value: unknown, path: string): Check =>
@@ -337,6 +339,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "eventTriggers",
         "rules",
         "policies",
+        "statistics",
         "enums",
         "types",
         "domains",
@@ -367,6 +370,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "policies")) {
       yield* array(database.policies, "$database.policies", policy);
+    }
+    if (Object.hasOwn(database, "statistics")) {
+      yield* array(database.statistics, "$database.statistics", policy);
     }
     if (Object.hasOwn(database, "externals")) {
       yield* externals(database.externals, "$database.externals");

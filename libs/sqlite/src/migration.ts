@@ -12,6 +12,7 @@ import {
   pairedColumns,
   policyObjects,
   ruleObjects,
+  statisticsObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -108,6 +109,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedEventTrigger"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
+    | "UnsupportedStatistics"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
@@ -540,6 +542,13 @@ const lowerMigrationOf = (
       ...policyObjects(previous, next).map((item) => ({
         code: "UnsupportedPolicy" as const,
         message: `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies yet; remove the policy`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...statisticsObjects(previous, next).map((item) => ({
+        code: "UnsupportedStatistics" as const,
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no extended statistics; remove the statistics`,
         table: { name: item.name, schema: item.identity.schema ?? "main" },
       })),
     );
@@ -1035,6 +1044,8 @@ const lowerMigrationOf = (
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||
         procedure._tag === "AlterPolicy" ||
+        "statistics" in procedure ||
+        procedure._tag === "AlterStatistics" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

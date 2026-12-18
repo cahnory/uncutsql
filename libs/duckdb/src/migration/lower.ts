@@ -10,6 +10,7 @@ import {
   functionLabel,
   policyObjects,
   ruleObjects,
+  statisticsObjects,
   tableKey,
 } from "@uncutsql/core";
 import type {
@@ -453,6 +454,11 @@ export const lowerMigration = (
       ...policyObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedPolicy",
         message: `Policy ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no policies yet; remove the policy`,
+        table: item.identity,
+      })),
+      ...statisticsObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedStatistics",
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no extended statistics; remove the statistics`,
         table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.

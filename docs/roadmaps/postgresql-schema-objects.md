@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done    |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done    |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done    |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done    |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done    |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ✅ Done    |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ✅ Done        |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done        |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ✅ Done        |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ✅ Done        |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ✅ Done        |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ✅ Done        |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ✅ Done        |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | 🚧 In progress |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -105,6 +105,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class O1,O2,O3,O4,O5,O6,O7,O8,O9,O10,O11 done
+    class O12 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -319,7 +320,7 @@ Decided 2026-12-17 (planner): members are recorded on the member (`postgresql:me
 
 ### PGO-12 — Comments and extended statistics
 
-- [ ] Core: `CommentTarget` gains every kind of ADR 0061 and ADR 0057; the `statistics` list.
+- [x] Core: `CommentTarget` gains every kind of ADR 0061 and ADR 0057; the `statistics` list. PGO-12-1: `statistics` list, comments on rules, policies and event triggers, four new `CommentTarget` kinds and `DuplicateStatistics` in core; other dialects refuse statistics ([core DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md)).
 - [ ] `COMMENT ON` every kind: `AGGREGATE` with aggregate signatures, `PROCEDURE`, `ROUTINE`, routine names without arguments when unique, `EVENT TRIGGER`, `POLICY`, `RULE`, `STATISTICS`, `DOMAIN`, `COLLATION`, `CONSTRAINT … ON DOMAIN`; the kinds of later roadmaps parse and are `NotModelledYet` (ADR 0061 Decisions 14.1, 15). Phase 12c writes the new kinds; the driver allowlist's `commentKinds` follows.
 - [ ] `CREATE STATISTICS` with every form, derived names, kinds and expressions; `ALTER STATISTICS` and `DROP STATISTICS` in every form; statistics dropped with their column or table (Decision 14.2).
 - [ ] `LIKE … INCLUDING STATISTICS` copies extended statistics (Decision 14.3; ADR 0056 Decision 10.1 amended).

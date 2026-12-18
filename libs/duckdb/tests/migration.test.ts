@@ -87,6 +87,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedPolicy: true,
   UnsupportedRule: true,
   UnsupportedSequence: true,
+  UnsupportedStatistics: true,
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
   UnsupportedTypeChange: true,

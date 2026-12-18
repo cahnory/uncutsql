@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a integer, b integer);",
+  "merge": {
+    "statistics": [
+      {
+        "definition": { "kinds": ["dependencies"] },
+        "identity": { "name": "s", "schema": "public" },
+        "name": "s",
+        "target": { "name": "t", "schema": "public" }
+      }
+    ]
+  }
+}

@@ -10,6 +10,7 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
+  statisticsKey,
   tableKey,
   triggerKey,
 } from "./model.ts";
@@ -29,6 +30,7 @@ import type {
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -188,6 +190,17 @@ export type PolicyChange =
       readonly _tag: "PolicyChanged";
       readonly after: DatabasePolicy;
       readonly before: DatabasePolicy;
+    };
+
+export type StatisticsChange =
+  | {
+      readonly _tag: "StatisticsAdded" | "StatisticsRemoved";
+      readonly statistics: DatabaseStatistics;
+    }
+  | {
+      readonly _tag: "StatisticsChanged";
+      readonly after: DatabaseStatistics;
+      readonly before: DatabaseStatistics;
     };
 
 export type SequenceChange =
@@ -490,6 +503,7 @@ export interface DatabaseDiff {
     | ViewChange
     | RuleChange
     | PolicyChange
+    | StatisticsChange
     | TriggerChange
     | SequenceChange
     | FunctionChange
@@ -516,27 +530,29 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
               ? change.rule.identity
               : "policy" in change
                 ? change.policy.identity
-                : "namespace" in change
-                  ? change.namespace.identity
-                  : "sequence" in change
-                    ? change.sequence.identity
-                    : "function" in change
-                      ? change.function.identity
-                      : "enum" in change
-                        ? change.enum.identity
-                        : "type" in change
-                          ? change.type.identity
-                          : "domain" in change
-                            ? change.domain.identity
-                            : "collation" in change
-                              ? change.collation.identity
-                              : "extension" in change
-                                ? { name: change.extension.name }
-                                : "eventTrigger" in change
-                                  ? { name: change.eventTrigger.name }
-                                  : "identity" in change.after
-                                    ? change.after.identity
-                                    : { name: change.after.name };
+                : "statistics" in change
+                  ? change.statistics.identity
+                  : "namespace" in change
+                    ? change.namespace.identity
+                    : "sequence" in change
+                      ? change.sequence.identity
+                      : "function" in change
+                        ? change.function.identity
+                        : "enum" in change
+                          ? change.enum.identity
+                          : "type" in change
+                            ? change.type.identity
+                            : "domain" in change
+                              ? change.domain.identity
+                              : "collation" in change
+                                ? change.collation.identity
+                                : "extension" in change
+                                  ? { name: change.extension.name }
+                                  : "eventTrigger" in change
+                                    ? { name: change.eventTrigger.name }
+                                    : "identity" in change.after
+                                      ? change.after.identity
+                                      : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -669,6 +685,21 @@ export const validateDatabase = (
       });
     }
     policies.add(id);
+  }
+  const statistics = new Set<string>();
+  for (const item of database.statistics ?? []) {
+    const id = statisticsKey(item);
+    if (statistics.has(id)) {
+      const { catalog, name, schema } = item.target;
+      const label = [catalog, schema, name].filter((part) => part !== undefined).join(".");
+      diagnostics.push({
+        code: "DuplicateStatistics",
+        message: `statistics "${item.name}" for table "${label}" already exists`,
+        side,
+        table: item.identity,
+      });
+    }
+    statistics.add(id);
   }
   const sequences = new Set<string>();
   for (const sequence of database.sequences ?? []) {
@@ -1258,6 +1289,39 @@ export const diffTriggers = (
   return changes;
 };
 
+/** An object on a table or view, paired with its key after the renames the migration applies. */
+interface OnTarget {
+  readonly name: string;
+  readonly target: TableIdentity;
+}
+
+/**
+ * The objects of `before` by their key after `renames`: they follow their renamed target. Those
+ * that follow a renamed relation come last, so they win a key over an object of a dropped relation
+ * that had the new name; `displaced` are the objects that lost it.
+ */
+const followTargets = <T extends OnTarget>(
+  before: readonly T[] | undefined,
+  renames: SequenceRenames,
+  key: (item: OnTarget) => string,
+) => {
+  const moved = (item: T) => renames.tables.has(tableKey(item.target));
+  const old = new Map<string, T>();
+  const displaced: T[] = [];
+  for (const item of [...(before ?? [])].sort((x, y) => Number(moved(x)) - Number(moved(y)))) {
+    const target = renames.tables.get(tableKey(item.target)) ?? item.target;
+    const id = key({ name: item.name, target });
+    const lost = old.get(id);
+    if (lost) {
+      displaced.push(lost);
+    }
+    old.set(id, item);
+  }
+  return { displaced, old };
+};
+
+const noSequenceRenames: SequenceRenames = { columns: new Map(), tables: new Map() };
+
 /**
  * Rule changes, paired by `ruleKey`. `renames` are the table and view renames the migration
  * applies: a rule follows its renamed target. There are no rule renames.
@@ -1265,24 +1329,10 @@ export const diffTriggers = (
 export const diffRules = (
   before: DatabaseSchema,
   after: DatabaseSchema,
-  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+  renames: SequenceRenames = noSequenceRenames,
 ): readonly RuleChange[] => {
-  const changes: RuleChange[] = [];
-  const moved = (rule: DatabaseRule) => renames.tables.has(tableKey(rule.target));
-  const old = new Map<string, DatabaseRule>();
-  // Rules that follow a renamed relation come last: they win a key over a rule of a dropped
-  // relation that had the new name.
-  for (const rule of [...(before.rules ?? [])].sort(
-    (a, b) => Number(moved(a)) - Number(moved(b)),
-  )) {
-    const target = renames.tables.get(tableKey(rule.target)) ?? rule.target;
-    const key = ruleKey({ name: rule.name, target });
-    const displaced = old.get(key);
-    if (displaced) {
-      changes.push({ _tag: "RuleRemoved", rule: displaced });
-    }
-    old.set(key, rule);
-  }
+  const { displaced, old } = followTargets(before.rules, renames, ruleKey);
+  const changes: RuleChange[] = displaced.map((rule) => ({ _tag: "RuleRemoved", rule }));
   const next = new Map((after.rules ?? []).map((item) => [ruleKey(item), item]));
   for (const [key, rule] of old) {
     if (!next.has(key)) {
@@ -1307,24 +1357,10 @@ export const diffRules = (
 export const diffPolicies = (
   before: DatabaseSchema,
   after: DatabaseSchema,
-  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+  renames: SequenceRenames = noSequenceRenames,
 ): readonly PolicyChange[] => {
-  const changes: PolicyChange[] = [];
-  const moved = (policy: DatabasePolicy) => renames.tables.has(tableKey(policy.target));
-  const old = new Map<string, DatabasePolicy>();
-  // Policies that follow a renamed table come last: they win a key over a policy of a dropped
-  // table that had the new name.
-  for (const policy of [...(before.policies ?? [])].sort(
-    (a, b) => Number(moved(a)) - Number(moved(b)),
-  )) {
-    const target = renames.tables.get(tableKey(policy.target)) ?? policy.target;
-    const key = policyKey({ name: policy.name, target });
-    const displaced = old.get(key);
-    if (displaced) {
-      changes.push({ _tag: "PolicyRemoved", policy: displaced });
-    }
-    old.set(key, policy);
-  }
+  const { displaced, old } = followTargets(before.policies, renames, policyKey);
+  const changes: PolicyChange[] = displaced.map((policy) => ({ _tag: "PolicyRemoved", policy }));
   const next = new Map((after.policies ?? []).map((item) => [policyKey(item), item]));
   for (const [key, policy] of old) {
     if (!next.has(key)) {
@@ -1337,6 +1373,38 @@ export const diffPolicies = (
       changes.push({ _tag: "PolicyAdded", policy });
     } else if (!schemaValueEqual(was.definition, policy.definition)) {
       changes.push({ _tag: "PolicyChanged", after: policy, before: was });
+    }
+  }
+  return changes;
+};
+
+/**
+ * Statistics changes, paired by `statisticsKey` (the identity: names are unique per schema).
+ * `renames` are the table renames the migration applies: statistics follow their renamed table.
+ * Statistics cannot change their table, so a different table is a removal and an addition.
+ */
+export const diffStatistics = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = noSequenceRenames,
+): readonly StatisticsChange[] => {
+  const changes: StatisticsChange[] = [];
+  const old = new Map((before.statistics ?? []).map((item) => [statisticsKey(item), item]));
+  const next = new Map((after.statistics ?? []).map((item) => [statisticsKey(item), item]));
+  const targetBefore = (item: DatabaseStatistics) =>
+    tableKey(renames.tables.get(tableKey(item.target)) ?? item.target);
+  for (const [key, statistics] of old) {
+    const now = next.get(key);
+    if (!now || tableKey(now.target) !== targetBefore(statistics)) {
+      changes.push({ _tag: "StatisticsRemoved", statistics });
+    }
+  }
+  for (const [key, statistics] of next) {
+    const was = old.get(key);
+    if (!was || tableKey(statistics.target) !== targetBefore(was)) {
+      changes.push({ _tag: "StatisticsAdded", statistics });
+    } else if (!schemaValueEqual(was.definition, statistics.definition)) {
+      changes.push({ _tag: "StatisticsChanged", after: statistics, before: was });
     }
   }
   return changes;
@@ -1646,6 +1714,29 @@ export const diffComments = (
   for (const [old, item] of pairs(before.sequences, after.sequences, identityKey, sequences)) {
     compare(old.comment, item.comment, { identity: item.identity, kind: "sequence" });
   }
+  for (const [old, item] of pairs(before.eventTriggers, after.eventTriggers, (item) => item.name)) {
+    compare(old.comment, item.comment, { kind: "eventTrigger", name: item.name });
+  }
+  for (const kind of ["rule", "policy"] as const) {
+    const key = kind === "rule" ? ruleKey : policyKey;
+    const { old } = followTargets(kind === "rule" ? before.rules : before.policies, renames, key);
+    for (const item of (kind === "rule" ? after.rules : after.policies) ?? []) {
+      const was = old.get(key(item));
+      if (was) {
+        compare(was.comment, item.comment, { kind, name: item.name, target: item.target });
+      }
+    }
+  }
+  const statistics = new Map((before.statistics ?? []).map((item) => [statisticsKey(item), item]));
+  for (const item of after.statistics ?? []) {
+    const was = statistics.get(statisticsKey(item));
+    if (
+      was &&
+      tableKey(renames.tables.get(tableKey(was.target)) ?? was.target) === tableKey(item.target)
+    ) {
+      compare(was.comment, item.comment, { identity: item.identity, kind: "statistics" });
+    }
+  }
   for (const [old, item] of pairs(before.functions, after.functions, functionKey)) {
     compare(old.comment, item.comment, {
       identity: item.identity,
@@ -1740,6 +1831,7 @@ export const diffDatabases = (
     }
     changes.push(...diffRules(before, after));
     changes.push(...diffPolicies(before, after));
+    changes.push(...diffStatistics(before, after));
     changes.push(...diffTriggers(before, after));
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));

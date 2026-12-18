@@ -80,6 +80,12 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("function", functionKey(target));
       case "trigger":
         return slot("trigger", resolvedTableKey(target.target), target.name);
+      // Interim (PGO-12-6 writes these kinds): lowering refuses models that comment on them.
+      case "eventTrigger":
+      case "policy":
+      case "rule":
+      case "statistics":
+        return undefined;
       case "viewColumn":
         return slot("viewColumn", resolvedTableKey(target.view), target.column);
       case "column": {

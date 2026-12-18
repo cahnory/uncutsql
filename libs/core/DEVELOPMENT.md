@@ -159,8 +159,8 @@ keeps `formatVersion: 2`.
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
 `DatabaseSchema.eventTriggers` holds `DatabaseEventTrigger { name, definition }`, the definition
-dialect-normalized. Absent and `[]` are the same value; names are unique per database. There is no
-`comment` yet (PGO-12).
+dialect-normalized. Absent and `[]` are the same value; names are unique per database. `comment` is
+optional (see Comments).
 
 - `validateDatabase`: `DuplicateEventTrigger` (a repeated name). `UndeclaredEventTrigger` is
   registered with the ADR 0036 codes and reported by dialect replay.
@@ -180,7 +180,7 @@ dialect-normalized. Absent and `[]` are the same value; names are unique per dat
 `DatabaseSchema.rules` holds `DatabaseRule { name, identity, target, definition }`: `target` is the
 table or view, `identity` the schema of the target and the name of the rule, `definition` dialect
 data that core never interprets. Absent and `[]` are the same value; `ruleKey` (target and name) is
-unique. There is no `comment` yet (PGO-12).
+unique. `comment` is optional (see Comments).
 
 - `validateDatabase`: `DuplicateRule` (a repeated `ruleKey`). `UndeclaredRule` is registered with
   the ADR 0036 codes and reported by dialect replay.
@@ -200,7 +200,7 @@ unique. There is no `comment` yet (PGO-12).
 `DatabaseSchema.policies` holds `DatabasePolicy { name, identity, target, definition }`: `target` is
 the table, `identity` the schema of the target and the name of the policy, `definition` dialect data
 that core never interprets. Absent and `[]` are the same value; `policyKey` (target and name) is
-unique. There is no `comment` yet (PGO-12).
+unique. `comment` is optional (see Comments).
 
 - `validateDatabase`: `DuplicatePolicy` (a repeated `policyKey`). `UndeclaredPolicy` is registered
   with the ADR 0036 codes and reported by dialect replay.
@@ -213,6 +213,26 @@ unique. There is no `comment` yet (PGO-12).
   (`UnsupportedPolicy`); PostgreSQL writes it (PGO-10-4).
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `policies` key. Breaking for exhaustive consumers.
+
+### Statistics
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decisions 2.1 and 14.
+`DatabaseSchema.statistics` holds `DatabaseStatistics { comment?, definition, identity, name, target }`:
+`target` is the table, `identity` the schema and name of the statistics, `definition` dialect data
+that core never interprets. Absent and `[]` are the same value. `statisticsKey` is the identity:
+statistics names are unique per schema, whatever their table.
+
+- `validateDatabase`: `DuplicateStatistics` (a repeated identity).
+- `diffDatabases` pairs by `statisticsKey` (`diffStatistics`), following table renames, and compares
+  definitions with `schemaValueEqual`: `StatisticsAdded`, `StatisticsRemoved`, `StatisticsChanged`.
+  Statistics cannot change table: a different table (after renames) is a removal and an addition.
+- Procedures: `CreateStatistics`, `DropStatistics` and `AlterStatistics`; `planDownMigration` swaps
+  them. `statisticsObjects(...models)` lists them once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedStatistics`). Until PGO-12-4 and PGO-12-6, PostgreSQL refuses it too, and refuses a
+  comment on a rule, policy or event trigger (`UnsupportedComment`).
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `statistics` key. Breaking for exhaustive consumers.
 
 ### Types, domains and collations
 
@@ -266,7 +286,8 @@ writers omit the field when it would be empty. Core never reads column types.
 
 `DatabaseTable`, `DatabaseColumn`, `DatabaseView`, `DatabaseIndex`, `Constraint`,
 `DatabaseSequence`, `DatabaseFunction`, `DatabaseEnum`, `DatabaseNamespace`, `DatabaseTrigger` and
-`DatabaseExtension` have an optional `comment`
+`DatabaseExtension`, `DatabaseEventTrigger`, `DatabaseRule`, `DatabasePolicy` and
+`DatabaseStatistics` have an optional `comment`
 ([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 2): non-empty text, compared
 exactly. `DatabaseView.columnComments` holds view column comments by output column name; core does
 not check the names against the view. Writers omit both fields when empty.
@@ -284,6 +305,14 @@ not check the names against the view. Writers omit both fields when empty.
   constraint whose properties change (a renamed column in a table constraint) is not paired, so a
   dialect that keeps it must compare its comments itself. Equal column constraints of two columns
   have equal targets.
+- Comment kinds of ADR 0061 Decision 14 (planner decision): `CommentTarget` has `eventTrigger`
+  (`name`), `rule` and `policy` (`name`, `target` table) and `statistics` (`identity`); `commentObject`
+  labels them `event trigger e`, `rule r on s.t`, `policy p on s.t` and `statistics s.n`. Their own
+  `*Changed` changes ignore `comment`, so a comment-only difference gives exactly one
+  `CommentChanged`, as for triggers and sequences; `diffComments` pairs them as their own diff does,
+  across table renames. Types, domains and collations keep their comment inside `diffObjects` (their
+  `*Changed` changes) and get no `CommentTarget` kind. Procedures and aggregates use the `function`
+  target.
 - Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
   the target as before the table, column, sequence and enum renames.
 - Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.

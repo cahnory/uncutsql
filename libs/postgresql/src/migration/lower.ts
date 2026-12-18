@@ -6,6 +6,7 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
+  statisticsObjects,
   tableKey,
   triggerKey,
 } from "@uncutsql/core";
@@ -1537,6 +1538,34 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
+    // ADR 0061 Decision 14: statistics, and comments on rules, policies and event triggers, are
+    // refused by name until PGO-12-4 and PGO-12-6 write them.
+    const unwritten = [
+      ...statisticsObjects(declaredBefore, afterModel).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedStatistics",
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: extended statistics are not supported in PostgreSQL yet; remove the statistics`,
+        table: item.identity,
+      })),
+      ...[declaredBefore, afterModel].flatMap((model) => [
+        ...[...(model.rules ?? []), ...(model.policies ?? [])]
+          .filter((item) => item.comment !== undefined)
+          .map((item): MigrationDiagnostic => ({
+            code: "UnsupportedComment",
+            message: `The comment on ${item.name} on ${item.target.name} cannot be written yet; remove the comment`,
+            table: item.identity,
+          })),
+        ...(model.eventTriggers ?? [])
+          .filter((item) => item.comment !== undefined)
+          .map((item): MigrationDiagnostic => ({
+            code: "UnsupportedComment",
+            message: `The comment on event trigger ${item.name} cannot be written yet; remove the comment`,
+            table: { name: item.name },
+          })),
+      ]),
+    ];
+    if (unwritten.length) {
+      return yield* fail(unwritten);
+    }
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
     // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.

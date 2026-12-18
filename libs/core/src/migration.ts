@@ -23,6 +23,7 @@ import type {
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -112,6 +113,15 @@ export type MigrationProcedure =
       readonly _tag: "AlterPolicy";
       readonly after: DatabasePolicy;
       readonly before: DatabasePolicy;
+    }
+  | {
+      readonly _tag: "CreateStatistics" | "DropStatistics";
+      readonly statistics: DatabaseStatistics;
+    }
+  | {
+      readonly _tag: "AlterStatistics";
+      readonly after: DatabaseStatistics;
+      readonly before: DatabaseStatistics;
     }
   | { readonly _tag: "CreateTrigger" | "DropTrigger"; readonly trigger: DatabaseTrigger }
   | {
@@ -256,6 +266,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "PolicyChanged":
         return { _tag: "AlterPolicy", after: change.after, before: change.before };
+      case "StatisticsAdded":
+      case "StatisticsRemoved":
+        return {
+          _tag: change._tag === "StatisticsAdded" ? "CreateStatistics" : "DropStatistics",
+          statistics: change.statistics,
+        };
+      case "StatisticsChanged":
+        return { _tag: "AlterStatistics", after: change.after, before: change.before };
       case "SequenceAdded":
       case "SequenceRemoved":
         return {
@@ -344,6 +362,8 @@ const targetBeforeRenames = (up: DatabaseMigration) => {
       case "constraint":
         return { ...target, table: renamed(tables, target.table) };
       case "trigger":
+      case "rule":
+      case "policy":
         return { ...target, target: renamed(tables, target.target) };
       default:
         return target;
@@ -552,6 +572,13 @@ export const planDownMigration = (
           _tag: step._tag === "CreatePolicy" ? "DropPolicy" : "CreatePolicy",
         });
         break;
+      case "CreateStatistics":
+      case "DropStatistics":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateStatistics" ? "DropStatistics" : "CreateStatistics",
+        });
+        break;
       case "CreateTrigger":
       case "DropTrigger":
         procedures.push({
@@ -575,6 +602,7 @@ export const planDownMigration = (
       case "ReplaceTrigger":
       case "ReplaceRule":
       case "AlterPolicy":
+      case "AlterStatistics":
         procedures.push(swap(step));
         break;
       case "AlterTable":

@@ -10670,6 +10670,17 @@ export const fromDatabaseSchema = (
     }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
+    // ADR 0061 Decision 14: extended statistics are refused until PGO-12-4 replays and writes them.
+    if (model.statistics?.length) {
+      return yield* refuse(
+        model.statistics
+          .map(
+            (item) =>
+              `Statistics ${item.name} on ${item.target.name} cannot be written: extended statistics are not supported in PostgreSQL yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }
