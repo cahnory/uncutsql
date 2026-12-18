@@ -339,10 +339,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
     "conversion public.my_conversion",
   ],
-  [
-    "CREATE TABLE t (a integer, b integer); CREATE STATISTICS st ON a, b FROM t",
-    "extended statistics public.st",
-  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
 
@@ -3615,6 +3611,7 @@ const modelKinds = [
   "functions",
   "namespaces",
   "sequences",
+  "statistics",
   "tables",
   "triggers",
   "views",

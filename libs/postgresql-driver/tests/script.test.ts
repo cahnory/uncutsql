@@ -164,6 +164,11 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
     "CREATE CONSTRAINT TRIGGER c AFTER INSERT ON app.account DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()",
     "DROP TRIGGER t ON app.account",
+    // ADR 0061 Decision 14.2: extended statistics.
+    "CREATE STATISTICS app.s (ndistinct) ON a, b FROM app.account",
+    "ALTER STATISTICS app.s SET STATISTICS 100",
+    "ALTER STATISTICS app.s OWNER TO CURRENT_USER",
+    "DROP STATISTICS IF EXISTS app.s",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",

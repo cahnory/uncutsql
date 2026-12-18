@@ -98,6 +98,16 @@ const trigger: Row = {
   schema: "s",
   table: "t",
 };
+const statistics: Row = {
+  kinds: "dfm",
+  name: "st",
+  role: null,
+  schema: "s",
+  table: "t",
+  tableSchema: "s",
+  target: null,
+  terms: "a, b",
+};
 const view: Row = { definition: " SELECT 1;", name: "v", schema: "s" };
 const comment = (kind: string, name: string, sub: string | null = null): Row => ({
   comment: "old",
@@ -204,6 +214,15 @@ const cases: readonly Case[] = [
     entry: "functions",
     object: "function s.f(x integer)",
     row: fn,
+  },
+  {
+    changed: {
+      line: "kinds d instead of dfm; target 100 instead of none; role owner instead of none",
+      row: { ...statistics, kinds: "d", role: "owner", target: 100 },
+    },
+    entry: "statistics",
+    object: "statistics s.st",
+    row: statistics,
   },
   {
     changed: { line: "enabled D instead of O", row: { ...trigger, enabled: "D" } },
@@ -364,6 +383,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "identity sequence of column s.t.c",
       "sequence s.q",
       "function s.f(x integer)",
+      "statistics s.st",
       "trigger s.t.g",
       "view s.v",
       "comment on table s.t",

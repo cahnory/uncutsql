@@ -49,6 +49,7 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
+import { byStatistics, statisticsStatements } from "../model/statistics.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
 import {
@@ -1100,6 +1101,22 @@ const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
   };
 };
 
+/**
+ * Statistics without their owner, which ownership leaves outside verification, with each
+ * expression reduced to its presence (`null`): the catalog deparses them in its own spelling, as
+ * it does a check constraint (ADR 0061 Decision 14.2).
+ */
+const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
+  const { expressions, [ownerOption]: _owner, ...definition } = item.definition;
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(Array.isArray(expressions) ? { expressions: expressions.map(() => null) } : {}),
+    },
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -1261,6 +1278,9 @@ export const canonicalDatabaseSchema = (
     // Checks the shape of every policy before it is read.
     yield* policyStatements(model);
     const policies = [...(model.policies ?? [])].toSorted(byPolicy);
+    // Checks the shape of every statistics object before it is read.
+    yield* statisticsStatements(model);
+    const statistics = (model.statistics ?? []).map(canonicalStatistics).toSorted(byStatistics);
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -1277,5 +1297,6 @@ export const canonicalDatabaseSchema = (
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),
+      ...(statistics.length ? { statistics } : {}),
     };
   });

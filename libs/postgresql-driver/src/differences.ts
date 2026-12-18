@@ -80,7 +80,7 @@ const commentName = (row: Row): string => {
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
 };
 
-/** The thirteen entries, in the order of their lines. */
+/** The fourteen entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
   schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
@@ -152,6 +152,15 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     },
     kind: () => "function",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["identityArguments"]})`,
+  },
+  statistics: {
+    ...columns("schema", "name"),
+    attributes: {
+      table: (row) => `${row["tableSchema"]}.${row["table"]}`,
+      ...sameNames("terms", "kinds", "target", "role"),
+    },
+    // Listed even when its table is gone: its schema and name are its own.
+    kind: () => "statistics",
   },
   triggers: {
     ...columns("schema", "table", "name"),

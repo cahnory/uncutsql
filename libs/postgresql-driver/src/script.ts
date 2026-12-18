@@ -282,6 +282,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
         second === "domain" ||
         second === "collation" ||
+        // ADR 0061 Decision 14.2: extended statistics are created, altered and dropped.
+        second === "statistics" ||
         // ADR 0061 Decision 3: `OR REPLACE`, the persistence prefixes (as for tables) and `RECURSIVE`.
         createsView(tokens) ||
         // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
@@ -311,6 +313,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "procedure" ||
         second === "routine" ||
         second === "trigger" ||
+        second === "statistics" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
@@ -334,7 +337,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0061 Decision 7: `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`.
         second === "function" ||
         second === "procedure" ||
-        second === "routine"
+        second === "routine" ||
+        // ADR 0061 Decision 14.2: `ALTER STATISTICS … SET STATISTICS`, `OWNER TO`, `RENAME TO`, `SET SCHEMA`.
+        second === "statistics"
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":

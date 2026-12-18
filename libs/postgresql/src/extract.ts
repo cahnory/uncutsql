@@ -13,6 +13,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseSchema,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
@@ -44,6 +45,7 @@ import { partitionKeyModel } from "./model/partitioning.ts";
 import { partitionLinkOf } from "./model/partitions.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import { withoutQualifiers } from "./model/statistics.ts";
 import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
 import { viewIndexes } from "./model/view-indexes.ts";
 import {
@@ -105,6 +107,8 @@ export interface ExtractDefinitions {
   readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_partkeydef` of each partitioned table, such as `RANGE (a, (b + 1))`; `name` is the table. */
   readonly partitionKeys?: readonly (DeparsedDefinition & RelationName)[];
+  /** `pg_get_statisticsobjdef` of each statistics object, a whole statement; `name` is the object. */
+  readonly statistics?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
   readonly triggers?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_viewdef` of each view and materialized view. */
@@ -260,6 +264,9 @@ export const restoreDefinitions = (
     const viewTexts = byName(definitions.views, (item) => relationKey(item.schema, item.name));
     const functionTexts = byName(definitions.functions, (item) => item.key);
     const functionBodyTexts = byName(definitions.functionBodies, (item) => item.key);
+    const statisticsTexts = byName(definitions.statistics, (item) =>
+      relationKey(item.schema, item.name),
+    );
     const triggerTexts = byName(definitions.triggers, (item) =>
       memberKey(item.schema, item.table, item.name),
     );
@@ -631,6 +638,39 @@ export const restoreDefinitions = (
           : { ...trigger, definition: { ...properties, when: value(statement.when) } };
       });
 
+    /** The statistics with the expressions the model holds as presence only, or `undefined` once refused. */
+    const restoreStatistics = (
+      item: DatabaseStatistics,
+    ): Effect.Effect<DatabaseStatistics | undefined> =>
+      Effect.gen(function* () {
+        const definition = item.definition as Properties;
+        if (!Array.isArray(definition["expressions"])) {
+          return item;
+        }
+        const names = [item.identity.schema!, item.name];
+        const text = statisticsTexts.get(relationKey(item.identity.schema!, item.name));
+        const kind = "statistics definition";
+        const statement = yield* read(kind, names, text, grammar.createStatistics);
+        if (statement === undefined) {
+          return undefined;
+        }
+        const expressions = statement.terms.flatMap((term) =>
+          term._tag === "StatisticsExpression"
+            ? [withoutQualifiers(term.expression, item.target)]
+            : [],
+        );
+        if (
+          expressions.length !== definition["expressions"].length ||
+          expressions.some((found) => found.foreign !== undefined)
+        ) {
+          return refuse(kind, names, "its expressions are not those of the catalog", text);
+        }
+        return {
+          ...item,
+          definition: { ...definition, expressions: expressions.map((found) => value(found.node)) },
+        };
+      });
+
     const domainDefaultTexts = byName(definitions.domainDefaults, (item) =>
       relationKey(item.schema, item.name),
     );
@@ -714,10 +754,12 @@ export const restoreDefinitions = (
     const views = present(yield* Effect.forEach(model.views ?? [], restoreView));
     const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
     const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
+    const statistics = present(yield* Effect.forEach(model.statistics ?? [], restoreStatistics));
     const {
       collations: _collations,
       domains: _domains,
       functions: _functions,
+      statistics: _statistics,
       triggers: _triggers,
       views: _views,
       ...rest
@@ -728,6 +770,7 @@ export const restoreDefinitions = (
         ...(collations.length ? { collations } : {}),
         ...(domains.length ? { domains } : {}),
         ...(functions.length ? { functions } : {}),
+        ...(statistics.length ? { statistics } : {}),
         tables,
         ...(views.length ? { views } : {}),
         ...(triggers.length ? { triggers } : {}),
@@ -1074,11 +1117,12 @@ const assignment = (
         return relation(statement.table, statement.schema);
       case "CreateStatistics":
         return relation(statement.table, statement.tableSchema);
-      // The table of a statistics object is not named: it goes with the schemas.
+      // The table of a statistics object is not named: it goes with the table that creates it.
       case "AlterStatisticsOwner":
       case "AlterStatisticsRename":
       case "AlterStatisticsSetSchema":
       case "AlterStatisticsSetTarget":
+        return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
       case "DropStatistics":
         return category("0-schemas");
       case "CommentOn": {

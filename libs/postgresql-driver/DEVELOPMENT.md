@@ -479,7 +479,7 @@ enum is refused instead (see Enums).
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
 `operator class`, `operator family`, `text search configuration`, `text search dictionary`,
-`text search parser`, `text search template`, `conversion` and `extended statistics`.
+`text search parser`, `text search template` and `conversion`. Extended statistics are modelled (see "Statistics").
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
@@ -854,6 +854,24 @@ Layout: `extract` writes each table that inherits in its own part, after its par
 - `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; `extract` writes collations and domains.
 - The `constraints` entry of the catalog fingerprint holds rows of types `dc`, `dd` and `cl`.
 - The script check allows `CREATE|ALTER|DROP DOMAIN|COLLATION`.
+
+## Statistics (PGO-12-7)
+
+ADR 0061 Decision 14.2, ADR 0046 Decision 2.1; the planner decision of [libs/postgresql DEVELOPMENT.md](../postgresql/DEVELOPMENT.md) "Comment migrations" > "Driver scope": the driver reads extended statistics only.
+
+**Allowlist.** `CREATE STATISTICS`, `ALTER STATISTICS` and `DROP STATISTICS` run in the migration transaction (`script.ts`); `commentKinds` already holds `statistics`.
+
+**Read** (`inspect.ts`, `statistics` query and `statisticsModel`). One row per `pg_statistic_ext` in a managed schema, extension members skipped (`notExtensionOwned`). `columns` follow `stxkeys` in key order; the expressions are held as presence only (`expressions: [null, …]`, the count taken from `pg_get_statisticsobjdef` parsed by the dialect), as a check constraint's is; `postgresql:kinds` is absent when `stxkind` has the three default kinds or none (a single expression); `postgresql:statisticsTarget` is absent when `stxstattarget` is NULL; the comment is `description("pg_statistic_ext", …)`. Statistics on a table the model lacks (unmanaged schema, extension table, other relation kinds) are `unsupported("statistics", schema, name)`; `unitAddresses` keeps `pg_statistic_ext`, so `extract` drops them with a refused table.
+
+**Canonical form.** `canonicalDatabaseSchema` now keeps `statistics`, sorted, without `postgresql:owner` (ownership is not read, as for types) and with each expression reduced to `null`. The expressions themselves are drift in the fingerprint (`terms`). `extract` reads `pg_get_statisticsobjdef` under `search_path = pg_catalog` and `restoreDefinitions` parses it into the resolved expressions replay stores (`ExtractDefinitions.statistics`); `schemaParts` writes `ALTER STATISTICS` in the part of the `CREATE STATISTICS` it follows.
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). A `statistics` entry: schema, name, table schema and table, `terms` (`pg_get_statisticsobjdef_columns`), `kinds` (`stxkind` letters), `target` and `role` (`NULLIF(pg_get_userbyid(stxowner), current_user)`); the `comments` entry covers `COMMENT ON STATISTICS`. Object differences print `changed statistics s.n: target 100 instead of none; role r instead of none`. A statistics object is listed even when its table is gone, since its schema and name are its own.
+
+**Tests.** `tests/statistics.native.test.ts` (inspect equals replay on a table, a materialized view and a partitioned table, extension-owned skipped, fingerprint, apply of `CREATE`, `ALTER SET STATISTICS` and `COMMENT ON STATISTICS` compared with `pg_statistic_ext` and `pg_description`, desired verification, extract round trip); `tests/script.test.ts`; `tests/differences.test.ts`; the fixtures `statistics-*` (nine) moved from `migrations-driver-pending` to `migrations` (H2 and native apply).
+
+**Known limits.** Rules, policies, row-level security, aggregates and event triggers are still refused by `inspect`, so the `comments-objects-*` fixtures stay in `migrations-driver-pending` until they are read.
+
+**Breaking changes.** `inspect` no longer refuses `extended statistics`; the catalog fingerprint has a `statistics` entry and a `statistics` row in `comments`, so history rows written before differ only for databases with statistics (a row without the entry reads as empty); `canonicalDatabaseSchema` keeps `statistics`.
 
 ## Targets
 

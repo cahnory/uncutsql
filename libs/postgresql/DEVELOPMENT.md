@@ -4783,6 +4783,8 @@ Codec `codecs/statistics.ts` (`CreateStatistics`, `AlterStatistics*`, `DropStati
 
 **Breaking changes.** `PostgresqlStatementMembers` gains `ALTER_STATISTICS`, `DROP_STATISTICS` and `STATISTICS`, and `Statement` the statistics statements; `fromDatabaseSchema` no longer refuses `statistics`; `Structure` and the replay state gain `statistics`.
 
+**Driver** (PGO-12-7). `canonicalDatabaseSchema` keeps `statistics`, sorted, without `postgresql:owner` and with each expression reduced to `null` (presence only, as a check's). `restoreDefinitions` takes `ExtractDefinitions.statistics` (`pg_get_statisticsobjdef`) and restores the expressions; `schemaParts` puts `ALTER STATISTICS` in the part of the `CREATE STATISTICS` it follows. See the driver's DEVELOPMENT.md, "Statistics".
+
 ## Statistics in a migration (PGO-12-4)
 
 ADR 0061 Decisions 2.5 and 14.2. `statisticsOperations` (`migration/statistics.ts`, called by `lowerMigration`) works on the `statistics` procedures as `policyOperations` does for policies:
@@ -4794,7 +4796,7 @@ ADR 0061 Decisions 2.5 and 14.2. `statisticsOperations` (`migration/statistics.t
 - **Retype.** `ALTER COLUMN TYPE` rebuilds statistics that read the column and keeps their owner and terms, not their target (PostgreSQL 18.7, native fixture `statistics-retype`); a recorded target is written again right after.
 - **Enum rebuilds.** A kept statistics object that reads a rebuilt enum is refused as a policy is.
 - **Changed.** `UnsupportedStatistics` is gone from PostgreSQL's lowering (its fixture `unsupported/unsupported-statistics` with it); `MigrationOperation` gains `CreateStatistics`, `AlterStatistics` and `DropStatistics`; the native catalog snapshot gains `statistics` (`pg_statistic_ext`: definition, target, owner).
-- **Tests.** `tests/statistics-migrations.test.ts`; fixtures `migrations-driver-pending/statistics-create`, `-alter`, `-recreate`, `-function`, `-matview`, `-retype`, `-rename`, `-move` and `-schema-rename` (the driver does not read statistics until PGO-12-7) run natively up and down.
+- **Tests.** `tests/statistics-migrations.test.ts`; fixtures `migrations/statistics-create`, `-alter`, `-recreate`, `-function`, `-matview`, `-retype`, `-rename`, `-move` and `-schema-rename` (moved from `migrations-driver-pending` by PGO-12-7: they apply through the driver too).
 
 ## Row security in data flows (PGO-10-3)
 

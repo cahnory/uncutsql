@@ -3,7 +3,7 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Data, Effect } from "effect";
 
-import { functionKey, triggerKey } from "@uncutsql/core";
+import { functionKey, tableKey as identityKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseCollation,
@@ -16,6 +16,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -26,6 +27,7 @@ import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import {
   accessMethodExtension,
   columnDefaultsKey,
+  dialect,
   extensionOperatorClass,
   extensionType,
   identitySequenceName,
@@ -137,7 +139,6 @@ export const unmodeledCatalogs = [
   ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
   ["text search template", "pg_ts_template", "tmplnamespace", "tmplname"],
   ["conversion", "pg_conversion", "connamespace", "conname"],
-  ["extended statistics", "pg_statistic_ext", "stxnamespace", "stxname"],
 ] as const;
 
 /**
@@ -684,6 +685,29 @@ const queries = (scope: readonly string[]) => ({
     WHERE t.typtype = 'p' AND NOT t.typisdefined AND ${managedNamespace("n", scope)}
       AND ${notExtensionOwned("pg_type", "t.oid")}
     ORDER BY n.nspname, t.typname`,
+  // ADR 0061 Decision 14.2: extended statistics. The terms are read as `stxkeys` gives the columns
+  // and the deparsed definition gives the expressions, which the model holds as presence only (as
+  // a check constraint's); `extract` restores them. `managed` tells whether the table is in the
+  // model.
+  statistics: `
+    SELECT n.nspname AS schema, s.stxname AS name, tn.nspname AS "tableSchema",
+      c.relname AS "table", c.relkind AS "tableKind",
+      ARRAY(SELECT a.attname::text FROM unnest(s.stxkeys::smallint[]) WITH ORDINALITY k(attnum, i)
+        JOIN pg_attribute a ON a.attrelid = s.stxrelid AND a.attnum = k.attnum
+        ORDER BY k.i) AS columns,
+      cardinality(s.stxkeys::smallint[]) AS "columnCount",
+      array_to_string(s.stxkind, '') AS kinds, s.stxstattarget AS target,
+      pg_get_statisticsobjdef(s.oid) AS definition,
+      (${managedNamespace("tn", scope)} AND ${notHistory("tn", "c")}
+        AND ${notExtensionRelation("c")}) AS managed,
+      ${unitAddress("pg_statistic_ext", "s.oid")} AS unit,
+      ${description("pg_statistic_ext", "s.oid")} AS comment
+    FROM pg_statistic_ext s
+    JOIN pg_namespace n ON n.oid = s.stxnamespace
+    JOIN pg_class c ON c.oid = s.stxrelid
+    JOIN pg_namespace tn ON tn.oid = c.relnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
+    ORDER BY n.nspname, s.stxname`,
   // ADR 0027 Decision 5. `tgargs` holds each argument followed by a NUL, so it is read as hex.
   triggers: `
     SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit,
@@ -2301,6 +2325,58 @@ const triggerType = {
 } as const;
 
 /** The model of a live trigger in the shape of `canonicalDatabaseSchema`. */
+/**
+ * The model of a live statistics object (ADR 0061 Decision 14.2) as replay holds it: the columns
+ * in the order of `stxkeys`, the expressions as presence only (the count read from the deparsed
+ * definition; `extract` restores them), the kinds when they are not all the default ones, the
+ * target when it is not the default. Statistics on a table the model lacks are refused.
+ */
+const statisticsModel = (row: Row): Effect.Effect<DatabaseStatistics, RefusalError> =>
+  Effect.gen(function* () {
+    const refuse = () => unsupported("statistics", row["schema"], row["name"]);
+    if (row["managed"] !== true || !["m", "p", "r"].includes(text(row["tableKind"]))) {
+      return yield* refuse();
+    }
+    const statements = yield* dialect.parse(text(row["definition"])).pipe(Effect.mapError(refuse));
+    const statement = statements[0];
+    if (statements.length !== 1 || statement?._tag !== "CreateStatistics") {
+      return yield* refuse();
+    }
+    const columns = strings(row["columns"]);
+    const expressions = statement.terms.length - columns.length;
+    if (expressions < 0 || columns.length !== Number(row["columnCount"])) {
+      return yield* refuse();
+    }
+    // `stxkind` lists `e` for expressions: the kinds the statement names are the other letters.
+    const kinds = (
+      [
+        ["d", "ndistinct"],
+        ["f", "dependencies"],
+        ["m", "mcv"],
+      ] as const
+    )
+      .filter(([letter]) => text(row["kinds"]).includes(letter))
+      .map(([, kind]) => kind);
+    const name = text(row["name"]);
+    const target = row["target"];
+    return {
+      ...commentOf(row),
+      definition: {
+        ...(columns.length === 0 ? {} : { columns }),
+        ...(expressions === 0
+          ? {}
+          : { expressions: Array.from({ length: expressions }, () => null) }),
+        ...(kinds.length === 0 || kinds.length === 3 ? {} : { "postgresql:kinds": kinds }),
+        ...(typeof target === "number" && target >= 0
+          ? { "postgresql:statisticsTarget": target }
+          : {}),
+      },
+      identity: { name, schema: text(row["schema"]) },
+      name,
+      target: { name: text(row["table"]), schema: text(row["tableSchema"]) },
+    };
+  });
+
 const triggerModel = (row: Row): DatabaseTrigger => {
   const schema = text(row["schema"]);
   const name = text(row["name"]);
@@ -2688,6 +2764,16 @@ const buildModel = (
         return unitOf(collection, row, "trigger", model, row["schema"], row["table"], row["name"]);
       })
       .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
+    const statistics: DatabaseStatistics[] = [];
+    for (const row of rows.statistics.filter((row) => !isOmitted(collection, row))) {
+      const model = yield* attempt(collection, row, () => statisticsModel(row));
+      if (model !== undefined) {
+        statistics.push(unitOf(collection, row, "statistics", model, row["schema"], row["name"]));
+      }
+    }
+    statistics.sort((left, right) =>
+      compareCodePoints(identityKey(left.identity), identityKey(right.identity)),
+    );
     const extensions = rows.extensions
       .map((row): DatabaseExtension =>
         // The default entry has no schema and no version, as replay holds it.
@@ -2768,6 +2854,7 @@ const buildModel = (
       tables,
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
+      ...(statistics.length ? { statistics } : {}),
     };
   });
 

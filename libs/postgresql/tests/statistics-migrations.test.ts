@@ -1,5 +1,5 @@
 // Statistics in a migration (ADR 0061 Decisions 2.5 and 14.2, PGO-12-4): what `generate` writes and
-// in which order. The fixtures `migrations-driver-pending/statistics-*` run natively, up and down.
+// in which order. The fixtures `migrations/statistics-*` run natively, up and down, through the driver.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

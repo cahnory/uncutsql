@@ -89,6 +89,11 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
       UNION ALL
+      SELECT 'statistics', n.nspname, s.stxname, NULL, ${description("pg_statistic_ext", "s.oid")}
+      FROM pg_statistic_ext s
+      JOIN pg_namespace n ON n.oid = s.stxnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
+      UNION ALL
       SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
       FROM pg_type t
       JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -255,6 +260,20 @@ const queries = (scope: readonly string[]) => ({
     ) o ON true
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
+    ORDER BY 1, 2`,
+  // ADR 0061 Decision 14.2: extended statistics. The terms are the columns and expressions as
+  // `pg_get_statisticsobjdef_columns` deparses them, the kinds the letters of `stxkind`, the target
+  // `stxstattarget` (NULL is the default) and the role the owner unless it is the running role.
+  statistics: `
+    SELECT n.nspname AS schema, s.stxname AS name, tn.nspname AS "tableSchema",
+      c.relname AS "table", pg_get_statisticsobjdef_columns(s.oid) AS terms,
+      array_to_string(s.stxkind, '') AS kinds, s.stxstattarget AS target,
+      NULLIF(pg_get_userbyid(s.stxowner), current_user) AS role
+    FROM pg_statistic_ext s
+    JOIN pg_namespace n ON n.oid = s.stxnamespace
+    JOIN pg_class c ON c.oid = s.stxrelid
+    JOIN pg_namespace tn ON tn.oid = c.relnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY 1, 2`,
   // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
   // table and the deferral options; `extensions` are those the trigger depends on (type x).
