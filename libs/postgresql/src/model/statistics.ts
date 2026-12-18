@@ -101,7 +101,7 @@ export const statisticsExpressions = (item: DatabaseStatistics): readonly unknow
     | undefined) ?? [];
 
 /** What a statistics object holds, as the model keeps it. */
-const statisticsParts = (item: DatabaseStatistics) => {
+export const statisticsParts = (item: DatabaseStatistics) => {
   const definition = item.definition as Readonly<Record<string, unknown>>;
   return {
     columns: (definition["columns"] as readonly string[] | undefined) ?? [],

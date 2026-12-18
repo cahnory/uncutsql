@@ -430,7 +430,7 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
-import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
+import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import {
   declarationOf,
@@ -4462,6 +4462,19 @@ const replayWalk = (
           }
         }
         copyComments(identity, modelled.likes);
+        // INCLUDING STATISTICS copies each source's statistics objects, after the table (ADR 0061 14.3).
+        for (const { copy } of modelled.likes) {
+          if (copy.flags.statistics) {
+            const copies = likeStatistics(
+              [...statistics.values()].filter((item) => tableKey(item.target) === copy.key),
+              identity,
+              (name) => statistics.has(tableKey({ name, schema: identity.schema! })),
+            );
+            for (const item of copies) {
+              statistics.set(tableKey(item.identity), item);
+            }
+          }
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||

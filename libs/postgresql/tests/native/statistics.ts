@@ -126,6 +126,21 @@ const scripts: readonly (readonly [name: string, sql: string])[] = [
      DROP FUNCTION f(int) CASCADE; DROP ROUTINE g(int) CASCADE; DROP TYPE color CASCADE; DROP SCHEMA r CASCADE;
      DROP EXTENSION citext CASCADE;`,
   ],
+  [
+    "LIKE … INCLUDING STATISTICS and ALL copy each object with its derived name, kinds and expressions; EXCLUDING copies none",
+    `CREATE STATISTICS g1 ON a, b FROM t; CREATE STATISTICS ON a, (a + b) FROM t; CREATE STATISTICS (ndistinct) ON lower(c), a FROM t;
+     ALTER STATISTICS g1 SET STATISTICS 100; CREATE TABLE x (LIKE t INCLUDING STATISTICS); CREATE TABLE y (LIKE t INCLUDING ALL);
+     CREATE TABLE z (LIKE t EXCLUDING STATISTICS); CREATE TABLE w (LIKE t INCLUDING ALL EXCLUDING STATISTICS);`,
+  ],
+  [
+    "LIKE … INCLUDING STATISTICS into another schema, past a name another object has",
+    `CREATE STATISTICS x_a_b_stat ON c, d FROM t; CREATE STATISTICS ON a, b FROM t;
+     CREATE TABLE x (LIKE t INCLUDING STATISTICS); CREATE TABLE s.x (LIKE t INCLUDING STATISTICS);`,
+  ],
+  [
+    "LIKE … INCLUDING STATISTICS from a materialized view",
+    `CREATE STATISTICS ON a, b FROM m; CREATE TABLE x (LIKE m INCLUDING STATISTICS);`,
+  ],
 ];
 
 /** The statistics as the catalog shows them, by names and definitions PostgreSQL prints. */
