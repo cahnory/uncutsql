@@ -290,14 +290,14 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 ### PGO-10 — Policies and row-level security
 
 - [x] Core: the `policies` list; `diff` compares it.
-      Done: `DatabaseSchema.policies` with changes and procedures; SQLite, MySQL, MariaDB, DuckDB and PostgreSQL refuse them until PGO-10-2 and PGO-10-4 (`libs/core/DEVELOPMENT.md` "Policies").
+      Done: `DatabaseSchema.policies` with changes and procedures (`libs/core/DEVELOPMENT.md` "Policies").
 - [x] `CREATE POLICY` with `AS`, `FOR`, `TO` (roles recorded as written), `USING`, `WITH CHECK`; `ALTER POLICY` every form; `DROP POLICY` with options (ADR 0061 Decision 12.1).
-      Done (PGO-10-2): codec, replay with PostgreSQL 18.7's checks, dependencies, renames and write-back; the two `TO` probes stay blocked by their roles setup (`libs/postgresql/DEVELOPMENT.md` "Policies").
+      Done (PGO-10-2): codec, replay, dependencies, renames and write-back; the two `TO` probes stay blocked by their roles setup (`libs/postgresql/DEVELOPMENT.md` "Policies").
 - [x] Row security in data flows when it is enabled: reads and matched rows `filtered` by an `OpaqueCondition` over the policies' reads, default deny included; writes `mayAbort`; the policies' reads and calls join the statement's; `TRUNCATE` and referential actions unaffected (Decision 12.2). The limit of Decision 12.3 is recorded in `libs/postgresql/DEVELOPMENT.md` and the README.
-      Done (PGO-10-3): `DataResolution.rowSecurity` and `secured` in the flows; policy reads and calls join the statement's (`libs/postgresql/DEVELOPMENT.md` "Row security in data flows").
+      Done (PGO-10-3): `DataResolution.rowSecurity` and `secured` in the flows (`libs/postgresql/DEVELOPMENT.md` "Row security in data flows").
 - [x] `diff` and `generate`: policies after their table, the expressions' objects and the row-security property of ADR 0056. Migration fixtures applied natively.
-      Done (PGO-10-4): `CREATE`, in-place `ALTER` and drop plus create, in phases 2c and 12a; four fixtures run natively up and down (`libs/postgresql/DEVELOPMENT.md` "Policies in a migration").
-      Review fix (PGO-10-5): policy targets follow table renames (tested). The same-name case cannot happen: core offers a table rename only for a table removed from the after model, so a table still in the after model is never renamed away and no policy is matched wrongly.
+      Done (PGO-10-4): `CREATE`, in-place `ALTER` and drop plus create; fixtures run natively up and down (`libs/postgresql/DEVELOPMENT.md` "Policies in a migration").
+      Review fix (PGO-10-5): policy targets follow table renames.
 
 **Acceptance:** the coverage report shows `POLICY` covered, and modelled: seven `POLICY` forms, the two `TO` forms owned by roles. Fit tests: a fill `UPDATE` on a table with row security enabled asks, as an `UPDATE` with an opaque `WHERE` does; the same table without it keeps today's outcome.
 **Depends on:** PGO-07
