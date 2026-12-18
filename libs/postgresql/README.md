@@ -145,8 +145,13 @@ To apply those migrations, also install
   PostgreSQL's checks and kept with their table or view when it is renamed, moved or dropped. The
   `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
   back by `fromDatabaseSchema`. Data statements on a relation with rules are rewritten as PostgreSQL rewrites
-  them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`). Not
-  yet: `generate` and `diff` refuse a schema with rules.
+  them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`).
+  `diff` and `generate` write rules after their relations and what they read (`CREATE RULE`,
+  `CREATE OR REPLACE RULE`, `DROP RULE`, `ALTER TABLE … ENABLE | DISABLE RULE` for their state),
+  dropping and recreating a rule around a dependency the migration rebuilds. Not yet: the rules of a
+  relation reached through an automatically updatable view are not modelled (a data statement
+  reaching one is refused as not modelled yet), and the driver does not manage rules: `extract`
+  lists them as unmanaged, and `apply` and `adopt` refuse a database that has them.
 - **Row-level security policies**: `CREATE POLICY` with `AS`, `FOR`, `TO`, `USING` and `WITH CHECK`,
   `ALTER POLICY` (every form) and `DROP POLICY [IF EXISTS]`, replayed with PostgreSQL's checks and kept
   with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their

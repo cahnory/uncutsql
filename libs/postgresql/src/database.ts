@@ -503,7 +503,7 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
-import { rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
+import { partsRewrite, rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
 import {
   byRule,
   firingRules,
@@ -8097,25 +8097,54 @@ const replayWalk = (
       if (refusal !== undefined) {
         return { code: "IncompatibleChange", reason: refusal.reason };
       }
+      // The statement's own queries, then its data-modifying WITH parts and what they become.
+      const queries: DataStatement[] = [];
       if (
-        statement._tag !== "Delete" &&
-        statement._tag !== "Insert" &&
-        statement._tag !== "Update"
+        statement._tag === "Delete" ||
+        statement._tag === "Insert" ||
+        statement._tag === "Update"
       ) {
-        return undefined;
+        const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
+        queries.push(
+          ...(rewrite?._tag === "Rewritten"
+            ? rewrite.queries.map((item) => item.statement)
+            : [statement]),
+        );
       }
-      const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
-      const queries = rewrite?._tag === "Rewritten" ? rewrite.queries : [{ statement }];
-      for (const { statement: query } of queries) {
-        if (query._tag === "QueryStatement") {
+      const holder: WithClause =
+        statement._tag === "QueryStatement"
+          ? statement.query
+          : "with" in statement
+            ? statement
+            : {};
+      const inParts = partsRewrite(structure, temporaries, statement);
+      for (const [at, cte] of (holder.with ?? []).entries()) {
+        if (!isCteWrite(cte.query)) {
+          continue;
+        }
+        const part = qualified(cte.query, temporaries);
+        const substitutes = inParts?._tag === "Rewritten" ? inParts.parts.get(at) : undefined;
+        if (substitutes !== undefined) {
+          queries.push(...substitutes.map((item) => item.statement));
+        } else if (part._tag !== "Merge") {
+          queries.push(part as DataStatement);
+        }
+      }
+      for (const query of queries) {
+        if (query._tag !== "Delete" && query._tag !== "Insert" && query._tag !== "Update") {
           continue;
         }
         const own = relationIdentity(query.schema, query.name);
         if (!views.has(tableKey(own))) {
           continue;
         }
-        const { facts: through } = resolveDataStatement(structure, temporaries, query);
-        for (const table of through.writes === "every table" ? [] : through.writes.tables) {
+        const { facts: through, view } = resolveDataStatement(structure, temporaries, query);
+        const lower = view?._tag === "Table" ? view.levels.map((level) => level.identity) : [];
+        const below = [
+          ...lower.filter((level) => tableKey(level) !== tableKey(own)),
+          ...(through.writes === "every table" ? [] : through.writes.tables),
+        ];
+        for (const table of below) {
           const [rule] = firingRules(rules, table, query._tag.toLowerCase());
           if (tableKey(table) !== tableKey(own) && rule !== undefined) {
             return {

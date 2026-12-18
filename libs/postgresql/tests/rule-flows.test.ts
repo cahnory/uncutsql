@@ -277,3 +277,60 @@ test("a single unconditional INSTEAD action is modelled under a WITH and with a 
   // What the statement does with the rows of the rule's RETURNING is not known.
   assert.equal(read[1]!.rows.shape._tag, "Opaque");
 });
+
+test("a rule reached through an automatic view update is not modelled yet", () => {
+  const over = "CREATE VIEW v AS SELECT a, b FROM t;";
+  const also = "CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES ('x', 1);";
+  const through = (rule: string, view: string, table: string) =>
+    `rule ${rule} on public.${table} applies to it through the automatically updatable view public.${view}, and that rewrite is not modelled yet`;
+  const cases: readonly (readonly [string, string])[] = [
+    // (a) the base table has a rule.
+    [`${over} ${also} INSERT INTO v VALUES (1, 'x')`, through("r", "v", "t")],
+    // (b) the same write as a WITH part of a SELECT and of a DML statement.
+    [`${over} ${also} WITH x AS (INSERT INTO v VALUES (1, 'x')) SELECT 1`, through("r", "v", "t")],
+    [
+      `${over} ${also} WITH x AS (INSERT INTO v VALUES (1, 'x')) INSERT INTO u VALUES (2)`,
+      through("r", "v", "t"),
+    ],
+    [
+      `${over} ${also} WITH x AS (INSERT INTO v VALUES (1, 'x')) DELETE FROM u`,
+      through("r", "v", "t"),
+    ],
+    // (c) the rule is on a view between the written view and the table.
+    [
+      `CREATE VIEW v2 AS SELECT a, b FROM t; CREATE VIEW v1 AS SELECT a, b FROM v2;
+       CREATE RULE r AS ON INSERT TO v2 DO ALSO INSERT INTO log VALUES ('x', 1);
+       INSERT INTO v1 VALUES (1, 'x')`,
+      through("r", "v1", "v2"),
+    ],
+  ];
+  for (const [sql, reason] of cases) {
+    const found = refusal(sql);
+    assert.equal(found.length, 1, sql);
+    assert.equal(found[0]![0], "NotModelledYet", sql);
+    assert.ok(found[0]![1].endsWith(reason), `${sql}: ${found[0]![1]}`);
+  }
+  // Without rules the same chains stay modelled.
+  const plain = flowsOf(`${over} INSERT INTO v VALUES (1, 'x')`);
+  assert.deepEqual(written(plain), [["insert", "t"]]);
+  const chain =
+    flowsOf(`CREATE VIEW v2 AS SELECT a, b FROM t; CREATE VIEW v1 AS SELECT a, b FROM v2;
+    INSERT INTO v1 VALUES (1, 'x')`);
+  assert.deepEqual(written(chain), [["insert", "t"]]);
+  const part = flowsOf(`${over} WITH x AS (INSERT INTO v VALUES (1, 'x')) SELECT 1`);
+  assert.deepEqual(written(part.filter((flow) => flow.write !== "none")), [["insert", "t"]]);
+});
+
+test("the data flows of a statement a rule reaches through a view are refused, not lowered", () => {
+  const result = Effect.runSync(
+    Effect.result(
+      Effect.flatMap(
+        dialect.parse(`${base}CREATE VIEW v AS SELECT a, b FROM t;
+          CREATE RULE r AS ON INSERT TO t DO ALSO INSERT INTO log VALUES ('x', 1);
+          INSERT INTO v VALUES (1, 'x');`),
+        (ast) => dialect.toDataFlow!(ast),
+      ),
+    ),
+  );
+  assert.ok(Result.isFailure(result));
+});
