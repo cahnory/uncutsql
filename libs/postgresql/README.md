@@ -994,7 +994,12 @@ What the model records without checking, and what it does not model. Each is a l
 PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never passes.
 
 - **Owners and roles.** Owners (`OWNER TO`, `AUTHORIZATION`) and policy roles are recorded as
-  written and not checked; a named role is never taken to be the running role.
+  written and not checked; a named role is never taken to be the running role. Privileges are not
+  checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
+  PostgreSQL, and replay does not ask for one.
+- **`CREATE SCHEMA` elements.** `GRANT` as a `CREATE SCHEMA` element, and
+  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` without a name, are
+  `NotModelledYet`.
 - **Languages.** `sql`, `plpgsql`, `internal` and `c` are known. Any other language is recorded as
   written and not checked. String bodies are never read, in any language.
 - **`TRANSFORM FOR TYPE`** is read and is `NotModelledYet`.
@@ -1002,7 +1007,9 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   conversions, foreign data wrappers, foreign tables, operators, operator classes and families,
   languages, servers, text search objects, transforms, publications and subscriptions are
   `NotModelledYet`. So is dropping a member that the catalog provides for a listed extension. For an
-  extension the catalog does not list, `DROP EXTENSION` cannot see its members' dependents.
+  extension the catalog does not list, `DROP EXTENSION` cannot see its members' dependents. After
+  `ALTER EXTENSION … SET SCHEMA` of an extension the catalog does not list, declare its
+  `DECLARE EXTERNAL` objects again in the new schema.
 - **Event triggers** have no effect on data statements or on later statements of a migration: replay
   does not fire them.
 - **Row security** is assumed not to be bypassed. A migration run by a superuser, a `BYPASSRLS` role
