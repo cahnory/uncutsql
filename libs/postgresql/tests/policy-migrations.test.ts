@@ -7,6 +7,7 @@ import { Effect } from "effect";
 
 import { encodeMigration, lowerMigration } from "../src/index.ts";
 import { modelOf, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const statementsOf = (beforeSql: string, afterSql: string, down = false): readonly string[] => {
   const before = modelOf(beforeSql);
@@ -15,6 +16,24 @@ const statementsOf = (beforeSql: string, afterSql: string, down = false): readon
     ? lowerMigration(upMigration(after, before), after, before)
     : lowerMigration(upMigration(before, after), before, after);
   return Effect.runSync(Effect.flatMap(lowered, encodeMigration))
+    .split(/(?<=;)\n/)
+    .filter((item) => item !== "BEGIN;" && item !== "COMMIT;" && !item.startsWith("--"));
+};
+
+/** The up statements of a migration whose table renames are answered by `renames`. */
+const renamedUpOf = (
+  beforeSql: string,
+  afterSql: string,
+  renames: Resolutions,
+): readonly string[] => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  return Effect.runSync(
+    Effect.flatMap(
+      lowerMigration(upMigration(before, after, renames), before, after),
+      encodeMigration,
+    ),
+  )
     .split(/(?<=;)\n/)
     .filter((item) => item !== "BEGIN;" && item !== "COMMIT;" && !item.startsWith("--"));
 };
@@ -74,6 +93,22 @@ test("a policy that reads a dropped column is dropped before it and created afte
   );
   assert.equal(lines[0], "DROP POLICY p ON public.t;");
   assert.equal(lines.at(-1), "CREATE POLICY p ON public.t USING (id > 0);");
+});
+
+test("a policy follows a table rename when a column it reads is retyped", () => {
+  assert.deepEqual(
+    renamedUpOf(
+      `${table} ${policy("a > 0")}`,
+      "CREATE TABLE u (id integer, a bigint); CREATE POLICY p ON u USING (a > 0);",
+      { "public.t": { action: "rename", target: "u" } },
+    ),
+    [
+      "DROP POLICY p ON public.t;",
+      "ALTER TABLE public.t RENAME TO u;",
+      "ALTER TABLE public.u ALTER COLUMN a TYPE BIGINT USING a::BIGINT;",
+      "CREATE POLICY p ON public.u USING (a > 0);",
+    ],
+  );
 });
 
 test("a schema without policies writes none", () => {

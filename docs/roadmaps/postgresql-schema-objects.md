@@ -297,6 +297,7 @@ Decided (planner): view properties, column properties and indexes are `postgresq
       Done (PGO-10-3): `DataResolution.rowSecurity` and `secured` in the flows; policy reads and calls join the statement's (`libs/postgresql/DEVELOPMENT.md` "Row security in data flows").
 - [x] `diff` and `generate`: policies after their table, the expressions' objects and the row-security property of ADR 0056. Migration fixtures applied natively.
       Done (PGO-10-4): `CREATE`, in-place `ALTER` and drop plus create, in phases 2c and 12a; four fixtures run natively up and down (`libs/postgresql/DEVELOPMENT.md` "Policies in a migration").
+      Review fix (PGO-10-5): policy targets follow table renames (tested). The same-name case cannot happen: core offers a table rename only for a table removed from the after model, so a table still in the after model is never renamed away and no policy is matched wrongly.
 
 **Acceptance:** the coverage report shows `POLICY` covered, and modelled: seven `POLICY` forms, the two `TO` forms owned by roles. Fit tests: a fill `UPDATE` on a table with row security enabled asks, as an `UPDATE` with an opaque `WHERE` does; the same table without it keeps today's outcome.
 **Depends on:** PGO-07

@@ -10,7 +10,6 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
-  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -514,15 +513,20 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
   };
 };
 
-/** A rule with its target, and the schema of its identity, renamed with its relation. */
-const renameRule = (rule: DatabaseRule, renames: Renames): DatabaseRule => {
-  const moved = renames.tables?.get(resolvedTableKey(rule.target));
+/** A rule or policy with its target, and the schema of its identity, renamed with its relation. */
+const renameOnTable = <
+  T extends { readonly identity: TableIdentity; readonly target: TableIdentity },
+>(
+  item: T,
+  renames: Renames,
+): T => {
+  const moved = renames.tables?.get(resolvedTableKey(item.target));
   return moved === undefined
-    ? rule
+    ? item
     : {
-        ...rule,
-        identity: { ...rule.identity, schema: moved.schema ?? defaultNamespace },
-        target: retarget(rule.target, moved),
+        ...item,
+        identity: { ...item.identity, schema: moved.schema ?? defaultNamespace },
+        target: retarget(item.target, moved),
       };
 };
 
@@ -533,8 +537,9 @@ const renameRule = (rule: DatabaseRule, renames: Renames): DatabaseRule => {
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
  * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
- * references. Table and column renames leave view queries unchanged. Enum type and value renames
- * apply everywhere, view queries and function signatures included.
+ * references. Rule and policy targets follow table renames and schema moves. Table and column
+ * renames leave view queries unchanged. Enum type and value renames apply everywhere, view queries
+ * and function signatures included.
  */
 export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
   const model = renameEnums(database, renames);
@@ -563,7 +568,10 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
     : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
   ...(model.rules === undefined
     ? {}
-    : { rules: model.rules.map((rule) => renameRule(rule, renames)) }),
+    : { rules: model.rules.map((rule) => renameOnTable(rule, renames)) }),
+  ...(model.policies === undefined
+    ? {}
+    : { policies: model.policies.map((policy) => renameOnTable(policy, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {
