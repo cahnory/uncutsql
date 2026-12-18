@@ -261,6 +261,30 @@ db.query({ users: { from: "users", select: userFields } });
 | `SetOf<D, T>`             | The `set` of an update of `T`.                                                 |
 | `TableName<D>`            | The tables of the database.                                                    |
 
+What a fragment gives and takes, without a definition that reads it: the same row and the same
+params as the definition would have. The fragment must be written `as const`.
+
+```ts
+import type { ParamsOfWhere, RowOfSelect, RowOfTable } from "@uncutsql/query";
+
+type UserRow = RowOfSelect<typeof db, "users", typeof userFields>;
+// { id: number; name: string; posts: { id: number }[] }
+type User = RowOfTable<typeof db, "users">;
+// { email: string; first_name: string; id: number; nickname: string | null }
+
+const popular = { gt: ["likes", { param: "min" }] } as const satisfies WhereOf<typeof db, "posts">;
+type PopularParams = ParamsOfWhere<typeof db, "posts", typeof popular>; // { min: number }
+```
+
+| Type                                 | Gives                                                   |
+| ------------------------------------ | ------------------------------------------------------- |
+| `RowOfSelect<D, T, Sel, Parent?>`    | The row a `select` of `T` gives.                        |
+| `RowOfTable<D, T>`                   | A row of `T` with all its columns, as a query reads it. |
+| `ParamsOfSelect<D, T, Sel, Parent?>` | The params a `select` takes.                            |
+| `ParamsOfWhere<D, T, W, Parent?>`    | The params a `where` takes.                             |
+| `ParamsOfValues<D, T, V>`            | The params a row of `values` takes.                     |
+| `ParamsOfSet<D, T, S>`               | The params a `set` takes.                               |
+
 `D` is the type of the database (`typeof db`). These types are fixed by the table, not computed from
 the fragment: they check what the table alone decides, and leave the rest to the definition that
 uses the fragment, which checks it again completely.

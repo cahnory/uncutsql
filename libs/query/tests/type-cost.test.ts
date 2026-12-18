@@ -175,6 +175,34 @@ const definitions = {
     update: "posts",
     where: { eq: ["id", { param: "post" }] },
   });`,
+  // The params fragments take, without a definition that reads them.
+  paramsOfFragments: `const fields = {
+    id: "id",
+    posts: { from: "posts", limit: { param: "n" }, select: { id: "id" } },
+  } as const satisfies SelectOf<typeof db, "users">;
+  const where = { gt: ["likes", { param: "min" }] } as const satisfies WhereOf<typeof db, "posts">;
+  const values = {
+    content: { param: "content" },
+    user_id: { param: "authorId" },
+  } as const satisfies ValuesOf<typeof db, "posts">;
+  export const p: [
+    ParamsOfSelect<typeof db, "users", typeof fields>,
+    ParamsOfWhere<typeof db, "posts", typeof where>,
+    ParamsOfValues<typeof db, "posts", typeof values>,
+  ] = null!;`,
+  // The row a fragment gives, without a definition that reads it.
+  rowOfSelect: `const fields = {
+    id: "id",
+    name: "first_name",
+    n: { count: "posts" },
+    posts: {
+      from: "posts",
+      select: { id: "id", a: "author/email", c: { from: "comments", select: { m: "message" } } },
+    },
+  } as const satisfies SelectOf<typeof db, "users">;
+  export const row: RowOfSelect<typeof db, "users", typeof fields> = null!;`,
+  // A row of a table, with all its columns.
+  rowOfTable: `export const row: RowOfTable<typeof db, "posts"> = null!;`,
   // An update by key, with a select.
   update: `db.mutation({
     update: "posts",
@@ -198,6 +226,12 @@ const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = 
   library: 150_000,
   nested: 57_000,
   nestedCreateFrom: 10_200,
+  // 19,788 when added.
+  paramsOfFragments: 21_800,
+  // 18,722 when added.
+  rowOfSelect: 20_500,
+  // 55 when added: read from the columns, not through a definition.
+  rowOfTable: 100,
   update: 5_800,
 };
 
@@ -212,7 +246,7 @@ test("the types stay within their cost", () => {
     assert.ok(config);
     const head = [
       `import { database } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
-      `import type { SelectOf, ValuesOf } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
+      `import type { ParamsOfSelect, ParamsOfValues, ParamsOfWhere, RowOfSelect, RowOfTable, SelectOf, ValuesOf, WhereOf } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
       `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
       "const db = database(schema);",
     ];

@@ -10,7 +10,8 @@
 // definition that uses the fragment checks it again, completely. A path is enumerated up to `Depth`
 // relations: longer paths are refused here and accepted by the definition.
 import type { GraphRelation, GraphSchema } from "../schema.ts";
-import type { ScalarOfColumn, StringKey, TsOf } from "./read.ts";
+import type { MutationParams, QueryParams } from "./params.ts";
+import type { ColumnTs, QueryResult, ScalarOfColumn, StringKey, TsOf } from "./read.ts";
 
 type Schema = { readonly schema: GraphSchema };
 
@@ -426,3 +427,81 @@ export type SourceValuesOf<D extends Schema, T extends TableName<D>> = SourceRow
 
 /** The `set` of an update of `T`: `SetOf<typeof db, "posts">`. */
 export type SetOf<D extends Schema, T extends TableName<D>> = SetRow<D["schema"], T, never>;
+
+// ---------------------------------------------------------------------------
+// What a fragment gives and takes
+//
+// Computed from the fragment written, which must be written `as const`: through a definition that
+// reads it, so that they are the row and the params the definition would have.
+
+/** A node on `T` that reads `Keys`, under a row of `Parent` when there is one. */
+type Wrapped<T extends string, Parent extends string, Keys> = [Parent] extends [never]
+  ? { row: { from: T } & Keys }
+  : { parent: { from: Parent; select: { row: { from: `/${T}` } & Keys } } };
+
+type RowOfWrapped<DB extends GraphSchema, T extends string, Parent extends string, Sel> = [
+  Parent,
+] extends [never]
+  ? ItemOf<QueryResult<DB, { row: { from: T; select: Sel } }>["row"]>
+  : ItemOf<
+        QueryResult<
+          DB,
+          { parent: { from: Parent; select: { row: { from: `/${T}`; select: Sel } } } }
+        >["parent"]
+      > extends { row: infer Read }
+    ? ItemOf<Read>
+    : never;
+
+type ItemOf<L> = L extends readonly (infer Item)[] ? Item : never;
+
+/**
+ * The row a `select` of `T` gives: `RowOfSelect<typeof db, "users", typeof userFields>`.
+ * `Parent`: the table of the row above, for `..`.
+ */
+export type RowOfSelect<
+  D extends Schema,
+  T extends TableName<D>,
+  Sel,
+  Parent extends TableName<D> = never,
+> = RowOfWrapped<D["schema"], T, Parent, Sel>;
+
+/**
+ * A row of `T` with all its columns, as a query reads them: `RowOfTable<typeof db, "users">`. Read
+ * from the columns as a path to each reads it (see ReadColumn in read.ts), not through a definition:
+ * that would cost the declaration's check.
+ */
+export type RowOfTable<D extends Schema, T extends TableName<D>> = {
+  -readonly [C in StringKey<Columns<D["schema"], T>>]:
+    | (unknown extends ColumnTs<D["schema"], T, C>
+        ? TsOf<KindOf<D["schema"], T, C>>
+        : ColumnTs<D["schema"], T, C>)
+    | (Columns<D["schema"], T>[C]["nullable"] extends true ? null : never);
+};
+
+/** The params a `select` of `T` takes: `ParamsOfSelect<typeof db, "users", typeof userFields>`. */
+export type ParamsOfSelect<
+  D extends Schema,
+  T extends TableName<D>,
+  Sel,
+  Parent extends TableName<D> = never,
+> = QueryParams<D["schema"], Wrapped<T, Parent, { select: Sel }>>;
+
+/** The params a `where` on `T` takes: `ParamsOfWhere<typeof db, "posts", typeof popular>`. */
+export type ParamsOfWhere<
+  D extends Schema,
+  T extends TableName<D>,
+  W,
+  Parent extends TableName<D> = never,
+> = QueryParams<D["schema"], Wrapped<T, Parent, { select: {}; where: W }>>;
+
+/** The params a row of the `values` of a create of `T` takes. */
+export type ParamsOfValues<D extends Schema, T extends TableName<D>, V> = MutationParams<
+  D["schema"],
+  { create: T; values: V }
+>;
+
+/** The params the `set` of an update of `T` takes. */
+export type ParamsOfSet<D extends Schema, T extends TableName<D>, S> = MutationParams<
+  D["schema"],
+  { set: S; update: T }
+>;

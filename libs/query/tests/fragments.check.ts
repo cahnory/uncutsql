@@ -2,7 +2,14 @@
 // in definitions that check them again.
 import { database } from "../src/index.ts";
 import type {
+  ParamsOf,
+  ParamsOfSelect,
+  ParamsOfSet,
+  ParamsOfValues,
+  ParamsOfWhere,
   ResultOf,
+  RowOfSelect,
+  RowOfTable,
   SelectOf,
   SetOf,
   SourceValuesOf,
@@ -10,6 +17,8 @@ import type {
   ValuesOf,
   WhereOf,
 } from "../src/index.ts";
+import { schema as bigintSchema } from "./generated/schema-bigint.ts";
+import type { PostsId, UsersId } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
 
 type Equal<A, B> =
@@ -75,6 +84,75 @@ assertType<Equal<ResultOf<typeof users>["users"][number]["postCount"], number>>(
 
 // `..` with it.
 ({ x: "../email" }) as const satisfies SelectOf<typeof db, "posts", "users">;
+
+// ---------------------------------------------------------------------------
+// the row a select gives
+
+// The same row as the definition that reads the fragment.
+assertType<
+  Equal<RowOfSelect<typeof db, "users", typeof userFields>, ResultOf<typeof users>["users"][number]>
+>();
+assertType<
+  Equal<
+    RowOfSelect<typeof db, "users", typeof userFields>["posts"],
+    { id: number; popular: boolean }[]
+  >
+>();
+assertType<
+  Equal<
+    RowOfSelect<typeof db, "users", { readonly id: "id"; readonly nick: "nickname" }>,
+    { id: number; nick: string | null }
+  >
+>();
+
+// `..` reads the row above.
+const withAuthor = { email: "../email", id: "id" } as const satisfies SelectOf<
+  typeof db,
+  "posts",
+  "users"
+>;
+assertType<
+  Equal<RowOfSelect<typeof db, "posts", typeof withAuthor, "users">, { email: string; id: number }>
+>();
+
+// A row of the table, with all its columns.
+assertType<
+  Equal<
+    RowOfTable<typeof db, "posts">,
+    RowOfSelect<
+      typeof db,
+      "posts",
+      {
+        readonly content: "content";
+        readonly id: "id";
+        readonly likes: "likes";
+        readonly slug: "slug";
+        readonly user_id: "user_id";
+      }
+    >
+  >
+>();
+assertType<
+  Equal<
+    RowOfTable<typeof db, "users">,
+    { email: string; first_name: string; id: number; nickname: string | null }
+  >
+>();
+
+// The TypeScript types the mapper gives the columns, and NULL.
+const bigintDb = database(bigintSchema);
+assertType<
+  Equal<
+    RowOfTable<typeof bigintDb, "posts">,
+    { content: string; id: PostsId; likes: bigint; slug: string | null; user_id: UsersId }
+  >
+>();
+assertType<
+  Equal<
+    RowOfSelect<typeof bigintDb, "posts", { readonly author: "user_id"; readonly n: "likes" }>,
+    { author: UsersId; n: bigint }
+  >
+>();
 
 // ---------------------------------------------------------------------------
 // where
@@ -192,3 +270,33 @@ db.mutation({ set: like, update: "posts", where: { eq: ["id", { param: "id" }] }
 // A column an update cannot write.
 // @ts-expect-error
 ({ slug: { value: "a" } }) as const satisfies SetOf<typeof db, "posts">;
+
+// ---------------------------------------------------------------------------
+// the params a fragment takes
+
+// The same params as the definition that reads the fragment.
+assertType<Equal<ParamsOfSelect<typeof db, "users", typeof userFields>, ParamsOf<typeof users>>>();
+assertType<Equal<ParamsOfSelect<typeof db, "users", typeof userFields>, { n: number }>>();
+assertType<Equal<ParamsOfWhere<typeof db, "posts", typeof popular>, { min: number }>>();
+assertType<
+  Equal<
+    ParamsOfValues<typeof db, "posts", typeof newPost>,
+    { authorId: number; content: string; first: string }
+  >
+>();
+const likeBy = { likes: { add: ["likes", { param: "by" }] } } as const satisfies SetOf<
+  typeof db,
+  "posts"
+>;
+assertType<Equal<ParamsOfSet<typeof db, "posts", typeof likeBy>, { by: number }>>();
+
+// `..` reads the row above, and the params it is compared with take its type.
+const byAuthor = { eq: ["user_id", { param: "author" }] } as const satisfies WhereOf<
+  typeof db,
+  "posts",
+  "users"
+>;
+assertType<
+  Equal<ParamsOfWhere<typeof db, "posts", typeof byAuthor, "users">, { author: number }>
+>();
+assertType<Equal<ParamsOfSelect<typeof db, "posts", typeof withAuthor, "users">, {}>>();
