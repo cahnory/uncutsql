@@ -1,5 +1,11 @@
 # @uncutsql/generator-query
 
+## 0.2.0
+
+### Minor Changes
+
+- 917618b: The generated schema module exports the fragment types of `@uncutsql/query` bound to its schema: `SelectOf<"users">`, `WhereOf`, `ValuesOf`, `SourceValuesOf`, `SetOf`, `RowOfSelect`, `RowOfTable`, `ParamsOfSelect`, `ParamsOfWhere`, `ParamsOfValues`, `ParamsOfSet` and `TableName`, without `typeof db`. It imports `@uncutsql/query`'s types as `Query`.
+
 ## 0.1.2
 
 ### Patch Changes
