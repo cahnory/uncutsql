@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-After the [PostgreSQL tables roadmap](postgresql-tables.md), the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md) and the [PostgreSQL schema objects roadmap](postgresql-schema-objects.md), the PostgreSQL dialect parses about 72.5% of PostgreSQL 18's grammar and models about 68.0% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% today). Tables, types, expressions and the schema objects are then complete. The catalog objects around them are not: operators, operator classes and families, casts, conversions, languages, transforms, access methods, text search objects, foreign data, publications, subscriptions and security labels do not parse. Real schemas use them: text search configurations behind `to_tsvector('english', …)` in generated columns and indexes, `postgres_fdw` servers and foreign tables, publications, custom operators and operator classes.
+After the [PostgreSQL tables roadmap](postgresql-tables.md), the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md) and the [PostgreSQL schema objects roadmap](postgresql-schema-objects.md), the PostgreSQL dialect parses about 72.5% of PostgreSQL 18's grammar and models about 68.0% ([syntax coverage report](../syntax-coverage/postgresql.md); 72.5% and 68.0% today). Tables, types, expressions and the schema objects are then complete. The catalog objects around them are not: operators, operator classes and families, casts, conversions, languages, transforms, access methods, text search objects, foreign data, publications, subscriptions and security labels do not parse. Real schemas use them: text search configurations behind `to_tsvector('english', …)` in generated columns and indexes, `postgres_fdw` servers and foreign tables, publications, custom operators and operator classes.
 
 This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0073](../adr/0073-postgresql-catalog-objects.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (206 forms and 489 probes; none parses today):
 
@@ -46,7 +46,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 - **Text search parsers, templates, dictionaries and configurations are objects;** `regconfig` and `regdictionary` constants resolve against them and are dependencies in stored expressions (ADR 0073 Decision 7).
 - **Foreign tables are tables** for name resolution and data flows: reads are opaque rows typed by the declared columns, writes change no local table. Wrapper, server, user mapping and table options are recorded as written (ADR 0073 Decisions 8 and 9).
 - **`IMPORT FOREIGN SCHEMA` is refused by design** with `OpaqueStatement`: write `CREATE FOREIGN TABLE` instead (ADR 0073 Decision 10).
-- **Publications are checked against the structure,** and `UPDATE` and `DELETE` on a published table without a usable replica identity are refused as PostgreSQL refuses them (ADR 0073 Decision 11).
+- **Publications are checked against the structure,** and `UPDATE`, `DELETE` and `INSERT … ON CONFLICT DO UPDATE` on a published table without a usable replica identity are refused as PostgreSQL refuses them (ADR 0073 Decision 11). Foreign tables and other non-publishable relations are refused by publications.
 - **Subscriptions are objects; the driver refuses the forms PostgreSQL refuses in a transaction block,** and every `DROP SUBSCRIPTION`, until the operational roadmap (ADR 0073 Decision 12).
 - **Security labels are recorded per object and provider, not checked;** no provider ships with PostgreSQL, so their probes keep `skipNative` (ADR 0073 Decision 13).
 - **Name checks follow the `Undeclared…` and `Duplicate…` families;** the new codes are listed in ADR 0073 Decision 14.2.
@@ -69,7 +69,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 | ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
 | ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ⏳ Pending |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
 | PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ⏳ Pending |
 | PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ⏳ Pending |
 | PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending |
@@ -93,25 +93,28 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class C1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGC-01 — ADR 0073 accepted, speed budget, earlier roadmaps hand-over
 
-- [ ] Check ADR 0073 against the code: `rejectedKinds` in `codecs/comment.ts`, the `LANGUAGE` check and handler pseudo-types of `codecs/create-function.ts`, `indexMethods` in `codecs/create-index.ts`, `model/operator-classes.ts`, `model/extensions/` (entries, catalog, `indexExtensionProblems`, `extensionProblems`), `builtin-functions.ts`, `migration/casts.ts`, `queryResultTypes`, the core lists and `CommentTarget`, the driver allowlist and introspection. Correct the "Code this relies on" section where it is wrong.
-- [ ] Check what the tables roadmap left: `ALTER TABLE` actions, inheritance and partitions that foreign tables reuse; table access methods recorded as written (ADR 0056 Decision 3.1, amended here); the operator class checks of indexes, exclusion constraints and partition keys; replica identity as a table property.
-- [ ] Check what the types and expressions roadmap left: the typing helper and the built-in catalog of operators and casts (ADR 0057 Decision 2.3) that declared ones join; `regconfig` and `regdictionary` as types; the shell type pattern that shell operators follow; extension operators in the catalog.
-- [ ] Check what the schema objects roadmap left: the 52 forms and 53 probes of ADR 0061 Decision 15.2 parse and are blocked by their setups; language names recorded as written; `TRANSFORM FOR TYPE` `NotModelledYet`; extension members (ADR 0061 Decision 13.3); unlisted extensions accepted (ADR 0061 Settled question 1). Correct Goal and scope where it differs.
-- [ ] Check natively on PostgreSQL 18.7: the subscription forms refused in a transaction block (ADR 0073 Decision 12.5); `CREATE LANGUAGE name` without a handler behaves as `CREATE EXTENSION` (Decision 6.1); `COMMUTATOR` and `NEGATOR` create shell operators (Decision 3.1); the member checks each index method makes at `CREATE OPERATOR CLASS` (Decision 4.1); a `regconfig` constant in a view or generated column is a dependency that follows renames (Decision 7.5); dropping a column of a publication column list or row filter (Decision 11.3); `UPDATE` and `DELETE` that match no row on a published table without replica identity (Decision 11.4); `SECURITY LABEL` with no provider (Decision 13.2). Record the results in ADR 0073; if one contradicts a decision, return rescope.
-- [ ] Record ADR 0073's settled questions in its decisions: 1 (c), 2 (a), 3 (a), 4 (a).
-- [ ] Complete the list of refusals ADR 0073 mirrors from PostgreSQL, each with its code and PostgreSQL's SQLSTATE. A refusal no code of Decision 14 fits returns rescope.
-- [ ] List the probes blocked by setups of later roadmaps from the report (roles), with their counts; correct Goal and scope if they differ.
-- [ ] Confirm ADR number 0073 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0073 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the schema objects roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGC-10, at most 25% higher).
-- [ ] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 540 more probes.
+- [x] Check ADR 0073 against the code: `rejectedKinds` in `codecs/comment.ts`, the `LANGUAGE` check and handler pseudo-types of `codecs/create-function.ts`, `indexMethods` in `codecs/create-index.ts`, `model/operator-classes.ts`, `model/extensions/` (entries, catalog, `indexExtensionProblems`, `extensionProblems`), `builtin-functions.ts`, `migration/casts.ts`, `queryResultTypes`, the core lists and `CommentTarget`, the driver allowlist and introspection. Correct the "Code this relies on" section where it is wrong.
+- [x] Check what the tables roadmap left: `ALTER TABLE` actions, inheritance and partitions that foreign tables reuse; table access methods recorded as written (ADR 0056 Decision 3.1, amended here); the operator class checks of indexes, exclusion constraints and partition keys; replica identity as a table property.
+- [x] Check what the types and expressions roadmap left: the typing helper and the built-in catalog of operators and casts (ADR 0057 Decision 2.3) that declared ones join; `regconfig` and `regdictionary` as types; the shell type pattern that shell operators follow; extension operators in the catalog.
+- [x] Check what the schema objects roadmap left: the 52 forms and 53 probes of ADR 0061 Decision 15.2 parse and are blocked by their setups; language names recorded as written; `TRANSFORM FOR TYPE` `NotModelledYet`; extension members (ADR 0061 Decision 13.3); unlisted extensions accepted (ADR 0061 Settled question 1). Correct Goal and scope where it differs.
+- [x] Check natively on PostgreSQL 18.7: the subscription forms refused in a transaction block (ADR 0073 Decision 12.5); `CREATE LANGUAGE name` without a handler behaves as `CREATE EXTENSION` (Decision 6.1); `COMMUTATOR` and `NEGATOR` create shell operators (Decision 3.1); the member checks each index method makes at `CREATE OPERATOR CLASS` (Decision 4.1); a `regconfig` constant in a view or generated column is a dependency that follows renames (Decision 7.5); dropping a column of a publication column list or row filter (Decision 11.3); `UPDATE` and `DELETE` that match no row on a published table without replica identity (Decision 11.4); `SECURITY LABEL` with no provider (Decision 13.2). Record the results in ADR 0073; if one contradicts a decision, return rescope.
+- [x] Record ADR 0073's settled questions in its decisions: 1 (c), 2 (a), 3 (a), 4 (a).
+- [x] Complete the list of refusals ADR 0073 mirrors from PostgreSQL, each with its code and PostgreSQL's SQLSTATE. A refusal no code of Decision 14 fits returns rescope.
+- [x] List the probes blocked by setups of later roadmaps from the report (roles), with their counts; correct Goal and scope if they differ.
+- [x] Confirm ADR number 0073 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] If a finding contradicts a decision, return rescope. The two contradictions (Decisions 9.1 and 11.2) were decided by the planner and recorded on 2026-12-19, with 11.4 and 6.2 (ADR 0073 Settled questions).
+- [x] Mark ADR 0073 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the schema objects roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGC-10, at most 25% higher).
+- [x] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 540 more probes.
+
+**Status (2026-12-19): done.** ADR 0073 is accepted. The planner amended Decisions 9.1, 11.2, 11.4 and 6.2 after the native checks (publications refuse non-publishable relations such as foreign tables; a table listed twice is deduplicated; `ON CONFLICT DO UPDATE` is checked; plpgsql keeps `UndeclaredExtension`); see ADR 0073 Settled questions.
 
 **Acceptance:** ADR 0073 is Accepted, cites existing paths, records the native checks and the answers to its open questions; the baseline and budgets are recorded.
 **Depends on:** —
@@ -194,8 +197,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-08 — Publications and subscriptions
 
-- [ ] `CREATE PUBLICATION` with `FOR ALL TABLES`, tables (`ONLY`, `*`, column lists, row filters), `TABLES IN SCHEMA` (`CURRENT_SCHEMA`), `WITH (…)`; `ALTER PUBLICATION` (`ADD`, `SET`, `DROP`, `SET (…)`, `OWNER TO`, `RENAME TO`); `DROP PUBLICATION` with lists and options; the checks of Decision 11.2 and the dependencies of Decision 11.3.
-- [ ] Data statements: `UPDATE`, `DELETE` and `MERGE` on a published table without a usable replica identity are refused at the statement (Decision 11.4).
+- [ ] `CREATE PUBLICATION` with `FOR ALL TABLES`, tables (`ONLY`, `*`, column lists, row filters), `TABLES IN SCHEMA` (`CURRENT_SCHEMA`), `WITH (…)`; `ALTER PUBLICATION` (`ADD`, `SET`, `DROP`, `SET (…)`, `OWNER TO`, `RENAME TO`); `DROP PUBLICATION` with lists and options; the checks of Decision 11.2 (the relation-kind refusal and the deduplication) and the dependencies of Decision 11.3.
+- [ ] Data statements: `UPDATE`, `DELETE`, `MERGE` and `INSERT … ON CONFLICT DO UPDATE` on a published table without a usable replica identity are refused at the statement (Decision 11.4).
 - [ ] `CREATE SUBSCRIPTION` with every parameter, option combinations PostgreSQL refuses as parse errors; `ALTER SUBSCRIPTION` every form; `DROP SUBSCRIPTION` with options (Decisions 12.1, 12.2).
 - [ ] Harness, as ADR 0073 open question 3 settles: `openTransaction` on the 24 items whose setup starts with `BEGIN`, and the PostgreSQL native check of the field in `src/postgresql-native.ts`. As open question 2 settles: setups for the two refreshing `ALTER SUBSCRIPTION` forms.
 - [ ] Driver: refuses before running the forms of Decision 12.5, naming the statement; the other subscription and publication forms join the allowlist.
@@ -224,7 +227,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `pnpm bench:dialects` is within the PGC-01 budget; `pnpm coverage:syntax` within its 3 s budget.
 - [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except the subscription forms of ADR 0073 Decision 12.5 (ADR 0046 Decision 2.1). `IMPORT FOREIGN SCHEMA` is refused by replay.
 - [ ] `libs/postgresql/README.md` covers every kind of this roadmap, its effects on typing and data statements, and the known limits of ADR 0073 Decision 16 (options, providers, remote data, secrets in options); `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
-- [ ] Changesets for each changed package; `.changeset/postgresql-catalog-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, checked languages and table access methods, typing with declared operators and casts, statement classes of subscriptions and security labels, driver refusals, publication refusals of `UPDATE` and `DELETE`).
+- [ ] Changesets for each changed package; `.changeset/postgresql-catalog-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, checked languages and table access methods, typing with declared operators and casts, statement classes of subscriptions and security labels, driver refusals, publication refusals of `UPDATE`, `DELETE` and `INSERT … ON CONFLICT DO UPDATE`).
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 83.6% parsed and 80.7% modelled.
 **Depends on:** PGC-02, PGC-03, PGC-04, PGC-05, PGC-06, PGC-07, PGC-08, PGC-09
