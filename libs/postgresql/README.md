@@ -270,7 +270,17 @@ To apply those migrations, also install
   included, uses a type, function, access method or operator class of the extension; uses of its
   operators and inside function bodies are not seen. With `CASCADE` the columns of its types
   (not their tables), the functions that name them, and the views, indexes and extensions that
-  use it go too; another user is still refused. `ALTER EXTENSION … ADD | DROP` is not supported yet.
+  use it go too; another user is still refused.
+  `ALTER EXTENSION name ADD | DROP member` takes a schema, table, view, materialized view,
+  sequence, function, procedure, routine, aggregate, type, domain, collation or event trigger:
+  the object becomes a member (`generate` writes the `ADD` after it), `DROP EXTENSION` drops its
+  members, and `SET SCHEMA` moves those in the extension's schema. As in PostgreSQL, an object that
+  is a member of an extension cannot be added again (`IncompatibleChange`) or dropped by name
+  (`DependentObject`), and an object that is no member cannot be dropped from the extension; a
+  `CASCADE` that reaches a member drops the extension. A type or function that the catalog
+  provides is already a member of its extension; dropping it from the extension is a limit of the model (`NotModelledYet`), not a PostgreSQL refusal. The other
+  member kinds (casts, operators, operator classes and families, languages, transforms, text
+  search objects, foreign objects and access methods) parse and are not modelled yet.
 - **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
   `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
   or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]

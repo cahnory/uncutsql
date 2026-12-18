@@ -4,7 +4,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { AlterTableMoveAll, AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
-import { ownerOption } from "./identity.ts";
+import { memberOfKey, ownerOption } from "./identity.ts";
 import { tableStorageParameters } from "./storage-parameters.ts";
 
 /*
@@ -76,6 +76,7 @@ export const knownKeys = [
   parametersOption,
   tablespaceOption,
   ownerOption,
+  memberOfKey,
   replicaIdentityOption,
   clusterOnOption,
   rowSecurityOption,

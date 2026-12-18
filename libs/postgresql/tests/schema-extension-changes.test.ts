@@ -49,6 +49,17 @@ test("the schema, extension and comment removal forms round-trip", () => {
     'ALTER EXTENSION "uuid-ossp" UPDATE TO v2',
     "DROP EXTENSION citext",
     'DROP EXTENSION "uuid-ossp"',
+    "ALTER EXTENSION e ADD TABLE s.t",
+    "ALTER EXTENSION e DROP SCHEMA s",
+    "ALTER EXTENSION e ADD FUNCTION f(INTEGER, VARIADIC TEXT[])",
+    "ALTER EXTENSION e ADD AGGREGATE s.a(*)",
+    "ALTER EXTENSION e ADD AGGREGATE s.a(DOUBLE PRECISION ORDER BY INTEGER)",
+    "ALTER EXTENSION e ADD CAST (INTEGER AS TEXT)",
+    "ALTER EXTENSION e DROP OPERATOR s.=== (NONE, INTEGER)",
+    "ALTER EXTENSION e ADD OPERATOR FAMILY s.f USING btree",
+    "ALTER EXTENSION e ADD PROCEDURAL LANGUAGE l",
+    "ALTER EXTENSION e ADD TRANSFORM FOR INTEGER LANGUAGE plpgsql",
+    "ALTER EXTENSION e ADD TEXT SEARCH PARSER s.p",
     "COMMENT ON TABLE app.t IS NULL",
     "COMMENT ON FUNCTION f(INTEGER) IS NULL",
     "COMMENT ON CONSTRAINT k ON t IS NULL",
@@ -63,14 +74,8 @@ test("the schema, extension and comment removal forms round-trip", () => {
 
 test("other forms are rejected by name", () => {
   for (const [sql, message] of [
-    [
-      "ALTER EXTENSION e ADD TABLE t",
-      /actions other than UPDATE and SET SCHEMA are not supported yet/,
-    ],
-    [
-      "ALTER EXTENSION e DROP TABLE t",
-      /actions other than UPDATE and SET SCHEMA are not supported yet/,
-    ],
+    ["ALTER EXTENSION e ADD INDEX i", /an object kind that ALTER EXTENSION adds or drops/],
+    ["ALTER EXTENSION e ADD AGGREGATE a", /./],
     ["ALTER EXTENSION e UPDATE TO", /./],
     ["DROP EXTENSION", /./],
     ["DROP EXTENSION e,", /./],

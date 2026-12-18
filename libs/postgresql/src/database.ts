@@ -221,6 +221,7 @@ import {
   renameTrigger,
   renameView,
   renameViewColumn,
+  saved,
   setConstraintInheritance,
   setSequencePersistence,
   setTriggerState,
@@ -325,6 +326,12 @@ import {
 } from "./model/event-triggers.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
+import {
+  changeMember,
+  listMembers,
+  lostMembers,
+  memberStatements,
+} from "./model/extension-members.ts";
 import {
   extensionModel,
   extensionPositions,
@@ -432,6 +439,7 @@ import {
   ownedNamespace,
   qualifiedKeyMover,
   renameNamespace,
+  schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
@@ -1788,6 +1796,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       );
     case "DropExtension":
       return { name: statement.extensions[0]!.name };
+    case "AlterExtensionMember":
     case "AlterExtensionSetSchema":
     case "AlterExtensionUpdate":
     case "CreateExtension":
@@ -3483,34 +3492,39 @@ const replayWalk = (
         );
       }
     };
-    const dropSchema = (statement: DropSchema, position: number) => {
-      const { schemas } = statement;
-      const before = {
-        domains: new Set(domains.keys()),
-        enums: new Set(enums.keys()),
-        extensions: extensions.map((item) => item.name),
-        relations: new Set([...relations.keys(), ...views.keys()]),
-      };
-      const refusal = dropNamespaces(
-        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
-        {
-          cascade: statement.cascade === true,
-          collationUsers: (identity) => collationUsers(identity, declaredSchema()),
-          ifExists: statement.ifExists === true,
-          names: schemas,
-        },
-      );
-      if (refusal !== undefined) {
-        refused({ name: schemas[0]! }, `DROP SCHEMA ${schemas.join(", ")}`, refusal);
-        return;
-      }
-      // What the cascade dropped is gone from the document's bookkeeping too.
+    /** The keys that a statement may drop or move, for `forgetDropped`. */
+    const keysBefore = () => ({
+      domains: new Set(domains.keys()),
+      enums: new Set(enums.keys()),
+      extensions: extensions.map((item) => item.name),
+      relations: new Set([...relations.keys(), ...views.keys()]),
+    });
+    /**
+     * What a statement dropped or moved is gone from the document's bookkeeping too (`moved` maps
+     * the old key of a relation to its new one).
+     */
+    const forgetDropped = (
+      before: ReturnType<typeof keysBefore>,
+      position: number,
+      moved: readonly (readonly [string, string])[] = [],
+    ) => {
       [...before.relations]
         .filter((key) => !relations.has(key) && !views.has(key))
         .forEach((key) => origin.delete(key));
+      for (const [from, to] of moved) {
+        const at = origin.get(from);
+        if (at !== undefined) {
+          origin.set(to, at);
+        }
+      }
       for (const key of [...before.enums, ...before.domains]) {
         if (!enums.has(key) && !domains.has(key)) {
           enumTypes.removed.add(key);
+        }
+      }
+      for (const key of [...enums.keys(), ...domains.keys()]) {
+        if (!before.enums.has(key) && !before.domains.has(key)) {
+          enumTypes.removed.delete(key);
         }
       }
       for (const name of before.extensions.filter(
@@ -3524,6 +3538,24 @@ const replayWalk = (
           anyEncoding.delete(key);
         }
       }
+    };
+    const dropSchema = (statement: DropSchema, position: number) => {
+      const { schemas } = statement;
+      const before = keysBefore();
+      const refusal = dropNamespaces(
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
+        {
+          cascade: statement.cascade === true,
+          collationUsers: (identity) => collationUsers(identity, declaredSchema()),
+          ifExists: statement.ifExists === true,
+          names: schemas,
+        },
+      );
+      if (refusal !== undefined) {
+        refused({ name: schemas[0]! }, `DROP SCHEMA ${schemas.join(", ")}`, refusal);
+        return;
+      }
+      forgetDropped(before, position);
     };
     /** `ALTER SCHEMA … OWNER TO` and `RENAME TO` (ADR 0061 Decision 6.2). */
     const alterSchema = (statement: AlterSchema) => {
@@ -3587,11 +3619,13 @@ const replayWalk = (
     };
     /** `ALTER EXTENSION` and `DROP EXTENSION`, at the statement `position`. */
     const changeExtension = (statement: AlterExtension | DropExtension, position: number) => {
-      const state = { ...structure, extensions, externalExtensions };
+      const state = { ...structure, collations, extensions, externalExtensions, namespaces };
       if (statement._tag === "DropExtension") {
         const names = statement.extensions.map((item) => item.name);
+        const before = keysBefore();
         const refusal = dropExtensions(state, {
           cascade: statement.cascade === true,
+          ...schemaDropper(state, (identity) => collationUsers(identity, declaredSchema())),
           ifExists: statement.ifExists === true,
           names,
         });
@@ -3602,17 +3636,28 @@ const replayWalk = (
         }
         names.forEach((name) => consult?.(`extension:${name}`));
         names.forEach((name) => forgetExtension(name, position));
+        forgetDropped(before, position);
         return;
       }
       const { name } = statement;
       const verb = `ALTER EXTENSION ${writtenName(name)}`;
+      const was = keysBefore();
+      const moved: (readonly [string, string])[] = [];
       const refusal =
-        statement._tag === "AlterExtensionSetSchema"
-          ? setExtensionSchema({ ...state, namespaces }, name, statement.schema)
-          : updateExtension(state, name, statement.version?.value);
+        statement._tag === "AlterExtensionMember"
+          ? changeMember(state, statement)
+          : statement._tag === "AlterExtensionSetSchema"
+            ? setExtensionSchema(state, name, statement.schema, undefined, moved)
+            : updateExtension(state, name, statement.version?.value);
       if (refusal !== undefined) {
         refused({ name }, verb, refusal);
         return;
+      }
+      if (statement._tag === "AlterExtensionMember") {
+        membersSeen = true;
+      }
+      if (statement._tag === "AlterExtensionSetSchema") {
+        forgetDropped(was, position, moved);
       }
       consult?.(`extension:${name}`);
     };
@@ -9620,6 +9665,15 @@ const replayWalk = (
       unpopulated,
       views,
     };
+    // Whether any object is a member of an extension, so that the statements are checked for losing one.
+    let membersSeen =
+      listMembers({
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        namespaces,
+      }).length > 0;
     const uses = externalUses(
       statements,
       {
@@ -9730,7 +9784,9 @@ const replayWalk = (
       }
     };
     const replayState: ReplayState = {
+      collations,
       extensions: { external: externalExtensions, managed: extensions },
+      namespaces,
       resolve: (item) =>
         resolveUserTypes(
           resolveExtensionTypes(item, extensionScope).statement,
@@ -9817,6 +9873,14 @@ const replayWalk = (
         continue;
       }
       const applied = onStatement?.(position, statement, replayState);
+      // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
+      // the statement and checked after it.
+      const memberView = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const held =
+        membersSeen && statement._tag !== "AlterExtensionMember"
+          ? listMembers(memberView)
+          : undefined;
+      const undo = held === undefined ? undefined : saved(memberView);
       switch (statement._tag) {
         case "Begin":
           break;
@@ -9879,6 +9943,7 @@ const replayWalk = (
         case "AlterSchemaRename":
           alterSchema(statement);
           break;
+        case "AlterExtensionMember":
         case "AlterExtensionSetSchema":
         case "AlterExtensionUpdate":
         case "DropExtension":
@@ -10082,6 +10147,31 @@ const replayWalk = (
         reconcileForeignKeys(structure, adopting);
         pruneTriggerClones(structure);
         adopting.clear();
+      }
+      const lost = held === undefined ? undefined : lostMembers(held, memberView, statement);
+      if (lost?.refusal !== undefined) {
+        undo?.();
+        report(statementIdentity(statement), lost.refusal.code, lost.refusal.reason);
+      } else if (lost !== undefined && lost.extensions.length > 0) {
+        // A cascade that reached a member drops its extension with the other members (Decision 13.7).
+        const keys = keysBefore();
+        const refusal = dropExtensions(memberView, {
+          cascade: true,
+          ...schemaDropper(memberView, (identity) => collationUsers(identity, declaredSchema())),
+          ifExists: false,
+          names: lost.extensions,
+        });
+        if (refusal !== undefined) {
+          undo?.();
+          refused(
+            statementIdentity(statement),
+            `${statement._tag}: the cascade reaches a member of extension ${lost.extensions.join(", ")}`,
+            refusal,
+          );
+        } else {
+          lost.extensions.forEach((name) => forgetExtension(name, position));
+          forgetDropped(keys, position);
+        }
       }
       applied?.();
       locate(before, position);
@@ -10579,6 +10669,7 @@ export const fromDatabaseSchema = (
     const schemaComment = ({ comment, name }: DatabaseNamespace) =>
       commentStatements(comment, () => ({ kind: "SCHEMA", name }));
     const extensions = yield* extensionStatements(model);
+    const memberWritten = yield* memberStatements(model);
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
     const domainsWritten = yield* domainStatements(
@@ -10890,6 +10981,8 @@ export const fromDatabaseSchema = (
       ...policyWritten,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
+      // Members join their extension once the member and the extension exist (Decision 13.3).
+      ...memberWritten,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

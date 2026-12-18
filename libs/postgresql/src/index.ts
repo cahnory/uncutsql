@@ -359,9 +359,11 @@ export type {
 } from "./codecs/create-collation.ts";
 export type {
   AlterExtension,
+  AlterExtensionMember,
   AlterExtensionSetSchema,
   AlterExtensionUpdate,
   CreateExtension,
+  ExtensionMember,
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";

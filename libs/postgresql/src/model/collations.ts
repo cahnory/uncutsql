@@ -27,7 +27,7 @@ import {
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { relationIdentity } from "./identity.ts";
+import { memberOfKey, relationIdentity } from "./identity.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { collatable } from "./type-resolution.ts";
 
@@ -416,6 +416,7 @@ const known = [
   "lcCollate",
   "lcCtype",
   "locale",
+  memberOfKey,
   "owner",
   "provider",
   "rules",

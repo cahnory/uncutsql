@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **67.0%**. Of 1856 forms, 1242 are covered, 3 partial and 611 missing; 2513 of 3989 probes parse.
+Coverage: **70.1%**. Of 1856 forms, 1301 are covered, 3 partial and 552 missing; 2573 of 3989 probes parse.
 
-Modelled: **65.4%**. Of 3989 probes, 2431 are modelled, 0 refused by design, 3 not modelled yet, 79 blocked by setup and 0 defects; 1476 do not parse.
+Modelled: **66.9%**. Of 3989 probes, 2459 are modelled, 0 refused by design, 3 not modelled yet, 111 blocked by setup and 0 defects; 1416 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -56,7 +56,7 @@ Model defects: none.
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 11.9% | 67 | 8 | 0 | 59 | 18 / 78 | 11.9% | 18 / 78 | 0 | 0 | 0 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 0 | 32 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 67.0% | 1856 | 1242 | 3 | 611 | 2513 / 3989 | 65.4% | 2431 / 3989 | 0 | 3 | 79 | 0 |
+| **All** | 70.1% | 1856 | 1301 | 3 | 552 | 2573 / 3989 | 66.9% | 2459 / 3989 | 0 | 3 | 111 | 0 |
 
 ## CREATE TABLE
 
@@ -1327,129 +1327,101 @@ Model defects: none.
 | [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am`
-- ALTER EXTENSION … ADD AGGREGATE: `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag(int)`
-- ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)`
-- ALTER EXTENSION … ADD COLLATION: `ALTER EXTENSION fuzzystrmatch ADD COLLATION obj_coll`
-- ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv`
-- ALTER EXTENSION … ADD DOMAIN: `ALTER EXTENSION fuzzystrmatch ADD DOMAIN obj_dom`
-- ALTER EXTENSION … ADD EVENT TRIGGER: `ALTER EXTENSION fuzzystrmatch ADD EVENT TRIGGER obj_evt_trg`
-- ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw`
-- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft`
-- ALTER EXTENSION … ADD FUNCTION: `ALTER EXTENSION fuzzystrmatch ADD FUNCTION obj_fn(int)`
-- ALTER EXTENSION … ADD MATERIALIZED VIEW: `ALTER EXTENSION fuzzystrmatch ADD MATERIALIZED VIEW obj_mv`
-- ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)`
-- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree`
-- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree`
-- ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang`
-- ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang`
-- ALTER EXTENSION … ADD PROCEDURE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURE obj_pr(int)`
-- ALTER EXTENSION … ADD ROUTINE: `ALTER EXTENSION fuzzystrmatch ADD ROUTINE obj_fn(int)`
-- ALTER EXTENSION … ADD SCHEMA: `ALTER EXTENSION fuzzystrmatch ADD SCHEMA obj_s`
-- ALTER EXTENSION … ADD SEQUENCE: `ALTER EXTENSION fuzzystrmatch ADD SEQUENCE obj_seq`
-- ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv`
-- ALTER EXTENSION … ADD TABLE: `ALTER EXTENSION fuzzystrmatch ADD TABLE obj_tab`
-- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg`
-- ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict`
-- ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs`
-- ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl`
-- ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql`
-- ALTER EXTENSION … ADD TYPE: `ALTER EXTENSION fuzzystrmatch ADD TYPE obj_typ`
-- ALTER EXTENSION … ADD VIEW: `ALTER EXTENSION fuzzystrmatch ADD VIEW obj_view`
-- ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am`
-- ALTER EXTENSION … DROP AGGREGATE: `ALTER EXTENSION fuzzystrmatch DROP AGGREGATE obj_ag(int)`
-- ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)`
-- ALTER EXTENSION … DROP COLLATION: `ALTER EXTENSION fuzzystrmatch DROP COLLATION obj_coll`
-- ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv`
-- ALTER EXTENSION … DROP DOMAIN: `ALTER EXTENSION fuzzystrmatch DROP DOMAIN obj_dom`
-- ALTER EXTENSION … DROP EVENT TRIGGER: `ALTER EXTENSION fuzzystrmatch DROP EVENT TRIGGER obj_evt_trg`
-- ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw`
-- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft`
-- ALTER EXTENSION … DROP FUNCTION: `ALTER EXTENSION fuzzystrmatch DROP FUNCTION obj_fn(int)`
-- ALTER EXTENSION … DROP MATERIALIZED VIEW: `ALTER EXTENSION fuzzystrmatch DROP MATERIALIZED VIEW obj_mv`
-- ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)`
-- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree`
-- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree`
-- ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang`
-- ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang`
-- ALTER EXTENSION … DROP PROCEDURE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURE obj_pr(int)`
-- ALTER EXTENSION … DROP ROUTINE: `ALTER EXTENSION fuzzystrmatch DROP ROUTINE obj_fn(int)`
-- ALTER EXTENSION … DROP SCHEMA: `ALTER EXTENSION fuzzystrmatch DROP SCHEMA obj_s`
-- ALTER EXTENSION … DROP SEQUENCE: `ALTER EXTENSION fuzzystrmatch DROP SEQUENCE obj_seq`
-- ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv`
-- ALTER EXTENSION … DROP TABLE: `ALTER EXTENSION fuzzystrmatch DROP TABLE obj_tab`
-- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg`
-- ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict`
-- ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs`
-- ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl`
-- ALTER EXTENSION … DROP TRANSFORM: `ALTER EXTENSION fuzzystrmatch DROP TRANSFORM FOR int LANGUAGE plpgsql`
-- ALTER EXTENSION … DROP TYPE: `ALTER EXTENSION fuzzystrmatch DROP TYPE obj_typ`
-- ALTER EXTENSION … DROP VIEW: `ALTER EXTENSION fuzzystrmatch DROP VIEW obj_view`
-- ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_star(*)`
-- ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_os(float8 ORDER BY anyelement)`
+- ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ACCESS METHOD ob"
+- ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "CAST (obj_enum A"
+- ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CONVERSION obj_c"
+- ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR === (FU"
+- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR CLASS o"
+- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR FAMILY "
+- ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH CONF"
+- ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH DICT"
+- ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH PARS"
+- ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH TEMP"
+- ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "TRANSFORM FOR in"
+- ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ACCESS METHOD ob"
+- ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "CAST (obj_enum A"
+- ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CONVERSION obj_c"
+- ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR === (FU"
+- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR CLASS o"
+- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR FAMILY "
+- ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH CONF"
+- ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH DICT"
+- ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH PARS"
+- ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH TEMP"
+- ALTER EXTENSION … DROP TRANSFORM: `ALTER EXTENSION fuzzystrmatch DROP TRANSFORM FOR int LANGUAGE plpgsql` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "TRANSFORM FOR in"
 
 </details>
 

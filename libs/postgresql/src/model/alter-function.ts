@@ -323,7 +323,7 @@ const pinned = (fn: DatabaseFunction, name: string, renaming: boolean): Properti
  * `DuplicateFunction` (42723); the entry keeps its place and its callers follow. Moving to where it
  * already is changes nothing.
  */
-const relocate = (
+export const relocate = (
   state: TypeStructure,
   key: string,
   found: DatabaseFunction,

@@ -17,7 +17,7 @@ import type {
 import type { IdentityOption, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
-import { defaultNamespace, ownerOption } from "./identity.ts";
+import { defaultNamespace, memberOfKey, ownerOption } from "./identity.ts";
 
 /*
  * Sequences of ADR 0022 Decisions 2 and 4: the model of `CREATE SEQUENCE`, the `nextval` default
@@ -535,6 +535,7 @@ export const sequenceSyntax = (
     const unknown = Object.keys(definition).filter(
       (key) =>
         !sequenceKeys.includes(key) &&
+        key !== memberOfKey &&
         !(persistence && (key === unloggedKey || key === ownerOption)),
     );
     if (

@@ -34,7 +34,7 @@ import {
   settingEntry,
   settingText,
 } from "./function-settings.ts";
-import { ownerOption, relationIdentity } from "./identity.ts";
+import { memberOfKey, ownerOption, relationIdentity } from "./identity.ts";
 import { queryRelations } from "./views.ts";
 
 /*
@@ -828,6 +828,7 @@ const definitionKeys: readonly string[] = [
   "language",
   "leakproof",
   "linkSymbol",
+  memberOfKey,
   ownerOption,
   "parallel",
   "returnBody",

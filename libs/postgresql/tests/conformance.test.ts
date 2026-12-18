@@ -363,8 +363,23 @@ const alterExtension = {
     `alter extension "uuid-ossp" update to v2`,
     "ALTER EXTENSION e UPDATE",
     "ALTER EXTENSION e SET SCHEMA s",
+    "ALTER EXTENSION e ADD TABLE t",
+    "ALTER EXTENSION e DROP FUNCTION s.f(int, VARIADIC text[])",
+    "ALTER EXTENSION e ADD AGGREGATE a(*)",
+    "ALTER EXTENSION e ADD CAST (int AS text)",
+    "ALTER EXTENSION e DROP OPERATOR s.=== (NONE, int)",
+    "ALTER EXTENSION e ADD OPERATOR CLASS c USING btree",
+    "ALTER EXTENSION e ADD PROCEDURAL LANGUAGE l",
+    "ALTER EXTENSION e ADD TRANSFORM FOR int LANGUAGE plpgsql",
+    "ALTER EXTENSION e ADD TEXT SEARCH CONFIGURATION s.c",
   ],
-  rejected: ["ALTER EXTENSION e ADD TABLE t", "ALTER EXTENSION e UPDATE TO", "ALTER TABLE e"],
+  rejected: [
+    "ALTER EXTENSION e ADD",
+    "ALTER EXTENSION e ADD INDEX i",
+    "ALTER EXTENSION e ADD AGGREGATE a",
+    "ALTER EXTENSION e UPDATE TO",
+    "ALTER TABLE e",
+  ],
 };
 const dropSequence = {
   accepted: [

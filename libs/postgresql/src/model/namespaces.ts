@@ -5,7 +5,7 @@ import type { DatabaseNamespace } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateSchema } from "../codecs/create-schema.ts";
-import { ownerOption, predefinedNamespaces, predefinedOption } from "./identity.ts";
+import { memberOfKey, ownerOption, predefinedNamespaces, predefinedOption } from "./identity.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -26,7 +26,8 @@ export const namespaceStatement = (
     options.some(
       ([key, value]) =>
         !(key === predefinedOption && value === true) &&
-        !(key === ownerOption && typeof value === "string"),
+        !(key === ownerOption && typeof value === "string") &&
+        !(key === memberOfKey && typeof value === "string"),
     )
   ) {
     return refuse(

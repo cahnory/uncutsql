@@ -18,8 +18,10 @@ import type {
   Condition,
   Constraint,
   CostItem,
+  DatabaseCollation,
   DatabaseColumn,
   DatabaseExtension,
+  DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
   DataFlow,
@@ -114,9 +116,10 @@ import {
 } from "./derived-tables.ts";
 import type { Descends, NamesOf } from "./derived-tables.ts";
 import { extensionDropLosses } from "./extension-changes.ts";
+import { listMembers } from "./extension-members.ts";
 import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
-import { schemaDropTables } from "./namespace-changes.ts";
+import { schemaDropper, schemaDropTables } from "./namespace-changes.ts";
 import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -137,11 +140,14 @@ import { rewriteReferences } from "./views.ts";
 
 /** The replay's state. It is the structure before the statement until the statement applies. */
 export interface ReplayState {
+  /** The collations and schemas, which a member of an extension may be. */
+  readonly collations?: Map<string, DatabaseCollation>;
   /** The extensions declared so far, managed and external. */
   readonly extensions?: {
     readonly external: readonly DatabaseExtension[];
     readonly managed: DatabaseExtension[];
   };
+  readonly namespaces?: Map<string, DatabaseNamespace>;
   /** A statement as the replay reads it, with its type names resolved. */
   readonly resolve: (statement: Statement) => Statement;
   readonly structure: TypeStructure;
@@ -783,22 +789,24 @@ const structureSteps = (
       return () => steps;
     }
     case "DropExtension": {
-      // `CASCADE` drops the columns of the extension's types, and the tables that lose them whole.
-      if (statement.cascade !== true || state.extensions === undefined) {
+      // The members go with the extension, and with `CASCADE` the columns of its types, and the
+      // tables that lose them whole.
+      if (state.extensions === undefined) {
         return () => [];
       }
-      const { columns, tables } = extensionDropLosses(
-        {
-          ...state.structure,
-          extensions: state.extensions.managed,
-          externalExtensions: state.extensions.external,
-        },
-        {
-          cascade: true,
-          ifExists: statement.ifExists === true,
-          names: statement.extensions.map((item) => item.name),
-        },
-      );
+      const dropping = {
+        ...state.structure,
+        collations: state.collations ?? new Map(),
+        extensions: state.extensions.managed,
+        externalExtensions: state.extensions.external,
+        namespaces: state.namespaces ?? new Map(),
+      };
+      const { columns, tables } = extensionDropLosses(dropping, {
+        cascade: statement.cascade === true,
+        ...schemaDropper(dropping, () => []),
+        ifExists: statement.ifExists === true,
+        names: statement.extensions.map((item) => item.name),
+      });
       const steps = [
         ...columns.map(({ column, table }): StructureStep => ({
           _tag: "ColumnDropped",
@@ -807,6 +815,28 @@ const structureSteps = (
         })),
         ...tables.map((table): StructureStep => ({ _tag: "TableDropped", table })),
       ];
+      return () => steps;
+    }
+    case "AlterExtensionSetSchema": {
+      // The member tables in the extension's schema move as `ALTER TABLE … SET SCHEMA` moves them.
+      const steps = listMembers({
+        ...state.structure,
+        extensions: state.extensions?.managed ?? [],
+        externalExtensions: [],
+      })
+        .filter((member) => member.extension === statement.name && member.slot === "relations")
+        .flatMap(({ key }): StructureStep[] => {
+          const { identity } = state.structure.relations.get(key)!;
+          return identity.schema === statement.schema
+            ? []
+            : [
+                {
+                  _tag: "TableRenamed",
+                  from: identity,
+                  to: { ...identity, schema: statement.schema },
+                },
+              ];
+        });
       return () => steps;
     }
     case "AlterSchemaRename": {

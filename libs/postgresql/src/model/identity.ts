@@ -18,6 +18,13 @@ export const predefinedOption = "postgresql:predefined";
 /** The option of the role a schema is created `AUTHORIZATION`, written as a role name. */
 export const ownerOption = "postgresql:owner";
 
+/**
+ * The key of an object that is a member of an extension, holding the extension's name: in the
+ * `options` of schemas, tables, views and enums, and in the `definition` of the other kinds
+ * (ADR 0061 Decision 13, planner item 1).
+ */
+export const memberOfKey = "postgresql:memberOf";
+
 /** The namespaces that exist in a fresh database and that a schema document cannot create. */
 export const predefinedNamespaces: readonly string[] = Object.freeze([defaultNamespace]);
 

@@ -10,7 +10,7 @@ import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { defaultNamespace, ownerOption } from "./identity.ts";
+import { defaultNamespace, memberOfKey, ownerOption } from "./identity.ts";
 import { defaultSyntax } from "./sequences.ts";
 import { textParameters, viewParameters } from "./storage-parameters.ts";
 import type { ViewParameters } from "./storage-parameters.ts";
@@ -513,6 +513,10 @@ export const viewSyntax = (
             name: option === securityBarrierKey ? "security_barrier" : "security_invoker",
             value: { _tag: "Word", value: "true" },
           });
+        } else if (option === memberOfKey) {
+          if (typeof value !== "string" || value === "") {
+            return yield* refuse(`${label} has option ${option} that is not an extension name`);
+          }
         } else if (option !== materializedOption) {
           // Invariant 2: an option PostgreSQL cannot write is refused, never dropped.
           return yield* refuse(`${label} has option ${option}, which PostgreSQL cannot write`);

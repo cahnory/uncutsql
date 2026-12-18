@@ -24,6 +24,7 @@ import type { Refusal } from "./alterations.ts";
 import { domainCollationSchemaKey } from "./collation-keys.ts";
 import { qualifyPublicCollations } from "./collations.ts";
 import { dropExtension } from "./extension-changes.ts";
+import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
 import { mapChildren } from "./query-nodes.ts";
@@ -109,7 +110,7 @@ const dropHeld = (
     state.collations.delete(key);
   }
   for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
-    const refusal = dropExtension(state, extension.name);
+    const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
     if (refusal !== undefined) {
       return refusal;
     }
@@ -408,3 +409,13 @@ export const schemaDropTables = (
   restore();
   return gone.map(([, table]) => table.identity);
 };
+
+/** What `DROP EXTENSION` asks of its caller for `state`: who uses a collation, and `DROP SCHEMA`. */
+export const schemaDropper = (
+  state: NamespaceStructure,
+  collationUsers: (identity: TableIdentity) => readonly string[],
+): MemberDrops => ({
+  collationUsers,
+  dropSchemas: (names, cascade) =>
+    dropNamespaces(state, { cascade, collationUsers, ifExists: false, names }),
+});

@@ -1203,6 +1203,7 @@ const walk = (
         dropFunctions(node, statement);
         return true;
       }
+      case "AlterExtensionMember":
       case "AlterExtensionSetSchema":
       case "AlterExtensionUpdate": {
         // `ALTER EXTENSION` is one codec for both actions, so its node is not named by the tag.

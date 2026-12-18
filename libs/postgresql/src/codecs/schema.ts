@@ -537,7 +537,11 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
     modifiers: [],
-    tags: { AlterExtensionSetSchema: true, AlterExtensionUpdate: true },
+    tags: {
+      AlterExtensionMember: true,
+      AlterExtensionSetSchema: true,
+      AlterExtensionUpdate: true,
+    },
   },
   ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
   ALTER_INDEX: {

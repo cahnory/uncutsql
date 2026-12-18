@@ -28,6 +28,10 @@ import {
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
+import { dropMembers, moveMembers } from "./extension-members.ts";
+import type { MemberDrops } from "./extension-members.ts";
+import { notManaged } from "./extension-structure.ts";
+import type { ExtensionStructure } from "./extension-structure.ts";
 import { accessMethodExtension, extensionByName } from "./extensions/catalog.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import type { ExtensionEntry } from "./extensions/entry.ts";
@@ -40,33 +44,9 @@ import { viewExtensions } from "./materialized-views.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { typeUsers } from "./type-changes.ts";
-import type { TypeStructure } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
-/** `TypeStructure` with the extensions declared so far, which the changes edit in place. */
-export interface ExtensionStructure extends TypeStructure {
-  readonly extensions: DatabaseExtension[];
-  readonly externalExtensions: readonly DatabaseExtension[];
-}
-
 type Node = Readonly<Record<string, unknown>>;
-
-/** Why `name` is not a managed extension. */
-const notManaged = (state: ExtensionStructure, name: string): Refusal | undefined => {
-  if (state.extensions.some((item) => item.name === name)) {
-    return undefined;
-  }
-  return state.externalExtensions.some((item) => item.name === name)
-    ? {
-        code: "UndeclaredExtension",
-        reason: `extension ${writtenName(name)} is external, which another tool owns; change its DECLARE EXTERNAL EXTENSION`,
-      }
-    : {
-        code: "UndeclaredExtension",
-        missing: JSON.stringify(["extension", name]),
-        reason: `extension ${writtenName(name)} is not declared by an earlier statement`,
-      };
-};
 
 type CatalogLookup = (name: string) => ExtensionEntry | undefined;
 
@@ -193,6 +173,7 @@ export const setExtensionSchema = (
   name: string,
   schema: string,
   lookup: CatalogLookup = extensionByName,
+  moved: (readonly [string, string])[] = [],
 ): Refusal | undefined => {
   const refusal = notManaged(state, name);
   if (refusal !== undefined) {
@@ -217,6 +198,13 @@ export const setExtensionSchema = (
       reason: `extension "${name}" does not support SET SCHEMA`,
     };
   }
+  const restore = saved(state);
+  const members = moveMembers(state, name, from, schema);
+  if ("code" in members) {
+    restore();
+    return members;
+  }
+  moved.push(...members);
   if (entry !== undefined) {
     moveProvision(state, { entry, schema: from }, schema);
   }
@@ -441,8 +429,14 @@ const dropOne = (
   name: string,
   cascade: boolean,
   dropping: ReadonlySet<string>,
+  drops: MemberDrops,
 ): Refusal | undefined => {
   const extension = state.extensions.find((item) => item.name === name)!;
+  // The members go first: what they use is no reason to keep the extension (ADR 0061 Decision 13.6).
+  const members = dropMembers(state, name, cascade, drops);
+  if (members !== undefined) {
+    return members;
+  }
   const { keys, plain } = dependentIndexes(state, name);
   const key = keys[0];
   if (key !== undefined) {
@@ -542,6 +536,10 @@ const dropOne = (
 /** What `DROP EXTENSION` takes: the names, `IF EXISTS` and `CASCADE`. */
 export interface ExtensionDrop {
   readonly cascade: boolean;
+  /** Where a member collation is used, as messages name it; none when absent. */
+  readonly collationUsers?: (identity: TableIdentity) => readonly string[];
+  /** Drops member schemas, as `DROP SCHEMA` does (`schemaDropper`). */
+  readonly dropSchemas: MemberDrops["dropSchemas"];
   readonly ifExists: boolean;
   readonly names: readonly string[];
 }
@@ -553,7 +551,7 @@ export interface ExtensionDrop {
  */
 export const dropExtensions = (
   state: ExtensionStructure,
-  { cascade, ifExists, names }: ExtensionDrop,
+  { cascade, collationUsers = () => [], dropSchemas, ifExists, names }: ExtensionDrop,
 ): Refusal | undefined => {
   const present: string[] = [];
   for (const name of new Set(names)) {
@@ -574,7 +572,7 @@ export const dropExtensions = (
   }
   const restore = saved(state);
   for (const name of dropping) {
-    const refusal = dropOne(state, name, cascade, dropping);
+    const refusal = dropOne(state, name, cascade, dropping, { collationUsers, dropSchemas });
     if (refusal !== undefined) {
       restore();
       return refusal;
@@ -583,9 +581,13 @@ export const dropExtensions = (
   return undefined;
 };
 
-/** `DROP EXTENSION` of one extension, without `CASCADE`. */
-export const dropExtension = (state: ExtensionStructure, name: string): Refusal | undefined =>
-  dropExtensions(state, { cascade: false, ifExists: false, names: [name] });
+/** `DROP EXTENSION … CASCADE` of one extension, which `DROP SCHEMA … CASCADE` of its schema does. */
+export const dropExtension = (
+  state: ExtensionStructure,
+  name: string,
+  drops: MemberDrops,
+): Refusal | undefined =>
+  dropExtensions(state, { cascade: true, ...drops, ifExists: false, names: [name] });
 
 /** The columns and tables that a `DROP EXTENSION` drops from `state`, which is left as it was. */
 export const extensionDropLosses = (
