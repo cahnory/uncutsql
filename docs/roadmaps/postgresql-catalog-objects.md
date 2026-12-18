@@ -1,0 +1,239 @@
+# PostgreSQL catalog objects roadmap
+
+## Goal and scope
+
+After the [PostgreSQL tables roadmap](postgresql-tables.md), the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md) and the [PostgreSQL schema objects roadmap](postgresql-schema-objects.md), the PostgreSQL dialect parses about 72.5% of PostgreSQL 18's grammar and models about 68.0% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% today). Tables, types, expressions and the schema objects are then complete. The catalog objects around them are not: operators, operator classes and families, casts, conversions, languages, transforms, access methods, text search objects, foreign data, publications, subscriptions and security labels do not parse. Real schemas use them: text search configurations behind `to_tsvector('english', …)` in generated columns and indexes, `postgres_fdw` servers and foreign tables, publications, custom operators and operator classes.
+
+This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0073](../adr/0073-postgresql-catalog-objects.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (206 forms and 489 probes; none parses today):
+
+| Section                                      | Forms | Probes | Covered | Partial | Probes parsed | Probes modelled |
+| -------------------------------------------- | ----- | ------ | ------- | ------- | ------------- | --------------- |
+| `OPERATOR`                                   | 12    | 31     | 0       | 0       | 0             | 0               |
+| `OPERATOR CLASS and OPERATOR FAMILY`         | 20    | 40     | 0       | 0       | 0             | 0               |
+| `CAST`                                       | 5     | 12     | 0       | 0       | 0             | 0               |
+| `CONVERSION`                                 | 6     | 11     | 0       | 0       | 0             | 0               |
+| `LANGUAGE`                                   | 8     | 19     | 0       | 0       | 0             | 0               |
+| `TRANSFORM`                                  | 3     | 7      | 0       | 0       | 0             | 0               |
+| `ACCESS METHOD`                              | 3     | 6      | 0       | 0       | 0             | 0               |
+| `TEXT SEARCH`                                | 24    | 51     | 0       | 0       | 0             | 0               |
+| `FOREIGN DATA WRAPPER, SERVER, USER MAPPING` | 21    | 64     | 0       | 0       | 0             | 0               |
+| `FOREIGN TABLE`                              | 35    | 118    | 0       | 0       | 0             | 0               |
+| `IMPORT FOREIGN SCHEMA`                      | 3     | 6      | 0       | 0       | 0             | 0               |
+| `PUBLICATION`                                | 15    | 48     | 0       | 0       | 0             | 0               |
+| `SUBSCRIPTION`                               | 26    | 49     | 0       | 0       | 0             | 0               |
+| `SECURITY LABEL`                             | 25    | 27     | 0       | 0       | 0             | 0               |
+
+The forms come from `apps/syntax-coverage/catalogs/postgresql/objects.ts`. The roadmap also models the forms the schema objects roadmap leaves to it (ADR 0061 Decision 15.2; 52 forms, 53 probes, parsed after that roadmap and blocked by their setups):
+
+- the 32 `ALTER EXTENSION … ADD | DROP` forms of access methods, casts, conversions, foreign data wrappers, foreign tables, operators, operator classes, operator families, languages (`LANGUAGE` and `PROCEDURAL LANGUAGE`), servers, text search configurations, dictionaries, parsers and templates, and transforms (`EXTENSION`, 32 probes);
+- the 18 `COMMENT ON` forms of the same kinds and of publications and subscriptions (`COMMENT ON`, 18 probes);
+- `CREATE FUNCTION … TRANSFORM` (2 probes) and `CREATE PROCEDURE … TRANSFORM` (1 probe).
+
+No probe of another section is blocked by a setup of these kinds, except the `GRANT` and `REVOKE` forms, whose setups also create roles. It is the sixth step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+
+Probes whose setup belongs to a later roadmap, or that cannot replay by construction, stay blocked by setup and are listed (ADR 0073 Decision 16):
+
+- Roles and privileges (19 forms, 46 probes): the setups that create `cov_obj_owner`, `cov_obj_super` or `cov_obj_um`: `OWNER TO` of operators (3 probes), operator classes (2) and families (2), conversions (2), languages (2), text search configurations (2) and dictionaries (2), foreign data wrappers (2), servers (2), foreign tables (2), publications (2) and subscriptions (2); `CREATE USER MAPPING FOR { user_name | … }` (5), `ALTER USER MAPPING` (6), `DROP USER MAPPING` (6); and `SECURITY LABEL ON ROLE`, `DATABASE`, `TABLESPACE`, `LARGE OBJECT` (4, with ADR 0073 open question 2 (a)).
+- By construction: the 3 `IMPORT FOREIGN SCHEMA` forms (6 probes), whose setup builds the server's connection options at run time in `DO` blocks (ADR 0073 open question 4). The statement itself is refused by design (`OpaqueStatement`, ADR 0073 Decision 10).
+
+Expected at PGC-10, with ADR 0073 open questions 1 to 4 answered as proposed: the report about **83.6% parsed and 80.7% modelled** (1856 forms), that is about 11.1 points parsed and 12.7 points modelled over the figures the schema objects roadmap expects. Every section above reads 100% parsed. Modelled: `CAST`, `TRANSFORM`, `ACCESS METHOD` 100%, `FOREIGN TABLE` 97.1%, `SUBSCRIPTION` 96.2%, `PUBLICATION` 93.3%, `OPERATOR` and `TEXT SEARCH` 91.7%, `OPERATOR CLASS and OPERATOR FAMILY` 90.0%, `LANGUAGE` 87.5%, `SECURITY LABEL` 84.0%, `CONVERSION` 83.3%, `FOREIGN DATA WRAPPER, SERVER, USER MAPPING` 76.2%, `IMPORT FOREIGN SCHEMA` 0% (by construction). Elsewhere, `EXTENSION`, `CREATE FUNCTION` and `CREATE PROCEDURE` read 100% modelled and `COMMENT ON` 91.5% (its four role, database, tablespace and large object forms wait). Without open questions 2 and 3 (a), 46 forms stay blocked or become defects and the report reads about 78.2% modelled.
+
+Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadmaps; open to the user's review):
+
+- **Everything is modelled, sound before exact.** Every object kind is in the schema model, compared by `diff` and written by `generate`; generated output stays byte-identical for schemas that use none of them (ADR 0073 Decisions 1 and 2).
+- **Operators, operator classes and families, casts and conversions are schema objects.** Declared operators and casts join the typing helper of ADR 0057, with PostgreSQL's resolution rules; the index operator class checks resolve declared classes (ADR 0073 Decisions 3 to 5).
+- **Languages, transforms and access methods are schema objects.** Routines in a declared language are accepted, routine languages and table access methods are checked, handlers resolve against declared and built-in functions (ADR 0073 Decision 6).
+- **Text search parsers, templates, dictionaries and configurations are objects;** `regconfig` and `regdictionary` constants resolve against them and are dependencies in stored expressions (ADR 0073 Decision 7).
+- **Foreign tables are tables** for name resolution and data flows: reads are opaque rows typed by the declared columns, writes change no local table. Wrapper, server, user mapping and table options are recorded as written (ADR 0073 Decisions 8 and 9).
+- **`IMPORT FOREIGN SCHEMA` is refused by design** with `OpaqueStatement`: write `CREATE FOREIGN TABLE` instead (ADR 0073 Decision 10).
+- **Publications are checked against the structure,** and `UPDATE` and `DELETE` on a published table without a usable replica identity are refused as PostgreSQL refuses them (ADR 0073 Decision 11).
+- **Subscriptions are objects; the driver refuses the forms PostgreSQL refuses in a transaction block,** and every `DROP SUBSCRIPTION`, until the operational roadmap (ADR 0073 Decision 12).
+- **Security labels are recorded per object and provider, not checked;** no provider ships with PostgreSQL, so their probes keep `skipNative` (ADR 0073 Decision 13).
+- **Name checks follow the `Undeclared…` and `Duplicate…` families;** the new codes are listed in ADR 0073 Decision 14.2.
+
+## Architectural invariants
+
+1. **The engine is the reference.** A form is in scope when PostgreSQL 18 accepts and runs it. The syntax coverage catalog lists the forms; a probe added to it is checked on the engine first (`pnpm coverage:syntax --native`). Refusals mirror PostgreSQL's, with its messages.
+2. **Typed and canonical.** Every form parses to a typed AST node whose codec encodes it back canonically. No generic fallback reads an unknown statement, option list or member as tokens.
+3. **Never ignored, sound before exact.** Every parsed statement gets its ADR 0053 class and its effect in replay, `diff`, `generate` and the data-flow model. What cannot be known statically (remote rows, wrapper options, providers) is recorded as written or opaque; a check never passes because an effect is unknown.
+4. **One snapshot per statement** (ADR 0054 Decision 2). A read of a foreign table is opaque, whatever the statement wrote before.
+5. **One typing helper.** Declared operators and casts join `queryResultTypes` and the built-in catalog of ADR 0057; no second typing path is added.
+6. **One language.** No statement is refused because of the file it is in (ADR 0036 Decision 2.1).
+7. **Generated migrations unchanged.** For schemas that use none of the new forms, generator output stays byte-identical; the demo's checks show it. A property equal to PostgreSQL's default is absent from the model.
+8. **The report is current.** A change to what parses or what replay models regenerates `docs/syntax-coverage/postgresql.md` in the same task; `pnpm coverage:syntax --check` fails otherwise, and the run stays within its 3 s budget (`apps/syntax-coverage/DEVELOPMENT.md`).
+9. **Parser speed has a budget,** set at PGC-01 from `pnpm bench:dialects` and checked at PGC-10.
+10. **No backward compatibility.** A changed message, AST shape, model key, core list or flow contract replaces the old one.
+11. **Catalogs are not bent to the measure.** A setup may be rewritten only to an equivalent the engine still runs (checked with `--native`); a probe is never removed or simplified to make it parse or model. A setup added to a `skipNative` item runs alone on the engine (ADR 0073 open question 2).
+
+## Milestones
+
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ⏳ Pending |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ⏳ Pending |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ⏳ Pending |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
+
+```mermaid
+flowchart TD
+    C1[PGC-01 ADR 0073] --> C2[PGC-02 Core lists, languages, access methods]
+    C2 --> C3[PGC-03 Operators, casts]
+    C3 --> C4[PGC-04 Operator classes, families]
+    C2 --> C5[PGC-05 Text search]
+    C2 --> C6[PGC-06 Wrappers, servers, user mappings]
+    C6 --> C7[PGC-07 Foreign tables, IMPORT]
+    C2 --> C8[PGC-08 Publications, subscriptions]
+    C4 & C5 & C7 & C8 --> C9[PGC-09 Security labels, comments, members]
+    C9 --> C10[PGC-10 Rejection probes, 100%, release]
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+```
+
+Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
+
+### PGC-01 — ADR 0073 accepted, speed budget, earlier roadmaps hand-over
+
+- [ ] Check ADR 0073 against the code: `rejectedKinds` in `codecs/comment.ts`, the `LANGUAGE` check and handler pseudo-types of `codecs/create-function.ts`, `indexMethods` in `codecs/create-index.ts`, `model/operator-classes.ts`, `model/extensions/` (entries, catalog, `indexExtensionProblems`, `extensionProblems`), `builtin-functions.ts`, `migration/casts.ts`, `queryResultTypes`, the core lists and `CommentTarget`, the driver allowlist and introspection. Correct the "Code this relies on" section where it is wrong.
+- [ ] Check what the tables roadmap left: `ALTER TABLE` actions, inheritance and partitions that foreign tables reuse; table access methods recorded as written (ADR 0056 Decision 3.1, amended here); the operator class checks of indexes, exclusion constraints and partition keys; replica identity as a table property.
+- [ ] Check what the types and expressions roadmap left: the typing helper and the built-in catalog of operators and casts (ADR 0057 Decision 2.3) that declared ones join; `regconfig` and `regdictionary` as types; the shell type pattern that shell operators follow; extension operators in the catalog.
+- [ ] Check what the schema objects roadmap left: the 52 forms and 53 probes of ADR 0061 Decision 15.2 parse and are blocked by their setups; language names recorded as written; `TRANSFORM FOR TYPE` `NotModelledYet`; extension members (ADR 0061 Decision 13.3); unlisted extensions accepted (ADR 0061 Settled question 1). Correct Goal and scope where it differs.
+- [ ] Check natively on PostgreSQL 18.7: the subscription forms refused in a transaction block (ADR 0073 Decision 12.5); `CREATE LANGUAGE name` without a handler behaves as `CREATE EXTENSION` (Decision 6.1); `COMMUTATOR` and `NEGATOR` create shell operators (Decision 3.1); the member checks each index method makes at `CREATE OPERATOR CLASS` (Decision 4.1); a `regconfig` constant in a view or generated column is a dependency that follows renames (Decision 7.5); dropping a column of a publication column list or row filter (Decision 11.3); `UPDATE` and `DELETE` that match no row on a published table without replica identity (Decision 11.4); `SECURITY LABEL` with no provider (Decision 13.2). Record the results in ADR 0073; if one contradicts a decision, return rescope.
+- [ ] Record ADR 0073's settled questions in its decisions: 1 (c), 2 (a), 3 (a), 4 (a).
+- [ ] Complete the list of refusals ADR 0073 mirrors from PostgreSQL, each with its code and PostgreSQL's SQLSTATE. A refusal no code of Decision 14 fits returns rescope.
+- [ ] List the probes blocked by setups of later roadmaps from the report (roles), with their counts; correct Goal and scope if they differ.
+- [ ] Confirm ADR number 0073 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [ ] If a finding contradicts a decision, return rescope.
+- [ ] Mark ADR 0073 **Accepted** with the date, linking this roadmap.
+- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the schema objects roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGC-10, at most 25% higher).
+- [ ] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 540 more probes.
+
+**Acceptance:** ADR 0073 is Accepted, cites existing paths, records the native checks and the answers to its open questions; the baseline and budgets are recorded.
+**Depends on:** —
+**Design:** ADR 0073, this roadmap's invariants.
+
+### PGC-02 — Core lists, name codes, extension catalog; languages, transforms, access methods, conversions
+
+- [ ] Core: the lists of ADR 0073 Decision 2.1 (absent when empty), `CommentTarget` kinds for them; `diff` compares each list. SQLite refuses a model that holds any of them.
+- [ ] The `Undeclared…` and `Duplicate…` codes of Decision 14.2 in `MigrationDiagnosticCode` and replay; the built-in object lists of Decision 14.1, generated from PostgreSQL 18.7 and checked by a native test.
+- [ ] Extension catalog: entries list the kinds of Decision 15.1; the extensions ADR 0073 open question 1 settles join the catalog (proposed: `file_fdw`, `postgres_fdw`, `dblink`, and the languages and dictionaries the embedded server ships); names that resolve nowhere when an unlisted extension is declared are recorded as written, if open question 1 keeps (b).
+- [ ] Languages: `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` with `HANDLER`, `INLINE`, `VALIDATOR`, the form without handler as `CREATE EXTENSION`; `ALTER [PROCEDURAL] LANGUAGE`, `DROP [PROCEDURAL] LANGUAGE` with options (Decision 6.1). Routine languages are checked (`UndeclaredLanguage`; ADR 0061 Decision 7.4 amended).
+- [ ] Access methods: `CREATE ACCESS METHOD … TYPE INDEX | TABLE HANDLER`, `DROP ACCESS METHOD`; declared index methods join `indexMethods`; table access methods in `USING` and `SET ACCESS METHOD` are checked (Decision 6.3; ADR 0056 Decision 3.1 amended).
+- [ ] Transforms: `CREATE [OR REPLACE] TRANSFORM`, `DROP TRANSFORM`; `TRANSFORM FOR TYPE` in `CREATE FUNCTION` and `CREATE PROCEDURE` resolves and is a dependency (Decision 6.4); the `NotModelledYet` of ADR 0061 Decision 15.2 goes.
+- [ ] Conversions: `CREATE [DEFAULT] CONVERSION`, `ALTER CONVERSION` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP CONVERSION`; encodings and the function checked (Decision 5.4).
+- [ ] `diff` and `generate` for these kinds, in the phases of Decision 2.5. The driver introspects them. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `LANGUAGE`, `TRANSFORM`, `ACCESS METHOD` and `CONVERSION` covered, and modelled except their `OWNER TO` probes (roles); `CREATE FUNCTION … TRANSFORM` and `CREATE PROCEDURE … TRANSFORM` modelled. A native test per kind compares the catalog rows after a migration that creates, alters and drops it.
+**Depends on:** PGC-01
+**Design:** ADR 0073 Decisions 2, 5.4, 6, 14 and 15.
+
+### PGC-03 — Operators and casts, in the typing helper
+
+- [ ] `CREATE OPERATOR` with every option, prefix operators, shell operators from `COMMUTATOR` and `NEGATOR`, estimator signatures; `ALTER OPERATOR` (`SET (…)`, `SET SCHEMA`, `OWNER TO`); `DROP OPERATOR` with `NONE`, lists and options (ADR 0073 Decisions 3.1, 3.2).
+- [ ] Typing: declared operators in the operator resolution of ADR 0057, `OPERATOR(schema.op)` included; operator calls follow the volatile-call rule; conditions with them are `OpaqueCondition` (Decisions 3.3, 3.4; ADR 0057 Decision 2.6 amended).
+- [ ] `CREATE CAST … WITH FUNCTION | WITHOUT FUNCTION | WITH INOUT [AS ASSIGNMENT | AS IMPLICIT]` and `DROP CAST`, with PostgreSQL's checks (Decision 5.1).
+- [ ] Typing: declared casts in the cast table, by context; implicit casts in resolution; `ALTER COLUMN … TYPE` without `USING` follows declared assignment casts (`migration/casts.ts`); values through a declared cast are `Opaque` and the fit checks ask (Decisions 5.2, 5.3).
+- [ ] `diff` and `generate` for operators and casts, after their functions and types; a change PostgreSQL makes in place with `ALTER OPERATOR`, any other with drop and create. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `OPERATOR` and `CAST` covered, and modelled except `ALTER OPERATOR … OWNER TO` (roles). Typing tests compare the result type of expressions with declared operators and casts with PostgreSQL's, natively; a fit test shows an `INSERT` through a declared assignment cast asking.
+**Depends on:** PGC-02
+**Design:** ADR 0073 Decisions 3 and 5; ADR 0057 Decision 2.
+
+### PGC-04 — Operator classes and families, in index checks
+
+- [ ] `CREATE OPERATOR FAMILY`; `CREATE OPERATOR CLASS … [DEFAULT] FOR TYPE … USING … [FAMILY …] AS` with `OPERATOR` (types, `FOR SEARCH`, `FOR ORDER BY`), `FUNCTION` (types, signature), `STORAGE`; the implicit family; member checks per method as PGC-01 lists them (ADR 0073 Decision 4.1).
+- [ ] `ALTER OPERATOR FAMILY … ADD | DROP`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `ALTER OPERATOR CLASS`; `DROP OPERATOR CLASS | FAMILY … USING` with options (Decision 4.2).
+- [ ] Index checks: `UndeclaredOperatorClass` and the default-class lookup resolve declared classes in indexes, exclusion constraints, partition keys and range `SUBTYPE_OPCLASS`; one default per type and method; an index on a declared index method needs a class of that method (Decision 4.3).
+- [ ] `diff` and `generate`: families, classes and members, after their operators and functions, before the indexes that use them. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `OPERATOR CLASS and OPERATOR FAMILY` covered, and modelled except the two `OWNER TO` forms (roles). A native test creates an index with a declared default class and compares `pg_index.indclass`.
+**Depends on:** PGC-03
+**Design:** ADR 0073 Decision 4; ADR 0056 Settled question 4; ADR 0020.
+
+### PGC-05 — Text search objects and `regconfig` resolution
+
+- [ ] `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (`PARSER` and `COPY`), with function signatures and dictionary options recorded as written (ADR 0073 Decision 7.1).
+- [ ] Configuration mappings: `ADD`, `ALTER`, `ALTER … REPLACE`, `DROP [IF EXISTS] MAPPING`, token types checked against the parser (Decision 7.2).
+- [ ] `ALTER` (`(options)`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`) and `DROP` of every kind (Decision 7.3); the built-in text search objects generated from PostgreSQL 18.7 (Decision 7.4).
+- [ ] `regconfig` and `regdictionary` constants resolve and are dependencies in stored expressions: `DROP` needs `CASCADE`, renames follow (Decision 7.5).
+- [ ] `diff` and `generate`: parsers and templates after their functions, dictionaries, then configurations with their mappings, before the views, defaults and indexes that name them. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `TEXT SEARCH` covered, and modelled except the two `OWNER TO` forms (roles). A native test drops a configuration that a generated column names, with and without `CASCADE`.
+**Depends on:** PGC-02
+**Design:** ADR 0073 Decision 7.
+
+### PGC-06 — Foreign data wrappers, servers and user mappings
+
+- [ ] `CREATE FOREIGN DATA WRAPPER` with `[NO] HANDLER`, `[NO] VALIDATOR`, `OPTIONS`; `ALTER FOREIGN DATA WRAPPER` every form; `DROP FOREIGN DATA WRAPPER` with lists and options (ADR 0073 Decision 8.1).
+- [ ] `CREATE SERVER [IF NOT EXISTS]` with `TYPE`, `VERSION`, `OPTIONS`; `ALTER SERVER`; `DROP SERVER` with lists and options (Decision 8.2).
+- [ ] `CREATE USER MAPPING [IF NOT EXISTS]`, `ALTER USER MAPPING`, `DROP USER MAPPING [IF EXISTS]`, with the role identities of Decision 8.3.
+- [ ] Options recorded as written, `ADD`, `SET` and `DROP` checked as PostgreSQL does (Decision 8.4); the catalog's `file_fdw` and `postgres_fdw` wrappers and functions resolve (open question 1).
+- [ ] `diff` and `generate`: wrappers, servers and user mappings in dependency order, options with `OPTIONS (ADD | SET | DROP …)`. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `FOREIGN DATA WRAPPER, SERVER, USER MAPPING` covered, and modelled except the five forms with role setups (roles).
+**Depends on:** PGC-02
+**Design:** ADR 0073 Decision 8; ADR 0073 open question 1.
+
+### PGC-07 — Foreign tables and `IMPORT FOREIGN SCHEMA`
+
+- [ ] `CREATE FOREIGN TABLE [IF NOT EXISTS]` with every column and table clause, `LIKE`, `INHERITS`, `PARTITION OF … FOR VALUES | DEFAULT`, `SERVER`, `OPTIONS`, as tables with `postgresql:` keys; keys, exclusion constraints and indexes refused (ADR 0073 Decision 9.1).
+- [ ] `ALTER FOREIGN TABLE` every action, several in one statement, `IF EXISTS`, `ONLY`, `*`, column and table `OPTIONS`; `DROP FOREIGN TABLE` with lists and options; `WrongObjectKind` across kinds (Decision 9.2).
+- [ ] Data flow: reads give `opaque` rows and `Opaque` values typed by the columns, constraints not assumed; writes give flows with no local side writes except local triggers; foreign partitions as ADR 0056 Decision 5.4 (Decisions 9.3, 9.4).
+- [ ] No loss question for dropping or recreating a foreign table (Decision 9.5).
+- [ ] `IMPORT FOREIGN SCHEMA` in every form parses, checks its names and is refused with `OpaqueStatement` (Decision 10).
+- [ ] `diff` and `generate`: foreign tables with tables, options with `OPTIONS (…)`, a server change as a recreate. Codegen and the Zod generator see foreign tables as tables. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `FOREIGN TABLE` covered, and modelled except `ALTER FOREIGN TABLE … OWNER TO` (roles); `IMPORT FOREIGN SCHEMA` covered and blocked by setup by construction (open question 4). Data-flow tests: a query on a foreign table after an `INSERT` into it reads opaque rows; an `UPDATE` on a partitioned table with a foreign partition.
+**Depends on:** PGC-06
+**Design:** ADR 0073 Decisions 9 and 10; ADR 0056 Decisions 4 and 5; ADR 0053 Decision 6.
+
+### PGC-08 — Publications and subscriptions
+
+- [ ] `CREATE PUBLICATION` with `FOR ALL TABLES`, tables (`ONLY`, `*`, column lists, row filters), `TABLES IN SCHEMA` (`CURRENT_SCHEMA`), `WITH (…)`; `ALTER PUBLICATION` (`ADD`, `SET`, `DROP`, `SET (…)`, `OWNER TO`, `RENAME TO`); `DROP PUBLICATION` with lists and options; the checks of Decision 11.2 and the dependencies of Decision 11.3.
+- [ ] Data statements: `UPDATE`, `DELETE` and `MERGE` on a published table without a usable replica identity are refused at the statement (Decision 11.4).
+- [ ] `CREATE SUBSCRIPTION` with every parameter, option combinations PostgreSQL refuses as parse errors; `ALTER SUBSCRIPTION` every form; `DROP SUBSCRIPTION` with options (Decisions 12.1, 12.2).
+- [ ] Harness, as ADR 0073 open question 3 settles: `openTransaction` on the 24 items whose setup starts with `BEGIN`, and the PostgreSQL native check of the field in `src/postgresql-native.ts`. As open question 2 settles: setups for the two refreshing `ALTER SUBSCRIPTION` forms.
+- [ ] Driver: refuses before running the forms of Decision 12.5, naming the statement; the other subscription and publication forms join the allowlist.
+- [ ] `diff` and `generate`: publications after their tables; subscriptions with `connect = false` and the `SubscriptionNotConnected` warning (Decision 12.4). Migration fixtures applied natively, rolled back or with `slot_name = NONE`.
+
+**Acceptance:** the coverage report shows `PUBLICATION` and `SUBSCRIPTION` covered, and modelled except their `OWNER TO` forms (roles). A driver test per refused form; a native test of the replica identity refusal.
+**Depends on:** PGC-02
+**Design:** ADR 0073 Decisions 11 and 12; ADR 0053 Decisions 2 and 5.2; ADR 0055 Decision 2.2.
+
+### PGC-09 — Security labels, comments and extension members of every new kind
+
+- [ ] Core: the `securityLabels` list; `diff` compares it.
+- [ ] `SECURITY LABEL [FOR provider] ON` every kind PostgreSQL labels, `IS 'label' | NULL`, aggregate signatures; recorded per object and provider, not checked; labels on roles, databases, tablespaces and large objects parse and wait for the roles roadmap (ADR 0073 Decision 13). As ADR 0073 open question 2 settles, each item gets a setup that the native check runs alone.
+- [ ] `COMMENT ON` the 18 kinds of ADR 0061 Decision 15.2; phase 12c and the driver's `commentKinds` follow (ADR 0073 Decision 2.7).
+- [ ] `ALTER EXTENSION … ADD | DROP` of the 16 kinds of this roadmap, with ADR 0061 Decision 13.3's rules.
+- [ ] `diff` and `generate`: labels after the object and its comment. Migration fixtures checked by reparsing for labels (Decision 13.3) and applied natively for comments and members.
+
+**Acceptance:** the coverage report shows `SECURITY LABEL` covered, and modelled except its four shared-object forms (roles); the 18 `COMMENT ON` forms and 32 `EXTENSION` member forms of ADR 0061 Decision 15.2 modelled.
+**Depends on:** PGC-04, PGC-05, PGC-07, PGC-08
+**Design:** ADR 0073 Decisions 2.7 and 13; ADR 0061 Decisions 13 and 14.
+
+### PGC-10 — Rejection probes, 100%, documentation and release
+
+- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `CREATE OPERATOR` with `LEFTARG` only, `CREATE CAST` without a method, `WITH FUNCTION` and `WITHOUT FUNCTION` together, `CREATE SUBSCRIPTION … WITH (connect = false, enabled = true)`, `slot_name = NONE` with `create_slot = true`, a row filter on `TABLES IN SCHEMA`, `CREATE FOREIGN TABLE` without `SERVER`, `PARTITION BY` on a foreign table, `SECURITY LABEL` without `IS`, option clauses in the wrong place, reserved words as names, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `objects.ts`.
+- [ ] The sections of this roadmap read 100% parsed and 100% modelled, except the probes listed in Goal and scope; no rejection probe is accepted.
+- [ ] `pnpm bench:dialects` is within the PGC-01 budget; `pnpm coverage:syntax` within its 3 s budget.
+- [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except the subscription forms of ADR 0073 Decision 12.5 (ADR 0046 Decision 2.1). `IMPORT FOREIGN SCHEMA` is refused by replay.
+- [ ] `libs/postgresql/README.md` covers every kind of this roadmap, its effects on typing and data statements, and the known limits of ADR 0073 Decision 16 (options, providers, remote data, secrets in options); `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
+- [ ] Changesets for each changed package; `.changeset/postgresql-catalog-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, checked languages and table access methods, typing with declared operators and casts, statement classes of subscriptions and security labels, driver refusals, publication refusals of `UPDATE` and `DELETE`).
+
+**Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 83.6% parsed and 80.7% modelled.
+**Depends on:** PGC-02, PGC-03, PGC-04, PGC-05, PGC-06, PGC-07, PGC-08, PGC-09
+**Design:** ADR 0053, ADR 0055, ADR 0073.
+
+## Later, out of scope
+
+- Allow `DROP SUBSCRIPTION` in the driver when the same migration first runs `ALTER SUBSCRIPTION … DISABLE` and `SET (slot_name = NONE)` on it (a static check on the migration, proved by replay, no database introspection at apply). Warn that the slot stays on the publisher, where an orphaned slot retains WAL until it is dropped there. Native tests. Today every `DROP SUBSCRIPTION` is refused (ADR 0073).
+- Roles and privileges roadmap: roles, databases, tablespaces (checks of the tablespace names ADR 0056 records as written, and a database whose default tablespace is not `pg_default`), `GRANT` and `REVOKE` (on wrappers, servers, languages and the other kinds of this roadmap too), default privileges, `OWNED`, `ALTER SYSTEM`, large objects; checks of owners and of the role names in user mappings; the privileges superuser-only forms need; unblocks the 19 forms and 46 probes listed in Goal and scope.
+- Operational statements roadmap: `COPY`, cursors, prepared statements, transactions, session settings (`search_path`, `default_text_search_config`, `SET ROLE`), maintenance, `LOCK`, `DO` and `CALL` beyond `OpaqueStatement`; a path for the subscription forms the driver refuses (`CREATE SUBSCRIPTION` with a slot, `REFRESH PUBLICATION`, `DROP SUBSCRIPTION`).
+- Wrapper and dictionary options checked against their validators and files; security labels checked against a provider; rows a subscription applies in the data-flow model.
+- Experimental dialects.
