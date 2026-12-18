@@ -109,15 +109,17 @@ npx uncutsql apply app.sqlite
 UncutSQL is built for **SQLite** and **PostgreSQL 18**. They are where the development effort
 goes: the goal is full coverage of their schema SQL. SQLite's [syntax report](docs/syntax-coverage/sqlite.md)
 reads 100% of its catalog and replay models 92.3% of it (all but attached databases and virtual tables); the reports measure both what parses and what replay models. A few SQLite forms outside the catalog are not parsed yet. PostgreSQL's
-[syntax report](docs/syntax-coverage/postgresql.md) reads 57.7% of its catalog and replay models
-55.8% of it; its table, index, inheritance, partition, type, domain and collation forms and its expressions parse in full. A form not parsed yet is rejected with a file,
+[syntax report](docs/syntax-coverage/postgresql.md) reads 72.5% of its catalog and replay models
+68.0% of it; its table, index, inheritance, partition, type, domain, collation, view, materialized view, sequence, schema, routine, aggregate, trigger, event trigger, rule, policy, extension, comment and extended statistics forms and its expressions parse and are modelled in full. A form not parsed yet is rejected with a file,
 line and column; a parsed form the model does not support yet is refused with its file and
 statement number. Neither is ever ignored.
 
 |                                            | SQLite         | PostgreSQL 18 |
 | ------------------------------------------ | -------------- | ------------- |
 | Tables, indexes, views                     | ✓              | ✓             |
+| Materialized views, sequences, routines    |                | ✓             |
 | Triggers                                   | ✓              | ✓             |
+| Rules, policies, extended statistics       |                | ✓             |
 | Schemas as namespaces                      | `main`, `temp` | ✓             |
 | Check, format, diff                        | ✓              | ✓             |
 | Generate, apply and roll back migrations   | ✓              | ✓             |

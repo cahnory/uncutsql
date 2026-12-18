@@ -1964,7 +1964,7 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE`, `DELETE` and
 the actions of `MERGE`, in PostgreSQL's order (documented at the top of the file):
 
-0. `INSTEAD` rules come first; they arrive at PGO-09, until then a view has none.
+0. `INSTEAD` rules come first (PGO-09, "Rule rewrite in data flows").
 1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
    `sideWrites: "every table"`; the sets write every table.
 2. An automatically updatable view (one table or updatable view in `FROM`; no `DISTINCT`,
@@ -3832,7 +3832,7 @@ The driver reads a column collation only when it differs from the type's (`name`
 
 **Generate.** `createTypeStatements` writes a base type as its `CreateShellType` and its `CreateBaseType`. The schema document puts the shell with the other types, then the external declarations, then the completions and the types that use a base type (`firstLate` in `fromDatabaseSchema`); a migration creates the shell then the type, and drops the type once. A change to an existing base type, or a shell completed by a later model, is `UnsupportedTypeChange` naming the property (`CATEGORY`, `INTERNALLENGTH`, …) unless `ALTER TYPE … SET` or the shell completion writes it (ALTER TYPE in diff and generate). The native snapshot's `types` rows carry a `base` record (length, passing, alignment, category, delimiter, element, the seven functions, the array type) for base types outside extensions. Migration fixtures cannot carry the external functions (a fixture's `before.sql` is run as written), so the native checks compare `pg_type` after the written document instead.
 
-**Left to later tasks.** The probes stay blocked by setup (`LANGUAGE internal` functions) until the schema objects roadmap. `ALTER TYPE … SET (…)` and the diff of a changed base type are in ALTER TYPE and DROP TYPE.
+**Left to later tasks.** The probes were blocked by setup (`LANGUAGE internal` functions) until the schema objects roadmap, which accepts them (PGO-06). `ALTER TYPE … SET (…)` and the diff of a changed base type are in ALTER TYPE and DROP TYPE.
 
 **Breaking changes:** `Statement` and `CreateType` gain `CreateBaseType`; `DatabaseSchema.types` gains kind `base`; a `CREATE TYPE name (…)` no longer fails to parse; `DECLARE EXTERNAL FUNCTION` accepts pseudo-types.
 
@@ -4539,9 +4539,9 @@ Tests: `tests/migration.test.ts` ("the indexes and properties of a materialized 
 
 **Calls and drops.** A call in a query (`SELECT p(1)`, `FROM p(1)`) does not see procedures: with a procedure of that name and arity it is `WrongObjectKind` (42809 `p(integer) is a procedure`, as PostgreSQL), without one `UndeclaredFunction`. `DROP FUNCTION` of a procedure is `WrongObjectKind` (`is not a function`). Procedures are left out of the declared-function counts, `usableExtensionCalls` (codegen), the default volatility check, extension call checks and the lookups of base and range type functions. `CALL` stays `OpaqueStatement` and unparsed (operational roadmap); its probe setups replay.
 
-**`generate`.** `fromDatabaseSchema` writes `CREATE PROCEDURE` (`functionSyntax` refuses a procedure with function-only keys). Lowering refuses a procedure with `UnsupportedFunction` until PGO-06-7, so no migration writes it as a function or drops it with `DROP FUNCTION`.
+**`generate`.** `fromDatabaseSchema` writes `CREATE PROCEDURE` (`functionSyntax` refuses a procedure with function-only keys). Lowering refused a procedure with `UnsupportedFunction` until PGO-06-7; since then `generate` writes and drops procedures (see "Generate (PGO-06-7)").
 
-**Known limits.** (1) The editor (`language-service.ts`) lists a procedure as a function symbol. (2) The valid-schema fixture for `CREATE PROCEDURE` waits for PGO-06-7: the native fixture checks also run migrations, which refuse it (the old `rejected/out-of-scope/function-procedure.sql` is removed). (3) The `TRANSFORM` probe (its setup needs `CREATE TRANSFORM`) stays open in the coverage report.
+**Known limits.** (1) The editor (`language-service.ts`) lists a procedure as a function symbol. (2) The valid-schema fixture for `CREATE PROCEDURE` waited for PGO-06-7, which landed (the old `rejected/out-of-scope/function-procedure.sql` is removed). (3) The `TRANSFORM` probe (its setup needs `CREATE TRANSFORM`) stays open in the coverage report.
 
 **Breaking changes.** `CREATE PROCEDURE` is no longer rejected by name (`rejectedCreateForms` has no `procedure`); `CreateFunction` has `kind`; `definition` may hold `kind`; `replacementRefusals` of a routine kind, including a window function, is reported as `WrongObjectKind` `cannot change routine kind` by replay instead of `InvalidFunctionReplacement`; a repeated function argument name is refused; the `Expected …` list of unsupported statements names `PROCEDURE`.
 

@@ -229,8 +229,8 @@ statistics names are unique per schema, whatever their table.
 - Procedures: `CreateStatistics`, `DropStatistics` and `AlterStatistics`; `planDownMigration` swaps
   them. `statisticsObjects(...models)` lists them once by key.
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
-  (`UnsupportedStatistics`). PostgreSQL writes it (PGO-12-4); until PGO-12-6 it refuses a comment on
-  a rule, policy or event trigger (`UnsupportedComment`).
+  (`UnsupportedStatistics`). PostgreSQL writes it (PGO-12-4), and since PGO-12 it writes the comment on
+  a rule, policy, event trigger or statistics object.
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `statistics` key. Breaking for exhaustive consumers.
 
