@@ -271,18 +271,17 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 ### PGO-09 — Rules and their rewrite
 
 - [x] Core: the `rules` list.
-      Done: `DatabaseSchema.rules` with changes and procedures; other dialects refuse them (`libs/core/DEVELOPMENT.md` "Rules").
+      Done: `DatabaseSchema.rules`; other dialects refuse them (`libs/core/DEVELOPMENT.md` "Rules").
 - [x] `CREATE [OR REPLACE] RULE` with every event, `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`, one or several actions, `NOTIFY` as a rule action; the `"_RETURN"` `ON SELECT` rule of a view, its target list matching the view's columns exactly (ADR 0061 Decisions 11.1, 11.2).
-      Done: codec, model, replay checks (native-tested) and write-back; data statements on a relation with an enabled rule are `NotModelledYet` until PGO-09-4 (`libs/postgresql/DEVELOPMENT.md` "Rules").
-      PGO-09-3 done: what a rule reads or writes is a dependency (drops refused with 2BP01 or cascaded, a column retype refused with 0A000), and renames and moves rewrite the stored rule (`libs/postgresql/DEVELOPMENT.md` "Rule dependencies").
+      Done: codec, model, replay checks, write-back (`libs/postgresql/DEVELOPMENT.md` "Rules"); PGO-09-3: rule reads and writes are dependencies, renames and moves rewrite the stored rule (`libs/postgresql/DEVELOPMENT.md` "Rule dependencies").
 - [x] `ALTER RULE … RENAME TO`, `DROP RULE [IF EXISTS] … [CASCADE | RESTRICT]`; `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` modelled, the `NotModelledYet` of ADR 0056 Decision 11.2 removed.
-      Done: rules follow their relation on drop, rename and move; the report shows `RULE` 10/10 and the 4 state probes modelled.
+      Done: rules follow their relation on drop, rename and move.
 - [x] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, on one snapshot, a query that reads an earlier query's writes getting opaque rows and values (Decision 11.4), recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
-      Done: `model/rule-rewrite.ts`, native differential tests pass; rules an automatic view update reaches stay `NotModelledYet` (`libs/postgresql/DEVELOPMENT.md` "Rule rewrite in data flows").
+      Done (PGO-09-4): `model/rule-rewrite.ts`; rules an automatic view update reaches stay `NotModelledYet` (`libs/postgresql/DEVELOPMENT.md` "Rule rewrite in data flows").
 - [x] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
-      Done: each refusal has PostgreSQL's message (0A000 → `IncompatibleChange`), checked natively; an unconditional `INSTEAD` rule with `RETURNING` and a single `INSTEAD` action under `WITH` are modelled (`libs/postgresql/DEVELOPMENT.md` "Rule refusals").
+      Done: PostgreSQL's messages (0A000 → `IncompatibleChange`); unconditional `INSTEAD` with `RETURNING` and a single `INSTEAD` action under `WITH` modelled (`libs/postgresql/DEVELOPMENT.md` "Rule refusals").
 - [x] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
-      Done: `migration/rules.ts` drops rules with the triggers and writes them after them; four fixtures run natively up and down (`libs/postgresql/DEVELOPMENT.md` "Rules in a migration"). `RULE` is 10/10 and the 4 state probes are modelled.
+      Done: `migration/rules.ts`, four fixtures run natively up and down; `RULE` 10/10, 4 state probes modelled (`libs/postgresql/DEVELOPMENT.md` "Rules in a migration").
 
 **Acceptance:** the coverage report shows `RULE` covered and modelled, and the 4 `ENABLE` and `DISABLE RULE` probes of `ALTER TABLE: triggers, rules and row security` modelled. Differential tests compare the rows PostgreSQL writes with the flows for an `ALSO` rule on `INSERT`, an `ALSO` rule on `DELETE`, a conditional `INSTEAD` rule and an `INSTEAD` rule on a view.
 **Depends on:** PGO-04, PGO-07
