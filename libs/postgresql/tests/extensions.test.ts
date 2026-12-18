@@ -378,12 +378,22 @@ test("DROP EXTENSION plpgsql removes the entry and CREATE EXTENSION restores it"
 test("DROP EXTENSION plpgsql with a plpgsql routine needs CASCADE", () => {
   const [refused] = diagnosticsOf(`${fn} DROP EXTENSION plpgsql`);
   assert.equal(refused?.code, "DependentObject");
-  assert.match(refused!.message, /function public\.f depends on language plpgsql/);
+  assert.match(refused!.message, /function f\(\) depends on language plpgsql/);
   const model = modelOf(`${fn} DROP EXTENSION plpgsql CASCADE`);
   assert.equal(model.extensions, undefined);
   assert.equal(model.functions, undefined);
   const procedure = "CREATE PROCEDURE p() LANGUAGE plpgsql AS 'BEGIN END';";
   assert.equal(diagnosticsOf(`${procedure} DROP EXTENSION plpgsql`)[0]?.code, "DependentObject");
+  assert.match(
+    diagnosticsOf(`${procedure} DROP EXTENSION plpgsql`)[0]!.message,
+    /function p\(\) depends on language plpgsql/,
+  );
+  assert.match(
+    diagnosticsOf(
+      "CREATE SCHEMA s; CREATE FUNCTION s.f() RETURNS void LANGUAGE plpgsql AS 'BEGIN END'; DROP EXTENSION plpgsql",
+    )[0]!.message,
+    /function s\.f\(\) depends on language plpgsql/,
+  );
 });
 
 test("without plpgsql, a plpgsql routine and DEPENDS ON EXTENSION plpgsql are refused", () => {

@@ -207,3 +207,20 @@ test("external extensions are never created, updated or dropped", () => {
     ["TABLE"],
   );
 });
+
+test("a pinned plpgsql is created without SCHEMA, as PostgreSQL requires pg_catalog", () => {
+  assert.deepEqual(
+    statements(
+      "DROP EXTENSION plpgsql",
+      "DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql VERSION '1.0'",
+    ),
+    ["CREATE EXTENSION plpgsql VERSION '1.0';"],
+  );
+  assert.deepEqual(
+    down(
+      "DROP EXTENSION plpgsql",
+      "DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql VERSION '1.0'",
+    ),
+    ["DROP EXTENSION plpgsql;"],
+  );
+});

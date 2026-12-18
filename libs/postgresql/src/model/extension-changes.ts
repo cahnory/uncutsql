@@ -29,7 +29,7 @@ import {
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
-import { dropMembers, moveMembers } from "./extension-members.ts";
+import { dropMembers, functionLabel, moveMembers } from "./extension-members.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { notManaged } from "./extension-structure.ts";
 import type { ExtensionStructure } from "./extension-structure.ts";
@@ -332,7 +332,7 @@ const userOf = (
   }
   const language = languageUsers(state, extension)[0];
   if (language !== undefined) {
-    return `function ${label(language.identity)}`;
+    return functionLabel(language);
   }
   const entry = extensionByName(extension.name);
   if (entry === undefined) {
@@ -512,9 +512,7 @@ const dropOne = (
         found ?? {
           code: "DependentObject",
           // PostgreSQL's dependency of a routine is on its language, not on the extension.
-          reason: languageUsers(without, extension).some(
-            (fn) => user === `function ${label(fn.identity)}`,
-          )
+          reason: languageUsers(without, extension).some((fn) => user === functionLabel(fn))
             ? `${user} depends on language ${writtenName(name)}`
             : `${user} depends on extension ${writtenName(name)}`,
         }

@@ -181,4 +181,52 @@ export const extensionTests = (native: Native, server: NativeServer): void => {
       ]);
     }),
   );
+
+  native("plpgsql is refused as PostgreSQL refuses it (Decision 13.4)", () =>
+    server.withDatabase(async (client) => {
+      const body = "LANGUAGE plpgsql AS 'BEGIN END'";
+      for (const [script, state, message, detail, code] of [
+        [
+          `CREATE FUNCTION f() RETURNS void ${body}; DROP EXTENSION plpgsql`,
+          "2BP01",
+          "cannot drop extension plpgsql because other objects depend on it",
+          "function f() depends on language plpgsql",
+          "DependentObject",
+        ],
+        [
+          "DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql SCHEMA public",
+          "0A000",
+          'extension "plpgsql" must be installed in schema "pg_catalog"',
+          undefined,
+          undefined,
+        ],
+        [
+          `DROP EXTENSION plpgsql; CREATE FUNCTION g() RETURNS void ${body}`,
+          "42704",
+          'language "plpgsql" does not exist',
+          undefined,
+          "UndeclaredExtension",
+        ],
+      ] as const) {
+        await assert.rejects(
+          client.query(script),
+          (error: { code?: string; detail?: string; message?: string }) => {
+            assert.equal(error.code, state, script);
+            assert.equal(error.message, message, script);
+            if (detail !== undefined) {
+              assert.ok(error.detail?.includes(detail), script);
+            }
+            return true;
+          },
+          script,
+        );
+        const refused = (await Effect.runPromise(Effect.flip(replay(script)))) as SchemaDiffError;
+        const [found] = refused.diagnostics;
+        if (code !== undefined) {
+          assert.equal(found?.code, code, script);
+        }
+        assert.ok(found?.message.includes(detail ?? message), `${script}: ${found?.message}`);
+      }
+    }),
+  );
 };

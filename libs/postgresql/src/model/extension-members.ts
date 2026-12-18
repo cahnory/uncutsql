@@ -119,6 +119,10 @@ const qualified = ({ name, schema }: TableIdentity): string => `${schema}.${name
 export const functionText = (fn: DatabaseFunction): string =>
   `${qualified(fn.identity)}(${fn.signature.map((type) => dataTypeLabel(type as unknown as DataType)).join(",")})`;
 
+/** A function as PostgreSQL's `getObjectDescription` writes it (procedures and aggregates too). */
+export const functionLabel = (fn: DatabaseFunction): string =>
+  `function ${shown(functionText(fn))}`;
+
 const nounOf = (slot: Slot, item: object): string => {
   switch (slot) {
     case "relations":
@@ -148,7 +152,10 @@ const labelOf = (slot: Slot, item: Item): string => {
   if (slot === "namespaces" || slot === "eventTriggers") {
     return `${noun} ${item.name}`;
   }
-  return `${noun} ${shown(slot === "functions" ? functionText(item as DatabaseFunction) : qualified(item.identity!))}`;
+  if (slot === "functions") {
+    return functionLabel(item as DatabaseFunction);
+  }
+  return `${noun} ${shown(qualified(item.identity!))}`;
 };
 
 /** Every member of the state, with the extension it is a member of. */
