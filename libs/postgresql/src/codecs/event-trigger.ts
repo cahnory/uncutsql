@@ -1,10 +1,10 @@
 // `CREATE EVENT TRIGGER`, `ALTER EVENT TRIGGER` and `DROP EVENT TRIGGER` (ADR 0061 Decision 10.3).
 // The event, the filter variables and the tags are read as written, folded as PostgreSQL folds
-// identifiers; replay checks them against the engine's lists.
+// identifiers; the parser checks the event and the filter variables against the engine's lists, replay the tags.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 
 import { encodeRole, roleSpec } from "./alter-table.ts";
 import {
@@ -83,6 +83,22 @@ export interface DropEventTrigger {
   readonly name: string;
 }
 
+/** The events PostgreSQL 18 knows (`CreateEventTrigger`, event_trigger.c). */
+const events: ReadonlySet<string> = new Set([
+  "ddl_command_end",
+  "ddl_command_start",
+  "login",
+  "sql_drop",
+  "table_rewrite",
+]);
+
+/** PostgreSQL's messages (`CreateEventTrigger`, event_trigger.c), SQLSTATE 42601. */
+const eventTriggerMessages = {
+  event: (event: string) => `unrecognized event name ${JSON.stringify(event)}`,
+  repeated: `filter variable "tag" specified more than once`,
+  variable: (variable: string) => `unrecognized filter variable ${JSON.stringify(variable)}`,
+};
+
 const words = {
   alter: keyword("ALTER"),
   always: keyword("ALWAYS"),
@@ -127,10 +143,13 @@ export const createEventTriggerRule = (names: PostgresNames): Codec<CreateEventT
           }
           const name = yield* need(state, names.columnId);
           yield* need(state, words.on);
+          const eventAt = state.cursor;
           const event = yield* need(state, names.columnLabel);
           const filters: EventTriggerFilter[] = [];
+          const variableAts: Cursor[] = [];
           if ((yield* take(state, words.when)) !== undefined) {
             do {
+              variableAts.push(state.cursor);
               const variable = yield* need(state, names.columnId);
               yield* need(state, words.in);
               yield* need(state, openParen);
@@ -150,6 +169,20 @@ export const createEventTriggerRule = (names: PostgresNames): Codec<CreateEventT
           const target = yield* decodeQualifiedName(names, state);
           yield* need(state, openParen);
           yield* need(state, closeParen);
+          if (!events.has(event)) {
+            return yield* rejectAt(eventAt, eventTriggerMessages.event(event));
+          }
+          for (const [index, filter] of filters.entries()) {
+            if (filter.variable !== "tag") {
+              return yield* rejectAt(
+                variableAts[index]!,
+                eventTriggerMessages.variable(filter.variable),
+              );
+            }
+            if (index > 0) {
+              return yield* rejectAt(variableAts[index]!, eventTriggerMessages.repeated);
+            }
+          }
           return finish(state, {
             _tag: "CreateEventTrigger" as const,
             event,

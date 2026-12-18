@@ -20,15 +20,6 @@ import { ownerOption } from "./identity.ts";
  * in replay (Decision 10.4).
  */
 
-/** The events PostgreSQL 18 knows (`CreateEventTrigger`). */
-const events: ReadonlySet<string> = new Set([
-  "ddl_command_end",
-  "ddl_command_start",
-  "login",
-  "sql_drop",
-  "table_rewrite",
-]);
-
 /** Why PostgreSQL refuses a statement, as the replay reports it. */
 export interface EventTriggerRefusal {
   readonly code: string;
@@ -70,7 +61,8 @@ export const withEventTriggerOwner = (
 
 /**
  * The model of `CREATE EVENT TRIGGER`, or the first refusal, in the order of PostgreSQL's
- * `CreateEventTrigger`: the event, the filters, the tags, then the function (checked natively).
+ * `CreateEventTrigger`: the tags, then the function (checked natively); the event and the filter
+ * variables are checked by the parser.
  */
 export const eventTriggerModel = (
   statement: CreateEventTrigger,
@@ -81,19 +73,8 @@ export const eventTriggerModel = (
   const refuse = (message: string) => ({
     refusal: { code: "IncompatibleChange", message: `${verb}: ${message}` },
   });
-  if (!events.has(statement.event)) {
-    return refuse(`unrecognized event name ${JSON.stringify(statement.event)}`);
-  }
-  let tags: readonly string[] | undefined;
-  for (const filter of statement.filters ?? []) {
-    if (filter.variable !== "tag") {
-      return refuse(`unrecognized filter variable ${JSON.stringify(filter.variable)}`);
-    }
-    if (tags !== undefined) {
-      return refuse(`filter variable "tag" specified more than once`);
-    }
-    tags = filter.values;
-  }
+  // The parser has refused the unknown event, the unknown filter variable and a repeated one.
+  const tags: readonly string[] | undefined = statement.filters?.[0]?.values;
   if (tags !== undefined) {
     if (statement.event === "login") {
       return refuse("tag filtering is not supported for login event triggers");

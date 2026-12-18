@@ -558,7 +558,7 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
 
 ## Triggers
 
-`model/triggers.ts` (ADR 0027 Decisions 2 and 3).
+`model/triggers.ts` (ADR 0027 Decisions 2 and 3). A `CREATE CONSTRAINT TRIGGER` must be written `FOR EACH ROW`: `FOR ROW` and `FOR EACH STATEMENT` are parse errors, as in PostgreSQL's grammar (PGO-13-2).
 
 - Model: `identity: { schema: target.schema, name }`, `scope: "target"` and `target`. `definition`
   keys, omitting PostgreSQL's defaults:
@@ -4636,11 +4636,11 @@ Aggregates are `functions` entries, so phase 8c of `migration/lower.ts` handles 
 
 ## Event triggers (ADR 0061 Decision 10.3, PGO-08-3)
 
-`CREATE EVENT TRIGGER name ON event [WHEN tag IN ('…', …)] EXECUTE { FUNCTION | PROCEDURE } f()`, `ALTER EVENT TRIGGER name { DISABLE | ENABLE [REPLICA | ALWAYS] | OWNER TO role | RENAME TO new }` and `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]` (`codecs/event-trigger.ts`, tags `CreateEventTrigger`, `AlterEventTrigger{State,Owner,Rename}`, `DropEventTrigger`). The grammar reads any filter variable and any event name; replay refuses what PostgreSQL refuses. The command tag is `CREATE | ALTER | DROP EVENT TRIGGER`, so `BEGIN ATOMIC` refuses them as utility commands.
+`CREATE EVENT TRIGGER name ON event [WHEN tag IN ('…', …)] EXECUTE { FUNCTION | PROCEDURE } f()`, `ALTER EVENT TRIGGER name { DISABLE | ENABLE [REPLICA | ALWAYS] | OWNER TO role | RENAME TO new }` and `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]` (`codecs/event-trigger.ts`, tags `CreateEventTrigger`, `AlterEventTrigger{State,Owner,Rename}`, `DropEventTrigger`). The parser refuses an unknown event, an unknown filter variable and a repeated `tag` filter with PostgreSQL's messages (PGO-13-2); replay refuses the rest. The command tag is `CREATE | ALTER | DROP EVENT TRIGGER`, so `BEGIN ATOMIC` refuses them as utility commands.
 
 **Model** (`model/event-triggers.ts`; core `eventTriggers`, `{ name, definition }`, sorted by name). `event`; `tags`, as `pg_event_trigger.evttags` stores them (upper-cased, in written order, repeats kept; absent without `WHEN`); `function: { schema, name }` (the overload without parameters; a rename or a move of the function, and an `ALTER SCHEMA … RENAME`, follows); `enabled`: `disabled`, `replica` or `always`, absent for the default `ENABLE` (`origin`); `postgresql:owner` (absent for `CURRENT_USER` and the like, Decision 2.3). Names are unique per database.
 
-**Checks** (PostgreSQL 18.7, native test `tests/native/event-triggers.ts`), in the order of `CreateEventTrigger`, the first one reported, all `IncompatibleChange` but the last two:
+**Checks** (PostgreSQL 18.7, native test `tests/native/event-triggers.ts`), in the order of `CreateEventTrigger`, the first one reported, all `IncompatibleChange` but the last two; the first three are parse errors (`eventTriggerMessages`), not replay refusals:
 
 - 42601 `unrecognized event name "x"` (the event folds like an identifier: `DDL_COMMAND_END` is fine, quoted it is not), 42601 `unrecognized filter variable "x"`, 42601 `filter variable "tag" specified more than once`;
 - `login` with a tag filter: 0A000 `tag filtering is not supported for login event triggers`; the tags of the other events are checked one by one, in written order, ignoring case: 42601 `filter value "x" not recognized for filter variable "tag"` for an unknown tag, 0A000 `event triggers are not supported for X` for a tag without `event_trigger_ok`, and for `table_rewrite` every tag but `ALTER MATERIALIZED VIEW`, `ALTER TABLE` and `ALTER TYPE` (the message names the tag as written);

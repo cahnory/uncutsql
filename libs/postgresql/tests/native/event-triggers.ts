@@ -99,27 +99,6 @@ const refusals: readonly (readonly [
   ours?: string,
 ])[] = [
   [
-    "an unknown event",
-    "CREATE EVENT TRIGGER a ON nope EXECUTE FUNCTION f();",
-    "IncompatibleChange",
-    "42601",
-    'unrecognized event name "nope"',
-  ],
-  [
-    "an unknown filter variable",
-    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN foo IN ('x') EXECUTE FUNCTION f();",
-    "IncompatibleChange",
-    "42601",
-    'unrecognized filter variable "foo"',
-  ],
-  [
-    "a repeated filter variable",
-    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN tag IN ('CREATE TABLE') AND tag IN ('DROP TABLE') EXECUTE FUNCTION f();",
-    "IncompatibleChange",
-    "42601",
-    'filter variable "tag" specified more than once',
-  ],
-  [
     "an unknown tag",
     "CREATE EVENT TRIGGER a ON ddl_command_end WHEN tag IN ('CREATE TABLE', 'bogus') EXECUTE FUNCTION f();",
     "IncompatibleChange",
@@ -237,6 +216,25 @@ const refusals: readonly (readonly [
   ],
 ];
 
+/** Statements that fail to parse as PostgreSQL refuses them (SQLSTATE 42601), with its message. */
+const parseRefusals: readonly (readonly [name: string, sql: string, message: string])[] = [
+  [
+    "an unknown event",
+    "CREATE EVENT TRIGGER a ON nope EXECUTE FUNCTION f();",
+    'unrecognized event name "nope"',
+  ],
+  [
+    "an unknown filter variable",
+    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN foo IN ('x') EXECUTE FUNCTION f();",
+    'unrecognized filter variable "foo"',
+  ],
+  [
+    "a repeated filter variable",
+    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN tag IN ('CREATE TABLE') AND tag IN ('DROP TABLE') EXECUTE FUNCTION f();",
+    'filter variable "tag" specified more than once',
+  ],
+];
+
 export const eventTriggerTests = (native: Native, server: NativeServer): void => {
   for (const [name, sql] of scripts) {
     native(`event triggers: ${name}, replayed and written back, match the catalog`, () =>
@@ -276,6 +274,23 @@ export const eventTriggerTests = (native: Native, server: NativeServer): void =>
           diagnostics.some((item) => item.code === code && item.message.includes(ours)),
           JSON.stringify(diagnostics),
         );
+      }),
+    );
+  }
+
+  for (const [name, sql, message] of parseRefusals) {
+    native(`event triggers: ${name} fails to parse as in PostgreSQL`, () =>
+      server.withDatabase(async (client) => {
+        const error = await client.query(`${base}${sql}`).then(
+          () => undefined,
+          (failure: unknown) => failure,
+        );
+        assert.ok(error instanceof pg.DatabaseError, sql);
+        assert.equal(error.code, "42601");
+        assert.ok(error.message.includes(message), error.message);
+        const ours = await Effect.runPromise(Effect.flip(replay(`${base}${sql}`)));
+        const written = (ours as { message?: string }).message ?? JSON.stringify(ours);
+        assert.ok(written.includes(message), written);
       }),
     );
   }

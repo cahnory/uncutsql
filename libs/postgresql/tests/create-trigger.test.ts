@@ -129,7 +129,7 @@ test("constraint triggers keep their deferral spelling", () => {
     assert.equal(value.constraint, true);
     assert.equal(value.deferral === undefined, deferral === "");
   }
-  roundTrip("CREATE CONSTRAINT TRIGGER c AFTER DELETE ON t FOR ROW EXECUTE FUNCTION f()");
+  roundTrip("CREATE CONSTRAINT TRIGGER c AFTER DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()");
 });
 
 test("forms PostgreSQL rejects are parse errors with its reason", () => {
@@ -156,6 +156,11 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
     "FOR",
   );
   rejected(
+    constraint("AFTER INSERT", "ON t FOR ROW EXECUTE FUNCTION f()"),
+    "must be FOR EACH ROW",
+    "FOR",
+  );
+  rejected(
     constraint("AFTER INSERT", "ON t EXECUTE FUNCTION f()"),
     "must be FOR EACH ROW",
     "EXECUTE",
@@ -172,9 +177,9 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
     "OR REPLACE",
   );
   rejected(
-    constraint("AFTER INSERT", "ON t INITIALLY DEFERRED NOT DEFERRABLE FOR ROW"),
+    constraint("AFTER INSERT", "ON t INITIALLY DEFERRED NOT DEFERRABLE FOR EACH ROW"),
     "INITIALLY DEFERRED requires it",
-    "FOR ROW",
+    "FOR EACH ROW",
   );
   for (const [tail, at] of [
     ["ON t DEFERRABLE FOR EACH ROW EXECUTE FUNCTION f()", "DEFERRABLE"],

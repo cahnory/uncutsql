@@ -599,7 +599,7 @@ const createEventTrigger = {
     "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
     "create event trigger t on login execute procedure s.f()",
     "CREATE EVENT TRIGGER t ON ddl_command_end WHEN TAG IN ('CREATE TABLE', 'DROP TABLE') EXECUTE FUNCTION f()",
-    "CREATE EVENT TRIGGER t ON sql_drop WHEN tag IN ('x') AND other IN ('a') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON sql_drop WHEN tag IN ('x') EXECUTE FUNCTION f()",
   ],
   rejected: [
     "CREATE EVENT TRIGGER t ON ddl_command_start",
@@ -610,6 +610,9 @@ const createEventTrigger = {
     "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN ('x') AND EXECUTE FUNCTION f()",
     "CREATE EVENT TRIGGER t EXECUTE FUNCTION f()",
     "CREATE OR REPLACE EVENT TRIGGER t ON login EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON nope EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON login WHEN other IN ('a') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON login WHEN tag IN ('a') AND tag IN ('b') EXECUTE FUNCTION f()",
   ],
 };
 const alterTrigger = {

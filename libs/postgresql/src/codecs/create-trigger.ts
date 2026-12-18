@@ -185,7 +185,7 @@ const encodingProblem = (value: CreateTrigger): string | undefined => {
   if (value.referencing !== undefined) {
     return messages.constraintReferencing;
   }
-  if (value.forEach?.level !== "ROW") {
+  if (value.forEach?.level !== "ROW" || !value.forEach.each) {
     return messages.constraintLevel;
   }
   return value.deferral?.initially === "DEFERRED" && value.deferral.deferrable === false
@@ -433,7 +433,7 @@ export const createTriggerRule = ({
             }
             forEach = { each, level: row ? "ROW" : "STATEMENT" };
           }
-          if (constraint && forEach?.level !== "ROW") {
+          if (constraint && (forEach?.level !== "ROW" || !forEach.each)) {
             return yield* rejectAt(forAt, messages.constraintLevel);
           }
           yield* rejectPlainDeferral(state, constraint);

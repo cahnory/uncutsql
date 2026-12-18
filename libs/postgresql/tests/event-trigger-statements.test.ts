@@ -46,7 +46,7 @@ test("every form parses and is written back canonically", () => {
     "CREATE EVENT TRIGGER a ON ddl_command_start EXECUTE FUNCTION f()",
     "CREATE EVENT TRIGGER a ON login EXECUTE PROCEDURE s.f()",
     "CREATE EVENT TRIGGER a ON sql_drop WHEN tag IN ('DROP TABLE', 'DROP VIEW') EXECUTE FUNCTION f()",
-    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN tag IN ('X') AND other IN ('a', 'b') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER a ON ddl_command_end WHEN tag IN ('X') EXECUTE FUNCTION f()",
     "ALTER EVENT TRIGGER a DISABLE",
     "ALTER EVENT TRIGGER a ENABLE",
     "ALTER EVENT TRIGGER a ENABLE REPLICA",
@@ -103,18 +103,26 @@ test("an event trigger is a model entry with its event, tags and function", () =
 test("the events and the tag filters are checked as PostgreSQL checks them", () => {
   const refused = (clause: string) =>
     failures(`${base} CREATE EVENT TRIGGER a ON ${clause} EXECUTE FUNCTION f();`);
-  assert.deepEqual(refused("nope")[0], [
-    "IncompatibleChange",
-    'CREATE EVENT TRIGGER a: unrecognized event name "nope"',
-  ]);
-  assert.match(
-    refused("ddl_command_end WHEN foo IN ('x')")[0]![1]!,
-    /unrecognized filter variable "foo"/,
-  );
-  assert.match(
-    refused("ddl_command_end WHEN tag IN ('CREATE TABLE') AND tag IN ('DROP TABLE')")[0]![1]!,
-    /filter variable "tag" specified more than once/,
-  );
+  // The event and the filter variables are parse errors, as `CreateEventTrigger` refuses them.
+  for (const [clause, message] of [
+    ["nope", 'unrecognized event name "nope"'],
+    ["ddl_command_start1", 'unrecognized event name "ddl_command_start1"'],
+    ["ddl_command_end WHEN foo IN ('x')", 'unrecognized filter variable "foo"'],
+    [
+      "ddl_command_end WHEN tag IN ('CREATE TABLE') AND tag IN ('DROP TABLE')",
+      'filter variable "tag" specified more than once',
+    ],
+    [
+      "ddl_command_end WHEN tag IN ('CREATE TABLE') AND foo IN ('x')",
+      'unrecognized filter variable "foo"',
+    ],
+  ] as const) {
+    assert.throws(
+      () => parse(`${base} CREATE EVENT TRIGGER a ON ${clause} EXECUTE FUNCTION f();`),
+      (error: unknown) => (error as { message?: string }).message?.includes(message) === true,
+      clause,
+    );
+  }
   assert.match(
     refused("ddl_command_end WHEN tag IN ('bogus')")[0]![1]!,
     /filter value "bogus" not recognized for filter variable "tag"/,
