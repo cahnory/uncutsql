@@ -103,11 +103,16 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   migrated and checked for drift, with their options (`LEAKPROOF`, `SUPPORT`, every `SET`), the
   languages `internal` and `c`, `VARIADIC` arguments and `RETURN` or `BEGIN ATOMIC` bodies; a
   different owner is drift too. A live database with an aggregate, a function with `TRANSFORM` or
-  a function outside the supported subset is refused, and the error names it. `CALL`, `DO` and
-  `EXECUTE` are not allowed in a migration.
+  a function outside the supported subset is refused, and the error names it. `CALL`, `DO`,
+  `EXECUTE`, `PREPARE` and `DEALLOCATE` are not allowed in a migration.
+- **Aggregates, event triggers, rules and policies.** A migration may create, alter and drop them
+  (and `CREATE OR REPLACE TRIGGER`, and temporary sequences, which must be dropped in the same
+  migration). A migration that leaves a rule, a policy, an aggregate or an event-trigger function in
+  the database is refused at inspection, after its statements, and rolled back.
 - **Extended statistics.** `CREATE`, `ALTER` and `DROP STATISTICS` of managed schemas are migrated
   and checked for drift: columns, expressions, kinds, statistics target, comment and owner. Rules,
-  policies, row-level security, aggregates and event triggers are still refused.
+  policies, row-level security, aggregates and event-trigger functions are refused when the database
+  has them, as listed under Aggregates, event triggers, rules and policies.
 - **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
   `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
   is not touched. A live database is refused, with the trigger named, when a trigger is disabled

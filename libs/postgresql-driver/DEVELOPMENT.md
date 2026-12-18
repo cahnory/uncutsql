@@ -920,17 +920,22 @@ statements must start with an allowed form
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE|ALTER|DROP TYPE|DOMAIN|COLLATION` (ADR 0046 Decision 2.1;
 `PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused; `COMMENT ON` is allowed for every kind `generate` writes, PGO-12-8, and refused for shared objects),
-`CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
-query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
+`CREATE [OR REPLACE] [CONSTRAINT] TRIGGER`, `ALTER TRIGGER`, `DROP TRIGGER`, `CREATE [OR REPLACE]
+AGGREGATE|RULE`, `ALTER` and `DROP` of `AGGREGATE`, `RULE` and `POLICY`, `CREATE POLICY`,
+`CREATE|ALTER|DROP EVENT TRIGGER` (PGO-13-3: the forms the parser and replay model; `CALL`, `DO`,
+`EXECUTE`, `PREPARE` and `DEALLOCATE` stay refused), `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`,
+`LOCK TABLE`, the query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
 parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
 `INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is
 the full check, the allowlist only checks the leading key words. Data statements after `COMMIT` stay
 refused; `DO` stays refused; tests in `tests/data-statements.native.test.ts`) and the
-drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`). Never `CREATE [UNIQUE] INDEX
+drop-guard forms). Never `CREATE [UNIQUE] INDEX
 CONCURRENTLY` or `DROP INDEX CONCURRENTLY`: PostgreSQL cannot run them in a transaction block, so the
 body refuses them, and the generated ones run after `COMMIT` as steps (ADR 0030); `ALTER TABLE …
 DETACH PARTITION … CONCURRENTLY | FINALIZE` is refused too (ADR 0056 Decision 5.11). The persistence
-prefixes are for tables only, but for `CREATE UNLOGGED SEQUENCE`: `CREATE TEMPORARY SEQUENCE` stays refused.
+prefixes are for tables and sequences (PGO-13-3). A temporary object must not outlive the migration
+(`execution.ts`: "Migration left temporary schema objects behind"), so a migration drops its temporary
+sequence itself, `DROP SEQUENCE pg_temp.s`.
 The history schema (`historySchema`, `public`) cannot be dropped or renamed (ADR 0061 Decision 6.2):
 a `DROP SCHEMA` whose list holds it, or `ALTER SCHEMA public RENAME TO`, is refused before any
 statement runs with "statement N is not allowed in a migration: …" (`touchesHistorySchema`, a token
@@ -939,6 +944,14 @@ check: an unquoted word or a quoted identifier equal to the name). Tests: `tests
 equals replay for unlogged sequences; the fingerprint covers the owners) and `tests/script.test.ts`. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
+
+`COMMENT ON` keeps the kinds of `commentKinds` (`src/script.ts`): the kinds that replay leaves
+`NotModelledYet` (catalog objects, roles, databases, tablespaces, large objects; ADR 0061 Decision 15)
+stay refused, so the allowlist does not grow ahead of the model (PGO-13-3). `inspect` still refuses
+rules, policies, row-level security, aggregates and event-trigger functions (PGO-12-7-a), so a
+migration that leaves one behind fails at the inspection after its body, inside the transaction:
+rolled back, history untouched. A migration that creates and drops them applies. Tests:
+`tests/allowlist-forms.native.test.ts`.
 
 Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
 `IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
@@ -970,6 +983,10 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 - ADR 0054: the script protocol also accepts queries in the body, never after `COMMIT`.
 - PGT-10-2 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [GLOBAL | LOCAL]
   TEMP|TEMPORARY TABLE` and `CREATE UNLOGGED TABLE` in the body.
+- PGO-13-3 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [OR REPLACE] AGGREGATE`,
+  `CREATE EVENT TRIGGER`, `CREATE [OR REPLACE] RULE`, `CREATE POLICY`, `CREATE OR REPLACE [CONSTRAINT]
+  TRIGGER`, `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`, and `ALTER`/`DROP` of `AGGREGATE`,
+  `EVENT TRIGGER`, `RULE` and `POLICY`. Older drivers refuse scripts that contain them.
 
 ### Conformance
 

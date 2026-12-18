@@ -297,6 +297,36 @@ test("COMMENT ON is accepted for every target kind of ADR 0029 and ADR 0061 Deci
   );
 });
 
+// PGO-13-3: the forms the parser and replay model, and the key words they open.
+test("the allowlist accepts aggregates, event triggers, rules, policies, OR REPLACE triggers and temporary sequences", () => {
+  const statements = [
+    "CREATE AGGREGATE app.total(integer) (SFUNC = int4pl, STYPE = integer)",
+    "CREATE OR REPLACE AGGREGATE app.total(integer) (SFUNC = int4pl, STYPE = integer)",
+    "ALTER AGGREGATE app.total(integer) RENAME TO total2",
+    "DROP AGGREGATE app.total2(integer)",
+    "CREATE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
+    "ALTER EVENT TRIGGER et DISABLE",
+    "DROP EVENT TRIGGER et",
+    "CREATE RULE r AS ON INSERT TO app.account DO ALSO NOTHING",
+    "CREATE OR REPLACE RULE r AS ON INSERT TO app.account DO INSTEAD NOTHING",
+    "ALTER RULE r ON app.account RENAME TO r2",
+    "DROP RULE r2 ON app.account",
+    "CREATE POLICY p ON app.account FOR SELECT USING (true)",
+    "ALTER POLICY p ON app.account RENAME TO p2",
+    "DROP POLICY p2 ON app.account",
+    "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE CONSTRAINT TRIGGER c AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE TEMPORARY SEQUENCE s",
+    "CREATE TEMP SEQUENCE s START WITH 2",
+    "CREATE GLOBAL TEMPORARY SEQUENCE s",
+    "CREATE LOCAL TEMP SEQUENCE s",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
     "COMMENT ON DATABASE other IS 'x'",
@@ -320,9 +350,14 @@ test("the allowlist refuses every other statement", () => {
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
-    "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
-    "CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
-    "CREATE TEMPORARY SEQUENCE app.s",
+    "COMMENT ON CAST (integer AS text) IS 'x'",
+    "PREPARE p AS SELECT 1",
+    "EXECUTE p",
+    "DEALLOCATE p",
+    "CREATE OR REPLACE TABLE app.t (a int)",
+    "CREATE OR REPLACE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE POLICY p ON app.account USING (true)",
+    "CREATE OR REPLACE SEQUENCE app.s",
     "CREATE DATABASE other",
     "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",

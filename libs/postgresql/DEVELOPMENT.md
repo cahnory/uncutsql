@@ -1383,7 +1383,10 @@ The driver accepts these body statements, matched on their leading keywords:
   VIEW [CONCURRENTLY]`, in the transaction: PostgreSQL 18.7 runs `CONCURRENTLY` in a transaction
   block (ADR 0061 Decision 5.5, PGO-05-6). Contract change: an older driver refuses scripts that
   contain them, so dialect and driver versions move together;
-- `CREATE TRIGGER`, `CREATE CONSTRAINT TRIGGER` and `DROP TRIGGER`;
+- `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER`, `ALTER TRIGGER` and `DROP TRIGGER`;
+- `CREATE [OR REPLACE] AGGREGATE`, `CREATE [OR REPLACE] RULE`, `CREATE POLICY`, `CREATE EVENT TRIGGER`,
+  `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`, and `ALTER` and `DROP` of `AGGREGATE`, `RULE`,
+  `POLICY` and `EVENT TRIGGER` (PGO-13-3; a temporary object is dropped by the migration that makes it);
 - `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE`;
 - `COMMENT ON` followed by `COLUMN`, `CONSTRAINT`, `EXTENSION`, `FUNCTION`, `INDEX`,
   `MATERIALIZED VIEW`, `SCHEMA`, `SEQUENCE`, `TABLE`, `TRIGGER`, `TYPE` or `VIEW`.
@@ -1399,7 +1402,7 @@ with `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. The driver accepts `ALTER TYPE` 
 
 Lowering writes `CREATE [CONSTRAINT] TRIGGER` in the canonical form of `fromDatabaseSchema` and
 `DROP TRIGGER name ON schema.relation`, never with `OR REPLACE`, `IF EXISTS` or `CASCADE`. The
-driver refuses `CREATE OR REPLACE TRIGGER` and `ALTER TRIGGER`.
+driver accepts `ALTER TRIGGER` and, as a migration, `CREATE OR REPLACE TRIGGER` (PGO-13-3).
 
 Lowering also writes `CREATE EXTENSION name SCHEMA s [VERSION 'v']`, `ALTER EXTENSION name UPDATE
 TO 'v'` and `DROP EXTENSION name`, never with `IF NOT EXISTS` or `CASCADE`. The driver accepts

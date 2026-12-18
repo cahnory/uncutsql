@@ -87,11 +87,14 @@ const unterminated = (quote: string, start: number) =>
     ),
   );
 
+/** The index of the key word after `CREATE`, past an optional `OR REPLACE`. */
+const afterOrReplace = (tokens: readonly Token[]): number =>
+  wordAt(tokens, 1) === "or" && wordAt(tokens, 2) === "replace" ? 3 : 1;
+
 /** Whether `tokens` start `CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`. */
 const createsRoutine = (tokens: readonly Token[]): boolean => {
-  const words = tokens.slice(0, 4).map((token) => (token.kind === "word" ? token.value : ""));
-  const at = words[1] === "or" && words[2] === "replace" ? 3 : 1;
-  return words[0] === "create" && (words[at] === "function" || words[at] === "procedure");
+  const kind = wordAt(tokens, afterOrReplace(tokens));
+  return wordAt(tokens, 0) === "create" && (kind === "function" || kind === "procedure");
 };
 
 /**
@@ -270,13 +273,15 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
-        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar.
+        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar,
+        // which sequences share (PGO-13-3): a temporary sequence is outside the structure.
         ((second === "temporary" || second === "temp" || second === "unlogged") &&
           third === "table") ||
         (second === "unlogged" && third === "sequence") ||
+        ((second === "temporary" || second === "temp") && third === "sequence") ||
         ((second === "global" || second === "local") &&
           (third === "temporary" || third === "temp") &&
-          fourth === "table") ||
+          (fourth === "table" || fourth === "sequence")) ||
         // ADR 0028 Decision 4: enum types are created, altered and dropped.
         second === "type" ||
         // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
@@ -286,15 +291,12 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "statistics" ||
         // ADR 0061 Decision 3: `OR REPLACE`, the persistence prefixes (as for tables) and `RECURSIVE`.
         createsView(tokens) ||
-        // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
-        second === "trigger" ||
-        (second === "constraint" && third === "trigger") ||
-        // ADR 0023 Decision 6: functions, with or without OR REPLACE.
-        second === "function" ||
-        (second === "or" && third === "replace" && fourth === "function") ||
-        // ADR 0061 Decision 7.7: procedures, as functions are.
-        second === "procedure" ||
-        (second === "or" && third === "replace" && fourth === "procedure") ||
+        // PGO-13-3: aggregates, rules and event triggers are created, altered and dropped.
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
+        createsReplaceable(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -313,6 +315,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "procedure" ||
         second === "routine" ||
         second === "trigger" ||
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
         second === "statistics" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
@@ -325,6 +331,11 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "index" ||
         // ADR 0061 Decision 10.1: `ALTER TRIGGER … RENAME TO` and `[NO] DEPENDS ON EXTENSION`.
         second === "trigger" ||
+        // PGO-13-3: aggregates, rules, policies and event triggers.
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
         (second === "table" && !detachesConcurrently(tokens)) ||
         second === "sequence" ||
         second === "type" ||
@@ -398,6 +409,24 @@ const createsView = (tokens: readonly Token[]): boolean => {
   skip(["temporary"], ["temp"]);
   skip(["recursive"]);
   return words[at] === "view";
+};
+
+/**
+ * Whether the statement is `CREATE [OR REPLACE] AGGREGATE | RULE | [CONSTRAINT] TRIGGER | FUNCTION |
+ * PROCEDURE`, the kinds PostgreSQL takes `OR REPLACE` for (PGO-08-1 models it for triggers). The
+ * prefix is read as {@link afterOrReplace} reads it, as `createsView` does for views.
+ */
+const createsReplaceable = (tokens: readonly Token[]): boolean => {
+  const at = afterOrReplace(tokens);
+  const kind = wordAt(tokens, at);
+  return (
+    kind === "aggregate" ||
+    kind === "rule" ||
+    kind === "trigger" ||
+    kind === "function" ||
+    kind === "procedure" ||
+    (kind === "constraint" && wordAt(tokens, at + 1) === "trigger")
+  );
 };
 
 const isIdentifier = (token: Token | undefined) =>
