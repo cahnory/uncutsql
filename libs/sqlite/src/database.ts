@@ -9,6 +9,7 @@ import {
   functionLabel,
   NotModelledYet,
   OpaqueStatement,
+  operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
   UnmatchedTransaction,
@@ -2395,6 +2396,31 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Conversion ${item.name} cannot be written: the SQLite subset has no conversions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (database.operators?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operators
+            .map(
+              (item) =>
+                `Operator ${operatorLabel(item)} cannot be written: the SQLite subset has no operators`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.casts?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.casts
+            .map(
+              (item) =>
+                `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts`,
             )
             .join("; "),
         }),

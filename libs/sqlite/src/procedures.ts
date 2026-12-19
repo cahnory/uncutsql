@@ -80,6 +80,10 @@ export const resolveProcedures = (
         procedure._tag === "AlterAccessMethod" ||
         "conversion" in procedure ||
         procedure._tag === "AlterConversion" ||
+        "operator" in procedure ||
+        procedure._tag === "AlterOperator" ||
+        "cast" in procedure ||
+        procedure._tag === "AlterCast" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

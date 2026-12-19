@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { EncodeError } from "@uncutsql/codec";
 import {
   accessMethodObjects,
+  castObjects,
   commentObjects,
   conversionObjects,
   enumObjects,
@@ -11,6 +12,8 @@ import {
   externalObjects,
   functionLabel,
   languageObjects,
+  operatorLabel,
+  operatorObjects,
   policyObjects,
   ruleObjects,
   statisticsObjects,
@@ -469,6 +472,16 @@ export const lowerMigration = (
         code: "UnsupportedConversion",
         message: `Conversion ${item.name} cannot be written: the DuckDB subset has no conversions yet; remove the conversion`,
         table: { name: item.name },
+      })),
+      ...operatorObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedOperator",
+        message: `Operator ${operatorLabel(item)} cannot be written: the DuckDB subset has no operators yet; remove the operator`,
+        table: item.identity,
+      })),
+      ...castObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedCast",
+        message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the DuckDB subset has no casts yet; remove the cast`,
+        table: { name: JSON.stringify(item.source) },
       })),
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedRule",

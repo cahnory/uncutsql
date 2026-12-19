@@ -3,6 +3,7 @@ import { Data, Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   accessMethodObjects,
+  castObjects,
   commentObjects,
   conversionObjects,
   tableKey as databaseTableKey,
@@ -12,6 +13,8 @@ import {
   externalObjects,
   functionLabel,
   languageObjects,
+  operatorLabel,
+  operatorObjects,
   pairedColumns,
   policyObjects,
   ruleObjects,
@@ -115,6 +118,8 @@ export interface MigrationDiagnostic {
     | "UnsupportedTransform"
     | "UnsupportedAccessMethod"
     | "UnsupportedConversion"
+    | "UnsupportedOperator"
+    | "UnsupportedCast"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -559,6 +564,16 @@ const lowerMigrationOf = (
         code: "UnsupportedConversion" as const,
         message: `Conversion ${item.name} cannot be written: the SQLite subset has no conversions yet; remove the conversion`,
         table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...operatorObjects(previous, next).map((item) => ({
+        code: "UnsupportedOperator" as const,
+        message: `Operator ${operatorLabel(item)} cannot be written: the SQLite subset has no operators yet; remove the operator`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...castObjects(previous, next).map((item) => ({
+        code: "UnsupportedCast" as const,
+        message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts yet; remove the cast`,
+        table: { name: JSON.stringify(item.source), schema: "main" },
       })),
     );
     sequenceDiagnostics.push(
@@ -1078,6 +1093,10 @@ const lowerMigrationOf = (
         procedure._tag === "AlterAccessMethod" ||
         "conversion" in procedure ||
         procedure._tag === "AlterConversion" ||
+        "operator" in procedure ||
+        procedure._tag === "AlterOperator" ||
+        "cast" in procedure ||
+        procedure._tag === "AlterCast" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

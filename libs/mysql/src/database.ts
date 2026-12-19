@@ -7,6 +7,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -1041,6 +1042,27 @@ const fromSchema = (
           .map(
             (item) =>
               `Conversion ${item.name} cannot be written: the ${rules.subsetName} subset has no conversions`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (model.operators?.length) {
+      return yield* refuse(
+        model.operators
+          .map(
+            (item) =>
+              `Operator ${operatorLabel(item)} cannot be written: the ${rules.subsetName} subset has no operators`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.casts?.length) {
+      return yield* refuse(
+        model.casts
+          .map(
+            (item) =>
+              `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the ${rules.subsetName} subset has no casts`,
           )
           .join("; "),
       );

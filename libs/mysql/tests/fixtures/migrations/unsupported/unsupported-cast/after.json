@@ -1,0 +1,12 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "casts": [
+      {
+        "definition": { "context": "assignment" },
+        "source": { "name": "int" },
+        "target": { "name": "text" }
+      }
+    ]
+  }
+}

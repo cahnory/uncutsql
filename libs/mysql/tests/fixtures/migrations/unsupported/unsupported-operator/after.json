@@ -1,0 +1,13 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "operators": [
+      {
+        "definition": {},
+        "identity": { "name": "+", "schema": "public" },
+        "left": { "name": "int" },
+        "right": { "name": "int" }
+      }
+    ]
+  }
+}

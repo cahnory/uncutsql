@@ -237,6 +237,38 @@ identity.
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedConversion`).
 
+### Operators
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.operators` holds `DatabaseOperator { identity, left?, right, definition, comment? }`;
+`identity` is the schema and the name, and `left` is absent for a prefix operator. Absent and `[]`
+are the same value; `operatorKey` is the identity with the left and right types (`null` for no left
+type). `operatorLabel` is `s.name(left, right)`, with `NONE` for no left type.
+
+- `validateDatabase`: `DuplicateOperator` (`operator <label> already exists`).
+- `diffDatabases` pairs by key and compares definitions: `OperatorAdded`, `OperatorRemoved` and
+  `OperatorChanged`. Comments: `CommentTarget` `{ kind: "operator", identity, left?, right }`,
+  labelled `operator <label>`.
+- Procedures: `CreateOperator`, `DropOperator` and `AlterOperator`; `planDownMigration` swaps them.
+  `operatorObjects(...models)` lists operators once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedOperator`).
+
+### Casts
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.casts` holds `DatabaseCast { source, target, definition, comment? }`, one per
+source and target type. Absent and `[]` are the same value; `castKey` is the two types.
+
+- `validateDatabase`: `DuplicateCast` (`cast from type <source> to type <target> already exists`).
+- `diffDatabases` pairs by key and compares definitions: `CastAdded`, `CastRemoved` and
+  `CastChanged`. Comments: `CommentTarget` `{ kind: "cast", source, target }`, labelled
+  `cast (source AS target)`.
+- Procedures: `CreateCast`, `DropCast` and `AlterCast`; `planDownMigration` swaps them.
+  `castObjects(...models)` lists casts once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedCast`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

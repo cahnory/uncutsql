@@ -109,6 +109,8 @@ export type MigrationDiagnosticCode =
   | "UnsupportedTransform"
   | "UnsupportedAccessMethod"
   | "UnsupportedConversion"
+  | "UnsupportedOperator"
+  | "UnsupportedCast"
   | "UnsupportedRule"
   | "UnsupportedPolicy"
   | "UnsupportedStatistics"

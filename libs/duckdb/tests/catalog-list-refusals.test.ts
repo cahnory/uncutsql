@@ -68,3 +68,38 @@ test("DuckDB refuses a conversion by name", () => {
     "UnsupportedConversion",
   );
 });
+
+test("DuckDB refuses an operator by its label", () => {
+  refuses(
+    {
+      operators: [
+        {
+          definition: {},
+          identity: { name: "+", schema: "public" },
+          left: { name: "int" },
+          right: { name: "int" },
+        },
+      ],
+      tables: [],
+    },
+    'Operator public.+({"name":"int"}, {"name":"int"}) cannot be written: the DuckDB subset has no operators',
+    "UnsupportedOperator",
+  );
+});
+
+test("DuckDB refuses a cast by its source and target types", () => {
+  refuses(
+    {
+      casts: [
+        {
+          definition: { context: "assignment" },
+          source: { name: "int" },
+          target: { name: "text" },
+        },
+      ],
+      tables: [],
+    },
+    'Cast from type {"name":"int"} to type {"name":"text"} cannot be written: the DuckDB subset has no casts',
+    "UnsupportedCast",
+  );
+});

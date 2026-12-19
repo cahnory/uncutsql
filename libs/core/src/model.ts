@@ -221,6 +221,41 @@ export interface DatabaseConversion {
   readonly name: string;
 }
 
+/**
+ * An operator (PostgreSQL). Name, left and right operand types are unique together; a prefix
+ * operator has no left type.
+ */
+export interface DatabaseOperator {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized procedure, commutator, negator, estimators, hashes and merges. Core compares
+   * it with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema and the name of the operator. */
+  readonly identity: TableIdentity;
+  /** The left operand type, as the dialect normalizes it. Absent for a prefix operator. */
+  readonly left?: SchemaValue;
+  /** The right operand type, as the dialect normalizes it. */
+  readonly right: SchemaValue;
+}
+
+/** A cast (PostgreSQL): one per source and target type. */
+export interface DatabaseCast {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized function and cast context (`AS ASSIGNMENT`, `AS IMPLICIT`, or none). Core
+   * compares it with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The type the cast converts from, as the dialect normalizes it. */
+  readonly source: SchemaValue;
+  /** The type the cast converts to, as the dialect normalizes it. */
+  readonly target: SchemaValue;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -340,6 +375,8 @@ export interface DatabaseSchema {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly accessMethods?: readonly DatabaseAccessMethod[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly casts?: readonly DatabaseCast[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly collations?: readonly DatabaseCollation[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly conversions?: readonly DatabaseConversion[];
@@ -362,6 +399,8 @@ export interface DatabaseSchema {
   readonly languages?: readonly DatabaseLanguage[];
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly operators?: readonly DatabaseOperator[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -386,6 +425,24 @@ export const transformKey = (transform: Pick<DatabaseTransform, "language" | "ty
 
 export const conversionKey = (conversion: Pick<DatabaseConversion, "identity">): string =>
   tableKey(conversion.identity);
+
+export const operatorKey = (
+  operator: Pick<DatabaseOperator, "identity" | "left" | "right">,
+): string =>
+  JSON.stringify([
+    tableKey(operator.identity),
+    operator.left === undefined ? null : operator.left,
+    operator.right,
+  ]);
+
+export const castKey = (cast: Pick<DatabaseCast, "source" | "target">): string =>
+  JSON.stringify([cast.source, cast.target]);
+
+/** `schema.name(left, right)` for diagnostics; `NONE` is a missing left type. Types print as JSON. */
+export const operatorLabel = (
+  operator: Pick<DatabaseOperator, "identity" | "left" | "right">,
+): string =>
+  `${dotted(operator.identity)}(${operator.left === undefined ? "NONE" : JSON.stringify(operator.left)}, ${JSON.stringify(operator.right)})`;
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
@@ -528,6 +585,24 @@ export const conversionObjects = (
   ).values(),
 ];
 
+/** The operators of the models, each listed once by its key. */
+export const operatorObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseOperator[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.operators ?? [])
+      .map((item) => [operatorKey(item), item]),
+  ).values(),
+];
+
+/** The casts of the models, each listed once by its key. */
+export const castObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseCast[] => [
+  ...new Map(
+    databases.flatMap((database) => database.casts ?? []).map((item) => [castKey(item), item]),
+  ).values(),
+];
+
 /** The rules of the models, each listed once by its key. */
 export const ruleObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseRule[] => [
   ...new Map(
@@ -592,6 +667,14 @@ export type CommentTarget =
   | { readonly kind: "accessMethod" | "language"; readonly name: string }
   | { readonly kind: "transform"; readonly language: string; readonly type: SchemaValue }
   | { readonly identity: TableIdentity; readonly kind: "conversion" }
+  /** `left` is absent for a prefix operator. */
+  | {
+      readonly identity: TableIdentity;
+      readonly kind: "operator";
+      readonly left?: SchemaValue;
+      readonly right: SchemaValue;
+    }
+  | { readonly kind: "cast"; readonly source: SchemaValue; readonly target: SchemaValue }
   | { readonly kind: "policy" | "rule"; readonly name: string; readonly target: TableIdentity }
   | { readonly identity: TableIdentity; readonly kind: "statistics" }
   | { readonly identity: NamespaceIdentity; readonly kind: "namespace" }
@@ -643,6 +726,13 @@ const commentObject = (target: CommentTarget): CommentObject => {
       );
     case "conversion":
       return on(target.identity, `conversion ${dotted(target.identity)}`);
+    case "operator":
+      return on(target.identity, `operator ${operatorLabel(target)}`);
+    case "cast":
+      return on(
+        { name: JSON.stringify(target.source) },
+        `cast (${JSON.stringify(target.source)} AS ${JSON.stringify(target.target)})`,
+      );
     case "rule":
     case "policy":
       return on(target.target, `${target.kind} ${target.name} on ${dotted(target.target)}`);
@@ -719,6 +809,17 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.conversions ?? []) {
     add(item, () => ({ identity: item.identity, kind: "conversion" }));
+  }
+  for (const item of database.operators ?? []) {
+    add(item, () => ({
+      identity: item.identity,
+      kind: "operator",
+      ...(item.left === undefined ? {} : { left: item.left }),
+      right: item.right,
+    }));
+  }
+  for (const item of database.casts ?? []) {
+    add(item, () => ({ kind: "cast", source: item.source, target: item.target }));
   }
   for (const item of database.rules ?? []) {
     add(item, () => ({ kind: "rule", name: item.name, target: item.target }));

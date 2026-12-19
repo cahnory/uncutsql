@@ -915,5 +915,21 @@ export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
         schema: item.identity.schema!,
       })),
     ),
+    ...list(model.operators).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "OPERATOR",
+        name: item.identity.name,
+        ...(item.identity.schema === undefined ? {} : { schema: item.identity.schema }),
+        ...(item.left === undefined ? {} : { left: typeSyntax(item.left) as TypeName }),
+        right: typeSyntax(item.right) as TypeName,
+      })),
+    ),
+    ...list(model.casts).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "CAST",
+        source: typeSyntax(item.source) as TypeName,
+        target: typeSyntax(item.target) as TypeName,
+      })),
+    ),
   ];
 };

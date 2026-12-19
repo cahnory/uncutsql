@@ -12,6 +12,7 @@ import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
   DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
@@ -22,6 +23,7 @@ import type {
   DatabaseFunction,
   DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -114,6 +116,18 @@ export type MigrationProcedure =
       readonly _tag: "AlterConversion";
       readonly after: DatabaseConversion;
       readonly before: DatabaseConversion;
+    }
+  | { readonly _tag: "CreateOperator" | "DropOperator"; readonly operator: DatabaseOperator }
+  | {
+      readonly _tag: "AlterOperator";
+      readonly after: DatabaseOperator;
+      readonly before: DatabaseOperator;
+    }
+  | { readonly _tag: "CreateCast" | "DropCast"; readonly cast: DatabaseCast }
+  | {
+      readonly _tag: "AlterCast";
+      readonly after: DatabaseCast;
+      readonly before: DatabaseCast;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -297,6 +311,22 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "ConversionChanged":
         return { _tag: "AlterConversion", after: change.after, before: change.before };
+      case "OperatorAdded":
+      case "OperatorRemoved":
+        return {
+          _tag: change._tag === "OperatorAdded" ? "CreateOperator" : "DropOperator",
+          operator: change.operator,
+        };
+      case "OperatorChanged":
+        return { _tag: "AlterOperator", after: change.after, before: change.before };
+      case "CastAdded":
+      case "CastRemoved":
+        return {
+          _tag: change._tag === "CastAdded" ? "CreateCast" : "DropCast",
+          cast: change.cast,
+        };
+      case "CastChanged":
+        return { _tag: "AlterCast", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -629,6 +659,26 @@ export const planDownMigration = (
         });
         break;
       case "AlterConversion":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperator":
+      case "DropOperator":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateOperator" ? "DropOperator" : "CreateOperator",
+        });
+        break;
+      case "AlterOperator":
+        procedures.push(swap(step));
+        break;
+      case "CreateCast":
+      case "DropCast":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateCast" ? "DropCast" : "CreateCast",
+        });
+        break;
+      case "AlterCast":
         procedures.push(swap(step));
         break;
       case "CreateExtension":

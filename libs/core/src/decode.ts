@@ -300,6 +300,29 @@ const accessMethod = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+const operator = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "left", "right", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    if (Object.hasOwn(item, "left")) {
+      yield* semanticValue(item.left, `${path}.left`);
+    }
+    yield* semanticValue(item.right, `${path}.right`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const cast = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["source", "target", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* semanticValue(item.source, `${path}.source`);
+    yield* semanticValue(item.target, `${path}.target`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const rule = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -380,9 +403,17 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "types",
         "domains",
         "collations",
+        "casts",
+        "operators",
       ],
       "$database",
     );
+    if (Object.hasOwn(database, "casts")) {
+      yield* array(database.casts, "$database.casts", cast);
+    }
+    if (Object.hasOwn(database, "operators")) {
+      yield* array(database.operators, "$database.operators", operator);
+    }
     if (Object.hasOwn(database, "languages")) {
       yield* array(database.languages, "$database.languages", language);
     }

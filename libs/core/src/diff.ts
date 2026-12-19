@@ -2,6 +2,7 @@ import { Data, Effect } from "effect";
 
 import type { TypeChangeClassification } from "./dialect.ts";
 import {
+  castKey,
   commentObjects,
   conversionKey,
   functionKey,
@@ -9,6 +10,8 @@ import {
   languageKey,
   namespaceKey,
   namespaceOf,
+  operatorKey,
+  operatorLabel,
   policyKey,
   ruleKey,
   schemaValueEqual,
@@ -21,6 +24,7 @@ import type {
   CommentTarget,
   Constraint,
   DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
@@ -32,6 +36,7 @@ import type {
   DatabaseIndex,
   DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -483,6 +488,22 @@ export type ConversionChange =
       readonly before: DatabaseConversion;
     };
 
+export type OperatorChange =
+  | { readonly _tag: "OperatorAdded" | "OperatorRemoved"; readonly operator: DatabaseOperator }
+  | {
+      readonly _tag: "OperatorChanged";
+      readonly after: DatabaseOperator;
+      readonly before: DatabaseOperator;
+    };
+
+export type CastChange =
+  | { readonly _tag: "CastAdded" | "CastRemoved"; readonly cast: DatabaseCast }
+  | {
+      readonly _tag: "CastChanged";
+      readonly after: DatabaseCast;
+      readonly before: DatabaseCast;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -549,6 +570,8 @@ export interface DatabaseDiff {
     | TransformChange
     | AccessMethodChange
     | ConversionChange
+    | OperatorChange
+    | CastChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -566,6 +589,14 @@ export interface DatabaseDiff {
 }
 
 /** One change of a diff as `Tag {identity}`, for messages. */
+const operatorDescription = (operator: DatabaseOperator) => ({
+  identity: operator.identity,
+  left: operator.left,
+  right: operator.right,
+});
+
+const castDescription = (cast: DatabaseCast) => ({ source: cast.source, target: cast.target });
+
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
   const identity =
     "table" in change
@@ -611,14 +642,22 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                                           ? { name: change.accessMethod.name }
                                           : "conversion" in change
                                             ? change.conversion.identity
-                                            : "language" in change.after
-                                              ? {
-                                                  language: change.after.language,
-                                                  type: change.after.type,
-                                                }
-                                              : "identity" in change.after
-                                                ? change.after.identity
-                                                : { name: change.after.name };
+                                            : "operator" in change
+                                              ? operatorDescription(change.operator)
+                                              : "cast" in change
+                                                ? castDescription(change.cast)
+                                                : "right" in change.after
+                                                  ? operatorDescription(change.after)
+                                                  : "source" in change.after
+                                                    ? castDescription(change.after)
+                                                    : "language" in change.after
+                                                      ? {
+                                                          language: change.after.language,
+                                                          type: change.after.type,
+                                                        }
+                                                      : "identity" in change.after
+                                                        ? change.after.identity
+                                                        : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -968,6 +1007,32 @@ export const validateDatabase = (
       });
     }
     conversions.add(id);
+  }
+  const operators = new Set<string>();
+  for (const item of database.operators ?? []) {
+    const id = operatorKey(item);
+    if (operators.has(id)) {
+      diagnostics.push({
+        code: "DuplicateOperator",
+        message: `operator ${operatorLabel(item)} already exists`,
+        side,
+        table: item.identity,
+      });
+    }
+    operators.add(id);
+  }
+  const casts = new Set<string>();
+  for (const item of database.casts ?? []) {
+    const id = castKey(item);
+    if (casts.has(id)) {
+      diagnostics.push({
+        code: "DuplicateCast",
+        message: `cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} already exists`,
+        side,
+        table: { name: JSON.stringify(item.source) },
+      });
+    }
+    casts.add(id);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1757,6 +1822,41 @@ const diffConversions = (
   ];
 };
 
+/** Operators are compared by identity and operand types, then by definition. */
+const diffOperators = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly OperatorChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.operators,
+    after.operators,
+    operatorKey,
+  );
+  return [
+    ...removed.map((operator): OperatorChange => ({ _tag: "OperatorRemoved", operator })),
+    ...added.map((operator): OperatorChange => ({ _tag: "OperatorAdded", operator })),
+    ...changed.map(([old, item]): OperatorChange => ({
+      _tag: "OperatorChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Casts are compared by source and target types, then by definition. */
+const diffCasts = (before: DatabaseSchema, after: DatabaseSchema): readonly CastChange[] => {
+  const { added, changed, removed } = diffDefinitions(before.casts, after.casts, castKey);
+  return [
+    ...removed.map((cast): CastChange => ({ _tag: "CastRemoved", cast })),
+    ...added.map((cast): CastChange => ({ _tag: "CastAdded", cast })),
+    ...changed.map(([old, item]): CastChange => ({
+      _tag: "CastChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
 /** Event triggers are compared by name, then by definition. */
 const diffEventTriggers = (
   before: DatabaseSchema,
@@ -1969,6 +2069,17 @@ export const diffComments = (
   for (const [old, item] of pairs(before.conversions, after.conversions, conversionKey)) {
     compare(old.comment, item.comment, { identity: item.identity, kind: "conversion" });
   }
+  for (const [old, item] of pairs(before.operators, after.operators, operatorKey)) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: "operator",
+      ...(item.left === undefined ? {} : { left: item.left }),
+      right: item.right,
+    });
+  }
+  for (const [old, item] of pairs(before.casts, after.casts, castKey)) {
+    compare(old.comment, item.comment, { kind: "cast", source: item.source, target: item.target });
+  }
   for (const kind of ["rule", "policy"] as const) {
     const key = kind === "rule" ? ruleKey : policyKey;
     const { old } = followTargets(kind === "rule" ? before.rules : before.policies, renames, key);
@@ -2038,6 +2149,8 @@ export const diffDatabases = (
     changes.push(...diffTransforms(before, after));
     changes.push(...diffAccessMethods(before, after));
     changes.push(...diffConversions(before, after));
+    changes.push(...diffOperators(before, after));
+    changes.push(...diffCasts(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

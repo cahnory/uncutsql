@@ -108,6 +108,15 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("transform", JSON.stringify(target.type), target.language);
       case "conversion":
         return slot("conversion", resolvedTableKey(target.identity));
+      case "operator":
+        return slot(
+          "operator",
+          resolvedTableKey(target.identity),
+          JSON.stringify(target.left ?? null),
+          JSON.stringify(target.right),
+        );
+      case "cast":
+        return slot("cast", JSON.stringify(target.source), JSON.stringify(target.target));
       case "policy":
       case "rule":
         return slot(target.kind, resolvedTableKey(target.target), target.name);
@@ -586,6 +595,35 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       name: item.name,
       schema: item.identity.schema ?? defaultNamespace,
     }));
+  }
+  for (const item of after.operators ?? []) {
+    write(
+      slot(
+        "operator",
+        resolvedTableKey(item.identity),
+        JSON.stringify(item.left ?? null),
+        JSON.stringify(item.right),
+      ),
+      item.comment,
+      () => ({
+        kind: "OPERATOR",
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
+        ...(item.left === undefined ? {} : { left: typeSyntax(item.left) as TypeName }),
+        right: typeSyntax(item.right) as TypeName,
+      }),
+    );
+  }
+  for (const item of after.casts ?? []) {
+    write(
+      slot("cast", JSON.stringify(item.source), JSON.stringify(item.target)),
+      item.comment,
+      () => ({
+        kind: "CAST",
+        source: typeSyntax(item.source) as TypeName,
+        target: typeSyntax(item.target) as TypeName,
+      }),
+    );
   }
   return operations;
 };
