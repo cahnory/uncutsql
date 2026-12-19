@@ -26,6 +26,7 @@ import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import { anyOperator, keyword, numberValue, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import { decodeOperatorName as readOperatorName } from "./operator.ts";
 import type { TypeName } from "./type-name.ts";
 
 /** The kinds named by one name. */
@@ -257,19 +258,10 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       };
     });
 
-  /** `any_operator`: an operator, optionally after `schema.`. */
   const decodeOperatorName = (
     state: Reader,
   ): Effect.Effect<{ readonly name: string; readonly schema?: string }, ParseError> =>
-    Effect.gen(function* () {
-      const bare = yield* take(state, anyOperator);
-      if (bare !== undefined) {
-        return { name: bare.value };
-      }
-      const schema = yield* need(state, names.columnId);
-      yield* need(state, dot);
-      return { name: yield* need(state, anyOperator), schema };
-    });
+    readOperatorName(names, state);
 
   const decodeOperatorType = (state: Reader): Effect.Effect<TypeName | undefined, ParseError> =>
     Effect.gen(function* () {

@@ -10,6 +10,7 @@ export {
   functionKey,
   functionLabel,
   languageObjects,
+  operatorKey,
   operatorLabel,
   operatorObjects,
   policyKey,

@@ -18,6 +18,7 @@ import type {
   DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseOperator,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSequence,
@@ -95,6 +96,7 @@ import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } fr
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
+import { removeOperator } from "./operators.ts";
 import {
   cloneFamily,
   foreignKeySides,
@@ -172,6 +174,8 @@ export interface Structure {
   readonly externalTables: readonly DatabaseTable[];
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  /** The operators, by `operatorKey` (ADR 0073 Decision 3). */
+  readonly operators?: Map<string, DatabaseOperator>;
   /** The policies, by `policyKey` (ADR 0061 Decision 12). */
   readonly policies?: Map<string, DatabasePolicy>;
   readonly relations: Map<string, DatabaseTable>;
@@ -1534,6 +1538,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `event trigger ${dependent.eventTrigger}`;
     case "conversion":
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
+    case "operator":
+      return `operator ${dependent.identity.name}`;
     case "transform":
       return dependent.identity.name;
     case "policy":
@@ -1626,6 +1632,11 @@ const removeCaller = (
     case "conversion":
       state.conversions?.delete(caller.conversion!);
       return undefined;
+    case "operator":
+      if (state.operators !== undefined) {
+        removeOperator(state.operators, caller.operator!);
+      }
+      return undefined;
     case "transform": {
       // The routines that use the transform go with it.
       const found = state.transforms?.get(caller.transform!);
@@ -1703,6 +1714,7 @@ export const dropFunctions = (
     eventTriggers: [...(state.eventTriggers?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
+    operators: [...(state.operators?.values() ?? [])],
     policies: [...(state.policies?.values() ?? [])],
     rules: [...(state.rules?.values() ?? [])],
     statistics: [...(state.statistics?.values() ?? [])],

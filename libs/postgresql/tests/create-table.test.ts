@@ -367,12 +367,12 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
   }
   // Other statements are rejected too.
   const statements = document(schema, trivia);
-  for (const source of ["CREATE ROLE x", "CREATE OR REPLACE OPERATOR f"]) {
+  for (const source of ["CREATE ROLE x", "CREATE OR REPLACE PUBLICATION f"]) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(
       String(result.failure),
-      /INDEX, LANGUAGE, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+      /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
     );
   }
 });

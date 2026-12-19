@@ -334,6 +334,17 @@ export type {
   DropConversion,
 } from "./codecs/conversion.ts";
 export type {
+  AlterOperator,
+  AlterOperatorOwner,
+  AlterOperatorSet,
+  AlterOperatorSetSchema,
+  CreateOperator,
+  DropOperator,
+  OperandType,
+  OperatorName,
+  OperatorSignature,
+} from "./codecs/operator.ts";
+export type {
   AlterLanguage,
   AlterLanguageOwner,
   AlterLanguageRename,

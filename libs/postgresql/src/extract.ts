@@ -1140,6 +1140,13 @@ const assignment = (
         );
       case "DropTransform":
         return category("5-functions");
+      // An operator follows the functions and types it names (Decision 3 of ADR 0073).
+      case "AlterOperatorOwner":
+      case "AlterOperatorSet":
+      case "AlterOperatorSetSchema":
+      case "CreateOperator":
+      case "DropOperator":
+        return category("5-functions");
       case "AlterLanguageOwner":
       case "AlterLanguageRename":
       case "CreateLanguage":

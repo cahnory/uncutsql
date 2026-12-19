@@ -37,6 +37,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
   const languages = new Set<string>();
+  const operators = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -197,6 +198,16 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.to);
         break;
       }
+      case "CreateOperator": {
+        // A link names a shell the statement creates.
+        operators.add(statement.name);
+        for (const link of [statement.commutator, statement.negator]) {
+          if (link !== undefined) {
+            operators.add(link.name);
+          }
+        }
+        break;
+      }
       default: {
         break;
       }
@@ -207,6 +218,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     extensions,
     languages,
     namespaces,
+    operators,
     policies,
     qualified,
     relations,
@@ -253,6 +265,16 @@ const external = (statements: readonly Statement[]) => {
             ? statement.name
             : undefined;
       return named !== undefined && !names.languages.has(named);
+    }
+    if (code === "UndeclaredOperator") {
+      // The operator may be declared by another document.
+      const named =
+        statement._tag === "DropOperator"
+          ? statement.operators.map((item) => item.name)
+          : "name" in statement && typeof statement.name === "string"
+            ? [statement.name]
+            : [];
+      return named.some((name) => !names.operators.has(name));
     }
     if (code === "UndeclaredPolicy") {
       // The policy may be declared by another document.

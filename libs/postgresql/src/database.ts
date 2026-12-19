@@ -5,6 +5,7 @@ import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  operatorKey,
   policyKey,
   ruleKey,
   SchemaDiffError,
@@ -28,6 +29,7 @@ import type {
   DatabaseIndex,
   DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -143,6 +145,13 @@ import type {
 import type { Expression } from "./codecs/expression/types.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
+import type {
+  AlterOperator,
+  CreateOperator,
+  DropOperator,
+  OperandType,
+  OperatorSignature,
+} from "./codecs/operator.ts";
 import { policyMessages } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
@@ -494,6 +503,38 @@ import {
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
+import {
+  commutatorKey,
+  hashesKey,
+  isShellOperator,
+  joinKey,
+  joinTypes,
+  linkOperator,
+  mergesKey,
+  movedOperator,
+  moveOperator,
+  negatorKey,
+  operatorDescription,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorModel,
+  operatorOperands,
+  operatorParamsProblem,
+  operatorReference,
+  operatorSignature,
+  operatorSource,
+  operatorStatements,
+  operatorText,
+  orderOperators,
+  removeOperator,
+  resolveOperatorFunction,
+  restrictKey,
+  restrictTypes,
+  returnsCatalogType,
+  withOperatorKey,
+  withOperatorOwner,
+} from "./model/operators.ts";
+import type { OperatorProblem, OperatorReference } from "./model/operators.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -1926,6 +1967,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         relationIdentity(statement.schema, statement.table).schema,
         statement.name ?? statement.table,
       );
+    case "DropOperator":
+      return relationIdentity(statement.operators[0]!.schema, statement.operators[0]!.name);
     case "DropExtension":
       return { name: statement.extensions[0]!.name };
     case "AlterExtensionMember":
@@ -2241,6 +2284,7 @@ interface ReplayCopy {
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly languages: ReadonlyMap<string, DatabaseLanguage>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly origin: ReadonlyMap<string, number>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
   readonly relations: ReadonlyMap<string, DatabaseTable>;
@@ -2358,6 +2402,8 @@ const replayWalk = (
     const anyEncoding = new Set<string>(from?.anyEncoding);
     // Conversions by `tableKey` of their identity (ADR 0073 Decisions 5.4 to 5.6); the built-in ones are not here.
     const conversions = new Map<string, DatabaseConversion>(from?.conversions);
+    // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
+    const operators = new Map<string, DatabaseOperator>(from?.operators);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -7997,6 +8043,325 @@ const replayWalk = (
       }
       conversions.delete(tableKey(found.identity));
     };
+    // Operators (ADR 0073 Decisions 3.1 and 3.2), in the order of PostgreSQL's `DefineOperator`,
+    // `OperatorCreate` and `AlterOperator`. The functions are not called.
+    const operatorContext = {
+      extensions: extensionScope,
+      hasNamespace: (schema: string) => namespaces.has(schema),
+    };
+    const operandValue = (operand: OperandType | undefined): SchemaValue | undefined =>
+      operand === undefined ? undefined : (typeValue(operand.type as never, []) as SchemaValue);
+    const operandTypes = (operator: Pick<DatabaseOperator, "left" | "right">) =>
+      operatorOperands(operator);
+    /** Resolves an estimator `written`, as `ValidateRestrictionEstimator` and `ValidateJoinEstimator` do. */
+    const estimator = (
+      written: { readonly name: string; readonly schema?: string },
+      role: "join" | "restriction",
+    ): { readonly function: OperatorReference } | OperatorProblem => {
+      const resolved = resolveOperatorFunction(
+        written,
+        role === "join" ? joinTypes : restrictTypes,
+        callScope,
+      );
+      if (resolved.problem !== undefined) {
+        return resolved.problem;
+      }
+      return returnsCatalogType(resolved.result, "float8")
+        ? { function: resolved.function! }
+        : {
+            code: "IncompatibleChange",
+            message: `${role} estimator function ${operatorText(written)} must return type float8`,
+          };
+    };
+    const createOperator = (statement: CreateOperator) => {
+      const identity = statementIdentity(statement);
+      const verb = `CREATE OPERATOR ${operatorText(statement)}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Operator ${statement.name}`),
+        );
+        return;
+      }
+      const invalid = (message: string) =>
+        report(identity, "IncompatibleChange", `${verb}: ${message}`);
+      if (statement.function === undefined) {
+        invalid("operator function must be specified");
+        return;
+      }
+      const left = operandValue(statement.left);
+      const right = operandValue(statement.right);
+      if (right === undefined) {
+        invalid(
+          left === undefined
+            ? "operator argument types must be specified"
+            : "operator right argument type must be specified. Postfix operators are not supported.",
+        );
+        return;
+      }
+      const operands = operandTypes({ ...(left === undefined ? {} : { left }), right });
+      const resolved = resolveOperatorFunction(
+        statement.function,
+        operands.left === undefined ? [operands.right] : [operands.left, operands.right],
+        callScope,
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      const definition: Record<string, SchemaValue> = { [operatorFunctionKey]: resolved.function! };
+      for (const [written, role, key] of [
+        [statement.restrict, "restriction", restrictKey],
+        [statement.join, "join", joinKey],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        const found = estimator(written, role);
+        if ("code" in found) {
+          report(identity, found.code, `${verb}: ${found.message}`);
+          return;
+        }
+        definition[key] = found.function;
+      }
+      if (statement.hashes === true) {
+        definition[hashesKey] = true;
+      }
+      if (statement.merges === true) {
+        definition[mergesKey] = true;
+      }
+      const model = operatorModel(identity, left, right, definition);
+      const problem = operatorParamsProblem(model, resolved.result, {
+        commutator: statement.commutator !== undefined,
+        negator: statement.negator !== undefined,
+      });
+      if (problem !== undefined) {
+        report(identity, problem.code, `${verb}: ${problem.message}`);
+        return;
+      }
+      const key = operatorKey(model);
+      const existing = operators.get(key);
+      if (existing !== undefined && !isShellOperator(existing)) {
+        report(identity, "DuplicateOperator", `${verb}: operator ${statement.name} already exists`);
+        return;
+      }
+      // A shell keeps the links that other operators gave it (`OperatorCreate` fills it in); a link
+      // written to another operator is refused, as the engine does.
+      for (const [which, link, linkKey] of [
+        ["commutator", statement.commutator, commutatorKey],
+        ["negator", statement.negator, negatorKey],
+      ] as const) {
+        const kept = existing === undefined ? undefined : operatorReference(existing, linkKey);
+        if (
+          kept !== undefined &&
+          link !== undefined &&
+          (kept.name !== link.name || kept.schema !== (link.schema ?? defaultNamespace))
+        ) {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: ${which} operator ${kept.name} is already the ${which} of operator ${statement.name}`,
+          );
+          return;
+        }
+      }
+      const retained =
+        existing === undefined
+          ? model
+          : [commutatorKey, negatorKey].reduce((made, linkKey) => {
+              const kept = operatorReference(existing, linkKey);
+              return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
+            }, model);
+      let next: ReadonlyMap<string, DatabaseOperator> = new Map(operators).set(key, retained);
+      for (const [which, link] of [
+        ["commutator", statement.commutator],
+        ["negator", statement.negator],
+      ] as const) {
+        if (link === undefined) {
+          continue;
+        }
+        const linked = linkOperator(next, key, which, link, operatorContext);
+        if ("problem" in linked) {
+          report(identity, linked.problem.code, `${verb}: ${linked.problem.message}`);
+          return;
+        }
+        next = linked.operators;
+      }
+      next.forEach((value, at) => operators.set(at, value));
+    };
+    /** The operator a statement names, or "builtin" for one a schema file cannot change, after reporting why it names none. */
+    const namedOperator = (
+      written: OperatorSignature,
+      verb: string,
+      quiet: boolean,
+    ): DatabaseOperator | "builtin" | undefined => {
+      const identity = relationIdentity(written.schema, written.name);
+      const operands = operandTypes({
+        ...(written.left === undefined ? {} : { left: operandValue(written.left)! }),
+        right: operandValue(written.right)!,
+      });
+      // A schema that does not exist holds no operator: PostgreSQL says so, not 3F000.
+      const found =
+        written.schema !== undefined &&
+        written.schema !== "pg_catalog" &&
+        !namespaces.has(written.schema)
+          ? undefined
+          : operatorSource(written, operands, operators, extensionScope);
+      if (found === undefined) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredOperator",
+            `${verb}: operator does not exist: ${operatorSignature(operatorText(written), operands)}`,
+          );
+        }
+        return undefined;
+      }
+      return found.kind === "declared" ? found.operator : "builtin";
+    };
+    const alterOperator = (statement: AlterOperator) => {
+      const identity = statementIdentity(statement);
+      const verb = `ALTER OPERATOR ${operatorText(statement)}`;
+      const found = namedOperator(statement, verb, false);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        // A built-in or extension operator is no object of a schema file.
+        report(
+          identity,
+          "UndeclaredOperator",
+          `${verb}: operator ${statement.name} is built in or provided by an extension, which no schema file declares`,
+        );
+        return;
+      }
+      const key = operatorKey(found);
+      if (statement._tag === "AlterOperatorOwner") {
+        operators.set(
+          key,
+          withOperatorOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterOperatorSetSchema") {
+        if (!namespaces.has(statement.target)) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(statement.target)} does not exist, or no earlier statement declares it`,
+          );
+          return;
+        }
+        if (statement.target === found.identity.schema) {
+          return;
+        }
+        const moved = movedOperator(found, statement.target);
+        if (operators.has(operatorKey(moved))) {
+          report(
+            identity,
+            "DuplicateOperator",
+            `${verb}: operator ${statement.name} already exists in schema ${JSON.stringify(statement.target)}`,
+          );
+          return;
+        }
+        moveOperator(operators, key, statement.target);
+        return;
+      }
+      // `SET ( … )`: the attributes in PostgreSQL's order, all or none.
+      const resolvedFunction = resolveOperatorFunction(
+        operatorReference(found, operatorFunctionKey)!,
+        operatorFunctionTypes(found, operatorFunctionKey),
+        callScope,
+      );
+      let next: ReadonlyMap<string, DatabaseOperator> = operators;
+      let current = found;
+      const fail = (problem: OperatorProblem) =>
+        report(identity, problem.code, `${verb}: ${problem.message}`);
+      for (const [written, role, definitionKey] of [
+        [statement.restrict, "restriction", restrictKey],
+        [statement.join, "join", joinKey],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        if (written === null) {
+          current = withOperatorKey(current, definitionKey, undefined);
+          continue;
+        }
+        const resolved = estimator(written, role);
+        if ("code" in resolved) {
+          fail(resolved);
+          return;
+        }
+        current = withOperatorKey(current, definitionKey, resolved.function);
+      }
+      for (const [flag, definitionKey] of [
+        [statement.hashes, hashesKey],
+        [statement.merges, mergesKey],
+      ] as const) {
+        if (flag === true) {
+          current = withOperatorKey(current, definitionKey, true);
+        }
+      }
+      const problem = operatorParamsProblem(current, resolvedFunction.result, {
+        commutator: statement.commutator !== undefined,
+        negator: statement.negator !== undefined,
+      });
+      if (problem !== undefined) {
+        fail(problem);
+        return;
+      }
+      next = new Map(next).set(key, current);
+      for (const [which, link] of [
+        ["commutator", statement.commutator],
+        ["negator", statement.negator],
+      ] as const) {
+        if (link === undefined) {
+          continue;
+        }
+        const set = operatorReference(current, which === "commutator" ? commutatorKey : negatorKey);
+        const wanted = link.schema ?? defaultNamespace;
+        if (set !== undefined && (set.name !== link.name || set.schema !== wanted)) {
+          fail({
+            code: "IncompatibleChange",
+            message: `operator attribute "${which}" cannot be changed if it has already been set`,
+          });
+          return;
+        }
+        const linked = linkOperator(next, key, which, link, operatorContext, false);
+        if ("problem" in linked) {
+          fail(linked.problem);
+          return;
+        }
+        next = linked.operators;
+      }
+      next.forEach((value, at) => operators.set(at, value));
+    };
+    const dropOperator = (statement: DropOperator) => {
+      const found: DatabaseOperator[] = [];
+      for (const item of statement.operators) {
+        const verb = `DROP OPERATOR ${operatorText(item)}`;
+        const identity = relationIdentity(item.schema, item.name);
+        const named = namedOperator(item, verb, statement.ifExists === true);
+        if (named === undefined) {
+          if (statement.ifExists === true) {
+            continue;
+          }
+          return;
+        }
+        if (named === "builtin") {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop operator ${operatorDescription(item.name, operandTypes({ ...(item.left === undefined ? {} : { left: operandValue(item.left)! }), right: operandValue(item.right)! }))} because it is required by the database system`,
+          );
+          return;
+        }
+        found.push(named);
+      }
+      found.forEach((item) => removeOperator(operators, operatorKey(item)));
+    };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
     const createTransform = (statement: CreateTransform) => {
       const identity = statementIdentity(statement);
@@ -10734,6 +11099,7 @@ const replayWalk = (
       ...(conversions.size
         ? { conversions: [...orderConversions([...conversions.values()])] }
         : {}),
+      ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size
@@ -11006,6 +11372,7 @@ const replayWalk = (
       externalTables: documentTables,
       functions,
       indexes,
+      operators,
       policies,
       relations,
       rules,
@@ -11162,11 +11529,20 @@ const replayWalk = (
       // The types of a transform: a name that resolves nowhere ends the statement (PostgreSQL refuses
       // it first), and `DROP TRANSFORM IF EXISTS` skips it without a word.
       const ofTransform =
+        written._tag === "CreateOperator" ||
+        written._tag === "AlterOperatorOwner" ||
+        written._tag === "AlterOperatorSet" ||
+        written._tag === "AlterOperatorSetSchema" ||
+        written._tag === "DropOperator" ||
         written._tag === "CreateTransform" ||
         written._tag === "DropTransform" ||
         (written._tag === "CreateFunction" &&
           written.options.some((option) => option._tag === "Transform"));
-      const quiet = written._tag === "DropTransform" && written.ifExists === true;
+      const quiet =
+        (written._tag === "DropTransform" && written.ifExists === true) ||
+        (written._tag === "DropOperator" &&
+          written.ifExists === true &&
+          written.operators.length === 1);
       for (const problem of quiet ? [] : extended.problems) {
         report(
           statementIdentity(extended.statement),
@@ -11474,6 +11850,17 @@ const replayWalk = (
         case "DropConversion":
           dropConversion(statement);
           break;
+        case "CreateOperator":
+          createOperator(statement);
+          break;
+        case "AlterOperatorOwner":
+        case "AlterOperatorSet":
+        case "AlterOperatorSetSchema":
+          alterOperator(statement);
+          break;
+        case "DropOperator":
+          dropOperator(statement);
+          break;
         case "CreateTransform":
           createTransform(statement);
           break;
@@ -11617,6 +12004,7 @@ const replayWalk = (
       indexes,
       languages,
       namespaces,
+      operators,
       origin,
       policies,
       relations,
@@ -12008,6 +12396,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderConversions(model.conversions ?? []) as unknown as SchemaValue,
       orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
     ) &&
+    // Operators are written by schema, name and operand types; a shell no full operator names is refused.
+    schemaValueEqual(
+      orderOperators(model.operators ?? []) as unknown as SchemaValue,
+      orderOperators(restored.operators ?? []) as unknown as SchemaValue,
+    ) &&
     // Transforms are written by type and language.
     schemaValueEqual(
       [...(model.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
@@ -12085,6 +12478,10 @@ export const fromDatabaseSchema = (
     const conversionWritten = conversionStatements(model.conversions ?? []);
     if ("error" in conversionWritten) {
       return yield* refuse(conversionWritten.error);
+    }
+    const operatorWritten = operatorStatements(model.operators ?? []);
+    if ("error" in operatorWritten) {
+      return yield* refuse(operatorWritten.error);
     }
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -12497,6 +12894,8 @@ export const fromDatabaseSchema = (
       ...accessMethodWritten.statements,
       // A conversion follows its function and its schema.
       ...conversionWritten.statements,
+      // An operator follows the functions and types it names.
+      ...operatorWritten.statements,
       ...domainSplit.deferred
         .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),

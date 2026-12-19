@@ -27,6 +27,7 @@ import type {
   AlterIndexStatement,
   AlterLanguage,
   AlterMaterializedViewStatement,
+  AlterOperator,
   AlterPolicyChange,
   AlterPolicyRename,
   AlterRuleRename,
@@ -65,6 +66,7 @@ import type {
   CreateFunction,
   CreateIndex,
   CreateLanguage,
+  CreateOperator,
   CreatePolicy,
   CreateRangeType,
   CreateRule,
@@ -93,6 +95,7 @@ import type {
   DropFunction,
   DropIndex,
   DropLanguage,
+  DropOperator,
   DropPolicy,
   DropRule,
   DropSchema,
@@ -219,8 +222,11 @@ assertType<
     | CreateTransform
     | DropTransform
     | AlterConversion
+    | AlterOperator
     | CreateConversion
+    | CreateOperator
     | DropConversion
+    | DropOperator
     | CreatePolicy
     | CreateStatistics
     | CreateRule

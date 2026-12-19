@@ -5,6 +5,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DocumentDependencies, SchemaKey, SchemaNeed, TableIdentity } from "@uncutsql/core";
 
 import type { CreateRangeType } from "./codecs/create-type.ts";
+import type { OperandType } from "./codecs/operator.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -14,7 +15,7 @@ import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
 import { schemaName, schemaPlan } from "./model/schema-elements.ts";
 
-type Kind = "relation" | "schema" | "transform" | "type";
+type Kind = "operator" | "relation" | "schema" | "transform" | "type";
 
 interface Written {
   readonly name: string;
@@ -60,6 +61,30 @@ const transformKey = (type: TypeName, language: string, element: boolean): strin
     : `${value["schema"] === undefined ? "" : `${String(value["schema"])}.`}${String(value["name"])}`;
   return JSON.stringify([written, arrayed, language]);
 };
+
+/** The type of an operator operand as replay keys it; `null` for the missing left operand. */
+const operandKey = (operand: OperandType | undefined): string | null => {
+  if (operand === undefined) {
+    return null;
+  }
+  const { type } = operand;
+  const value = typeValue(type as never, []);
+  return isUserTypeName(type)
+    ? tableKey(relationIdentity(type.schema, type.name))
+    : `${value["schema"] === undefined ? "" : `${String(value["schema"])}.`}${String(value["name"])}${value["dimensions"] === undefined ? "" : "[]"}`;
+};
+
+/** The key of the operator `written` with its operand types. */
+const operatorSchemaKey = (
+  written: Written,
+  left: OperandType | undefined,
+  right: OperandType | undefined,
+): string =>
+  JSON.stringify([
+    tableKey(relationIdentity(written.schema, written.name)),
+    operandKey(left),
+    operandKey(right),
+  ]);
 
 /** The keys a document declares and the keys it needs from other documents. */
 export const schemaDependencies = (document: readonly Statement[]): DocumentDependencies => {
@@ -178,6 +203,54 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         case "AlterConversionSetSchema":
           needSchema(current.schema);
           needSchema(current.target);
+          break;
+        // An operator needs its schema; a `COMMUTATOR` or `NEGATOR` that no operator has yet is a
+        // shell the statement declares. Its function and types are placed by the order of the statements.
+        case "CreateOperator": {
+          needSchema(current.schema);
+          declare("operator", operatorSchemaKey(current, current.left, current.right));
+          for (const [link, swapped] of [
+            [current.commutator, true],
+            [current.negator, false],
+          ] as const) {
+            if (link !== undefined) {
+              declare(
+                "operator",
+                swapped
+                  ? operatorSchemaKey(link, current.right, current.left)
+                  : operatorSchemaKey(link, current.left, current.right),
+              );
+            }
+          }
+          break;
+        }
+        case "AlterOperatorOwner":
+        case "AlterOperatorSet":
+          needSchema(current.schema);
+          need(
+            "operator",
+            operatorSchemaKey(current, current.left, current.right),
+            `operator ${current.name}`,
+          );
+          break;
+        case "AlterOperatorSetSchema":
+          needSchema(current.schema);
+          needSchema(current.target);
+          need(
+            "operator",
+            operatorSchemaKey(current, current.left, current.right),
+            `operator ${current.name}`,
+          );
+          break;
+        case "DropOperator":
+          for (const item of current.operators) {
+            needSchema(item.schema);
+            need(
+              "operator",
+              operatorSchemaKey(item, item.left, item.right),
+              `operator ${item.name}`,
+            );
+          }
           break;
         case "CreateTransform":
           declare("transform", transformKey(current.type, current.language, false));

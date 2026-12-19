@@ -107,6 +107,7 @@ import { materializedViewIndexTests } from "./native/materialized-view-indexes.t
 import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { operatorTests } from "./native/operators.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
 import { partitionWritesTests } from "./native/partition-writes.ts";
 import { partitionedIndexTests } from "./native/partitioned-indexes.ts";
@@ -2172,6 +2173,7 @@ functionLanguageTests(native, server);
 accessMethodTests(native, server);
 transformTests(native, server);
 conversionTests(native, server);
+operatorTests(native, server);
 procedureTests(native, server);
 aggregateTests(native, server);
 aggregateChangeTests(native, server);

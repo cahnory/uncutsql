@@ -23,6 +23,7 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { removeOperator } from "./operators.ts";
 import { policyParts } from "./policies.ts";
 import {
   multirangeIdentity,
@@ -75,6 +76,7 @@ export type TypeUser =
   | { readonly domain: string; readonly kind: "domain" }
   | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
+  | { readonly kind: "operator"; readonly operator: string }
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
@@ -166,6 +168,13 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       ];
     }
   }
+  for (const [key, operator] of state.operators ?? []) {
+    yield [
+      `operator ${operator.identity.schema}.${operator.identity.name}`,
+      [operator.left, operator.right],
+      { kind: "operator", operator: key },
+    ];
+  }
   for (const transform of state.transforms?.values() ?? []) {
     yield [transformText(transform), transform.type, { kind: "transform", transform }];
   }
@@ -227,6 +236,7 @@ export const dropTypes = (
   const policies: DatabasePolicy[] = [];
   const statistics: DatabaseStatistics[] = [];
   const transforms: DatabaseTransform[] = [];
+  const operators = new Set<string>();
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -256,6 +266,9 @@ export const dropTypes = (
       } else if (owner?.kind === "statistics") {
         // The engine drops the statistics object, as it does a policy.
         statistics.push(owner.statistics);
+      } else if (owner?.kind === "operator") {
+        // The engine drops the operator that has the type as an operand.
+        operators.add(owner.operator);
       } else if (owner?.kind === "transform") {
         // The engine drops the transform, and the routines that use it.
         transforms.push(owner.transform);
@@ -278,6 +291,9 @@ export const dropTypes = (
     rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
     policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
     statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
+    if (state.operators !== undefined) {
+      operators.forEach((key) => removeOperator(state.operators!, key));
+    }
     for (const transform of transforms) {
       state.transforms?.delete(transformId(transform.type, transform.language));
       for (const fn of transformUsers(state.functions.values(), transform)) {

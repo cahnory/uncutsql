@@ -27,6 +27,12 @@ import {
 import type { Properties } from "./functions.ts";
 import { memberOfKey, relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
+import {
+  isOperatorFunction,
+  operatorFunctionTypes,
+  operatorReference,
+  withOperatorKey,
+} from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { transformText } from "./routine-transforms.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -283,6 +289,29 @@ const followCallers = (
               },
             }
           : item;
+      },
+    );
+  }
+  if (state.operators !== undefined) {
+    // An operator runs the overload of its operand types, and its estimators.
+    store(
+      state.operators,
+      (item) => `operator ${item.identity.name}`,
+      (item) => {
+        let next = item;
+        for (const key of ["postgresql:function", "postgresql:restrict", "postgresql:join"]) {
+          const ref = operatorReference(item, key);
+          const types = operatorFunctionTypes(item, key);
+          if (
+            ref !== undefined &&
+            ref.name === from.name &&
+            ref.schema === from.identity.schema &&
+            isOperatorFunction(from, ref, types)
+          ) {
+            next = withOperatorKey(next, key, { name: to.name, schema: to.identity.schema! });
+          }
+        }
+        return next;
       },
     );
   }

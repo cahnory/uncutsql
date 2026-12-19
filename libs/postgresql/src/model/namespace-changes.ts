@@ -1,5 +1,12 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
-import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
@@ -27,6 +34,7 @@ import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { removeOperator } from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -70,6 +78,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.conversions?.values() ?? []) {
     yield named("conversion", item.identity);
+  }
+  for (const item of state.operators?.values() ?? []) {
+    yield named("operator", item.identity);
   }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
@@ -117,6 +128,9 @@ const dropHeld = (
   }
   if (state.conversions !== undefined) {
     keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
+  }
+  if (state.operators !== undefined) {
+    keysIn(state.operators, schemas).forEach((key) => removeOperator(state.operators!, key));
   }
   for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
     const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
@@ -333,6 +347,12 @@ const moveResidents = (
   rekey(state.collations, identified());
   if (state.conversions !== undefined) {
     rekey(state.conversions, identified());
+  }
+  if (state.operators !== undefined) {
+    rekey(state.operators, (_key, item) => {
+      const next = value(item);
+      return [operatorKey(next), next];
+    });
   }
   rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
   // Event trigger names are not schema-qualified: the key stays, the executed function follows.

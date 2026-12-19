@@ -734,6 +734,52 @@ const dropConversion = {
     "DROP CONVERSION IF c",
   ],
 };
+const createOperator = {
+  accepted: [
+    "CREATE OPERATOR === (FUNCTION = f, LEFTARG = integer, RIGHTARG = integer)",
+    "create operator s.=== (procedure = s.f, rightarg = int, commutator = OPERATOR(t.!==), negator = !==, restrict = r, join = j, hashes, merges)",
+    "CREATE OPERATOR === (FUNCTION = f, LEFTARG = int, RIGHTARG = int, SORT1 = <, GTCMP = >)",
+  ],
+  rejected: [
+    "CREATE OPERATOR",
+    "CREATE OPERATOR === ()",
+    "CREATE OPERATOR === (FUNCTION = f, UNKNOWN = int)",
+    "CREATE OPERATOR === (FUNCTION f)",
+    "CREATE OPERATOR === (FUNCTION = f, HASHES = true)",
+    "CREATE OPERATOR === (FUNCTION = f, COMMUTATOR = OPERATOR(a.b.c))",
+    "CREATE OPERATOR === FUNCTION = f",
+    "CREATE OPERATOR CLASS c FOR TYPE int USING btree AS STORAGE int",
+  ],
+};
+const alterOperator = {
+  accepted: [
+    "ALTER OPERATOR ===(int, int) OWNER TO r",
+    "alter operator s.!!!(none, int) set schema t",
+    "ALTER OPERATOR ===(int, int) SET (RESTRICT = NONE, JOIN = s.j, COMMUTATOR = ===, NEGATOR = OPERATOR(s.!==), HASHES, MERGES)",
+  ],
+  rejected: [
+    "ALTER OPERATOR ===(int, int)",
+    "ALTER OPERATOR ===(int, int) SET ()",
+    "ALTER OPERATOR ===(int, int) SET (FUNCTION = f)",
+    "ALTER OPERATOR ===(int, int) RENAME TO !==",
+    "ALTER OPERATOR ===(int) OWNER TO r",
+    "ALTER OPERATOR ===(int, NONE) OWNER TO r",
+  ],
+};
+const dropOperator = {
+  accepted: [
+    "DROP OPERATOR ===(int, int)",
+    "drop operator if exists s.===(none, int), !==(int, int) cascade",
+    "DROP OPERATOR ===(int, int) RESTRICT",
+  ],
+  rejected: [
+    "DROP OPERATOR",
+    "DROP OPERATOR ===(int, NONE)",
+    "DROP OPERATOR ===(int)",
+    "DROP OPERATOR ===(int, int) CASCADE RESTRICT",
+    "DROP OPERATOR IF ===(int, int)",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -1040,6 +1086,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterExtension,
   alterLanguage,
   alterMaterializedView,
+  alterOperator,
   alterPolicy,
   alterRule,
   alterSchema,
@@ -1374,6 +1421,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createLanguage,
+  createOperator,
   createPolicy,
   createRule,
   createSchema: {
@@ -1545,6 +1593,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropFunction,
   dropIndex,
   dropLanguage,
+  dropOperator,
   dropPolicy,
   dropRule,
   dropSchema,
@@ -1696,6 +1745,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.ALTER_LANGUAGE.codec": alterLanguage,
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
+  "statements.ALTER_OPERATOR.codec": alterOperator,
   "statements.ALTER_POLICY.codec": alterPolicy,
   "statements.ALTER_PROCEDURAL.codec": alterLanguage,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
@@ -1759,6 +1809,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_LANGUAGE.codec": dropLanguage,
+  "statements.DROP_OPERATOR.codec": dropOperator,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
@@ -1793,6 +1844,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
   },
   "statements.LANGUAGE.codec": createLanguage,
+  "statements.OPERATOR.codec": createOperator,
   "statements.POLICY.codec": createPolicy,
   "statements.PROCEDURE.codec": {
     accepted: [

@@ -1,6 +1,6 @@
 import { Result } from "effect";
 
-import { functionKey, tableKey } from "@uncutsql/core";
+import { functionKey, operatorKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseEventTrigger,
   DatabaseFunction,
@@ -40,6 +40,7 @@ import {
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
+import { isOperatorFunction, operatorFunctions } from "./operators.ts";
 import { policyParts } from "./policies.ts";
 import { transformId, transformText } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
@@ -791,6 +792,7 @@ export type FunctionDependentKind =
   | "domain constraint"
   | "domain default"
   | "event trigger"
+  | "operator"
   | "function argument default"
   | "function body"
   | "function support"
@@ -825,6 +827,8 @@ export interface FunctionDependent {
   readonly kind: FunctionDependentKind;
   /** What a `rule` is on, as messages write it. */
   readonly on?: "table" | "view";
+  /** The key of an operator (`operatorKey`), which `identity` names. */
+  readonly operator?: string;
   /** The name of a policy, on the table `identity`. */
   readonly policy?: string;
   /** The name of a rule, on the relation `identity`. */
@@ -1019,6 +1023,16 @@ export const functionDependents = (
         .map(functionKey),
       { conversion: tableKey(item.identity), identity: item.identity, kind: "conversion" },
     );
+  }
+  for (const item of model.operators ?? []) {
+    // An operator runs its function and its estimators, with the types PostgreSQL requires.
+    for (const { ref, types } of operatorFunctions(item)) {
+      addKeys(functions.filter((fn) => isOperatorFunction(fn, ref, types)).map(functionKey), {
+        identity: item.identity,
+        kind: "operator",
+        operator: operatorKey(item),
+      });
+    }
   }
   for (const item of model.transforms ?? []) {
     // A transform runs its functions, which take one `internal` argument.

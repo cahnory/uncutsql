@@ -140,6 +140,8 @@ import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codecs/operator.ts";
+import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
@@ -204,6 +206,8 @@ export interface PostgresqlGrammar {
   readonly alterLanguage: Codec<AlterLanguage>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  /** `ALTER OPERATOR name (left, right)` with `SET (…)`, `SET SCHEMA` or `OWNER TO`. */
+  readonly alterOperator: Codec<AlterOperator>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
   /** `ALTER RULE name ON table RENAME TO new`. */
@@ -255,6 +259,8 @@ export interface PostgresqlGrammar {
    */
   readonly createIndex: Codec<CreateIndex>;
   readonly createLanguage: Codec<CreateLanguage>;
+  /** `CREATE OPERATOR name (FUNCTION = f, LEFTARG = t, …)`. */
+  readonly createOperator: Codec<CreateOperator>;
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
@@ -310,6 +316,8 @@ export interface PostgresqlGrammar {
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
+  /** `DROP OPERATOR [IF EXISTS] name (left, right) [, …] [CASCADE | RESTRICT]`. */
+  readonly dropOperator: Codec<DropOperator>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
@@ -604,6 +612,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterConversion = alterConversionRule(names);
   const createConversion = createConversionRule(names);
   const dropConversion = dropConversionRule(names);
+  const operatorRules = { names, typeName: type };
+  const alterOperator = alterOperatorRule(operatorRules);
+  const createOperator = createOperatorRule(operatorRules);
+  const dropOperator = dropOperatorRule(operatorRules);
   const domainRules = { checkExpression, defaultExpression, names, typeName: type };
   const alterDomain = alterDomainRule(domainRules);
   const createDomain = createDomainRule(domainRules);
@@ -655,6 +667,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterIndex,
       alterLanguage,
       alterMaterializedView,
+      alterOperator,
       alterPolicy,
       alterRule,
       alterSchema,
@@ -678,6 +691,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createFunction,
       createIndex,
       createLanguage,
+      createOperator,
       createPolicy,
       createRule,
       createSchema,
@@ -704,6 +718,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropFunction,
       dropIndex,
       dropLanguage,
+      dropOperator,
       dropPolicy,
       dropRule,
       dropSchema,
@@ -735,6 +750,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterExtension,
     alterLanguage,
     alterMaterializedView,
+    alterOperator,
     alterPolicy,
     alterRule,
     alterSchema,
@@ -760,6 +776,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createFunction,
     createIndex,
     createLanguage,
+    createOperator,
     createPolicy,
     createRule,
     createSchema,
@@ -787,6 +804,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropFunction,
     dropIndex,
     dropLanguage,
+    dropOperator,
     dropPolicy,
     dropRule,
     dropSchema,
