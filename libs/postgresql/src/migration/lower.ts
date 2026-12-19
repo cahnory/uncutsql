@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, tableKey, temporaryName, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -161,14 +161,7 @@ import {
 } from "./names.ts";
 import { attachOperation } from "./partition-indexes.ts";
 import type { AttachedCreate } from "./partition-indexes.ts";
-import {
-  afterRenames,
-  fillSubjects,
-  relaxedColumn,
-  takenNames,
-  temporaryName,
-  temporaryNames,
-} from "./phases.ts";
+import { afterRenames, fillSubjects, relaxedColumn, takenNames, temporaryNames } from "./phases.ts";
 import type { RetypedColumn } from "./phases.ts";
 import { MigrationPlanError } from "./plan.ts";
 import type {

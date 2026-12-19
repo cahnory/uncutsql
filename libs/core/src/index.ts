@@ -142,7 +142,7 @@ export type {
 export { StatementEditError } from "./dialect.ts";
 export { orderSchemaDocuments, SchemaFileCycle } from "./schema-order.ts";
 export type { SchemaCycleStep } from "./schema-order.ts";
-export { statementCarrier, statementEditor } from "./statement-edits.ts";
+export { fillPoint, statementCarrier, statementEditor, temporaryName } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
   CarriedSource,

@@ -46,7 +46,7 @@ Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 open) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                |
-| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | ⬜ Todo                  |
+| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                  |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                  |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                  |
@@ -74,7 +74,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F10 done
-    class F2,F3 active
+    class F2,F3,F4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -135,10 +135,12 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 
 ### MYF-04 — Statement editing for rebase
 
-- [ ] Move `fillPoint` and `temporaryName` to core next to `statementCarrier`; PostgreSQL and SQLite import them (ADR 0065 Decision 2.3).
+- [x] Move `fillPoint` and `temporaryName` to core next to `statementCarrier`; PostgreSQL and SQLite import them (ADR 0065 Decision 2.3).
 - [ ] `libs/mysql/src/model/retarget.ts` for the `Undeclared<Kind>` failures MySQL reports, following PostgreSQL's.
 - [ ] `editStatements` and `carryStatements` through core's `statementEditor` and `statementCarrier`, with MySQL's trivia skipper and statement codec.
 - [ ] `rebase` with a skip and a retarget on MySQL migrations, end to end.
+
+**Progress (2026-12-19): shared constants done, MySQL retarget and editing active.** Core exports `fillPoint` and `temporaryName` beside `statementCarrier`; PostgreSQL and SQLite only changed their imports, with byte-identical values and output. Reviewer verdict: APPROVE with no findings. Parent-run pure proof: core 427/427; the named PostgreSQL carry/edit/migration/enum/package files 191/191; the named SQLite carry/edit/migration/lowering/rename files 80/80; D1 44/44 and libSQL 254/254; typechecks and scoped lint/format green. No package-wide PostgreSQL suite and no native suite was run. CLI-local `fillPoint` copies are outside ADR 0065 Decision 2.3's PostgreSQL/SQLite extraction. MySQL `missing` identities, retargeting, hooks and CLI rebase remain open.
 
 **Acceptance:** the rebase tests that PostgreSQL runs for skip and retarget pass on MySQL fixtures; PostgreSQL and SQLite outputs unchanged.
 **Depends on:** MYF-01

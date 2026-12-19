@@ -1,6 +1,7 @@
 // The expand, fill and contract layout of a draft with a `migrate` answer (ADR 0047 Decisions 2 to
 // 4) or with carried statements (ADR 0050 Decision 1). Nothing here applies to another migration.
 
+import { temporaryName } from "@uncutsql/core";
 import type { DatabaseMigration } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
 
@@ -13,8 +14,6 @@ import { viewReferences } from "./references.ts";
 import { renameColumnInTable } from "./rename-references.ts";
 import { foldIdentifier, tableIdentity, tableKey } from "./schema-identity.ts";
 import type { TableIdentity } from "./schema-identity.ts";
-
-export const temporaryName = (name: string) => `__uncutsql_old_${name}`;
 
 interface Subject {
   readonly column?: string;
@@ -45,9 +44,6 @@ const subjectsOf = (
           },
         ],
   );
-
-/** The line of a phased script that the data step replaces. */
-export const fillPoint = "-- Fill: write the data step here.";
 
 /**
  * Removals answered `migrate`, then type changes, and what a down re-creates; `undefined` without

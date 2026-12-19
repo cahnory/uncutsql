@@ -7,8 +7,10 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  fillPoint,
   functionLabel,
   pairedColumns,
+  temporaryName,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -21,15 +23,7 @@ import type { CreateView } from "./codecs/create-view/create-view-rule.ts";
 import type { TableOption } from "./codecs/table-options.ts";
 import { sqliteModel } from "./database.ts";
 import type { SqliteModel, SqliteModelObject } from "./database.ts";
-import {
-  expandTable,
-  fillLine,
-  fillPoint,
-  migratedOf,
-  placeViews,
-  relaxedTable,
-  temporaryName,
-} from "./phases.ts";
+import { expandTable, fillLine, migratedOf, placeViews, relaxedTable } from "./phases.ts";
 import type { TableExpansion } from "./phases.ts";
 import { planDeclarations } from "./plan-declarations.ts";
 import { resolveProcedures } from "./procedures.ts";

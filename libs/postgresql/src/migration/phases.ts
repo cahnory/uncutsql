@@ -2,6 +2,7 @@
 // `migrate` (ADR 0047 Decisions 2 and 3) or with carried statements (ADR 0050 Decision 1).
 // Nothing here applies to another migration.
 
+import { temporaryName } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   DatabaseSchema,
@@ -14,11 +15,6 @@ import { hasOwnIndex } from "../model/constraints.ts";
 import { defaultNamespace, nameTooLong } from "../model/identity.ts";
 import { resolvedTableKey, retarget, tableConstraintNames } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
-
-/** The line of a phased script that the data step replaces. */
-export const fillPoint = "-- Fill: write the data step here.";
-
-export const temporaryName = (name: string): string => `__uncutsql_old_${name}`;
 
 /**
  * A column without the restrictions that the fill's data must satisfy afterwards. The default, the

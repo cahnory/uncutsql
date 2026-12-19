@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
+import { fillPoint } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
 import { alterIndexRule } from "../codecs/alter-index.ts";
@@ -19,7 +20,6 @@ import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { grammar } from "../grammar.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { fillPoint } from "./phases.ts";
 import type {
   AlterSequenceAction,
   AlterTableAction,
