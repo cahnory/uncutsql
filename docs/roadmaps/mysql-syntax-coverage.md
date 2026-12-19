@@ -160,7 +160,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 | MSC-01 | Docs          | —          | ADR 0064 accepted, time budget, MySQL in `bench:dialects`                | Low             | ✅ Done |
 | MSC-02 | Harness       | MSC-01     | Third engine: dialect key, MySQL native check, isolation, CLI            | Medium          | ✅ Done |
 | MSC-03 | Catalog       | MSC-02     | Catalog: tables, types and expressions (MYT, MYE modules)                | High            | ✅ Done |
-| MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ⬜ Todo |
+| MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ✅ Done |
 | MSC-05 | Catalog       | MSC-02     | Catalog: server objects, accounts, operational (MYC, MYP, MYS modules)   | High            | ⬜ Todo |
 | MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ⬜ Todo |
 | MSC-07 | Harness       | MSC-06     | `docs/syntax-coverage/mysql.md` with Parsed and Modelled, counted owners | Low–medium      | ⬜ Todo |
@@ -177,7 +177,7 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3 done
+    class C1,C2,C3,C4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -238,11 +238,13 @@ Close-out: the MSC-03 catalog has 28 sections, 417 forms, 879 positive probes an
 
 Same conventions as MSC-03; reuses the PostgreSQL catalog's split of query clauses (`Query: …` sections) so MYQ can map its milestones onto PGQ's.
 
-- [ ] `queries.ts` with the seventeen MYQ sections, from `select.html`, `table.html`, `values.html`, `with.html`, `union.html`, `intersect.html`, `except.html`, `join.html`, `lateral-derived-tables.html`, `index-hints.html`, `partitioning-selection.html`, `optimizer-hints.html`, `select-into.html`, `insert.html`, `insert-on-duplicate.html`, `replace.html`, `update.html`, `delete.html`, `truncate-table.html`, `create-table-select.html`. One form per optimizer hint (its manual entry), measured inside a `SELECT`.
-- [ ] `objects.ts` with the eight MYO sections, from `create-database.html`, `alter-database.html`, `drop-database.html`, `create-view.html`, `alter-view.html`, `create-trigger.html`, `create-procedure.html`, `alter-procedure.html`, `alter-function.html`, `create-event.html`, `alter-event.html` and the compound-statement pages (`begin-end.html`, `declare-*.html`, `flow-control-statements.html`, `cursors.html`, `signal.html`, `resignal.html`, `get-diagnostics.html`). Compound statements are probed inside `CREATE PROCEDURE` (see "Where probes are measured").
-- [ ] Probes that need another account (`DEFINER = cov_definer@localhost`, `SQL SECURITY INVOKER`) create it in `setup` and drop it in `cleanup`.
-- [ ] Rejection probes: clause order (`LIMIT` before `ORDER BY`, `INTO` in the wrong place), `GROUP BY … ASC` (removed in 8.0), `SQL_CACHE`, locking clauses on set operation members, `DECLARE` after a statement in a block, handler declarations before variable declarations.
-- [ ] Each module checked with `validate.ts` on 8.4.13.1.
+- [x] `queries.ts` with the seventeen MYQ sections, from `select.html`, `table.html`, `values.html`, `with.html`, `union.html`, `intersect.html`, `except.html`, `join.html`, `lateral-derived-tables.html`, `index-hints.html`, `partitioning-selection.html`, `optimizer-hints.html`, `select-into.html`, `insert.html`, `insert-on-duplicate.html`, `replace.html`, `update.html`, `delete.html`, `truncate-table.html`, `create-table-select.html`. One form per optimizer hint (its manual entry), measured inside a `SELECT`.
+- [x] `objects.ts` with the eight MYO sections, from `create-database.html`, `alter-database.html`, `drop-database.html`, `create-view.html`, `alter-view.html`, `create-trigger.html`, `create-procedure.html`, `alter-procedure.html`, `alter-function.html`, `create-event.html`, `alter-event.html` and the compound-statement pages (`begin-end.html`, `declare-*.html`, `flow-control-statements.html`, `cursors.html`, `signal.html`, `resignal.html`, `get-diagnostics.html`). Compound statements are probed inside `CREATE PROCEDURE` (see "Where probes are measured").
+- [x] Probes that need another account (`DEFINER = cov_definer@localhost`, `SQL SECURITY INVOKER`) create it in `setup` and drop it in `cleanup`.
+- [x] Rejection probes: clause order (`LIMIT` before `ORDER BY`, `INTO` in the wrong place), `GROUP BY … ASC` (removed in 8.0), `SQL_CACHE`, locking clauses on set operation members, `DECLARE` after a statement in a block, handler declarations before variable declarations.
+- [x] Each module checked with `validate.ts` on 8.4.13.1.
+
+Close-out: MSC-04 adds 25 sections, 276 forms, 687 positive probes and 98 rejection probes. Together with MSC-03, the assembled catalog has 53 sections, 693 forms, 1 566 positive probes and 220 rejection probes; 9 items (14 probes) carry `skipNative` with a reason. Both modules pass `validate.ts` with zero engine failures, `catalogProblems` and the exact/whitespace duplicate audits are empty, and independent review approved the result. The SQLite and PostgreSQL reports remain byte-identical and `pnpm coverage:syntax --check` passes. `ALTER DATABASE … READ ONLY = 1` (DATABASE and SCHEMA) remains skipped because the probe succeeds but the current harness cannot drop the read-only database during cleanup; MSC-06 must decide the harness reset. Bodies containing `SET @cov_` are explicitly marked MYS-owned for the MYO-01 counts, and double-quoted `QB_NAME` remains excluded under the pinned sql_mode without `ANSI_QUOTES`.
 
 **Acceptance:** the MYQ and MYO modules pass `validate.ts` on 8.4.13.1 with no failure.
 **Depends on:** MSC-02
