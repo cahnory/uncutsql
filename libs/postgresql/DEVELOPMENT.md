@@ -956,7 +956,7 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 
 Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`. `ExtensionEntry.schema` is `pg_available_extension_versions.schema`, absent when `CREATE EXTENSION` chooses it, and `fixedExtensionSchema(name)` gives it (`pg_catalog` for `plpgsql`). With `CASCADE`, PostgreSQL ignores a `SCHEMA` that names another schema (`CreateExtensionInternal`, checked natively), so that form is recorded without schema too. `DECLARE EXTERNAL EXTENSION` may leave out `SCHEMA` for such an extension only. A call or type of the extension resolves in `pg_catalog`, unqualified or qualified.
 
-Procedural languages the server may not load (ADR 0073 Decision 15.4): the five entries take their control-file fields from `pg_available_extension_versions` and their members from the shipped `<name>--<defaultVersion>.sql`, under the generation rules: `plperl` and `plperlu` have `<name>_call_handler()` and `<name>_validator(oid)`, `plpython3u` has `plpython3_call_handler()` and `plpython3_validator(oid)`, and `pltcl` and `pltclu` have `<name>_call_handler()`, all returning `language_handler` (inline handlers take `internal` and are left out). Native checks are skipped per extension, with `extension <name> is not available on this server` or `the library of extension <name> cannot be loaded on this server`; `UNCUTSQL_POSTGRES_URL` pointing to a server with the languages runs them all.
+Procedural languages the server may not load (ADR 0073 Decision 15.4): the five entries take their control-file fields from `pg_available_extension_versions` and their members from the shipped `<name>--<defaultVersion>.sql`, under the generation rules: `plperl` and `plperlu` have `<name>_call_handler()` and `<name>_validator(oid)`, `plpython3u` has `plpython3_call_handler()` and `plpython3_validator(oid)`, and `pltcl` and `pltclu` have `<name>_call_handler()`, all returning `language_handler`; `plperl`, `plperlu` and `plpython3u` also list their `<name>_inline_handler(internal)` returning `void` (Decision 15.5). Native checks are skipped per extension, with `extension <name> is not available on this server` or `the library of extension <name> cannot be loaded on this server`; `UNCUTSQL_POSTGRES_URL` pointing to a server with the languages runs them all.
 
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
@@ -975,8 +975,8 @@ Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower
 - Types exclude the array types (`arrays` records them). They include index storage types
   (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views
   are not listed.
-- Functions include aggregates (`aggregate`), and leave out those with an `internal` argument or
-  result and type input/output functions.
+- Functions include aggregates (`aggregate`) and those with an `internal` argument or result
+  (ADR 0073 Decision 15.5); only type input/output functions are left out.
 - No catalog extension has configuration tables (`pg_extension.extconfig` is NULL), which
   ADR 0026 Decision 5 relies on. The native suite checks it.
 - **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
@@ -1002,7 +1002,6 @@ SELECT proname, ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes)
     WITH ORDINALITY AS u(t, i) ORDER BY i) AS arguments,
   pg_get_function_result(oid), provolatile, pronargdefaults, provariadic <> 0, prokind
 FROM pg_proc x WHERE <member of pg_proc>
-  AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
   AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
     (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout));
 -- operator classes

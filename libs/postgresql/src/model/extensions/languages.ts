@@ -1,8 +1,9 @@
 // The procedural language extensions of PostgreSQL 18.7 (ADR 0073 Decisions 15.3 and 15.4). The
 // control-file fields come from `pg_available_extension_versions`, which needs no library, and the
 // members from the shipped `<name>--1.0.sql`, under the generation rules of DEVELOPMENT.md
-// ("Extension catalog"): the `*_inline_handler(internal)` functions are left out. The native suite
-// compares each entry with a server that lists it, and the whole entry where the library loads.
+// ("Extension catalog"): the `*_inline_handler(internal)` functions are listed (Decision 15.5), as
+// `CREATE LANGUAGE … INLINE` resolves them. The native suite compares each entry with a server that
+// lists it, and the whole entry where the library loads.
 import { volatile } from "./entry.ts";
 import type { ExtensionEntry } from "./entry.ts";
 
@@ -12,6 +13,7 @@ const language = (
   trusted: boolean,
   handler: string,
   validator?: string,
+  inline = true,
 ): ExtensionEntry => ({
   accessMethods: [],
   casts: [],
@@ -21,6 +23,7 @@ const language = (
   functions: [
     volatile(`${handler}_call_handler`, [], "language_handler"),
     ...(validator === undefined ? [] : [volatile(`${validator}_validator`, ["oid"], "void")]),
+    ...(inline ? [volatile(`${handler}_inline_handler`, ["internal"], "void")] : []),
   ],
   languages: [{ name, trusted }],
   name,
@@ -45,6 +48,6 @@ export const languageExtensions: readonly ExtensionEntry[] = [
     "plpython3",
     "plpython3",
   ),
-  language("pltcl", "PL/Tcl procedural language", true, "pltcl"),
-  language("pltclu", "PL/TclU untrusted procedural language", false, "pltclu"),
+  language("pltcl", "PL/Tcl procedural language", true, "pltcl", undefined, false),
+  language("pltclu", "PL/TclU untrusted procedural language", false, "pltclu", undefined, false),
 ];

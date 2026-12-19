@@ -1347,7 +1347,6 @@ const liveExtension = async (
         AS volatility,
       pronargdefaults AS defaults, provariadic <> 0 AS variadic, prokind AS kind
     FROM pg_proc x WHERE ${member("pg_proc")}
-      AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
       AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
         (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout))`,
   );
