@@ -4,6 +4,7 @@ import { functionKey, operatorKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseEventTrigger,
   DatabaseFunction,
+  DatabaseOperator,
   DatabaseSchema,
   DatabaseTable,
   TableIdentity,
@@ -40,11 +41,12 @@ import {
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
-import { isOperatorFunction, operatorFunctions } from "./operators.ts";
+import { isOperatorFunction, operatorFunctions, visibleOperators } from "./operators.ts";
 import { policyParts } from "./policies.ts";
 import { transformId, transformText } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
+import { partitionByOption } from "./table-options.ts";
 import { isTransformFunction, transformFunctions } from "./transforms.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -793,6 +795,7 @@ export type FunctionDependentKind =
   | "domain default"
   | "event trigger"
   | "operator"
+  | "partition key"
   | "function argument default"
   | "function body"
   | "function support"
@@ -885,6 +888,187 @@ export const calledFunctionKeys = (
 };
 
 /**
+ * Calls `visit` with every stored expression of the model and the object that holds it: view and
+ * materialized view queries, CHECK constraints, column defaults, generated columns, index
+ * expressions and predicates, partition keys, domain CHECK constraints and defaults, the `WHEN` of
+ * triggers, policies, statistics expressions, rules, and the argument defaults and bodies of
+ * functions.
+ */
+const storedExpressions = (
+  model: DatabaseSchema,
+  visit: (node: unknown, dependent: FunctionDependent) => void,
+): void => {
+  for (const table of model.tables) {
+    const identity = table.identity;
+    const constraints = (list: typeof table.constraints, column?: string) => {
+      for (const item of list ?? []) {
+        const properties = item.properties;
+        const kind =
+          item.kind === "Check"
+            ? "check constraint"
+            : item.kind === "Default"
+              ? "column default"
+              : item.kind === "Generated"
+                ? "generated column"
+                : undefined;
+        if (kind !== undefined) {
+          visit(properties["expression"], {
+            kind,
+            ...(column === undefined ? {} : { column }),
+            ...(typeof properties["name"] === "string" && kind === "check constraint"
+              ? { constraint: properties["name"] }
+              : {}),
+            identity,
+          });
+        }
+      }
+    };
+    constraints(table.constraints);
+    for (const column of table.columns ?? []) {
+      constraints(column.constraints, column.name);
+    }
+    for (const index of table.indexes ?? []) {
+      visit([index.terms, index.where], {
+        identity,
+        index: index.name,
+        kind: "index",
+      });
+    }
+    visit(table.options?.[partitionByOption], { identity, kind: "partition key" });
+  }
+  for (const domain of model.domains ?? []) {
+    const { identity } = domain;
+    for (const check of domainChecks(domain)) {
+      visit(check.expression, { constraint: check.name, identity, kind: "domain constraint" });
+    }
+    visit(domain.definition[defaultKey], { identity, kind: "domain default" });
+  }
+  for (const view of model.views ?? []) {
+    visit(view.query, {
+      identity: view.identity,
+      kind: isMaterialized(view) ? "materialized view" : "view",
+    });
+  }
+  for (const trigger of model.triggers ?? []) {
+    const definition = isRecord(trigger.definition) ? trigger.definition : {};
+    visit(definition["when"], { identity: trigger.target, kind: "trigger", trigger: trigger.name });
+  }
+  for (const policy of model.policies ?? []) {
+    visit(policyParts(policy), { identity: policy.target, kind: "policy", policy: policy.name });
+  }
+  for (const item of model.statistics ?? []) {
+    visit(statisticsExpressions(item), {
+      identity: item.identity,
+      kind: "statistics",
+      statistics: item.name,
+    });
+  }
+  for (const rule of model.rules ?? []) {
+    visit(ruleParts(rule), {
+      identity: rule.target,
+      kind: "rule",
+      on: (model.views ?? []).some((view) => tableKey(view.identity) === tableKey(rule.target))
+        ? "view"
+        : "table",
+      rule: rule.name,
+    });
+  }
+  for (const fn of model.functions ?? []) {
+    const args: unknown = fn.definition["arguments"];
+    (Array.isArray(args) ? (args as unknown[]) : []).forEach((argument, at) => {
+      if (isRecord(argument) && argument["default"] !== undefined) {
+        visit(argument["default"], {
+          argument: at,
+          function: functionKey(fn),
+          identity: fn.identity,
+          kind: "function argument default",
+        });
+      }
+    });
+    visit(sqlBody(fn), {
+      function: functionKey(fn),
+      identity: fn.identity,
+      kind: "function body",
+    });
+  }
+};
+
+/** The use of an operator a node is: its name, the schema as written, and its operand count. */
+export const operatorUseOf = (
+  node: Record_,
+): { readonly arity: 1 | 2; readonly name: string; readonly schema?: string } | undefined => {
+  const name =
+    typeof node["operator"] === "string"
+      ? node["operator"]
+      : node["_tag"] === "InExpression" ||
+          node["_tag"] === "InSubquery" ||
+          node["_tag"] === "DistinctExpression"
+        ? "="
+        : node["_tag"] === "ConditionalExpression" && node["function"] === "NULLIF"
+          ? "="
+          : undefined;
+  if (name === undefined) {
+    return undefined;
+  }
+  const tag = node["_tag"];
+  const schema = typeof node["schema"] === "string" ? { schema: node["schema"] } : {};
+  return tag === "UnaryExpression"
+    ? { arity: 1, name, ...schema }
+    : tag === "BinaryExpression" ||
+        tag === "QuantifiedComparison" ||
+        tag === "QuantifiedSubquery" ||
+        tag === "InExpression" ||
+        tag === "InSubquery" ||
+        tag === "DistinctExpression" ||
+        tag === "ConditionalExpression"
+      ? { arity: 2, name, ...schema }
+      : undefined;
+};
+
+/**
+ * The keys of the declared operators the operator uses under `node` may reach. Without typing the
+ * operands (sound before exact), a use reaches every declared operator of its name and arity that
+ * is visible, as a call reaches every overload of its name.
+ */
+export const calledOperatorKeys = (
+  node: unknown,
+  operators: readonly DatabaseOperator[],
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (isRecord(value)) {
+      const use = operatorUseOf(value);
+      if (use !== undefined) {
+        visibleOperators(operators, use, use.arity).forEach((item) => keys.add(operatorKey(item)));
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(node);
+  return keys;
+};
+
+/**
+ * The objects that use each declared operator, by operator key: the stored expressions of
+ * {@link storedExpressions}, whose operator uses reach every declared operator of their name and
+ * arity that is visible, with the functions that hold them in `function`.
+ */
+export const operatorDependents = (
+  model: DatabaseSchema,
+): ReadonlyMap<string, readonly FunctionDependent[]> => {
+  const operators = model.operators ?? [];
+  const result = new Map<string, FunctionDependent[]>();
+  storedExpressions(model, (node, dependent) => {
+    for (const key of calledOperatorKeys(node, operators)) {
+      result.set(key, [...(result.get(key) ?? []), dependent]);
+    }
+  });
+  return result;
+};
+
+/**
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
  * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
@@ -903,94 +1087,25 @@ export const functionDependents = (
       result.set(key, [...(result.get(key) ?? []), dependent]);
     }
   };
-  const add = (node: unknown, dependent: FunctionDependent) => {
+  storedExpressions(model, (node, dependent) => {
     addKeys(calledFunctionKeys(node, functions), dependent);
-  };
-  for (const table of model.tables) {
-    const identity = table.identity;
-    const constraints = (list: typeof table.constraints, column?: string) => {
-      for (const item of list ?? []) {
-        const properties = item.properties;
-        const kind =
-          item.kind === "Check"
-            ? "check constraint"
-            : item.kind === "Default"
-              ? "column default"
-              : item.kind === "Generated"
-                ? "generated column"
-                : undefined;
-        if (kind !== undefined) {
-          add(properties["expression"], {
-            kind,
-            ...(column === undefined ? {} : { column }),
-            ...(typeof properties["name"] === "string" && kind === "check constraint"
-              ? { constraint: properties["name"] }
-              : {}),
-            identity,
-          });
-        }
-      }
-    };
-    constraints(table.constraints);
-    for (const column of table.columns ?? []) {
-      constraints(column.constraints, column.name);
-    }
-    for (const index of table.indexes ?? []) {
-      add([index.terms, index.where], {
-        identity,
-        index: index.name,
-        kind: "index",
-      });
-    }
-  }
-  for (const domain of model.domains ?? []) {
-    const { identity } = domain;
-    for (const check of domainChecks(domain)) {
-      add(check.expression, { constraint: check.name, identity, kind: "domain constraint" });
-    }
-    add(domain.definition[defaultKey], { identity, kind: "domain default" });
-  }
-  for (const view of model.views ?? []) {
-    add(view.query, {
-      identity: view.identity,
-      kind: isMaterialized(view) ? "materialized view" : "view",
-    });
-  }
+  });
   for (const trigger of model.triggers ?? []) {
     const definition = isRecord(trigger.definition) ? trigger.definition : {};
     const executed = definition["function"];
     // The executed function is the overload without input parameters.
-    const run = functions.filter(
-      (fn) =>
-        isRecord(executed) &&
-        fn.identity.schema === executed["schema"] &&
-        fn.name === executed["name"] &&
-        fn.signature.length === 0,
-    );
     addKeys(
-      new Set([...run.map(functionKey), ...calledFunctionKeys(definition["when"], functions)]),
+      functions
+        .filter(
+          (fn) =>
+            isRecord(executed) &&
+            fn.identity.schema === executed["schema"] &&
+            fn.name === executed["name"] &&
+            fn.signature.length === 0,
+        )
+        .map(functionKey),
       { identity: trigger.target, kind: "trigger", trigger: trigger.name },
     );
-  }
-  for (const policy of model.policies ?? []) {
-    add(policyParts(policy), { identity: policy.target, kind: "policy", policy: policy.name });
-  }
-  for (const item of model.statistics ?? []) {
-    add(statisticsExpressions(item), {
-      identity: item.identity,
-      kind: "statistics",
-      statistics: item.name,
-    });
-  }
-  for (const rule of model.rules ?? []) {
-    add(ruleParts(rule), {
-      identity: rule.target,
-      kind: "rule",
-      on: (model.views ?? []).some((view) => tableKey(view.identity) === tableKey(rule.target))
-        ? "view"
-        : "table",
-      rule: rule.name,
-    });
   }
   for (const item of model.eventTriggers ?? []) {
     // The executed function is the overload without input parameters.
@@ -1071,22 +1186,6 @@ export const functionDependents = (
         );
       }
     }
-    const args: unknown = fn.definition["arguments"];
-    (Array.isArray(args) ? (args as unknown[]) : []).forEach((argument, at) => {
-      if (isRecord(argument) && argument["default"] !== undefined) {
-        add(argument["default"], {
-          argument: at,
-          function: functionKey(fn),
-          identity: fn.identity,
-          kind: "function argument default",
-        });
-      }
-    });
-    add(sqlBody(fn), {
-      function: functionKey(fn),
-      identity: fn.identity,
-      kind: "function body",
-    });
     const support = fn.definition["support"];
     if (isRecord(support)) {
       addKeys(

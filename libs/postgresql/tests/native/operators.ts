@@ -9,7 +9,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { schema, toDatabaseSchema } from "../../src/index.ts";
+import { fromDatabaseSchema, schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
 import type { Native } from "./expand-contract.ts";
 import { values } from "./expand-contract.ts";
@@ -597,7 +597,187 @@ const sequences: readonly string[] = [
   `CREATE OPERATOR === (FUNCTION = int48eq, LEFTARG = int, RIGHTARG = bigint, COMMUTATOR = ===)`,
 ];
 
+// The dependents of an operator (PGC-03-4): what uses `===`, with the text of the dependency.
+const eqf =
+  "CREATE FUNCTION eqf(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2'";
+const declared = `${eqf}; CREATE OPERATOR === (FUNCTION = eqf, LEFTARG = integer, RIGHTARG = integer); CREATE TABLE u (a integer, b integer);`;
+const users = [
+  "CREATE VIEW v AS SELECT a FROM u WHERE a === b",
+  "CREATE MATERIALIZED VIEW v AS SELECT a FROM u WHERE a === b",
+  "CREATE TABLE w (x boolean DEFAULT (1 === 1))",
+  "CREATE TABLE w (x integer, CONSTRAINT c CHECK (x === 1))",
+  "CREATE INDEX i ON u (a) WHERE a === b",
+  "CREATE INDEX i ON u ((a === b))",
+  "CREATE TABLE w (x integer, y boolean GENERATED ALWAYS AS (x === 1) STORED)",
+  "CREATE VIEW v AS SELECT a OPERATOR(public.===) b FROM u",
+  "CREATE DOMAIN d AS integer CHECK (VALUE === 1)",
+];
+const dropOp = "DROP OPERATOR ===(integer, integer)";
+
+/** What is left in `public` of the relations, the columns with defaults and the CHECKs of `w`. */
+const remaining = (database: DatabaseSchema) => ({
+  checks: (database.tables.find((item) => item.identity.name === "w")?.constraints ?? [])
+    .filter((item) => item.kind === "Check")
+    .map((item) => String(item.properties["name"])),
+  columns: (database.tables.find((item) => item.identity.name === "w")?.columns ?? []).map(
+    (column) =>
+      column.name + (column.constraints.some((item) => item.kind === "Default") ? " default" : ""),
+  ),
+  relations: [
+    ...database.tables.map((item) => item.identity.name),
+    ...database.tables.flatMap((item) => (item.indexes ?? []).map((index) => index.name)),
+    ...(database.views ?? []).map((item) => item.identity.name),
+  ].sort(),
+});
+
+const catalog = async (client: import("pg").Client) => ({
+  checks: (
+    await client.query(
+      "SELECT conname FROM pg_constraint WHERE contype = 'c' AND conrelid = to_regclass('w') ORDER BY 1",
+    )
+  ).rows.map((row) => String(row.conname)),
+  columns: (
+    await client.query(
+      "SELECT attname || CASE WHEN atthasdef THEN ' default' ELSE '' END AS c FROM pg_attribute WHERE attrelid = to_regclass('w') AND attnum > 0 AND NOT attisdropped ORDER BY attnum",
+    )
+  ).rows.map((row) => String(row.c)),
+  relations: (
+    await client.query(
+      "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i', 'v', 'm') ORDER BY 1",
+    )
+  ).rows.map((row) => String(row.relname)),
+});
+
+const written = (database: DatabaseSchema): string =>
+  String(
+    Effect.runSync(schemaDocument.encode(Effect.runSync(fromDatabaseSchema(database)) as never)),
+  );
+
 export const operatorTests = (native: Native, server: NativeServer): void => {
+  native("operators: DROP of an operator that a stored expression uses", async () => {
+    const failures: string[] = [];
+    for (const use of users) {
+      try {
+        await server.withDatabase(async (client) => {
+          await client.query(`${declared} ${use};`);
+          const engine = await outcome(client, dropOp);
+          assert.equal(engine?.code, "2BP01", use);
+          assert.ok(
+            engine!.text.startsWith(
+              "cannot drop operator ===(integer,integer) because other objects depend on it",
+            ),
+            engine!.text,
+          );
+          const [first] = diagnosticsOf(`${declared} ${use}; ${dropOp};`).refusals;
+          assert.equal(first?.[0], "DependentObject", use);
+          assert.ok(
+            first![1]!.includes(
+              "cannot drop operator ===(integer,integer) because other objects depend on it",
+            ),
+            `${use}: ${first![1]}`,
+          );
+        });
+      } catch (error) {
+        failures.push(
+          String((error as Error).message)
+            .split("\n")
+            .slice(0, 8)
+            .join(" | "),
+        );
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+
+  native("operators: CASCADE drops what the engine drops", async () => {
+    const failures: string[] = [];
+    for (const use of users.filter((item) => !item.includes("DOMAIN"))) {
+      try {
+        await server.withDatabase(async (client) => {
+          const sql = `${declared} ${use};`;
+          await client.query(sql);
+          await client.query(`${dropOp} CASCADE`);
+          assert.deepEqual(
+            remaining(modelOf(`${sql} ${dropOp} CASCADE;`)),
+            await catalog(client),
+            use,
+          );
+        });
+      } catch (error) {
+        failures.push(
+          String((error as Error).message)
+            .split("\n")
+            .slice(0, 12)
+            .join(" | "),
+        );
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+
+  native("operators: DROP FUNCTION CASCADE drops the operator and its users", async () => {
+    const sql = `${declared} CREATE VIEW v AS SELECT a FROM u WHERE a === b;`;
+    await server.withDatabase(async (client) => {
+      const engine = await outcome(client, `${sql} DROP FUNCTION eqf(integer, integer)`);
+      assert.equal(engine?.code, "2BP01");
+    });
+    await server.withDatabase(async (client) => {
+      await client.query(sql);
+      await client.query("DROP FUNCTION eqf(integer, integer) CASCADE");
+      assert.deepEqual(
+        remaining(modelOf(`${sql} DROP FUNCTION eqf(integer, integer) CASCADE;`)),
+        await catalog(client),
+      );
+      assert.equal(
+        (await client.query("SELECT 1 FROM pg_operator WHERE oprname = '==='")).rowCount,
+        0,
+      );
+    });
+  });
+
+  native("operators: SET SCHEMA keeps the uses, printed as the engine prints them", async () => {
+    const sql = `${declared} CREATE SCHEMA s; CREATE VIEW v AS SELECT a === b AS r, a OPERATOR(public.===) b AS q FROM u; CREATE TABLE w (x boolean DEFAULT (1 === 1), CONSTRAINT c CHECK (1 === 1));`;
+    const shown = async (client: import("pg").Client) => ({
+      check: String(
+        (
+          await client.query(
+            "SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'c'",
+          )
+        ).rows[0].d,
+      ),
+      default: String(
+        (await client.query("SELECT pg_get_expr(adbin, adrelid) AS d FROM pg_attrdef")).rows[0].d,
+      ),
+      view: String((await client.query("SELECT pg_get_viewdef('v'::regclass) AS d")).rows[0].d),
+    });
+    for (const [move, qualified] of [
+      ["ALTER OPERATOR ===(integer, integer) SET SCHEMA s", "s"],
+      [
+        "ALTER OPERATOR ===(integer, integer) SET SCHEMA s; ALTER OPERATOR s.===(integer, integer) SET SCHEMA public",
+        "public",
+      ],
+    ] as const) {
+      await server.withDatabase(async (client) => {
+        await client.query(sql);
+        await client.query(move);
+        const engine = await shown(client);
+        const text = written(modelOf(`${sql} ${move};`));
+        if (qualified === "s") {
+          for (const printed of Object.values(engine)) {
+            assert.ok(printed.includes("OPERATOR(s.===)"), printed);
+          }
+          assert.ok(text.includes("OPERATOR(s.===)"), text);
+          assert.ok(!text.includes("OPERATOR(public.===)"), text);
+        } else {
+          for (const printed of Object.values(engine)) {
+            assert.ok(printed.includes("==="), printed);
+            assert.ok(!printed.includes("OPERATOR("), printed);
+          }
+        }
+      });
+    }
+  });
+
   native("operators: acceptance and messages match the engine", async () => {
     const failures: string[] = [];
     for (const item of cases) {

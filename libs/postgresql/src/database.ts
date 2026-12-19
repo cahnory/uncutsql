@@ -198,7 +198,12 @@ import {
 } from "./model/access-methods.ts";
 import type { AccessMethodScope } from "./model/access-methods.ts";
 import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
-import { alterRoutine, keptByReplace, writtenRoutineName } from "./model/alter-function.ts";
+import {
+  alterRoutine,
+  followOperatorUses,
+  keptByReplace,
+  writtenRoutineName,
+} from "./model/alter-function.ts";
 import {
   alterIndex,
   attachPartitionIndex,
@@ -225,10 +230,12 @@ import {
   columnsOf,
   createdNotNull,
   dependTrigger,
+  describedOperator,
   dropColumn,
   dropConstraint,
   dropFunctions,
   dropIndexes,
+  dropOperators,
   dropSequences,
   dropTables,
   dropTrigger,
@@ -526,7 +533,6 @@ import {
   operatorStatements,
   operatorText,
   orderOperators,
-  removeOperator,
   resolveOperatorFunction,
   restrictKey,
   restrictTypes,
@@ -8265,6 +8271,17 @@ const replayWalk = (
           );
           return;
         }
+        // The expressions that use it keep meaning it (PostgreSQL holds them by OID).
+        const followers = followOperatorUses(structure, found, statement.target);
+        if (followers.conflicts.length > 0) {
+          report(
+            identity,
+            "NotModelledYet",
+            `${verb}: ${[...new Set(followers.conflicts)].join(", ")} use an operator named ${statement.name} that may be another one, which the model does not tell: the uses cannot follow the move`,
+          );
+          return;
+        }
+        followers.commit();
         moveOperator(operators, key, statement.target);
         return;
       }
@@ -8360,7 +8377,19 @@ const replayWalk = (
         }
         found.push(named);
       }
-      found.forEach((item) => removeOperator(operators, operatorKey(item)));
+      const refusal = dropOperators(
+        structure,
+        new Map(found.map((item) => [operatorKey(item), describedOperator(item)])),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        const [first] = statement.operators;
+        refused(
+          relationIdentity(first!.schema, first!.name),
+          `DROP OPERATOR ${operatorText(first!)}`,
+          refusal,
+        );
+      }
     };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
     const createTransform = (statement: CreateTransform) => {

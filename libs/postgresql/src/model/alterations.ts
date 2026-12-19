@@ -83,7 +83,13 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { calledFunctionKeys, functionDependents, functionResultColumns } from "./function-calls.ts";
+import {
+  calledFunctionKeys,
+  calledOperatorKeys,
+  functionDependents,
+  functionResultColumns,
+  operatorDependents,
+} from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { sqlBody, withSqlBody } from "./functions.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
@@ -96,7 +102,7 @@ import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } fr
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
-import { removeOperator } from "./operators.ts";
+import { operatorDescription, operatorOperands, removeOperator } from "./operators.ts";
 import {
   cloneFamily,
   foreignKeySides,
@@ -1540,6 +1546,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "operator":
       return `operator ${dependent.identity.name}`;
+    case "partition key":
+      return `the partition key of table ${of}`;
     case "transform":
       return dependent.identity.name;
     case "policy":
@@ -1583,17 +1591,15 @@ const removeCalling = (
   key: string,
   kind: "Check" | "Default",
   targets: ReadonlySet<string>,
+  reaches: Reaches,
 ) => {
   const table = state.relations.get(key);
   if (table === undefined) {
     return;
   }
-  const functions = [...state.functions.values()];
   const calls = (item: Constraint) =>
     item.kind === kind &&
-    [...calledFunctionKeys(properties(item)["expression"], functions)].some((one) =>
-      targets.has(one),
-    );
+    [...reaches(properties(item)["expression"])].some((one) => targets.has(one));
   const names = new Set(
     table.constraints
       .filter(calls)
@@ -1614,11 +1620,18 @@ const removeCalling = (
   );
 };
 
-/** What `DROP FUNCTION … CASCADE` drops of one caller outside the dropped functions. */
+/** The keys of the dropped objects (functions or operators) that an expression reaches. */
+type Reaches = (node: unknown) => ReadonlySet<string>;
+
+/**
+ * What `DROP FUNCTION | OPERATOR … CASCADE` drops of one dependent outside the dropped objects:
+ * `targets` are the keys dropped and `reaches` finds them in an expression.
+ */
 const removeCaller = (
   state: Structure,
   caller: FunctionDependent,
   targets: ReadonlySet<string>,
+  reaches: Reaches,
 ): Refusal | undefined => {
   const key = tableKey(caller.identity);
   switch (caller.kind) {
@@ -1633,10 +1646,14 @@ const removeCaller = (
       state.conversions?.delete(caller.conversion!);
       return undefined;
     case "operator":
-      if (state.operators !== undefined) {
-        removeOperator(state.operators, caller.operator!);
-      }
-      return undefined;
+      // The operator goes, and what uses it.
+      return state.operators === undefined
+        ? undefined
+        : dropOperators(
+            state,
+            new Map([[caller.operator!, describedOperator(state.operators.get(caller.operator!))]]),
+            true,
+          );
     case "transform": {
       // The routines that use the transform go with it.
       const found = state.transforms?.get(caller.transform!);
@@ -1668,10 +1685,10 @@ const removeCaller = (
       );
       return undefined;
     case "column default":
-      removeCalling(state, key, "Default", targets);
+      removeCalling(state, key, "Default", targets, reaches);
       return undefined;
     case "check constraint":
-      removeCalling(state, key, "Check", targets);
+      removeCalling(state, key, "Check", targets, reaches);
       return undefined;
     case "generated column":
       return state.relations.has(key)
@@ -1685,8 +1702,90 @@ const removeCaller = (
         true,
       );
     default:
-      return refusal("DependentObject", `${dependentLabel(caller)} depends on a dropped function`);
+      return refusal("DependentObject", `${dependentLabel(caller)} depends on a dropped object`);
   }
+};
+
+/** The structure as the model the dependents are found in. */
+const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFunction> }) => ({
+  conversions: [...(state.conversions?.values() ?? [])],
+  domains: [...(state.domains?.values() ?? [])],
+  eventTriggers: [...(state.eventTriggers?.values() ?? [])],
+  functions: [...state.functions.values()],
+  namespaces: [],
+  operators: [...(state.operators?.values() ?? [])],
+  policies: [...(state.policies?.values() ?? [])],
+  rules: [...(state.rules?.values() ?? [])],
+  statistics: [...(state.statistics?.values() ?? [])],
+  tables: [...state.relations].map(([key, table]) => ({
+    ...table,
+    indexes: state.tableIndexes.get(key) ?? [],
+  })),
+  transforms: [...(state.transforms?.values() ?? [])],
+  triggers: [...state.triggers.values()],
+  views: [...state.views.values()],
+});
+
+/** The operator as PostgreSQL's messages write it: `name(left,right)`. */
+export const describedOperator = (operator: DatabaseOperator | undefined): string =>
+  operator === undefined
+    ? ""
+    : operatorDescription(
+        `${operator.identity.schema === "public" ? "" : `${operator.identity.schema}.`}${operator.identity.name}`,
+        operatorOperands(operator),
+      );
+
+/**
+ * `DROP OPERATOR` of the operators `wanted`, by key and description: all or none. Without
+ * `cascade` any use refuses it (PostgreSQL's `cannot drop operator … because other objects depend
+ * on it`). With it, the views, defaults, constraints, indexes and the like that use the operator go
+ * too, and the routines whose body does. A domain's constraint or default, and the partition key
+ * of a table, stay unmodelled and refuse.
+ */
+export const dropOperators = (
+  state: Structure & { readonly functions: Map<string, DatabaseFunction> },
+  wanted: ReadonlyMap<string, string>,
+  cascade: boolean,
+): Refusal | undefined => {
+  const operators = state.operators;
+  if (operators === undefined) {
+    return undefined;
+  }
+  const dependents = operatorDependents(modelOf(state));
+  const found = (key: string) => dependents.get(key) ?? [];
+  for (const [key, written] of wanted) {
+    const first = found(key).find(
+      (item) =>
+        !cascade ||
+        item.kind === "domain constraint" ||
+        item.kind === "domain default" ||
+        item.kind === "partition key",
+    );
+    if (first !== undefined) {
+      return refusal(
+        "DependentObject",
+        `cannot drop operator ${written} because other objects depend on it (${dependentLabel(first)} depends on operator ${written}${cascade ? ", and CASCADE does not drop it in this model" : ""})`,
+      );
+    }
+  }
+  const keys = new Set(wanted.keys());
+  const reaches: Reaches = (node) =>
+    new Set([...calledOperatorKeys(node, [...operators.values()])].filter((key) => keys.has(key)));
+  const routines = new Map<string, string>();
+  for (const key of keys) {
+    for (const item of found(key)) {
+      if (item.function === undefined) {
+        const refused = removeCaller(state, item, keys, reaches);
+        if (refused !== undefined) {
+          return refused;
+        }
+      } else {
+        routines.set(item.function, label(state.functions.get(item.function)!.identity));
+      }
+    }
+  }
+  keys.forEach((key) => removeOperator(operators, key));
+  return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
 };
 
 /**
@@ -1708,24 +1807,7 @@ export const dropFunctions = (
       );
     }
   }
-  const dependents = functionDependents({
-    conversions: [...(state.conversions?.values() ?? [])],
-    domains: [...(state.domains?.values() ?? [])],
-    eventTriggers: [...(state.eventTriggers?.values() ?? [])],
-    functions: [...state.functions.values()],
-    namespaces: [],
-    operators: [...(state.operators?.values() ?? [])],
-    policies: [...(state.policies?.values() ?? [])],
-    rules: [...(state.rules?.values() ?? [])],
-    statistics: [...(state.statistics?.values() ?? [])],
-    tables: [...state.relations].map(([key, table]) => ({
-      ...table,
-      indexes: state.tableIndexes.get(key) ?? [],
-    })),
-    transforms: [...(state.transforms?.values() ?? [])],
-    triggers: [...state.triggers.values()],
-    views: [...state.views.values()],
-  });
+  const dependents = functionDependents(modelOf(state));
   // With `cascade`, the functions that call a target go too, and those that call them.
   const targets = new Map(wanted);
   if (cascade) {
@@ -1756,9 +1838,11 @@ export const dropFunctions = (
   }
   if (cascade) {
     const keys = new Set(targets.keys());
+    const reaches: Reaches = (node) => calledFunctionKeys(node, [...state.functions.values()]);
     for (const key of keys) {
       for (const item of dependents.get(key) ?? []) {
-        const refused = item.function === undefined ? removeCaller(state, item, keys) : undefined;
+        const refused =
+          item.function === undefined ? removeCaller(state, item, keys, reaches) : undefined;
         if (refused !== undefined) {
           return refused;
         }

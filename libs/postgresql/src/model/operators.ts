@@ -287,6 +287,12 @@ export const visibleOperators = (
       (operator.left === undefined) === (arity === 1),
   );
 
+/** Whether the catalog has an operator of `name` with `arity` operands. */
+export const builtinOperatorNamed = (name: string, arity: 1 | 2): boolean =>
+  builtinOperators().some(
+    (operator) => operator.name === name && (operator.left === undefined) === (arity === 1),
+  );
+
 /** The key of the operator `ref` names with the operand types `operands` (a link target). */
 const linkedKey = (
   ref: { readonly name: string; readonly schema: string },

@@ -506,3 +506,133 @@ test("a declared extension that the catalog does not list leaves unresolved oper
     `${vector} CREATE VIEW d AS SELECT v <-> v AS x FROM e; CREATE TABLE r (c double precision); INSERT INTO r SELECT v <-> v FROM e`,
   );
 });
+
+// Dependents of a declared operator (ADR 0073 Decision 2.6, PGC-03-4).
+const base =
+  "CREATE FUNCTION eqf(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2';" +
+  " CREATE OPERATOR === (FUNCTION = eqf, LEFTARG = integer, RIGHTARG = integer);" +
+  " CREATE TABLE u (a integer, b integer);";
+const used = [
+  ["a view", "CREATE VIEW v AS SELECT a FROM u WHERE a === b", "view public.v"],
+  ["a default", "CREATE TABLE w (x boolean DEFAULT (1 === 1))", "the default of column x"],
+  ["a CHECK", "CREATE TABLE w (x integer, CONSTRAINT c CHECK (x === 1))", "check constraint c"],
+  ["an index", "CREATE INDEX i ON u (a) WHERE a === b", "index i"],
+  ["an index expression", "CREATE INDEX i ON u ((a === b))", "index i"],
+  [
+    "a materialized view",
+    "CREATE MATERIALIZED VIEW v AS SELECT a FROM u WHERE a === b",
+    "materialized view public.v",
+  ],
+  [
+    "a generated column",
+    "CREATE TABLE w (x integer, y boolean GENERATED ALWAYS AS (x === 1) STORED)",
+    "generated column y",
+  ],
+] as const;
+
+test("DROP OPERATOR refuses what a stored expression uses, and CASCADE drops the users", () => {
+  for (const [what, use, text] of used) {
+    refused(
+      `${base} ${use}; DROP OPERATOR ===(integer, integer)`,
+      "DependentObject",
+      `cannot drop operator ===(integer,integer) because other objects depend on it (${text}`,
+    );
+    const after = model(`${base} ${use}; DROP OPERATOR ===(integer, integer) CASCADE`);
+    assert.deepEqual(after.operators ?? [], [], what);
+  }
+  const dropped = (use: string) =>
+    model(`${base} ${use}; DROP OPERATOR ===(integer, integer) CASCADE`);
+  assert.deepEqual(dropped(used[0][1]).views ?? [], []);
+  assert.deepEqual(
+    dropped(used[1][1]).tables.find((item) => item.identity.name === "w")?.columns?.[0]
+      ?.constraints,
+    [],
+  );
+  assert.deepEqual(
+    dropped(used[2][1]).tables.find((item) => item.identity.name === "w")?.constraints,
+    [],
+  );
+  assert.deepEqual(
+    dropped(used[3][1]).tables.find((item) => item.identity.name === "u")?.indexes ?? [],
+    [],
+  );
+  assert.deepEqual(
+    dropped(used[6][1])
+      .tables.find((item) => item.identity.name === "w")
+      ?.columns?.map((column) => column.name),
+    ["x"],
+  );
+  // A domain's CHECK is not dropped with CASCADE in this model.
+  const domain = `${base} CREATE DOMAIN d AS integer CHECK (VALUE === 1);`;
+  refused(`${domain} DROP OPERATOR ===(integer, integer)`, "DependentObject", "check constraint");
+  refused(
+    `${domain} DROP OPERATOR ===(integer, integer) CASCADE`,
+    "DependentObject",
+    "CASCADE does not drop it",
+  );
+  // A prefix operator and a qualified use are found, a built-in one is not.
+  const prefix = `${base} CREATE OPERATOR !!! (FUNCTION = int4um, RIGHTARG = int);`;
+  refused(
+    `${prefix} CREATE VIEW v AS SELECT !!! a FROM u; DROP OPERATOR !!!(NONE, integer)`,
+    "DependentObject",
+    "view public.v",
+  );
+  refused(
+    `${base} CREATE VIEW v AS SELECT a OPERATOR(public.===) b FROM u; DROP OPERATOR ===(integer, integer)`,
+    "DependentObject",
+    "view public.v",
+  );
+  accepted(
+    `${base} CREATE VIEW v AS SELECT a OPERATOR(pg_catalog.=) b FROM u; DROP OPERATOR ===(integer, integer)`,
+  );
+  accepted(`${base} CREATE VIEW v AS SELECT a = b FROM u; DROP OPERATOR ===(integer, integer)`);
+});
+
+test("DROP FUNCTION CASCADE of an operator's function drops the operator and its users", () => {
+  const sql = `${base} CREATE VIEW v AS SELECT a FROM u WHERE a === b;`;
+  refused(`${sql} DROP FUNCTION eqf(integer, integer)`, "DependentObject", "operator");
+  const after = model(`${sql} DROP FUNCTION eqf(integer, integer) CASCADE`);
+  assert.deepEqual(after.operators ?? [], []);
+  assert.deepEqual(after.views ?? [], []);
+  // An SQL-standard body that uses the operator goes with it.
+  const body = `${base} CREATE FUNCTION g(integer) RETURNS boolean LANGUAGE sql BEGIN ATOMIC SELECT $1 === 1; END;`;
+  refused(`${body} DROP OPERATOR ===(integer, integer)`, "DependentObject", "function");
+  const gone = model(`${body} DROP OPERATOR ===(integer, integer) CASCADE`);
+  assert.deepEqual(
+    (gone.functions ?? []).map((item) => item.name),
+    ["eqf"],
+  );
+});
+
+test("ALTER OPERATOR SET SCHEMA keeps the uses meaning the operator", () => {
+  const use = `${base} CREATE SCHEMA s; CREATE VIEW v AS SELECT a === b AS r, a OPERATOR(public.===) b AS q FROM u;`;
+  const moved = model(`${use} ALTER OPERATOR ===(integer, integer) SET SCHEMA s`);
+  assert.deepEqual(names(moved), ["s.==="]);
+  const text = fromDatabaseSchema(moved);
+  const sql = Effect.runSync(Effect.result(text));
+  assert.ok(Result.isSuccess(sql));
+  const written = String(
+    Effect.runSync(
+      schemaDocument.encode(Result.isSuccess(sql) ? sql.success : (undefined as never)),
+    ),
+  );
+  assert.ok(written.includes("OPERATOR(s.===)"), written);
+  assert.ok(!written.includes("OPERATOR(public.===)"), written);
+  // Moved again, the uses follow; the move to `public` leaves the plain form.
+  const back = model(
+    `${use} ALTER OPERATOR ===(integer, integer) SET SCHEMA s; ALTER OPERATOR s.===(integer, integer) SET SCHEMA public`,
+  );
+  assert.deepEqual(names(back), ["public.==="]);
+  const plain = Effect.runSync(fromDatabaseSchema(back));
+  const plainText = String(Effect.runSync(schemaDocument.encode(plain as never)));
+  assert.ok(plainText.includes("a === b AS q"), plainText);
+  // A name a built-in operator also has cannot be told, and refuses the move.
+  const plus =
+    "CREATE FUNCTION pf(text, text) RETURNS text LANGUAGE sql AS 'SELECT $1'; CREATE SCHEMA s;" +
+    " CREATE OPERATOR + (FUNCTION = pf, LEFTARG = text, RIGHTARG = text);";
+  refused(
+    `${plus} CREATE TABLE u (a integer); CREATE VIEW v AS SELECT a + a FROM u; ALTER OPERATOR +(text, text) SET SCHEMA s`,
+    "NotModelledYet",
+    "view public.v",
+  );
+});
