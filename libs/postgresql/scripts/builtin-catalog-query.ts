@@ -15,10 +15,23 @@ const typeNames = (column: string): string =>
     WITH ORDINALITY u(o, ord) JOIN pg_type ON pg_type.oid = u.o), '')`;
 
 const queries = {
+  accessMethods: `
+    SELECT amname::text AS name,
+      CASE amtype WHEN 'i' THEN 'index' WHEN 't' THEN 'table' END AS type,
+      amhandler::regproc::text AS handler
+    FROM pg_am`,
   casts: `
     SELECT ${typeName("castsource")} AS source, ${typeName("casttarget")} AS target,
       castcontext::text AS context, castmethod::text AS method
     FROM pg_cast`,
+  conversions: `
+    SELECT conname::text AS name, connamespace::regnamespace::text AS namespace,
+      pg_encoding_to_char(conforencoding) AS "from", pg_encoding_to_char(contoencoding) AS "to",
+      conproc::regproc::text AS "function", CASE WHEN condefault THEN '1' ELSE '0' END AS "default"
+    FROM pg_conversion`,
+  encodings: `
+    SELECT pg_encoding_to_char(i)::text AS name FROM generate_series(0, 63) AS i
+    WHERE pg_encoding_to_char(i) <> ''`,
   functions: `
     SELECT proname::text AS name, prokind::text AS kind,
       ${typeNames("proargtypes")} AS "argTypes",
@@ -32,6 +45,11 @@ const queries = {
   internals: `
     SELECT DISTINCT prosrc::text AS name FROM pg_proc
     WHERE prolang = (SELECT oid FROM pg_language WHERE lanname = 'internal')`,
+  languages: `
+    SELECT lanname::text AS name, CASE WHEN lanpltrusted THEN '1' ELSE '0' END AS trusted
+    FROM pg_language
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend WHERE classid = 'pg_language'::regclass
+      AND objid = pg_language.oid AND deptype = 'e')`,
   operators: `
     SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
       ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result
@@ -66,7 +84,8 @@ const header = `/*
  * Generated from PostgreSQL 18.7's \`pg_catalog\`: do not edit. Regenerate as DEVELOPMENT.md says.
  * One string array per table, a row per line, tab-separated fields; \`builtin-catalog.ts\` documents
  * their order and decodes them lazily. A native test asserts that the rows equal \`pg_proc\`,
- * \`pg_operator\`, \`pg_cast\`, \`pg_settings\` and \`pg_type\`.
+ * \`pg_operator\`, \`pg_cast\`, \`pg_settings\`, \`pg_type\`, \`pg_language\`, \`pg_am\`,
+ * \`pg_conversion\` and the encoding names.
  */
 `;
 

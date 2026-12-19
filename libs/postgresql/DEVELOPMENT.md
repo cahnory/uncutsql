@@ -4111,13 +4111,23 @@ brought back within it.
 - operators: name, left, right, result;
 - casts: source, target, context (`implicit`, `assignment`, `explicit`), method;
 - types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`).
+- languages (`pg_language` without an `e` dependency, so `internal`, `c` and `sql`): name, trusted (`builtinLanguages()`);
+- access methods (`pg_am`): name, `index` or `table`, handler (`builtinAccessMethods()`);
+- conversions (`pg_conversion`): name, namespace, source and target encoding, function, default (`builtinConversions()`);
+- encodings: the canonical names `pg_encoding_to_char(i)` for `i` in 0..63 (`builtinEncodings()`).
+
+`encodingName(written)` mirrors `pg_char_to_encoding` (ADR 0073 Decision 14.1): it cleans the name as
+`clean_encoding_name` does (ASCII letters and digits, lowercase), rejects names of 64 bytes or more, and reads
+`encodingNameTable`, the `pg_encname_tbl` of PostgreSQL 18.7 (81 names: the canonical ones and the aliases such
+as `unicode`, `latin1`, `win1251`, `sjis`). The table is not generated: the 18.7 source is not in the repository, so
+it was taken from the 18.7 binary's strings and checked natively, name by name (`tests/native/builtin-catalog.ts`).
 
 `model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
 - settings: the names of `pg_settings` without a dot (`builtinSettings()`, PGO-06-1; see CREATE FUNCTION options).
 
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
-`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
+`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`, `pg_language`, `pg_am`, `pg_conversion` and the encoding names) and that every encoding alias reads as its canonical name; `tests/builtin-catalog.test.ts` checks the decoders and `encodingName`. Rows are sorted by code point, so the file is deterministic.
 
 **Speed (PGE-05-1).** `pnpm bench:dialects`, PostgreSQL synthetic (25 tables), `toDatabaseSchema` median 4.737 ms against the PGE-01 baseline of 4.506 ms (ratio 1.05, budget 1.25); the other runs differ by noise.
 
