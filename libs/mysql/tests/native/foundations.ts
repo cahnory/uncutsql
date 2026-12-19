@@ -408,7 +408,8 @@ export const registerFoundationProbes = (server: NativeServer, driverSqlMode: st
         await client.query(
           `INSERT INTO alter_datetime (id, v) VALUES
             (1, '2024-01-01 12:00:00.400'),
-            (2, '2024-01-01 12:00:00.600')`,
+            (2, '2024-01-01 12:00:00.500'),
+            (3, '2024-01-01 12:00:00.600')`,
         );
         await client.query("ALTER TABLE alter_datetime MODIFY v DATETIME(0)");
         assert.deepEqual(await warningsOf(client), []);
@@ -449,7 +450,7 @@ export const registerFoundationProbes = (server: NativeServer, driverSqlMode: st
           {
             charLength: 1,
             charValue: "a",
-            datetimeValue: "2024-01-01 12:00:00,2024-01-01 12:00:01",
+            datetimeValue: "2024-01-01 12:00:00,2024-01-01 12:00:01,2024-01-01 12:00:01",
             decimalValue: "1.24",
             doubleValue: "2",
             floatValue: "2",
