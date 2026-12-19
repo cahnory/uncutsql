@@ -12,6 +12,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression, FunctionCall } from "../codecs/expression/types.ts";
 import { aggregateSupports } from "./aggregates.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
 import {
   builtinFunctionNames,
   builtinResultColumns,
@@ -644,6 +645,112 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 };
 
 // Dependencies.
+
+/** The functions of the plpgsql extension: they resolve only while it is present. */
+const plpgsqlFunctions: ReadonlySet<string> = new Set([
+  "plpgsql_call_handler",
+  "plpgsql_inline_handler",
+  "plpgsql_validator",
+]);
+
+/** What `CREATE LANGUAGE` asks of a function: the input types, and the result when it is checked. */
+export interface LanguageFunctionShape {
+  readonly arguments: readonly string[];
+  readonly result?: string;
+}
+
+/** The function `CREATE LANGUAGE` names, or why it names none (ADR 0073 Decision 6.1). */
+export interface ResolvedLanguageFunction {
+  readonly function?: { readonly name: string; readonly schema: string };
+  readonly problem?: CallProblem;
+}
+
+const sameTypes = (found: readonly unknown[], wanted: readonly string[]): boolean =>
+  found.length === wanted.length &&
+  found.every(
+    (type, at) => isRecord(type) && type["name"] === wanted[at] && type["kind"] === undefined,
+  );
+
+/**
+ * Resolves the handler, inline handler or validator of `CREATE LANGUAGE`: `name(arguments)` among the
+ * built-in functions, those of the declared catalog extensions and the declared ones, as
+ * PostgreSQL's `LookupFuncName` does. A name without schema reaches `pg_catalog` first, then `public`.
+ * The functions of plpgsql resolve only while `plpgsqlPresent`. A function that returns another type
+ * than `shape.result` is `IncompatibleChange` (42809); a missing one is `UndeclaredFunction`.
+ */
+export const resolveLanguageFunction = (
+  written: { readonly name: string; readonly schema?: string },
+  shape: LanguageFunctionShape,
+  scope: CallScope,
+  plpgsqlPresent: boolean,
+): ResolvedLanguageFunction => {
+  const { name } = written;
+  const schemas =
+    written.schema === undefined ? ["pg_catalog", defaultNamespace] : [written.schema];
+  const wrongResult: CallProblem = {
+    code: "IncompatibleChange",
+    message: `function ${name} must return type ${shape.result}`,
+  };
+  for (const schema of schemas) {
+    if (schema === "pg_catalog") {
+      const builtin = builtinFunctions().find(
+        (fn) =>
+          fn.name === name &&
+          fn.kind === "function" &&
+          sameTypes(
+            fn.argumentTypes.map((type) => ({ name: type })),
+            shape.arguments,
+          ) &&
+          (plpgsqlPresent || !plpgsqlFunctions.has(name)),
+      );
+      if (builtin !== undefined) {
+        return {
+          function: { name, schema },
+          ...(shape.result === undefined || builtin.result === shape.result
+            ? {}
+            : { problem: wrongResult }),
+        };
+      }
+    }
+    const provided = extensionOverloads(schema, name, scope.extensions).filter((fn) =>
+      sameTypes(
+        fn.arguments.map((type) => ({ name: type })),
+        shape.arguments,
+      ),
+    );
+    if (provided.length > 0) {
+      useExtensions(schema, name, provided, scope.extensions);
+      return {
+        function: { name, schema },
+        ...(shape.result === undefined || provided.every((fn) => fn.result === shape.result)
+          ? {}
+          : { problem: wrongResult }),
+      };
+    }
+    const declared = callableFunctions(scope.earlier()).filter(
+      (fn) =>
+        fn.identity.schema === schema &&
+        fn.name === name &&
+        sameTypes(fn.signature, shape.arguments),
+    );
+    if (declared.length > 0) {
+      declared.forEach((fn) => scope.used?.(fn));
+      return {
+        function: { name, schema },
+        ...(shape.result === undefined || declared.every((fn) => returnsType(fn, shape.result!))
+          ? {}
+          : { problem: wrongResult }),
+      };
+    }
+  }
+  const text = `${written.schema === undefined ? "" : `${written.schema}.`}${name}`;
+  return {
+    problem: {
+      code: "UndeclaredFunction",
+      message: `function ${text}(${shape.arguments.join(", ")}) does not exist`,
+    },
+  };
+};
 
 /** The function an event trigger runs, as the model records it. */
 export const eventTriggerFunction = (

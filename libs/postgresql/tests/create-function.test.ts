@@ -289,8 +289,8 @@ test("excluded forms are rejected by name as not supported yet", () => {
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
     ["CREATE PROCEDURE p() BEGIN ATOMIC CALL q(); END", /CALL statement/],
     [
-      "ALTER LANGUAGE l RENAME TO b",
-      /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, POLICY, PROCEDURE, ROUTINE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
+      "ALTER PUBLICATION p RENAME TO b",
+      /AGGREGATE, .*FUNCTION, INDEX, LANGUAGE, MATERIALIZED, POLICY, PROCEDURAL, PROCEDURE, ROUTINE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
     ],
   ];
   for (const [source, pattern] of cases) {
@@ -301,7 +301,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
 test("the statement alternatives list FUNCTION", () => {
   assert.match(
     failure("CREATE FOO x"),
-    /AGGREGATE, .*FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
+    /AGGREGATE, .*FUNCTION, INDEX, LANGUAGE, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
   );
 });
 

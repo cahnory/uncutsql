@@ -52,6 +52,7 @@ import type {
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
+import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { WithClause } from "./query/types.ts";
@@ -98,6 +99,7 @@ export type Statement =
   | AlterExtension
   | AlterFunctionStatement
   | AlterIndexStatement
+  | AlterLanguage
   | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
@@ -122,6 +124,7 @@ export type Statement =
   | CreateAggregate
   | CreateFunction
   | CreateIndex
+  | CreateLanguage
   | CreateSchema
   | CreateSequence
   | CreateTable
@@ -141,6 +144,7 @@ export type Statement =
   | DropExtension
   | DropFunction
   | DropIndex
+  | DropLanguage
   | DropPolicy
   | DropStatistics
   | DropRule
@@ -188,10 +192,14 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
+  /** Under `ALTER_LANGUAGE`, the key of the statements read after `ALTER LANGUAGE`. */
+  readonly ALTER_LANGUAGE: StatementMember<AlterLanguage>;
   /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
   readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
   /** Under `ALTER_POLICY`, the key of the statements read after `ALTER POLICY`. */
   readonly ALTER_POLICY: StatementMember<AlterPolicy>;
+  /** Under `ALTER_PROCEDURAL`, the key of the statements read after `ALTER PROCEDURAL`. */
+  readonly ALTER_PROCEDURAL: StatementMember<AlterLanguage>;
   /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
   readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
@@ -240,6 +248,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_LANGUAGE`, the key of the statements read after `DROP [PROCEDURAL] LANGUAGE`. */
+  readonly DROP_LANGUAGE: StatementMember<DropLanguage>;
   /** Under `DROP_POLICY`, the key of the statements read after `DROP POLICY`. */
   readonly DROP_POLICY: StatementMember<DropPolicy>;
   /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
@@ -265,6 +275,7 @@ export interface PostgresqlStatementMembers {
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly LANGUAGE: StatementMember<CreateLanguage>;
   readonly POLICY: StatementMember<CreatePolicy>;
   /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
   readonly PROCEDURE: StatementMember<CreateFunction>;
@@ -441,6 +452,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterExtension: Codec<AlterExtension>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
+  readonly alterLanguage: Codec<AlterLanguage>;
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterRule: Codec<AlterRuleRename>;
@@ -462,6 +474,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
+  readonly createLanguage: Codec<CreateLanguage>;
   readonly createPolicy: Codec<CreatePolicy>;
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
@@ -484,6 +497,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropLanguage: Codec<DropLanguage>;
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
@@ -567,6 +581,11 @@ export const postgresqlStatementMembers = (codecs: {
       AlterIndexRename: true,
     },
   },
+  ALTER_LANGUAGE: {
+    codec: codecs.alterLanguage,
+    modifiers: [],
+    tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
+  },
   ALTER_MATERIALIZED: {
     codec: codecs.alterMaterializedView,
     modifiers: [],
@@ -580,6 +599,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.alterPolicy,
     modifiers: [],
     tags: { AlterPolicyChange: true, AlterPolicyRename: true },
+  },
+  ALTER_PROCEDURAL: {
+    codec: codecs.alterLanguage,
+    modifiers: [],
+    tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
   },
   ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
   ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
@@ -669,6 +693,11 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_LANGUAGE: {
+    codec: codecs.dropLanguage,
+    modifiers: ["procedural"],
+    tags: { DropLanguage: true },
+  },
   DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
   DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
@@ -692,6 +721,11 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { CreateFunction: true },
   },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
+  LANGUAGE: {
+    codec: codecs.createLanguage,
+    modifiers: ["or", "replace", "trusted", "procedural"],
+    tags: { CreateLanguage: true },
+  },
   POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
   PROCEDURE: {
     codec: codecs.createFunction,

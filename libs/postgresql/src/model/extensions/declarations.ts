@@ -31,6 +31,18 @@ type CatalogLookup = (name: string) => ExtensionEntry | undefined;
  */
 export const defaultExtension: DatabaseExtension = Object.freeze({ name: "plpgsql" });
 
+/**
+ * Whether one of `declared` (managed or external) is an extension the catalog does not list. The
+ * names of the kinds such an extension may create (languages, wrappers, text search objects,
+ * operator classes, access methods) that resolve nowhere are then recorded as written (ADR 0073
+ * Decision 15.2 (b)): `DECLARE EXTERNAL` has none of these kinds. `plpgsql` is the default entry.
+ */
+export const declaresUnlistedExtension = (declared: readonly DatabaseExtension[]): boolean =>
+  declared.some(
+    (extension) =>
+      extension.name !== defaultExtension.name && extensionByName(extension.name) === undefined,
+  );
+
 /** The schema `plpgsql` is installed in. */
 const defaultExtensionSchema = "pg_catalog";
 
@@ -126,7 +138,12 @@ export const extensionPositions = (
 ): ReadonlyMap<string, number> => {
   const positions = new Map<string, number>();
   for (const [position, statement] of statements.entries()) {
-    if (statement._tag !== "CreateExtension" && statement._tag !== "DeclareExternalExtension") {
+    // `CREATE LANGUAGE name` without a handler is `CREATE EXTENSION name` (ADR 0073 Decision 6.1).
+    const declares =
+      statement._tag === "CreateExtension" ||
+      statement._tag === "DeclareExternalExtension" ||
+      (statement._tag === "CreateLanguage" && statement.handler === undefined);
+    if (!declares) {
       continue;
     }
     const names =

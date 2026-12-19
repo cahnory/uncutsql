@@ -307,16 +307,22 @@ const indexUses = (
 };
 
 /**
- * The functions and procedures written in a language that `extension` provides. `plpgsql` is the
- * only one the model knows (ADR 0061 Decision 13.4); PostgreSQL's dependency is on the language.
+ * The functions and procedures written in a language that `extension` provides: `plpgsql` for its
+ * extension (ADR 0061 Decision 13.4), the languages of the catalog entry for the others (ADR 0073
+ * Decision 6.2). PostgreSQL's dependency is on the language.
  */
 const languageUsers = (
   state: ExtensionStructure,
   extension: DatabaseExtension,
-): readonly DatabaseFunction[] =>
-  extension.name === defaultExtension.name
-    ? [...state.functions.values()].filter((fn) => fn.definition["language"] === "plpgsql")
-    : [];
+): readonly DatabaseFunction[] => {
+  const names =
+    extension.name === defaultExtension.name
+      ? [defaultExtension.name]
+      : (extensionByName(extension.name)?.languages ?? []).map((language) => language.name);
+  return [...state.functions.values()].filter((fn) =>
+    names.includes(fn.definition["language"] as string),
+  );
+};
 
 /** The first object that uses the extension, as messages write it. */
 const userOf = (

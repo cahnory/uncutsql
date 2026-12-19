@@ -126,6 +126,8 @@ import {
 } from "./codecs/expression/postgresql-members.ts";
 import { precedence } from "./codecs/expression/precedence.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
+import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
@@ -187,6 +189,7 @@ export interface PostgresqlGrammar {
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
+  readonly alterLanguage: Codec<AlterLanguage>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
@@ -236,6 +239,7 @@ export interface PostgresqlGrammar {
    * [WHERE predicate]`.
    */
   readonly createIndex: Codec<CreateIndex>;
+  readonly createLanguage: Codec<CreateLanguage>;
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
@@ -286,6 +290,7 @@ export interface PostgresqlGrammar {
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropLanguage: Codec<DropLanguage>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
@@ -567,6 +572,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterEventTrigger = alterEventTriggerRule(names);
   const createEventTrigger = createEventTriggerRule(names);
   const dropEventTrigger = dropEventTriggerRule(names);
+  const alterLanguage = alterLanguageRule(names);
+  const createLanguage = createLanguageRule(names);
+  const dropLanguage = dropLanguageRule(names);
   const dropType = dropTypeRule(names);
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
@@ -617,6 +625,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterExtension,
       alterFunction,
       alterIndex,
+      alterLanguage,
       alterMaterializedView,
       alterPolicy,
       alterRule,
@@ -638,6 +647,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createExtension,
       createFunction,
       createIndex,
+      createLanguage,
       createPolicy,
       createRule,
       createSchema,
@@ -660,6 +670,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropExtension,
       dropFunction,
       dropIndex,
+      dropLanguage,
       dropPolicy,
       dropRule,
       dropSchema,
@@ -687,6 +698,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterDomain,
     alterEventTrigger,
     alterExtension,
+    alterLanguage,
     alterMaterializedView,
     alterPolicy,
     alterRule,
@@ -710,6 +722,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createExtension,
     createFunction,
     createIndex,
+    createLanguage,
     createPolicy,
     createRule,
     createSchema,
@@ -733,6 +746,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropExtension,
     dropFunction,
     dropIndex,
+    dropLanguage,
     dropPolicy,
     dropRule,
     dropSchema,

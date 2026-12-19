@@ -953,6 +953,21 @@ const assignment = (
         : [],
     ),
   );
+  // A language is written with its handler, after it; without a handler it is an extension (Decision 6.1 of ADR 0073).
+  const languages = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateLanguage"
+        ? [
+            [
+              item.name,
+              item.handler === undefined
+                ? category("1-extensions")
+                : functionCategory(item.handler.name, item.handler.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
   // Statistics are written with their table (a comment names the statistics only).
   const statisticsTables = new Map(
     statements.flatMap((item) =>
@@ -1051,6 +1066,11 @@ const assignment = (
       case "CreateEventTrigger":
       case "DropEventTrigger":
         return eventTriggers.get(statement.name) ?? category("5-functions");
+      case "AlterLanguageOwner":
+      case "AlterLanguageRename":
+      case "CreateLanguage":
+      case "DropLanguage":
+        return languages.get(statement.name) ?? category("5-functions");
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":

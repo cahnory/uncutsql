@@ -580,6 +580,52 @@ const dropRule = {
     "DROP RULE r, q ON t",
   ],
 };
+const createLanguage = {
+  accepted: [
+    "CREATE LANGUAGE l HANDLER h",
+    "create or replace trusted procedural language l handler s.h inline i validator v",
+    "CREATE LANGUAGE l HANDLER h INLINE i NO VALIDATOR",
+    "CREATE LANGUAGE l",
+  ],
+  rejected: [
+    "CREATE LANGUAGE",
+    "CREATE LANGUAGE l INLINE i",
+    "CREATE LANGUAGE l VALIDATOR v",
+    "CREATE LANGUAGE l HANDLER",
+    "CREATE LANGUAGE l HANDLER h VALIDATOR v INLINE i",
+    "CREATE LANGUAGE l HANDLER h VALIDATOR v NO VALIDATOR",
+    "CREATE LANGUAGE 'l' HANDLER h",
+    "CREATE TRUSTED OR REPLACE LANGUAGE l HANDLER h",
+  ],
+};
+const alterLanguage = {
+  accepted: [
+    "ALTER LANGUAGE l RENAME TO m",
+    "alter procedural language l owner to CURRENT_USER",
+    "ALTER LANGUAGE l OWNER TO r",
+  ],
+  rejected: [
+    "ALTER LANGUAGE l",
+    "ALTER LANGUAGE l RENAME m",
+    "ALTER LANGUAGE l SET SCHEMA s",
+    "ALTER LANGUAGE l OWNER TO",
+    "ALTER PROCEDURAL l RENAME TO m",
+  ],
+};
+const dropLanguage = {
+  accepted: [
+    "DROP LANGUAGE l",
+    "drop procedural language if exists l cascade",
+    "DROP LANGUAGE l RESTRICT",
+  ],
+  rejected: [
+    "DROP LANGUAGE",
+    "DROP LANGUAGE l CASCADE RESTRICT",
+    "DROP LANGUAGE l, m",
+    "DROP LANGUAGE IF l",
+    "DROP LANGUAGE s.l",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -883,6 +929,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterDomain,
   alterEventTrigger,
   alterExtension,
+  alterLanguage,
   alterMaterializedView,
   alterPolicy,
   alterRule,
@@ -1214,6 +1261,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createLanguage,
   createPolicy,
   createRule,
   createSchema: {
@@ -1381,6 +1429,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropExtension,
   dropFunction,
   dropIndex,
+  dropLanguage,
   dropPolicy,
   dropRule,
   dropSchema,
@@ -1527,8 +1576,10 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
     ],
   },
+  "statements.ALTER_LANGUAGE.codec": alterLanguage,
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
   "statements.ALTER_POLICY.codec": alterPolicy,
+  "statements.ALTER_PROCEDURAL.codec": alterLanguage,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_RULE.codec": alterRule,
@@ -1586,6 +1637,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_LANGUAGE.codec": dropLanguage,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
@@ -1618,6 +1670,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
   },
+  "statements.LANGUAGE.codec": createLanguage,
   "statements.POLICY.codec": createPolicy,
   "statements.PROCEDURE.codec": {
     accepted: [

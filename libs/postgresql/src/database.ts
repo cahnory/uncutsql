@@ -24,6 +24,7 @@ import type {
   DatabaseExternals,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
   DatabasePolicy,
   DatabaseRule,
@@ -135,6 +136,7 @@ import type {
   DropEventTrigger,
 } from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
 import { policyMessages } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
@@ -332,6 +334,7 @@ import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
 import {
   changeMember,
+  functionLabel as describeFunction,
   listMembers,
   lostMembers,
   memberStatements,
@@ -365,6 +368,7 @@ import {
   mayBeComposite,
   qualifyBuiltinCalls,
   resolveCalls,
+  resolveLanguageFunction,
 } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
@@ -432,6 +436,14 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
+import {
+  languageModel,
+  languageSource,
+  languageStatements,
+  routineLanguage,
+  withLanguageOwner,
+} from "./model/languages.ts";
+import type { LanguageFunctionReference, LanguageScope } from "./model/languages.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import {
@@ -1765,8 +1777,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterEventTriggerOwner":
     case "AlterEventTriggerRename":
     case "AlterEventTriggerState":
+    case "AlterLanguageOwner":
+    case "AlterLanguageRename":
     case "CreateEventTrigger":
+    case "CreateLanguage":
     case "DropEventTrigger":
+    case "DropLanguage":
       return { name: statement.name };
     case "AlterPolicyChange":
     case "AlterPolicyRename":
@@ -2152,6 +2168,7 @@ interface ReplayCopy {
   readonly failed: ReadonlySet<string>;
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly languages: ReadonlyMap<string, DatabaseLanguage>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
   readonly origin: ReadonlyMap<string, number>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
@@ -2326,6 +2343,12 @@ const replayWalk = (
     // Every database starts with `plpgsql`, as with `public` (ADR 0061 Decision 13.4).
     const extensions: DatabaseExtension[] = [...(from?.extensions ?? [defaultExtension])];
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    // Languages by name (ADR 0073 Decision 6.1); the extensions' and the built-in ones are not here.
+    const languages = new Map<string, DatabaseLanguage>(from?.languages);
+    const languageScope = (): LanguageScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      languages,
+    });
     /** Whether an earlier statement, or the database, declares the extension, managed or external. */
     const isDeclaredExtension = (name: string) =>
       extensions.some((item) => item.name === name) ||
@@ -3361,14 +3384,25 @@ const replayWalk = (
         );
         return;
       }
-      // The language `plpgsql` is the extension of that name: without it PostgreSQL refuses the
-      // function (ADR 0061 Decision 13.4). Other language names stay as written (Decision 7.4).
+      // The language resolves in the order of ADR 0073 Decision 6.5. `plpgsql` is the extension of
+      // that name unless a language declares it: without either PostgreSQL refuses the function (ADR
+      // 0061 Decision 13.4).
       const language = statement.options.find((option) => option._tag === "Language");
-      if (language?.name === defaultExtension.name && !isDeclaredExtension(language.name)) {
+      const resolvedLanguage =
+        language === undefined ? "found" : routineLanguage(language.name, languageScope());
+      if (language !== undefined && resolvedLanguage === "missing-extension") {
         refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
           code: "UndeclaredExtension",
           missing: JSON.stringify(["extension", language.name]),
           reason: `language "${language.name}" does not exist (hint: Use CREATE EXTENSION to load the language into the database.)`,
+        });
+        return;
+      }
+      if (language !== undefined && resolvedLanguage === "undeclared") {
+        refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
+          code: "UndeclaredLanguage",
+          missing: JSON.stringify(["language", language.name]),
+          reason: `language "${language.name}" does not exist`,
         });
         return;
       }
@@ -3731,7 +3765,9 @@ const replayWalk = (
         .slice(position + 1)
         .some(
           (item) =>
-            (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
+            (item._tag === "CreateExtension" ||
+              item._tag === "DeclareExternalExtension" ||
+              (item._tag === "CreateLanguage" && item.handler === undefined)) &&
             (item.name === name ||
               (item._tag === "CreateExtension" &&
                 item.cascade === true &&
@@ -7486,6 +7522,153 @@ const replayWalk = (
         `DROP EVENT TRIGGER ${statement.name}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
       );
     };
+    // Languages (ADR 0073 Decisions 6.1 and 6.2). `CREATE LANGUAGE` without a handler is `CREATE EXTENSION`.
+    const languageShapes = {
+      handler: { arguments: [], result: "language_handler" },
+      inline: { arguments: ["internal"] },
+      validator: { arguments: ["oid"] },
+    } as const;
+    const createLanguage = (statement: CreateLanguage) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE LANGUAGE ${statement.name}`;
+      if (statement.handler === undefined) {
+        createExtension({
+          _tag: "CreateExtension",
+          ifNotExists: statement.orReplace === true,
+          name: statement.name,
+        });
+        return;
+      }
+      // PostgreSQL looks the functions up in this order, before it looks at the name.
+      const found: {
+        -readonly [K in "handler" | "inline" | "validator"]?: LanguageFunctionReference;
+      } = {};
+      for (const role of ["handler", "inline", "validator"] as const) {
+        const written = statement[role];
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveLanguageFunction(
+          written,
+          languageShapes[role],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (resolved.problem !== undefined) {
+          report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+          return;
+        }
+        found[role] = resolved.function!;
+      }
+      const existing = languageSource(statement.name, languageScope());
+      const replaced = existing?.kind === "declared" ? existing.language : undefined;
+      if (existing !== undefined && !(statement.orReplace === true && replaced !== undefined)) {
+        report(
+          identity,
+          "DuplicateLanguage",
+          `${verb}: language "${statement.name}" already exists`,
+        );
+        return;
+      }
+      languages.set(
+        statement.name,
+        languageModel(statement, { ...found, handler: found.handler! }, replaced),
+      );
+    };
+    const alterLanguage = (statement: AlterLanguage) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterLanguageRename"
+          ? `ALTER LANGUAGE ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER LANGUAGE ${statement.name} OWNER TO`;
+      const source = languageSource(statement.name, languageScope());
+      if (source === undefined) {
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.name}" does not exist`,
+        );
+        return;
+      }
+      if (source.kind !== "declared") {
+        // A built-in language or one of an extension is no object of a schema file.
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.name}" is ${source.kind === "builtin" ? "built in" : `provided by extension ${source.extension}`}, which no schema file declares`,
+        );
+        return;
+      }
+      if (statement._tag === "AlterLanguageOwner") {
+        languages.set(
+          statement.name,
+          withLanguageOwner(
+            source.language,
+            isOwnerWord(statement.role) ? undefined : statement.role,
+          ),
+        );
+        return;
+      }
+      // Renaming to its own name is a duplicate too.
+      if (languageSource(statement.to, languageScope()) !== undefined) {
+        report(identity, "DuplicateLanguage", `${verb}: language "${statement.to}" already exists`);
+        return;
+      }
+      languages.delete(statement.name);
+      languages.set(statement.to, { ...source.language, name: statement.to });
+      // PostgreSQL stores the OID: the routines follow the rename.
+      for (const [key, fn] of functions) {
+        if (fn.definition["language"] === statement.name) {
+          functions.set(key, { ...fn, definition: { ...fn.definition, language: statement.to } });
+        }
+      }
+    };
+    const dropLanguage = (statement: DropLanguage) => {
+      const identity = { name: statement.name };
+      const verb = `DROP LANGUAGE ${statement.name}`;
+      const source = languageSource(statement.name, languageScope());
+      if (source === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredLanguage",
+            `${verb}: language "${statement.name}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (source.kind !== "declared") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop language ${statement.name} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      const users = [...functions.values()].filter(
+        (fn) => fn.definition["language"] === statement.name,
+      );
+      if (users.length > 0) {
+        if (statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: ${describeFunction(users[0]!)} depends on language ${statement.name}`,
+          );
+          return;
+        }
+        const refusal = dropFunctions(
+          structure,
+          new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+          true,
+        );
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+          return;
+        }
+      }
+      languages.delete(statement.name);
+    };
     // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
     // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
     const rules = new Map<string, DatabaseRule>(from?.rules);
@@ -10021,6 +10204,7 @@ const replayWalk = (
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
+      ...(languages.size ? { languages: [...languages.values()].sort(byLanguage) } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
       externalTables.length ||
@@ -10689,6 +10873,16 @@ const replayWalk = (
         case "DropEventTrigger":
           dropEventTrigger(statement);
           break;
+        case "CreateLanguage":
+          createLanguage(statement);
+          break;
+        case "AlterLanguageOwner":
+        case "AlterLanguageRename":
+          alterLanguage(statement);
+          break;
+        case "DropLanguage":
+          dropLanguage(statement);
+          break;
         case "CreateView":
           createView(statement);
           break;
@@ -10809,6 +11003,7 @@ const replayWalk = (
       failed,
       functions,
       indexes,
+      languages,
       namespaces,
       origin,
       policies,
@@ -11060,6 +11255,9 @@ const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
 const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger): number =>
   compareCodePoints(left.name, right.name);
 
+const byLanguage = (left: DatabaseLanguage, right: DatabaseLanguage): number =>
+  compareCodePoints(left.name, right.name);
+
 const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number =>
   compareCodePoints(triggerKey(left), triggerKey(right));
 
@@ -11181,6 +11379,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
       [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
     ) &&
+    // Languages are written by name.
+    schemaValueEqual(
+      [...(model.languages ?? [])].sort(byLanguage) as unknown as SchemaValue,
+      [...(restored.languages ?? [])].sort(byLanguage) as unknown as SchemaValue,
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
@@ -11236,6 +11439,10 @@ export const fromDatabaseSchema = (
     const statisticsWritten = yield* statisticsStatements(model);
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
+    }
+    const languageWritten = languageStatements(model.languages ?? []);
+    if ("error" in languageWritten) {
+      return yield* refuse(languageWritten.error);
     }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
@@ -11604,6 +11811,8 @@ export const fromDatabaseSchema = (
       ...policyWritten,
       // Statistics follow their table and every function their expressions call.
       ...statisticsWritten,
+      // Languages follow the handler functions they name (ADR 0073 Decision 6.1).
+      ...languageWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // The comments of the objects that carry theirs, once all of them are created.

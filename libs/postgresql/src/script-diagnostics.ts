@@ -36,6 +36,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
+  const languages = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -188,12 +189,30 @@ export const declaredNames = (statements: readonly Statement[]) => {
         eventTriggers.add(statement.to);
         break;
       }
+      case "CreateLanguage": {
+        languages.add(statement.name);
+        break;
+      }
+      case "AlterLanguageRename": {
+        languages.add(statement.to);
+        break;
+      }
       default: {
         break;
       }
     }
   }
-  return { eventTriggers, extensions, namespaces, policies, qualified, relations, rules, triggers };
+  return {
+    eventTriggers,
+    extensions,
+    languages,
+    namespaces,
+    policies,
+    qualified,
+    relations,
+    rules,
+    triggers,
+  };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -224,6 +243,16 @@ const external = (statements: readonly Statement[]) => {
         typeof statement.name === "string" &&
         !names.eventTriggers.has(statement.name)
       );
+    }
+    if (code === "UndeclaredLanguage") {
+      // The language may be declared by another document: a routine names it in its options.
+      const named =
+        statement._tag === "CreateFunction"
+          ? statement.options.find((option) => option._tag === "Language")?.name
+          : "name" in statement && typeof statement.name === "string"
+            ? statement.name
+            : undefined;
+      return named !== undefined && !names.languages.has(named);
     }
     if (code === "UndeclaredPolicy") {
       // The policy may be declared by another document.

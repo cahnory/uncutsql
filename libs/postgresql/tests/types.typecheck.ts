@@ -24,6 +24,7 @@ import type {
   AlterExtension,
   AlterFunctionStatement,
   AlterIndexStatement,
+  AlterLanguage,
   AlterMaterializedViewStatement,
   AlterPolicyChange,
   AlterPolicyRename,
@@ -60,6 +61,7 @@ import type {
   CreateExtension,
   CreateFunction,
   CreateIndex,
+  CreateLanguage,
   CreatePolicy,
   CreateRangeType,
   CreateRule,
@@ -84,6 +86,7 @@ import type {
   DropExtension,
   DropFunction,
   DropIndex,
+  DropLanguage,
   DropPolicy,
   DropRule,
   DropSchema,
@@ -160,6 +163,7 @@ assertType<
     Statement,
     | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterLanguage
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
@@ -202,6 +206,7 @@ assertType<
     | CreateSequence
     | CreateTable
     | CreateEventTrigger
+    | CreateLanguage
     | CreatePolicy
     | CreateStatistics
     | CreateRule
@@ -213,6 +218,7 @@ assertType<
     | DeclareExternalType
     | AlterExtension
     | DropEventTrigger
+    | DropLanguage
     | DropExtension
     | DropFunction
     | DropIndex

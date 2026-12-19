@@ -67,11 +67,15 @@ test("the C form keeps both strings, other languages are recorded as written", (
     "g",
   );
   assert.equal(
-    definition("CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS 'x'")["language"],
+    definition(
+      "CREATE EXTENSION plpython3u; CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS 'x'",
+    )["language"],
     "plpython3u",
   );
   assert.equal(
-    definition("CREATE FUNCTION f() RETURNS int LANGUAGE 'PlPerl' AS 'x'")["language"],
+    definition(
+      "DECLARE EXTERNAL EXTENSION unlisted SCHEMA ext; CREATE FUNCTION f() RETURNS int LANGUAGE 'PlPerl' AS 'x'",
+    )["language"],
     "PlPerl",
   );
 });
@@ -114,7 +118,7 @@ test("a language, a link symbol and a cost are written back", () => {
   for (const source of [
     "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x', 'y'",
     "CREATE FUNCTION f(int) RETURNS int LANGUAGE internal COST 100 AS 'int4abs'",
-    "CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS 'x'",
+    "CREATE EXTENSION plpython3u; CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS 'x'",
     "CREATE FUNCTION f(internal) RETURNS internal LANGUAGE c AS 'x'",
     "CREATE FUNCTION f(record, trigger) RETURNS void LANGUAGE c AS 'x'",
   ]) {

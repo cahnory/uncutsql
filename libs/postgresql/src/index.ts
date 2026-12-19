@@ -324,6 +324,13 @@ export type {
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
 export type {
+  AlterLanguage,
+  AlterLanguageOwner,
+  AlterLanguageRename,
+  CreateLanguage,
+  DropLanguage,
+} from "./codecs/language.ts";
+export type {
   AlterPolicy,
   AlterPolicyChange,
   AlterPolicyRename,
