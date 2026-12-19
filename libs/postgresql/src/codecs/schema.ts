@@ -70,6 +70,7 @@ import type {
   SequencePositionCopy,
 } from "./session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
+import type { CreateTransform, DropTransform } from "./transform.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -118,6 +119,7 @@ export type Statement =
   | Begin
   | CommentOn
   | Commit
+  | CreateTransform
   | CreateType
   | CreateCollationStatement
   | CreateDomain
@@ -154,6 +156,7 @@ export type Statement =
   | DropSchema
   | DropSequence
   | DropTable
+  | DropTransform
   | DropTrigger
   | DropType
   | DropView
@@ -273,6 +276,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_STATISTICS: StatementMember<DropStatistics>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
+  /** Under `DROP_TRANSFORM`, the key of the statements read after `DROP TRANSFORM`. */
+  readonly DROP_TRANSFORM: StatementMember<DropTransform>;
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
   readonly DROP_TRIGGER: StatementMember<DropTrigger>;
   readonly DROP_TYPE: StatementMember<DropType>;
@@ -308,6 +313,7 @@ export interface PostgresqlStatementMembers {
   readonly STATISTICS: StatementMember<CreateStatistics>;
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
+  readonly TRANSFORM: StatementMember<CreateTransform>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateType>;
   readonly VIEW: StatementMember<CreateView>;
@@ -491,6 +497,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
+  readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createType: Codec<CreateType>;
   readonly createView: Codec<CreateView>;
@@ -513,6 +520,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropSequence: Codec<DropSequence>;
   readonly dropStatistics: Codec<DropStatistics>;
   readonly dropTable: Codec<DropTable>;
+  readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
   readonly dropView: Codec<DropView>;
@@ -721,6 +729,7 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { DropStatistics: true },
   },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+  DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
@@ -784,6 +793,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
+  },
+  TRANSFORM: {
+    codec: codecs.createTransform,
+    modifiers: ["or", "replace"],
+    tags: { CreateTransform: true },
   },
   TRIGGER: {
     codec: codecs.createTrigger,

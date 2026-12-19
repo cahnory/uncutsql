@@ -280,13 +280,13 @@ test("procedure argument rules mirror PostgreSQL 18.7", () => {
   ]);
 });
 
-test("TRANSFORM is NotModelledYet and CALL stays unparsed", () => {
+test("TRANSFORM needs a transform and CALL stays unparsed", () => {
   const found = problems(
     `CREATE PROCEDURE p() LANGUAGE plpgsql TRANSFORM FOR TYPE integer AS 'BEGIN END'`,
   );
   assert.deepEqual(
     found.map(({ code }) => code),
-    ["NotModelledYet"],
+    ["UndeclaredTransform"],
   );
   assert.match(failure("CALL p()"), /./);
 });

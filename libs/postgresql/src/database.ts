@@ -33,6 +33,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -156,7 +157,8 @@ import type {
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
-import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
+import { isPseudoTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
@@ -399,6 +401,7 @@ import {
   routineKind,
   routineKindText,
   supportFunction,
+  typeValue,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
 import type { Properties } from "./model/functions.ts";
@@ -537,6 +540,12 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import {
+  transformId,
+  transformText,
+  transformUsers,
+  typeText,
+} from "./model/routine-transforms.ts";
 import { partsRewrite, rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
 import {
   byRule,
@@ -616,6 +625,12 @@ import type {
   TemporarySequences,
   TemporaryTable,
 } from "./model/temporary-tables.ts";
+import {
+  resolveRoutineTransforms,
+  resolveTransformFunction,
+  transformFunctionProblem,
+  transformModel,
+} from "./model/transforms.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import {
   orderTriggers,
@@ -1810,6 +1825,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DropEventTrigger":
     case "DropLanguage":
       return { name: statement.name };
+    case "CreateTransform":
+    case "DropTransform":
+      return {
+        name: `${(statement.type as { readonly name: string }).name} ${statement.language}`,
+      };
     case "AlterPolicyChange":
     case "AlterPolicyRename":
     case "AlterRuleRename":
@@ -2209,6 +2229,7 @@ interface ReplayCopy {
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
+  readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   readonly types: ReadonlyMap<string, DatabaseType>;
   /** The materialized views known unpopulated (ADR 0061 Decision 5.3). */
@@ -2377,6 +2398,7 @@ const replayWalk = (
       languages,
     });
     // Declared access methods by name (ADR 0073 Decision 6.3); the built-in and extension ones are not here.
+    const transforms = new Map<string, DatabaseTransform>(from?.transforms);
     const accessMethods = new Map<string, DatabaseAccessMethod>(from?.accessMethods);
     const accessMethodScope = (): AccessMethodScope => ({
       accessMethods,
@@ -3428,15 +3450,6 @@ const replayWalk = (
       for (const problem of problems) {
         report(identity, problem.code, `${noun} ${label}: ${problem.message}`);
       }
-      if (statement.options.some((option) => option._tag === "Transform")) {
-        // The transforms a function names are objects of a later roadmap (ADR 0061 Decision 15.2).
-        report(
-          identity,
-          NotModelledYet,
-          `${noun} ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
-        );
-        return;
-      }
       // The language resolves in the order of ADR 0073 Decision 6.5. `plpgsql` is the extension of
       // that name unless a language declares it: without either PostgreSQL refuses the function (ADR
       // 0061 Decision 13.4).
@@ -3459,7 +3472,25 @@ const replayWalk = (
         });
         return;
       }
-      registerRoutine(fn, statement.orReplace, noun, identity, position);
+      // `TRANSFORM FOR TYPE` stores the resolved types (ADR 0073 Decision 6.7).
+      const listed = fn.definition["postgresql:transforms"];
+      let stored = fn;
+      if (Array.isArray(listed)) {
+        const found = resolveRoutineTransforms(
+          listed as Properties[],
+          fn.definition["language"] as string,
+          { domains, transforms },
+        );
+        if ("problem" in found) {
+          report(identity, found.problem.code, `${noun} ${label}: ${found.problem.message}`);
+          return;
+        }
+        stored = {
+          ...fn,
+          definition: { ...fn.definition, "postgresql:transforms": found.types },
+        };
+      }
+      registerRoutine(stored, statement.orReplace, noun, identity, position);
     };
     /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
     const createTemporarySequence = (statement: CreateSequence) => {
@@ -7749,6 +7780,112 @@ const replayWalk = (
       }
       accessMethods.delete(statement.name);
     };
+    // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
+    const createTransform = (statement: CreateTransform) => {
+      const identity = statementIdentity(statement);
+      const type = typeValue(statement.type as never, []);
+      const text = typeText(type);
+      const verb = `CREATE TRANSFORM FOR ${text} LANGUAGE ${statement.language}`;
+      if (isPseudoTypeName(statement.type) || type["kind"] === "domain") {
+        const name = (statement.type as { readonly name: string }).name;
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: data type ${isPseudoTypeName(statement.type) ? name : text} is a ${isPseudoTypeName(statement.type) ? "pseudo-type" : "domain"}`,
+        );
+        return;
+      }
+      const resolvedLanguage = routineLanguage(statement.language, languageScope());
+      if (resolvedLanguage === "missing-extension" || resolvedLanguage === "undeclared") {
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.language}" does not exist`,
+        );
+        return;
+      }
+      const functionsOf: {
+        fromSql?: LanguageFunctionReference;
+        toSql?: LanguageFunctionReference;
+      } = {};
+      for (const [role, written, key] of [
+        ["FROM SQL", statement.fromSql, "fromSql"],
+        ["TO SQL", statement.toSql, "toSql"],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveTransformFunction(written, callScope);
+        const problem =
+          resolved.problem ?? transformFunctionProblem(resolved.function!, role, type);
+        if (problem !== undefined) {
+          report(identity, problem.code, `${verb}: ${problem.message}`);
+          return;
+        }
+        functionsOf[key] = { name: resolved.function!.name, schema: resolved.function!.schema };
+      }
+      const key = transformId(type, statement.language);
+      const existing = transforms.get(key);
+      if (existing !== undefined && statement.orReplace !== true) {
+        report(
+          identity,
+          "DuplicateTransform",
+          `${verb}: transform for type ${text} language "${statement.language}" already exists`,
+        );
+        return;
+      }
+      transforms.set(key, transformModel(type, statement.language, functionsOf, existing));
+    };
+    const dropTransform = (statement: DropTransform) => {
+      const identity = statementIdentity(statement);
+      const type = typeValue(statement.type as never, []);
+      const text = typeText(type);
+      const verb = `DROP TRANSFORM FOR ${text} LANGUAGE ${statement.language}`;
+      const resolvedLanguage = routineLanguage(statement.language, languageScope());
+      if (resolvedLanguage === "missing-extension" || resolvedLanguage === "undeclared") {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredLanguage",
+            `${verb}: language "${statement.language}" does not exist`,
+          );
+        }
+        return;
+      }
+      const key = transformId(type, statement.language);
+      const found = transforms.get(key);
+      if (found === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredTransform",
+            `${verb}: transform for type ${text} language "${statement.language}" does not exist`,
+          );
+        }
+        return;
+      }
+      const users = transformUsers(functions.values(), found);
+      if (users.length > 0) {
+        if (statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop ${transformText(found)} because other objects depend on it (${describeFunction(users[0]!)} depends on ${transformText(found)})`,
+          );
+          return;
+        }
+        const refusal = dropFunctions(
+          structure,
+          new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+          true,
+        );
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+          return;
+        }
+      }
+      transforms.delete(key);
+    };
     const alterLanguage = (statement: AlterLanguage) => {
       const identity = { name: statement.name };
       const verb =
@@ -7796,6 +7933,16 @@ const replayWalk = (
           functions.set(key, { ...fn, definition: { ...fn.definition, language: statement.to } });
         }
       }
+      // So do the transforms, which the language's OID keys.
+      for (const transform of [...transforms.values()].filter(
+        (item) => item.language === statement.name,
+      )) {
+        transforms.delete(transformId(transform.type, transform.language));
+        transforms.set(transformId(transform.type, statement.to), {
+          ...transform,
+          language: statement.to,
+        });
+      }
     };
     const dropLanguage = (statement: DropLanguage) => {
       const identity = { name: statement.name };
@@ -7816,6 +7963,17 @@ const replayWalk = (
           identity,
           "DependentObject",
           `${verb}: cannot drop language ${statement.name} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      const dependentTransforms = [...transforms.values()].filter(
+        (transform) => transform.language === statement.name,
+      );
+      if (dependentTransforms.length > 0 && statement.cascade !== true) {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: ${transformText(dependentTransforms[0]!)} depends on language ${statement.name}`,
         );
         return;
       }
@@ -7840,6 +7998,9 @@ const replayWalk = (
           refused(identity, verb, refusal);
           return;
         }
+      }
+      for (const transform of dependentTransforms) {
+        transforms.delete(transformId(transform.type, transform.language));
       }
       languages.delete(statement.name);
     };
@@ -10382,6 +10543,7 @@ const replayWalk = (
         ? { accessMethods: [...accessMethods.values()].sort(byAccessMethod) }
         : {}),
       ...(languages.size ? { languages: [...languages.values()].sort(byLanguage) } : {}),
+      ...(transforms.size ? { transforms: [...transforms.values()].sort(byTransform) } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
       externalTables.length ||
@@ -10629,6 +10791,7 @@ const replayWalk = (
       sequences,
       statistics,
       tableIndexes,
+      transforms,
       triggers,
       types,
       unpopulated,
@@ -10775,7 +10938,15 @@ const replayWalk = (
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
-      for (const problem of extended.problems) {
+      // The types of a transform: a name that resolves nowhere ends the statement (PostgreSQL refuses
+      // it first), and `DROP TRANSFORM IF EXISTS` skips it without a word.
+      const ofTransform =
+        written._tag === "CreateTransform" ||
+        written._tag === "DropTransform" ||
+        (written._tag === "CreateFunction" &&
+          written.options.some((option) => option._tag === "Transform"));
+      const quiet = written._tag === "DropTransform" && written.ifExists === true;
+      for (const problem of quiet ? [] : extended.problems) {
         report(
           statementIdentity(extended.statement),
           "UndeclaredType",
@@ -10789,7 +10960,13 @@ const replayWalk = (
         enumTypes,
         uses.enum,
       );
-      problems.forEach(reportEnum);
+      if (!quiet) {
+        problems.forEach(reportEnum);
+      }
+      if (ofTransform && (extended.problems.length > 0 || problems.length > 0)) {
+        locate(before, position);
+        continue;
+      }
       // Outside a migration, the identity position copy is an ordinary query (ADR 0036 Decision 2.1).
       const read =
         resolved._tag === "SequencePositionCopy" && !inMigration(position)
@@ -11065,6 +11242,12 @@ const replayWalk = (
         case "CreateAccessMethod":
           createAccessMethod(statement);
           break;
+        case "CreateTransform":
+          createTransform(statement);
+          break;
+        case "DropTransform":
+          dropTransform(statement);
+          break;
         case "DropAccessMethod":
           dropAccessMethod(statement);
           break;
@@ -11214,6 +11397,7 @@ const replayWalk = (
       tableIndexes,
       temporaries,
       temporarySequences,
+      transforms,
       triggers,
       types,
       unpopulated,
@@ -11454,6 +11638,9 @@ const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger)
 const byAccessMethod = (left: DatabaseAccessMethod, right: DatabaseAccessMethod): number =>
   compareCodePoints(left.name, right.name);
 
+const byTransform = (left: DatabaseTransform, right: DatabaseTransform): number =>
+  compareCodePoints(transformText(left), transformText(right));
+
 const byLanguage = (left: DatabaseLanguage, right: DatabaseLanguage): number =>
   compareCodePoints(left.name, right.name);
 
@@ -11582,6 +11769,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     schemaValueEqual(
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
       [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
+    ) &&
+    // Transforms are not written yet (PGC-02-9): a model that holds one is refused, not dropped.
+    schemaValueEqual(
+      [...(model.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
+      [...(restored.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
     ) &&
     // Languages are written by name.
     schemaValueEqual(

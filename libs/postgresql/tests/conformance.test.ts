@@ -610,6 +610,40 @@ const dropAccessMethod = {
     "DROP ACCESS METHOD s.m",
   ],
 };
+const createTransform = {
+  accepted: [
+    "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION f(internal))",
+    "create or replace transform for s.t[] language l (to sql with function s.g)",
+    "CREATE TRANSFORM FOR int LANGUAGE l (TO SQL WITH FUNCTION g(internal), FROM SQL WITH FUNCTION f(internal))",
+    "CREATE TRANSFORM FOR int LANGUAGE l (FROM SQL WITH FUNCTION f(internal), TO SQL WITH FUNCTION g(internal))",
+  ],
+  rejected: [
+    "CREATE TRANSFORM",
+    "CREATE TRANSFORM FOR int LANGUAGE l",
+    "CREATE TRANSFORM FOR int LANGUAGE l ()",
+    "CREATE TRANSFORM FOR int LANGUAGE l (FROM SQL WITH FUNCTION f, FROM SQL WITH FUNCTION g)",
+    "CREATE TRANSFORM FOR int LANGUAGE l (FROM SQL FUNCTION f)",
+    "CREATE TRANSFORM FOR int (FROM SQL WITH FUNCTION f)",
+    "CREATE TRANSFORM int LANGUAGE l (FROM SQL WITH FUNCTION f)",
+    "CREATE TRANSFORM FOR int LANGUAGE l (FROM SQL WITH FUNCTION f,)",
+    "CREATE TRANSFORM IF NOT EXISTS FOR int LANGUAGE l (FROM SQL WITH FUNCTION f)",
+  ],
+};
+const dropTransform = {
+  accepted: [
+    "DROP TRANSFORM FOR int LANGUAGE l",
+    "drop transform if exists for s.t[] language l cascade",
+    "DROP TRANSFORM FOR int LANGUAGE l RESTRICT",
+  ],
+  rejected: [
+    "DROP TRANSFORM",
+    "DROP TRANSFORM FOR int",
+    "DROP TRANSFORM int LANGUAGE l",
+    "DROP TRANSFORM FOR int LANGUAGE l CASCADE RESTRICT",
+    "DROP TRANSFORM FOR int LANGUAGE l, FOR text LANGUAGE l",
+    "DROP TRANSFORM IF FOR int LANGUAGE l",
+  ],
+};
 const createLanguage = {
   accepted: [
     "CREATE LANGUAGE l HANDLER h",
@@ -1378,6 +1412,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createTemporaryTable,
+  createTransform,
   createTrigger: {
     accepted: [
       "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()",
@@ -1469,6 +1504,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropSequence,
   dropStatistics,
   dropTable,
+  dropTransform,
   dropTrigger,
   dropType,
   dropView,
@@ -1681,6 +1717,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
   "statements.DROP_VIEW.codec": dropView,
@@ -1751,6 +1788,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
   },
+  "statements.TRANSFORM.codec": createTransform,
   "statements.TRIGGER.codec": {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],

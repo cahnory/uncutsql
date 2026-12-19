@@ -1,6 +1,14 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { policyKey, ruleKey, schemaValueEqual, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  functionLabel,
+  policyKey,
+  ruleKey,
+  schemaValueEqual,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -14,6 +22,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -118,6 +127,7 @@ import {
   retargetPolicies,
   rewritePolicy,
 } from "./policies.ts";
+import { transformUsers } from "./routine-transforms.ts";
 import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
@@ -168,6 +178,8 @@ export interface Structure {
   /** The extended statistics, by `statisticsKey` (ADR 0061 Decision 14.2). */
   readonly statistics?: Map<string, DatabaseStatistics>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
+  /** The transforms, by `transformId` (ADR 0073 Decision 6.4). */
+  readonly transforms?: Map<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
   /** The composite and shell types, where the statement reads them (`TypeStructure`). */
@@ -1517,6 +1529,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "transform":
+      return dependent.identity.name;
     case "policy":
       return `policy ${dependent.policy} on table ${of}`;
     case "rule":
@@ -1604,6 +1618,19 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "transform": {
+      // The routines that use the transform go with it.
+      const found = state.transforms?.get(caller.transform!);
+      state.transforms?.delete(caller.transform!);
+      const users = found === undefined ? [] : transformUsers(state.functions.values(), found);
+      return users.length === 0
+        ? undefined
+        : dropFunctions(
+            state,
+            new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+            true,
+          );
+    }
     case "policy":
       state.policies?.delete(policyKey({ name: caller.policy!, target: caller.identity }));
       return undefined;
@@ -1674,6 +1701,7 @@ export const dropFunctions = (
       ...table,
       indexes: state.tableIndexes.get(key) ?? [],
     })),
+    transforms: [...(state.transforms?.values() ?? [])],
     triggers: [...state.triggers.values()],
     views: [...state.views.values()],
   });

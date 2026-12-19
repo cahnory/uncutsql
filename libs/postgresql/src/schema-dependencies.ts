@@ -6,12 +6,15 @@ import type { DocumentDependencies, SchemaKey, SchemaNeed, TableIdentity } from 
 
 import type { CreateRangeType } from "./codecs/create-type.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { isUserTypeName } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { mapUserTypes } from "./model/enums.ts";
+import { typeValue } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
 import { schemaName, schemaPlan } from "./model/schema-elements.ts";
 
-type Kind = "relation" | "schema" | "type";
+type Kind = "relation" | "schema" | "transform" | "type";
 
 interface Written {
   readonly name: string;
@@ -43,6 +46,19 @@ const multirangeOf = (statement: CreateRangeType): TableIdentity => {
     kind: "range",
     name: identity.name,
   });
+};
+
+/**
+ * The key of the transform for `type` and `language`: the type as replay keys it, an array type by
+ * its element type when `element` (a routine's `TRANSFORM FOR TYPE`, ADR 0073 Decision 6.7).
+ */
+const transformKey = (type: TypeName, language: string, element: boolean): string => {
+  const value = typeValue(type as never, []);
+  const arrayed = !element && value["dimensions"] !== undefined;
+  const written = isUserTypeName(type)
+    ? tableKey(relationIdentity(type.schema, type.name))
+    : `${value["schema"] === undefined ? "" : `${String(value["schema"])}.`}${String(value["name"])}`;
+  return JSON.stringify([written, arrayed, language]);
 };
 
 /** The keys a document declares and the keys it needs from other documents. */
@@ -147,6 +163,30 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               for (const element of plan.statements.slice(1)) {
                 visit(element);
               }
+            }
+          }
+          break;
+        }
+        case "CreateTransform":
+          declare("transform", transformKey(current.type, current.language, false));
+          break;
+        case "DropTransform":
+          need(
+            "transform",
+            transformKey(current.type, current.language, false),
+            `transform for ${current.type.name} language ${current.language}`,
+          );
+          break;
+        case "CreateFunction": {
+          // A routine's `TRANSFORM FOR TYPE` needs the transform of the type, or of its element.
+          const language = current.options.find((option) => option._tag === "Language")?.name;
+          for (const option of current.options) {
+            for (const type of option._tag === "Transform" ? option.types : []) {
+              need(
+                "transform",
+                transformKey(type, language ?? "sql", true),
+                `transform for ${type.name} language ${language ?? "sql"}`,
+              );
             }
           }
           break;

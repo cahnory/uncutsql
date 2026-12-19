@@ -27,6 +27,7 @@ import type { Properties } from "./functions.ts";
 import { memberOfKey, relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
 import { mapChildren } from "./query-nodes.ts";
+import { transformText } from "./routine-transforms.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { ownerKey } from "./types.ts";
 
@@ -259,6 +260,31 @@ const followCallers = (
               },
             }
           : trigger;
+      },
+    );
+  }
+  if (state.transforms !== undefined) {
+    // A transform runs the overload with one `internal` argument.
+    store(
+      state.transforms,
+      (transform) => transformText(transform),
+      (transform) => {
+        const reaches = (key: string, value: unknown) =>
+          isRecord(value) &&
+          value["name"] === from.name &&
+          value["schema"] === from.identity.schema &&
+          from.signature.length === 1 &&
+          isRecord(from.signature[0]) &&
+          from.signature[0]["name"] === "internal"
+            ? { [key]: { name: to.name, schema: to.identity.schema! } }
+            : {};
+        const moved = {
+          ...reaches("postgresql:fromSql", transform.definition["postgresql:fromSql"]),
+          ...reaches("postgresql:toSql", transform.definition["postgresql:toSql"]),
+        };
+        return Object.keys(moved).length === 0
+          ? transform
+          : { ...transform, definition: { ...transform.definition, ...moved } };
       },
     );
   }

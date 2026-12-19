@@ -40,8 +40,10 @@ import {
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { policyParts } from "./policies.ts";
+import { transformId, transformText } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
+import { isTransformFunction, transformFunctions } from "./transforms.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
@@ -781,6 +783,7 @@ export type FunctionDependentKind =
   | "policy"
   | "rule"
   | "statistics"
+  | "transform"
   | "trigger"
   | "view";
 
@@ -809,6 +812,8 @@ export interface FunctionDependent {
   readonly rule?: string;
   /** The name of a statistics object, which `identity` names too. */
   readonly statistics?: string;
+  /** The key of a transform (`transformId`), which `identity` names as messages write it. */
+  readonly transform?: string;
   /** The name of a trigger. */
   readonly trigger?: string;
 }
@@ -978,6 +983,24 @@ export const functionDependents = (
         )
         .map(functionKey),
       { eventTrigger: item.name, identity: { name: item.name }, kind: "event trigger" },
+    );
+  }
+  for (const item of model.transforms ?? []) {
+    // A transform runs its functions, which take one `internal` argument.
+    const { fromSql, toSql } = transformFunctions(item);
+    addKeys(
+      functions
+        .filter((fn) =>
+          [fromSql, toSql].some(
+            (reference) => reference !== undefined && isTransformFunction(fn, reference),
+          ),
+        )
+        .map(functionKey),
+      {
+        identity: { name: transformText(item) },
+        kind: "transform",
+        transform: transformId(item.type, item.language),
+      },
     );
   }
   for (const fn of functions) {

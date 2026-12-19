@@ -693,6 +693,10 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
       case "Window":
         definition["window"] = true;
         break;
+      case "Transform":
+        // The written types; `database.ts` replaces them by the resolved ones (ADR 0073 Decision 6.7).
+        definition["postgresql:transforms"] = option.types.map((type) => typeValue(type, problems));
+        break;
       case "Leakproof":
         if (option.value) {
           definition["leakproof"] = true;
@@ -843,6 +847,7 @@ const definitionKeys: readonly string[] = [
   memberOfKey,
   ownerOption,
   "parallel",
+  "postgresql:transforms",
   "returnBody",
   "returnBodyType",
   "returns",
@@ -1038,6 +1043,18 @@ export const functionSyntax = (
       return yield* refuse(`Function ${label} has no result`);
     }
     const options: FunctionOption[] = [{ _tag: "Language", name: language, quoted: false }];
+    const transforms = definition["postgresql:transforms"];
+    if (transforms !== undefined) {
+      const types = Array.isArray(transforms) ? transforms.map(typeSyntax) : [];
+      if (
+        !Array.isArray(transforms) ||
+        transforms.length === 0 ||
+        types.some((type) => type === undefined || isSpecialType(type))
+      ) {
+        return yield* refuse(`Function ${label} has a malformed transform list`);
+      }
+      options.push({ _tag: "Transform", types: types as TypeName[] });
+    }
     if (definition["window"] !== undefined) {
       if (definition["window"] !== true) {
         return yield* refuse(`Function ${label} has a window value other than true`);

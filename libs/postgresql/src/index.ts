@@ -324,6 +324,7 @@ export type {
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
 export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
+export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 export type {
   AlterLanguage,
   AlterLanguageOwner,

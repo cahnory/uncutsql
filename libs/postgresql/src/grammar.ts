@@ -176,6 +176,8 @@ import {
   dropStatisticsRule,
 } from "./codecs/statistics.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
+import { createTransformRule, dropTransformRule } from "./codecs/transform.ts";
+import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -259,6 +261,7 @@ export interface PostgresqlGrammar {
   readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
+  readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
@@ -307,6 +310,7 @@ export interface PostgresqlGrammar {
   readonly dropStatistics: Codec<DropStatistics>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
+  readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
@@ -621,6 +625,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
   const createType = createTypeRule({ names, typeName: type });
+  const createTransform = createTransformRule({ names, typeName: type });
+  const dropTransform = dropTransformRule({ names, typeName: type });
   const alterType = alterTypeRule({ names, typeName: type });
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
@@ -663,6 +669,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createTable,
       createTableAs,
       createTemporaryTable,
+      createTransform,
       createTrigger,
       createType,
       createView,
@@ -685,6 +692,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropSequence,
       dropStatistics,
       dropTable,
+      dropTransform,
       dropTrigger,
       dropType,
       dropView,
@@ -740,6 +748,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createTable,
     createTableAs,
     createTemporaryTable,
+    createTransform,
     createTrigger,
     createType,
     createView,
@@ -763,6 +772,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropSequence,
     dropStatistics,
     dropTable,
+    dropTransform,
     dropTrigger,
     dropType,
     dropView,

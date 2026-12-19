@@ -10,6 +10,7 @@ import type {
   DatabaseSchema,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseType,
   TableIdentity,
 } from "@uncutsql/core";
@@ -29,6 +30,7 @@ import {
   relocatedRange,
   subtypeKey,
 } from "./range-types.ts";
+import { transformId, transformText, transformUsers } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
 import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
@@ -77,6 +79,7 @@ export type TypeUser =
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
   | { readonly kind: "statistics"; readonly statistics: DatabaseStatistics }
+  | { readonly kind: "transform"; readonly transform: DatabaseTransform }
   | { readonly kind: "typedTable"; readonly table: string }
   | { readonly key: string; readonly kind: "view" };
 
@@ -163,6 +166,9 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       ];
     }
   }
+  for (const transform of state.transforms?.values() ?? []) {
+    yield [transformText(transform), transform.type, { kind: "transform", transform }];
+  }
   for (const [key, fn] of state.functions) {
     yield [
       `function ${label(fn.identity)}`,
@@ -220,6 +226,7 @@ export const dropTypes = (
   const rules: DatabaseRule[] = [];
   const policies: DatabasePolicy[] = [];
   const statistics: DatabaseStatistics[] = [];
+  const transforms: DatabaseTransform[] = [];
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -249,6 +256,9 @@ export const dropTypes = (
       } else if (owner?.kind === "statistics") {
         // The engine drops the statistics object, as it does a policy.
         statistics.push(owner.statistics);
+      } else if (owner?.kind === "transform") {
+        // The engine drops the transform, and the routines that use it.
+        transforms.push(owner.transform);
       } else if (owner?.kind === "function") {
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
       } else if (owner?.kind === "typedTable") {
@@ -268,6 +278,12 @@ export const dropTypes = (
     rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
     policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
     statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
+    for (const transform of transforms) {
+      state.transforms?.delete(transformId(transform.type, transform.language));
+      for (const fn of transformUsers(state.functions.values(), transform)) {
+        functions.set(functionKey(fn), label(fn.identity));
+      }
+    }
     for (const { column, table } of columns) {
       // A typed table goes whole, with the columns it takes from the type.
       if (typedTables.has(table) || !state.relations.has(table)) {

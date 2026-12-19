@@ -195,7 +195,7 @@ export type FitGuardAnswer =
 export interface SchemaKey {
   /** Folded identity: `tableKey` for a relation or type, the schema name for a schema. */
   readonly key: string;
-  /** PostgreSQL: `relation`, `type`, `schema`. */
+  /** PostgreSQL: `relation`, `type`, `schema`, `transform`. */
   readonly kind: string;
 }
 

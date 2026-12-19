@@ -1077,6 +1077,13 @@ const assignment = (
       case "CreateAccessMethod":
       case "DropAccessMethod":
         return accessMethods.get(statement.name) ?? category("5-functions");
+      // A transform is written with the function it runs, after it (Decision 6.4 of ADR 0073).
+      case "CreateTransform": {
+        const run = statement.fromSql ?? statement.toSql;
+        return run === undefined ? category("5-functions") : functionCategory(run.name, run.schema);
+      }
+      case "DropTransform":
+        return category("5-functions");
       case "AlterLanguageOwner":
       case "AlterLanguageRename":
       case "CreateLanguage":

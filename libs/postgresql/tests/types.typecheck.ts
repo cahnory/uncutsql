@@ -73,6 +73,7 @@ import type {
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  CreateTransform,
   CreateTrigger,
   CreateView,
   DeclareExternalExtension,
@@ -95,6 +96,7 @@ import type {
   DropSequence,
   DropStatistics,
   DropTable,
+  DropTransform,
   DropTrigger,
   DropType,
   DropView,
@@ -211,6 +213,8 @@ assertType<
     | CreateLanguage
     | CreateAccessMethod
     | DropAccessMethod
+    | CreateTransform
+    | DropTransform
     | CreatePolicy
     | CreateStatistics
     | CreateRule
