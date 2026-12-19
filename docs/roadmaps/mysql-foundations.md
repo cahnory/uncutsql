@@ -44,7 +44,7 @@ Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"
 | ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                   |
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | ------------------------ |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 open) |
-| MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | ⬜ Todo                  |
+| MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ⬜ Todo                  |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | ⬜ Todo                  |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                  |
@@ -74,6 +74,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1 done
+    class F2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -83,14 +84,14 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 ### MYF-01 — ADR 0065 accepted, native facts, speed budget, form counts
 
 - [x] Check ADR 0065 against the code as it is then: the `Dialect` members, the four CLI gates, `allowed` in `libs/mysql-driver/src/script.ts`, the duplicated helpers of Decision 2, `ValueExpression.Column.version`. Correct "Code this relies on" where it is wrong.
-- [x] Prove natively on the pinned server, with probes in `libs/mysql/tests/native/`: `ALTER TABLE t DROP CHECK g, MODIFY c T` in one statement; which columns refuse a `CHECK` (`AUTO_INCREMENT`, referential actions); `CREATE TEMPORARY TABLE` and `DROP TEMPORARY TABLE` inside an open transaction do not commit; `TRUNCATE` commits; left-to-right `SET` in a single-table `UPDATE`; which conversions round or truncate under the driver's strict `sql_mode`, with which note (`DECIMAL` scale, fractional seconds, float to integer, `CHAR` trailing spaces).
+- [x] Prove natively on the pinned server, with probes in `libs/mysql/tests/native/`: `ALTER TABLE t DROP CHECK g, MODIFY c T` in one statement; which columns refuse a `CHECK` (`AUTO_INCREMENT`, referential actions); `CREATE TEMPORARY TABLE` and `DROP TEMPORARY TABLE` inside an open transaction do not commit; `TRUNCATE` commits; left-to-right `SET` in a single-table `UPDATE`; which conversions round or truncate under the driver's strict `sql_mode`, with which note (`DECIMAL` scale, fractional seconds, `FLOAT`/`DOUBLE` to integer, `CHAR` trailing spaces).
 - [x] Count, from the MySQL report, the probes of `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` that the ADR 0046 subset covers; record them in Goal and scope.
 - [x] Confirm ADR number 0065 is free on fetched `origin/main` and `origin/roadmap/*` refs.
 - [x] If a finding contradicts a decision, return rescope: MYF-R1 and MYF-R2 are recorded in ADR 0065 Open questions 8 and 9.
 - [x] Mark ADR 0065 **Accepted** with the date, linking this roadmap, with those two cases explicitly reserved.
 - [x] Record `pnpm bench:dialects` for MySQL and set the speed budget in `libs/mysql/DEVELOPMENT.md`, as PGT-01 did.
 
-**Status (2026-12-19): done with MYF-R1 and MYF-R2 open.** The eight probes in `libs/mysql/tests/native/foundations.ts` pass with the rest of `@uncutsql/mysql` (767 tests). They record the combined `ALTER TABLE` and its atomicity, the exact error 3818/3823 `CHECK` matrix, transaction status flags and rollback readback, left-to-right `UPDATE`, and the noted versus silent strict-session conversions, including exact-literal versus `DOUBLE` halfway rounding. ADR 0065 is Accepted with the code corrections and both rescopes explicit. The number 0065 is absent from fetched `origin/main` at `d9b0e8a5`; the roadmap fetch left no `origin/roadmap/*` refs. The fresh default `pnpm bench:dialects` exited 0 and the baseline and ratio-1.25 budget are in `libs/mysql/DEVELOPMENT.md`. MYF-06's D1 gate and MYF-07's affected-column conversions wait for the user's rescope choices; independent milestones continue under ADR 0064 Decision 2.4.
+**Status (2026-12-19): done with MYF-R1 and MYF-R2 open.** The eight probes in `libs/mysql/tests/native/foundations.ts` pass with the rest of `@uncutsql/mysql` (767 tests). They record the combined `ALTER TABLE` and its atomicity, the exact error 3818/3823 `CHECK` matrix with child/other/parent-column controls, transaction status flags and rollback readback, left-to-right `UPDATE`, and the noted versus silent strict-session conversions, including exact-literal versus `FLOAT`/`DOUBLE` halfway rounding. ADR 0065 is Accepted with the code corrections and both rescopes explicit. The number 0065 is absent from fetched `origin/main` at `d9b0e8a5`; the roadmap fetch left no `origin/roadmap/*` refs. The fresh default `pnpm bench:dialects` exited 0 and the baseline and ratio-1.25 budget are in `libs/mysql/DEVELOPMENT.md`. MYF-06's D1 gate and MYF-07's affected-column conversions wait for the user's rescope choices; independent milestones continue under ADR 0064 Decision 2.4.
 
 **Acceptance:** ADR 0065 is Accepted, cites existing paths, and every "to confirm natively" fact it relies on has a passing native probe or a rescope; the baseline and budget are recorded.
 **Depends on:** —
