@@ -324,6 +324,9 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../../libs/core
+      '@uncutsql/mysql':
+        specifier: workspace:*
+        version: link:../../libs/mysql
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../../libs/postgresql
@@ -340,6 +343,9 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      mysql2:
+        specifier: 3.24.6
+        version: 3.24.6(@types/node@24.19.2)
       pg:
         specifier: 8.23.1
         version: 8.23.1

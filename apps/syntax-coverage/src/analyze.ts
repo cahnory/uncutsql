@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { NotModelledYet, OpaqueStatement, replayProbe } from "@uncutsql/core";
 import type { Dialect, ProbeReplay } from "@uncutsql/core";
+import { dialect as mysql } from "@uncutsql/mysql";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
@@ -70,6 +71,7 @@ const memoParse = <A, E>(parse: (sql: string) => Effect.Effect<A, E>) => {
 };
 
 const parsers = {
+  mysql: memoParse((sql: string) => mysql.parse(sql)),
   postgresql: memoParse((sql: string) => postgresql.parse(sql)),
   sqlite: memoParse((sql: string) => sqlite.parse(sql)),
 };
@@ -135,6 +137,10 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
 
 /** A replay for the probes of one form: its setup work is done once. */
 const replayers = {
+  mysql: () => {
+    const cached = withSetupCache(mysql, parsers.mysql);
+    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+  },
   postgresql: () => {
     const cached = withSetupCache(postgresql, parsers.postgresql);
     return (setup, probe, options) => replayProbe(cached, setup, probe, options);

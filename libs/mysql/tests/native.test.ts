@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -170,6 +170,78 @@ native("a stopped embedded server leaves no directory behind", async () => {
   await cluster.stop();
   assert.ok(!existsSync(cluster.directory), cluster.directory);
 });
+
+native("stop distinguishes a probe exit from stop-induced termination", async () => {
+  if (server.config.kind !== "embedded") {
+    return;
+  }
+  const healthy = await startEmbedded();
+  await healthy.stop({ expect: "live" });
+
+  const exited = await startEmbedded();
+  const mysql = (await import("mysql2/promise")).default;
+  const client = await mysql.createConnection(exited.connection());
+  await client.query("SHUTDOWN").catch(() => undefined);
+  client.destroy();
+  assert.equal(await exited.waitForExit(), 0);
+  await assert.rejects(exited.stop({ expect: "live" }), /exited before stop-induced termination/);
+
+  const running = await startEmbedded();
+  await assert.rejects(running.stop({ expect: "exit" }), /had not exited before cleanup/);
+});
+
+test(
+  "a replacement spawn failure preserves ENOENT and is reaped",
+  { skip: server.skip, timeout: 30_000 },
+  async () => {
+    if (server.config.kind !== "embedded") {
+      return;
+    }
+    const root = await mkdtemp(join(tmpdir(), "uncutsql-restart-spawn-"));
+    const linkTree = async (source: string, target: string): Promise<void> => {
+      await mkdir(target, { recursive: true });
+      for (const entry of await readdir(source, { withFileTypes: true })) {
+        const from = join(source, entry.name);
+        const to = join(target, entry.name);
+        if (entry.isDirectory()) {
+          await linkTree(from, to);
+        } else {
+          await symlink(from, to);
+        }
+      }
+    };
+    let cluster: Awaited<ReturnType<typeof startEmbedded>> | undefined;
+    let client: Connection | undefined;
+    try {
+      const cached = await ensureServer();
+      const basedir = join(root, "server");
+      await linkTree(cached, basedir);
+      cluster = await startEmbedded({ load: async () => basedir, superviseRestart: true });
+      const mysql = (await import("mysql2/promise")).default;
+      client = await mysql.createConnection(cluster.connection());
+      await rm(join(basedir, "bin", "mysqld"));
+      const failure = assert.rejects(cluster.waitForExit(), (error: Error) => {
+        assert.equal((error as { readonly code?: string }).code, "ENOENT");
+        return true;
+      });
+      await client.query("RESTART").catch(() => undefined);
+      client.destroy();
+      client = undefined;
+      await failure;
+      assert.equal(cluster.restartCount(), 1);
+      const stoppedAt = performance.now();
+      await cluster.stop();
+      assert.ok(performance.now() - stoppedAt < 10_000, "stop waited for the reap timeout");
+      assert.equal(cluster.restartCount(), 1, "close must not restart a second time");
+      assert.ok(!existsSync(cluster.directory), cluster.directory);
+      assert.ok(existsSync(join(cached, "bin", "mysqld")), "the pinned cache was modified");
+    } finally {
+      client?.destroy();
+      await cluster?.stop().catch(() => undefined);
+      await rm(root, { force: true, recursive: true });
+    }
+  },
+);
 
 // ---------------------------------------------------------------------------
 // 2. Word lists.
@@ -784,6 +856,23 @@ test("configuration: a failing start reports the underlying error and the remedy
     },
   );
   assert.match(serverUnavailable(undefined, ["[ERROR] mysqld: boom"]).message, /mysqld: boom/);
+});
+
+test("configuration: a spawn failure preserves the original ENOENT cause", async () => {
+  const empty = await mkdtemp(join(tmpdir(), "uncutsql-empty-server-"));
+  try {
+    await assert.rejects(
+      startEmbedded({ load: async () => empty, timeoutMs: 1_000 }),
+      (error: Error) => {
+        assert.equal((error.cause as { readonly code?: string }).code, "ENOENT");
+        assert.match(error.message, /ENOENT/);
+        assert.doesNotMatch(error.message, /exited with code -2/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(empty, { force: true, recursive: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

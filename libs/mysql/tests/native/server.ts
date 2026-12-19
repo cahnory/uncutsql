@@ -5,7 +5,7 @@
 // `mysql2`.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after } from "node:test";
@@ -15,7 +15,7 @@ import mysql2 from "mysql2/promise";
 import type { Connection, ConnectionOptions, RowDataPacket } from "mysql2/promise";
 
 import { downloader, mysql, pinnedVersion, runCommand, serverVersion } from "./download.ts";
-import type { Distribution } from "./download.ts";
+import type { Command, Distribution } from "./download.ts";
 
 export { pinnedVersion, serverVersion };
 export type {
@@ -59,6 +59,36 @@ export interface EmbeddedOptions {
   /** Bound on the wait for the first successful connection, 60 s by default. */
   readonly timeoutMs?: number;
 }
+
+/** Extended start options for the MySQL coverage harness; shared defaults are unchanged. */
+export interface MysqlEmbeddedOptions extends EmbeddedOptions {
+  /** Arguments appended to the distribution's start command, never to initialization. */
+  readonly args?: readonly string[];
+  /** An initialized, stopped datadir to copy instead of running Distribution.initialize. */
+  readonly copyDatadir?: string;
+  /** Restart mysqld after RESTART's exit code 16, with MYSQLD_PARENT_PID set to this process. */
+  readonly superviseRestart?: boolean;
+}
+
+export interface StopOptions {
+  /** Require the probe to have left the server live, or to have stopped it before cleanup. */
+  readonly expect?: "exit" | "live";
+  /** Remove the server directory after stopping; true by default. */
+  readonly remove?: boolean;
+}
+
+/** The embedded MySQL server, including the datadir used as a template. */
+export interface MysqlCluster extends Cluster {
+  readonly datadir: string;
+  readonly directory: string;
+  /** The number of exit-code-16 restarts supervised since startup. */
+  readonly restartCount: () => number;
+  readonly stop: (options?: StopOptions) => Promise<void>;
+  /** The definitive mysqld exit; a supervised RESTART exit is not definitive. */
+  readonly waitForExit: () => Promise<number | null>;
+}
+
+export type StartMysqlEmbedded = (options?: MysqlEmbeddedOptions) => Promise<MysqlCluster>;
 
 /** The native server of a test file. */
 export interface NativeServer {
@@ -122,10 +152,64 @@ const clientOptions = {
   multipleStatements: true,
 } as const satisfies ConnectionOptions;
 
-const exitOf = (child: ChildProcess): Promise<number | null> =>
-  child.exitCode !== null || child.signalCode !== null
-    ? Promise.resolve(child.exitCode)
-    : new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+const exitOf = (child: ChildProcess): Promise<number | null> => {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve(child.exitCode);
+  }
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve(child.exitCode);
+      return;
+    }
+    let settled = false;
+    const done = (code: number | null) => {
+      if (!settled) {
+        settled = true;
+        resolve(code);
+      }
+    };
+    child.once("exit", done);
+    child.once("close", done);
+  });
+};
+
+const timeoutMarker: unique symbol = Symbol("timeout");
+const exitMarker: unique symbol = Symbol("exit");
+
+interface ProcessGeneration {
+  readonly child: ChildProcess;
+  readonly exited: Promise<number | null>;
+  readonly resolveExit: (code: number | null) => void;
+}
+
+const within = async <A>(
+  operation: Promise<A>,
+  milliseconds: number,
+  onTimeout: () => void,
+): Promise<A | typeof timeoutMarker> => {
+  const controller = new AbortController();
+  const timer: Promise<typeof timeoutMarker> = sleep(milliseconds, undefined, {
+    signal: controller.signal,
+  }).then(
+    (): typeof timeoutMarker => {
+      onTimeout();
+      return timeoutMarker;
+    },
+    (): typeof timeoutMarker => timeoutMarker,
+  );
+  try {
+    return await Promise.race<A | typeof timeoutMarker>([operation, timer]);
+  } finally {
+    controller.abort();
+  }
+};
+
+const reapChild = async (child: ChildProcess, milliseconds: number): Promise<void> => {
+  const result = await within(exitOf(child), milliseconds, () => {});
+  if (result === timeoutMarker) {
+    throw new Error(`child process did not exit within ${milliseconds} ms`);
+  }
+};
 
 const lastLines = async (file: string): Promise<string[]> =>
   (await readFile(file, "utf8").catch(() => "")).trimEnd().split("\n").filter(Boolean).slice(-20);
@@ -202,7 +286,7 @@ export const nativeTesting = (distribution: Distribution): NativeTesting => {
 
   const loadEmbedded: EmbeddedLoader = () => downloader(distribution).ensureServer();
 
-  const startEmbedded = async (options: EmbeddedOptions = {}): Promise<Cluster> => {
+  const startEmbedded = async (options: MysqlEmbeddedOptions = {}): Promise<MysqlCluster> => {
     const started = performance.now();
     const directory = await mkdtemp(join(tmpdir(), `${distribution.cacheName}-`));
     const datadir = join(directory, "data");
@@ -217,28 +301,121 @@ export const nativeTesting = (distribution: Distribution): NativeTesting => {
       user: "root",
       ...(database === undefined ? {} : { database }),
     });
-    let child: ChildProcess | undefined;
+    let generation: ProcessGeneration | undefined;
     let basedir: string | undefined;
+    let restartCount = 0;
+    let stopping = false;
+    let definitiveExit: { readonly code: number | null } | undefined;
+    let resolveFinalExit: (code: number | null) => void = () => {};
+    const finalExit = new Promise<number | null>((resolve) => {
+      resolveFinalExit = resolve;
+    });
+    let failFinal: (error: unknown) => void = () => {};
+    const finalFailure = new Promise<never>((_, reject) => {
+      failFinal = reject;
+    });
+    finalFailure.catch(() => undefined);
+    const waitForExit = () => Promise.race([finalExit, finalFailure]);
+    const launch = (start: Command, args: readonly string[]): ProcessGeneration => {
+      const server = spawn(start.command, args, {
+        stdio: "ignore",
+        ...(options.superviseRestart === true
+          ? { env: { ...process.env, MYSQLD_PARENT_PID: String(process.pid) } }
+          : {}),
+      });
+      let resolveExit: (code: number | null) => void = () => {};
+      const exited = new Promise<number | null>((resolve) => {
+        resolveExit = resolve;
+      });
+      const current = { child: server, exited, resolveExit };
+      generation = current;
+      let spawned = false;
+      let exitSeen = false;
+      const onExit = (code: number | null) => {
+        if (exitSeen) {
+          return;
+        }
+        exitSeen = true;
+        current.resolveExit(code);
+        if (!spawned) {
+          failFinal(new Error(`${daemon} closed before spawn with code ${String(code)}`));
+          return;
+        }
+        if (options.superviseRestart === true && code === 16 && !stopping) {
+          restartCount += 1;
+          try {
+            launch(start, args);
+          } catch (error) {
+            failFinal(error);
+          }
+        } else {
+          definitiveExit = { code };
+          resolveFinalExit(code);
+        }
+      };
+      server.once("spawn", () => {
+        spawned = true;
+      });
+      server.on("error", (error) => {
+        log.push(`${daemon} process error: ${describe(error)}`);
+        if (!spawned) {
+          failFinal(error);
+          current.resolveExit(null);
+        }
+      });
+      server.once("exit", onExit);
+      server.once("close", onExit);
+      return current;
+    };
     try {
       basedir = await (options.load ?? loadEmbedded)();
       const paths = { basedir, datadir, directory, logFile, pidFile, socket };
-      const init = distribution.initialize(paths);
-      await runCommand(init.command, init.args, log);
+      if (options.copyDatadir === undefined) {
+        const init = distribution.initialize(paths);
+        await runCommand(init.command, init.args, log);
+      } else {
+        await cp(options.copyDatadir, datadir, { recursive: true });
+      }
       const start = distribution.start(paths);
-      const server = spawn(start.command, start.args, { stdio: "ignore" });
-      child = server;
-      const spawnError = new Promise<never>((_, reject) => server.once("error", reject));
+      const args = [...start.args, ...(options.args ?? [])];
+      const server = launch(start, args).child;
+      let startupProcessError: unknown;
+      const spawnError = new Promise<never>((_, reject) => {
+        server.once("error", (error) => {
+          startupProcessError = error;
+          reject(error);
+        });
+      });
       spawnError.catch(() => undefined);
       const deadline = performance.now() + (options.timeoutMs ?? 60_000);
       for (;;) {
+        if (startupProcessError !== undefined) {
+          throw startupProcessError;
+        }
         if (server.exitCode !== null || server.signalCode !== null) {
           throw new Error(`${daemon} exited with code ${server.exitCode ?? server.signalCode}`);
         }
         try {
-          const probe = await Promise.race([mysql2.createConnection(connection()), spawnError]);
-          await probe.end();
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) {
+            throw new Error(`${daemon} did not accept a connection within the timeout`);
+          }
+          const pending = mysql2.createConnection(connection());
+          const probe = await within(Promise.race([pending, spawnError]), remaining, () => {
+            void pending.then(
+              (late) => late.destroy(),
+              () => undefined,
+            );
+          });
+          if (probe === timeoutMarker) {
+            throw new Error(`${daemon} did not accept a connection within the timeout`);
+          }
+          probe.destroy();
           break;
         } catch (cause) {
+          if (startupProcessError !== undefined) {
+            throw startupProcessError;
+          }
           if (performance.now() > deadline) {
             throw new Error(
               `${daemon} did not accept a connection within the timeout: ${describe(cause)}`,
@@ -249,42 +426,141 @@ export const nativeTesting = (distribution: Distribution): NativeTesting => {
         await sleep(200);
       }
     } catch (cause) {
+      stopping = true;
+      const child = generation?.child;
+      let reapFailed = false;
       if (child !== undefined) {
         child.kill("SIGKILL");
-        await exitOf(child);
+        try {
+          await reapChild(child, 5_000);
+        } catch (error) {
+          reapFailed = true;
+          log.push(describe(error));
+        }
       }
       log.push(...(await lastLines(logFile)));
-      await remove();
+      if (!reapFailed) {
+        await remove();
+      }
       throw serverUnavailable(cause, log);
     }
-    const running = child;
+    if (generation === undefined) {
+      await remove();
+      throw serverUnavailable(new Error("mysqld was not spawned"));
+    }
     return {
       ...(basedir === undefined ? {} : { cacheDirectory: basedir }),
       connection,
+      datadir,
       directory,
+      restartCount: () => restartCount,
       socket,
       startupMs: performance.now() - started,
-      stop: async () => {
-        const exited = exitOf(running);
-        try {
-          const client = await mysql2.createConnection(connection());
-          await client.query("SHUTDOWN").finally(() => client.end().catch(() => undefined));
-        } catch {
-          running.kill("SIGTERM");
+      stop: async (stopOptions: StopOptions = {}) => {
+        const current = generation;
+        if (current === undefined) {
+          return;
         }
-        // An abortable timer, so that a prompt exit does not keep the process alive for 30 s.
-        const timer = new AbortController();
-        const timeout = sleep(30_000, undefined, { signal: timer.signal }).then(
-          () => running.kill("SIGKILL"),
-          () => undefined,
-        );
-        await Promise.race([exited, timeout]);
-        await exited;
-        timer.abort();
-        await remove();
+        const child = current.child;
+        const exitBeforeStop =
+          definitiveExit !== undefined || child.exitCode !== null || child.signalCode !== null;
+        stopping = true;
+        let terminationIssued = false;
+        let exitBeforeTermination = exitBeforeStop;
+        void current.exited.then(() => {
+          if (!terminationIssued) {
+            exitBeforeTermination = true;
+          }
+        });
+        const raceExit = <A>(operation: Promise<A>): Promise<A | typeof exitMarker> =>
+          Promise.race<A | typeof exitMarker>([
+            operation,
+            current.exited.then((): typeof exitMarker => exitMarker),
+          ]);
+        const deadline = performance.now() + 30_000;
+        const remaining = () => Math.max(1, deadline - performance.now());
+        let client: Connection | undefined;
+        let failure: unknown;
+        let operationFailure: Error | undefined;
+        let reaped = false;
+        let timedOut = false;
+        const kill = (signal: "SIGKILL" | "SIGTERM") => {
+          if (
+            !terminationIssued &&
+            (definitiveExit !== undefined || child.exitCode !== null || child.signalCode !== null)
+          ) {
+            exitBeforeTermination = true;
+          }
+          terminationIssued = true;
+          child.kill(signal);
+        };
+        try {
+          const pending = mysql2.createConnection(connection());
+          const connected = await within(raceExit(pending), remaining(), () => {
+            timedOut = true;
+            operationFailure = new Error(`${daemon} did not stop within 30 s`);
+            void pending.then(
+              (late) => late.destroy(),
+              () => undefined,
+            );
+            kill("SIGKILL");
+          });
+          if (connected !== timeoutMarker && connected !== exitMarker) {
+            client = connected;
+            terminationIssued = true;
+            const query = client.query("SHUTDOWN");
+            await within(raceExit(query), remaining(), () => {
+              timedOut = true;
+              operationFailure = new Error(`${daemon} did not stop within 30 s`);
+              client?.destroy();
+              kill("SIGKILL");
+            });
+          }
+        } catch (error) {
+          if (operationFailure === undefined) {
+            kill("SIGTERM");
+          } else {
+            failure = error;
+          }
+        }
+        try {
+          let reap = await within(current.exited, timedOut ? 5_000 : remaining(), () => {
+            if (!timedOut) {
+              kill("SIGKILL");
+            }
+          });
+          if (reap === timeoutMarker && !timedOut) {
+            reap = await within(current.exited, 5_000, () => {});
+          }
+          if (reap === timeoutMarker) {
+            failure = new Error(`${daemon} did not exit after SIGKILL`);
+          } else {
+            reaped = true;
+            if (operationFailure !== undefined) {
+              failure = operationFailure;
+            }
+            if (stopOptions.expect === "live" && exitBeforeTermination) {
+              failure = new Error(`${daemon} exited before stop-induced termination`);
+            }
+            if (stopOptions.expect === "exit" && !exitBeforeStop) {
+              failure = new Error(`${daemon} had not exited before cleanup`);
+            }
+          }
+        } catch (error) {
+          failure = error;
+        } finally {
+          client?.destroy();
+          if (reaped && (stopOptions.remove ?? true)) {
+            await remove();
+          }
+        }
+        if (failure !== undefined) {
+          throw failure;
+        }
       },
       target: (database) =>
         `${urlScheme}://root@localhost/${encodeURIComponent(database)}?${new URLSearchParams({ socket })}`,
+      waitForExit,
     };
   };
 
@@ -372,11 +648,7 @@ export const nativeTesting = (distribution: Distribution): NativeTesting => {
   };
 };
 
-export const {
-  externalCluster,
-  nativeServer,
-  offReason,
-  resolveServerConfig,
-  serverUnavailable,
-  startEmbedded,
-} = nativeTesting(mysql);
+const mysqlTesting = nativeTesting(mysql);
+export const { externalCluster, nativeServer, offReason, resolveServerConfig, serverUnavailable } =
+  mysqlTesting;
+export const startEmbedded = mysqlTesting.startEmbedded as StartMysqlEmbedded;

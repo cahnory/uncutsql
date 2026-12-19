@@ -4,7 +4,7 @@
 
 /** One syntax form: a statement, a clause, an option or one alternative of a rule. */
 export interface Item {
-  /** PostgreSQL: SQL run on the admin database after each probe, for cluster-wide objects. */
+  /** PostgreSQL and MySQL: SQL run on the admin connection after each probe, for server-wide objects. */
   readonly cleanup?: string;
   /** What the form is, as the engine documentation names it (`CREATE TABLE … STRICT`). */
   readonly form: string;
@@ -14,6 +14,8 @@ export interface Item {
    * as one migration document (ADR 0055 Decision 2.2). Checked on the engine where it can be.
    */
   readonly openTransaction?: true;
+  /** MySQL only: why every probe needs a disposable server of its own. */
+  readonly ownServer?: string;
   /**
    * Example SQL, one per variant the engine grammar distinguishes (each optional keyword, each
    * alternative). Each probe is valid on the engine after `setup`. Only probes are parsed.
@@ -39,7 +41,7 @@ export interface Section {
 }
 
 export interface Catalog {
-  readonly dialect: "postgresql" | "sqlite";
+  readonly dialect: "mysql" | "postgresql" | "sqlite";
   /** The engine and version the catalog describes. */
   readonly engine: string;
   readonly sections: readonly Section[];
@@ -67,6 +69,12 @@ export const catalogProblems = (catalog: Catalog): string[] => {
       }
       if (item.openTransaction && item.setup === undefined) {
         problems.push(`openTransaction without setup in ${where}`);
+      }
+      if (item.ownServer !== undefined && item.skipNative !== undefined) {
+        problems.push(`ownServer with skipNative in ${where}`);
+      }
+      if (item.ownServer !== undefined && catalog.dialect !== "mysql") {
+        problems.push(`ownServer outside the MySQL catalog in ${where}`);
       }
       const texts = [
         ...item.probes.map((sql) => ({ kind: "probe", sql })),

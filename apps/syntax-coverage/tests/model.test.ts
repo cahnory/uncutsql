@@ -23,6 +23,16 @@ type Fixture = { code?: string; outcome: ModelOutcome; probe: string; setup?: st
 // One fixture per outcome, plus one per refused-by-design code (ADR 0036 `IgnoredIfNotExists`).
 // PostgreSQL has no form that replays as `OpaqueStatement` yet, so it has no such fixture.
 const fixtures: Record<Catalog["dialect"], readonly Fixture[]> = {
+  mysql: [
+    { outcome: "modelled", probe: "CREATE TABLE t (a INT);" },
+    { code: "UndeclaredTable", outcome: "defect", probe: "DROP TABLE missing;" },
+    {
+      outcome: "blocked by setup",
+      probe: "CREATE TABLE t (a INT);",
+      setup: "SET @cov_setup = 1;",
+    },
+    { outcome: "not parsed", probe: "SELECT 1;" },
+  ],
   postgresql: [
     { code: "UndeclaredTable", outcome: "defect", probe: "DROP TABLE missing;" },
     {
@@ -67,7 +77,10 @@ const fixtures: Record<Catalog["dialect"], readonly Fixture[]> = {
   ],
 };
 
-for (const dialect of ["sqlite", "postgresql"] as const) {
+const validProbe = (dialect: Catalog["dialect"], value: number) =>
+  dialect === "mysql" ? `CREATE TABLE probe_${value} (a INT);` : `SELECT ${value};`;
+
+for (const dialect of Object.keys(fixtures) as Catalog["dialect"][]) {
   for (const { code, outcome, probe, setup } of fixtures[dialect]) {
     test(`${dialect}: ${outcome}${code === undefined ? "" : ` (${code})`}`, () => {
       const model = one(dialect, probe, setup);
@@ -79,7 +92,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
 
   test(`${dialect}: a setup statement that fails to replay blocks every probe of the form`, () => {
     const model = modelsOf(dialect, {
-      probes: ["SELECT 1;", "SELECT 2;", "THIS IS NOT SQL;"],
+      probes: [validProbe(dialect, 1), validProbe(dialect, 2), "THIS IS NOT SQL;"],
       setup: "CREATE TABLE ok (a integer); DROP TABLE missing;",
     });
     assert.deepEqual(
@@ -93,7 +106,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
 
   test(`${dialect}: a setup that does not parse blocks every probe of the form`, () => {
     const model = modelsOf(dialect, {
-      probes: ["SELECT 1;", "SELECT 2;"],
+      probes: [validProbe(dialect, 1), validProbe(dialect, 2)],
       setup: "THIS IS NOT SQL;",
     });
     assert.deepEqual(
@@ -106,7 +119,7 @@ for (const dialect of ["sqlite", "postgresql"] as const) {
 
   test(`${dialect}: one failing probe does not change the next`, () => {
     const model = modelsOf(dialect, {
-      probes: ["DROP TABLE missing;", "SELECT 1;"],
+      probes: ["DROP TABLE missing;", validProbe(dialect, 1)],
     });
     assert.deepEqual(
       model.map(({ outcome }) => outcome),
