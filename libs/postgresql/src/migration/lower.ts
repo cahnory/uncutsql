@@ -5303,7 +5303,10 @@ export const lowerMigration = (
     }
     pendingLanguages.clear();
     // An added access method follows its handler function and precedes the work that uses it.
-    early.push(...methods.creates, ...conversions.creates);
+    early.push(...methods.creates);
+    // A conversion is created after the conversion drops and any recreated function, so a
+    // conversion the planner recreates under the same name is not created before its drop.
+    operations.push(...conversions.creates);
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);

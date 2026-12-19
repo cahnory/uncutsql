@@ -98,6 +98,26 @@ test("a conversion whose function is recreated is dropped and created around it"
   assert.ok(lines.findIndex((line) => line.startsWith("CREATE FUNCTION")) < create);
 });
 
+test("a phased migration drops a conversion before creating it around a changed function", () => {
+  // The column drop is answered `migrate`, which makes the migration phased.
+  const before = modelOf(
+    `${make("cf")} ${make("cf3")} CREATE CONVERSION c1 FOR 'LATIN1' TO 'UTF8' FROM cf;
+     CREATE TABLE t (a integer, c integer);`,
+  );
+  const after = modelOf(
+    `${make("cf")} ${make("cf3")} CREATE CONVERSION c1 FOR 'LATIN1' TO 'UTF8' FROM cf3;
+     CREATE TABLE t (a integer);`,
+  );
+  const up = upMigration(before, after, { "public.t.c": { action: "migrate" } });
+  assert.ok(typeof up !== "string", String(up));
+  const lines = Effect.runSync(script(up, before, after))
+    .split("\n")
+    .map((line) => line.replace(/\(.*$/, ""));
+  const drop = lines.indexOf("DROP CONVERSION public.c1;");
+  const create = lines.findIndex((line) => line.startsWith("CREATE CONVERSION public.c1"));
+  assert.ok(drop >= 0 && create > drop, lines.join("\n"));
+});
+
 test("a schema without conversions writes none, and a model with them writes them back", async () => {
   const model = modelOf(`${functions} CREATE CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM cf;`);
   const statements = await Effect.runPromise(fromDatabaseSchema(model));
