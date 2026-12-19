@@ -640,6 +640,14 @@ import type {
   TemporaryTable,
 } from "./model/temporary-tables.ts";
 import {
+  clauseTransforms,
+  cycleFunctions,
+  functionsOf,
+  orderWithTransforms,
+  withoutClause,
+} from "./model/transform-order.ts";
+import { transformStatements } from "./model/transform-statements.ts";
+import {
   resolveRoutineTransforms,
   resolveTransformFunction,
   transformFunctionProblem,
@@ -11999,7 +12007,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderConversions(model.conversions ?? []) as unknown as SchemaValue,
       orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
     ) &&
-    // Transforms are not written yet (PGC-02-9): a model that holds one is refused, not dropped.
+    // Transforms are written by type and language.
     schemaValueEqual(
       [...(model.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
       [...(restored.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
@@ -12072,6 +12080,10 @@ export const fromDatabaseSchema = (
     const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
     if ("error" in accessMethodWritten) {
       return yield* refuse(accessMethodWritten.error);
+    }
+    const transformWritten = transformStatements(model.transforms ?? []);
+    if ("error" in transformWritten) {
+      return yield* refuse(transformWritten.error);
     }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
@@ -12240,27 +12252,82 @@ export const fromDatabaseSchema = (
     );
     // A function whose body reads a relation follows the tables and views (`lateFunctionKeys`).
     const lateKeys = lateFunctionKeys(orderedFunctions);
-    const writtenFunctions = yield* Effect.forEach(
-      publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
-      (item) =>
-        Effect.map(routineSyntax(item, declared), (created) => ({
+    // Functions on a cycle through transforms are written without their clause, then replaced with it
+    // (ADR 0073 Decision 6.9).
+    const stagedFunctions = cycleFunctions(orderedFunctions, model.transforms ?? []);
+    const sourceFunctions = publicNames.size
+      ? qualifyBuiltinCalls(orderedFunctions, publicNames)
+      : orderedFunctions;
+    const writtenFunctions = yield* Effect.forEach(sourceFunctions, (item) =>
+      Effect.map(
+        routineSyntax(
+          stagedFunctions.has(functionKey(item)) ? withoutClause(item) : item,
+          declared,
+        ),
+        (created) => ({
           late: lateKeys.has(functionKey(item)),
           statements: [created, ...functionOwner(item), ...functionComments(item)],
-        })),
+        }),
+      ),
     );
-    // A language follows the functions it names and precedes the first routine written in it.
-    const pendingLanguages = new Map(languageWritten.byName);
-    const withLanguages = writtenFunctions.map((item, at) => {
-      const name = orderedFunctions[at]!.definition["language"];
-      const own = typeof name === "string" ? pendingLanguages.get(name) : undefined;
-      pendingLanguages.delete(name as string);
-      return { ...item, statements: [...(own ?? []), ...item.statements] };
-    });
-    const functions = [
-      ...withLanguages.filter((item) => !item.late).map((item) => item.statements),
-      [...pendingLanguages.values()].flat(),
-    ];
-    const lateFunctions = withLanguages.filter((item) => item.late).map((item) => item.statements);
+    const completions = yield* Effect.forEach(
+      sourceFunctions.filter((item) => stagedFunctions.has(functionKey(item))),
+      (item) =>
+        Effect.map(
+          routineSyntax(item, declared),
+          (created) => [functionKey(item), { ...created, orReplace: true } as Statement] as const,
+        ),
+    );
+    const completionOf = new Map(completions);
+    // A language follows the functions it names and precedes the first routine written in it; one
+    // that holds a transform is its own step, ahead of the transform.
+    const transformLanguages = new Set((model.transforms ?? []).map((item) => item.language));
+    const standaloneLanguages = new Map(
+      [...languageFunctionNames(model.languages ?? [])].filter(([name]) =>
+        transformLanguages.has(name),
+      ),
+    );
+    const pendingLanguages = new Map(
+      [...languageWritten.byName].filter(([name]) => !standaloneLanguages.has(name)),
+    );
+    const indexOf = new Map(orderedFunctions.map((item, at) => [item, at] as const));
+    const lateTransforms = new Set(
+      (model.transforms ?? [])
+        .filter((item) =>
+          functionsOf(item, orderedFunctions).some((fn) => lateKeys.has(functionKey(fn))),
+        )
+        .map((item) => transformId(item.type, item.language)),
+    );
+    const earlyGroups: (readonly Statement[])[] = [];
+    const lateGroups: (readonly Statement[])[] = [];
+    for (const step of orderWithTransforms({
+      functions: orderedFunctions,
+      languages: standaloneLanguages,
+      staged: stagedFunctions,
+      transforms: model.transforms ?? [],
+    })) {
+      if (step._ === "language") {
+        earlyGroups.push(languageWritten.byName.get(step.name) ?? []);
+      } else if (step._ === "transform") {
+        const id = transformId(step.transform.type, step.transform.language);
+        (lateTransforms.has(id) ? lateGroups : earlyGroups).push([transformWritten.byId.get(id)!]);
+      } else if (step._ === "complete") {
+        const late =
+          lateKeys.has(functionKey(step.fn)) ||
+          clauseTransforms(step.fn).some((id) => lateTransforms.has(id));
+        (late ? lateGroups : earlyGroups).push([completionOf.get(functionKey(step.fn))!]);
+      } else {
+        const item = writtenFunctions[indexOf.get(step.fn)!]!;
+        const name = step.fn.definition["language"];
+        const own = typeof name === "string" ? pendingLanguages.get(name) : undefined;
+        if (typeof name === "string") {
+          pendingLanguages.delete(name);
+        }
+        (item.late ? lateGroups : earlyGroups).push([...(own ?? []), ...item.statements]);
+      }
+    }
+    const functions = [...earlyGroups, [...pendingLanguages.values()].flat()];
+    const lateFunctions = lateGroups;
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = yield* indexWritings(tables);

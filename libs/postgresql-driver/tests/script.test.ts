@@ -199,6 +199,10 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE ACCESS METHOD am TYPE INDEX HANDLER pg_catalog.bthandler",
     "DROP ACCESS METHOD am",
     "DROP ACCESS METHOD IF EXISTS am",
+    // ADR 0073 Decision 6.4: transforms, created, replaced and dropped.
+    "CREATE TRANSFORM FOR integer LANGUAGE plpgsql (FROM SQL WITH FUNCTION app.f(internal))",
+    "CREATE OR REPLACE TRANSFORM FOR integer LANGUAGE plpgsql (TO SQL WITH FUNCTION app.g(internal))",
+    "DROP TRANSFORM FOR integer LANGUAGE plpgsql",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",

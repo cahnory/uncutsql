@@ -87,6 +87,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     sequences,
     statistics,
     tables,
+    transforms,
     triggers,
     types,
     views,
@@ -119,6 +120,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("triggers", triggers),
     ...optional("statistics", statistics),
     ...optional("accessMethods", accessMethods),
+    ...optional("transforms", transforms),
     ...optional("languages", languages),
   };
 };
@@ -163,6 +165,7 @@ export const unitAddresses = (): string => {
     own("pg_statistic_ext"),
     own("pg_language"),
     own("pg_am"),
+    own("pg_transform"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];
   return addresses.join("\n    UNION ALL ");

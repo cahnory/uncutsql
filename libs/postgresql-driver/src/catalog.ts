@@ -193,6 +193,9 @@ const queries = (scope: readonly string[]) => ({
       p.proparallel::text AS parallel, p.procost::text AS cost, p.prorows::text AS rows,
       p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body,
       p.probin AS "objectFile", pg_get_function_sqlbody(p.oid) AS "sqlBody",
+      -- ADR 0073 Decision 6.7: the types of TRANSFORM FOR TYPE, in stored order, repeats kept.
+      (SELECT string_agg(format_type(u.type, NULL), ',' ORDER BY u.i)
+        FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS transforms,
       (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.proname)
         FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
         WHERE s.oid = p.prosupport) AS support,
@@ -307,6 +310,18 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY 1, 2`,
+  // ADR 0073 Decision 2.1: user transforms (not extension members) by type and language, with their
+  // functions as `schema.name` (NULL when absent).
+  transforms: `
+    SELECT format_type(tr.trftype, NULL) AS type, l.lanname AS language,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trffromsql) AS "fromSql",
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trftosql) AS "toSql"
+    FROM pg_transform tr
+    JOIN pg_language l ON l.oid = tr.trflang
+    WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+    ORDER BY format_type(tr.trftype, NULL) COLLATE "C", l.lanname COLLATE "C"`,
   // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
   // table and the deferral options; `extensions` are those the trigger depends on (type x).
   triggers: `

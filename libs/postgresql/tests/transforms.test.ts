@@ -320,9 +320,9 @@ test("generate writes the resolved types back, and nothing for a routine without
   const plain = model("CREATE FUNCTION r() RETURNS integer LANGUAGE sql AS 'select 1';");
   assert.ok(!syntax(plain).includes("TRANSFORM"));
   assert.ok(!("postgresql:transforms" in plain.functions![0]!.definition));
-  // Transforms are not written until PGC-02-9: a model that holds one is refused, not dropped.
+  // The model with its transforms is written back and replays to the same model (PGC-02-9).
   assert.ok(
-    Result.isFailure(
+    Result.isSuccess(
       Effect.runSync(Effect.result(fromDatabaseSchema(JSON.parse(JSON.stringify(withClause))))),
     ),
   );

@@ -146,7 +146,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
       "security definer": "securityDefiner",
       ...sameNames("leakproof", "parallel", "cost", "rows"),
       "returns set": "returnsSet",
-      ...sameNames("configuration", "body", "support", "role"),
+      ...sameNames("configuration", "body", "support", "role", "transforms"),
       "object file": "objectFile",
       "SQL body": "sqlBody",
     },
@@ -162,6 +162,12 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("name"),
     attributes: sameNames("kind", "handler"),
     kind: () => "access method",
+  },
+  transforms: {
+    ...columns("type", "language"),
+    attributes: { "FROM SQL": "fromSql", "TO SQL": "toSql" },
+    kind: () => "transform",
+    name: (row) => `for ${row["type"]} language ${row["language"]}`,
   },
   statistics: {
     ...columns("schema", "name"),

@@ -76,6 +76,7 @@ import type {
   AlterStatisticsSetTarget,
   CreateStatistics,
 } from "../codecs/statistics.ts";
+import type { CreateTransform, DropTransform } from "../codecs/transform.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
 
@@ -245,6 +246,10 @@ export type MigrationOperation =
   | { readonly _tag: "AlterLanguage"; readonly statement: AlterLanguageOwner }
   /** Never `IF EXISTS` or `CASCADE`; after the routines written in the language, before its functions. */
   | { readonly _tag: "DropLanguage"; readonly name: string }
+  /** `CREATE TRANSFORM`, or `CREATE OR REPLACE TRANSFORM` when `definition.orReplace` (ADR 0073 Decision 6.4). */
+  | { readonly _tag: "CreateTransform"; readonly definition: CreateTransform }
+  /** Never `IF EXISTS` or `CASCADE`; after the routines that name it, before its functions. */
+  | { readonly _tag: "DropTransform"; readonly statement: DropTransform }
   /** `CREATE VIEW`, or `CREATE OR REPLACE VIEW` when `definition.orReplace` (ADR 0061 Decision 3.2). */
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */

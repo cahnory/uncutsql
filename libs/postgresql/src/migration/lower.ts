@@ -94,6 +94,7 @@ import { hasDerivedName, indexWritings, writingKey } from "../model/partition-in
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
 import { isPartitioned } from "../model/partitioning.ts";
+import { transformId, transformText, transformUsers } from "../model/routine-transforms.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
   accessMethodOf,
@@ -110,6 +111,13 @@ import {
   tableAdditionConstraints,
   tableSyntax,
 } from "../model/tables.ts";
+import {
+  clauseTransforms,
+  cycleFunctions,
+  functionsOf,
+  orderWithTransforms,
+  withoutClause,
+} from "../model/transform-order.ts";
 import { triggerStateOf, withTriggerState } from "../model/trigger-states.ts";
 import {
   orderTriggers,
@@ -222,6 +230,7 @@ import { schemaRename } from "./schema-renames.ts";
 import { statisticsOperations } from "./statistics.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
+import { transformOperations } from "./transforms.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
@@ -4400,6 +4409,31 @@ export const lowerMigration = (
         return yield* fail(refused);
       }
     }
+    // Transforms (ADR 0073 Decisions 2.5 and 6.9): written with the functions, dropped with them.
+    const transforms = transformOperations({ after, procedures });
+    {
+      // A transform that stays names functions this migration cannot recreate before it can change it.
+      const refused = (before.transforms ?? []).flatMap((item): MigrationDiagnostic[] => {
+        if (transforms.drops.has(transformId(item.type, item.language))) {
+          return [];
+        }
+        const named = functionsOf(item, beforeFunctions).find((fn) =>
+          earlyFunctionDrops.has(functionKey(fn)),
+        );
+        return named === undefined
+          ? []
+          : [
+              {
+                code: "UnsupportedFunction",
+                message: `Function ${functionText(named)} is run by ${transformText(item)}, and this migration recreates it before it can change the transform; change them in separate migrations`,
+                table: resolvedIdentity(named.identity),
+              },
+            ];
+      });
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
     const createdTables = parentsFirst(
       after.tables.filter((table) => created.has(resolvedTableKey(table.identity))),
@@ -4893,19 +4927,66 @@ export const lowerMigration = (
         }
       }
     };
+    // A dropped transform goes after the routines that name it and before the functions it runs; one
+    // whose functions all stay is dropped at the end of phase 9b (ADR 0073 Decisions 2.5 and 6.9).
+    const pendingTransformDrops = new Map(transforms.drops);
+    const beforeCycle = cycleFunctions(beforeFunctions, before.transforms ?? []);
     const dropFunctions = (keys: ReadonlySet<string>) =>
       Effect.gen(function* () {
         const listed = beforeFunctions.filter(
           (fn) => keys.has(functionKey(fn)) && !droppedFunctions.has(functionKey(fn)),
         );
         if (listed.length) {
+          const goneBefore = new Set(droppedFunctions);
           listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
+          // The transforms that run a function dropped now: their users are dropped first, and a
+          // function on a cycle through them is replaced without its clause (Decision 6.9).
+          const relevant = [...pendingTransformDrops].filter(
+            ([, { transform }]) => functionsOf(transform, listed).length > 0,
+          );
+          const staging = new Map<string, DatabaseFunction>();
+          const usersNow = new Set<string>();
+          const blocked: MigrationDiagnostic[] = [];
+          for (const [, { transform }] of relevant) {
+            for (const user of transformUsers(beforeFunctions, transform)) {
+              const key = functionKey(user);
+              if (goneBefore.has(key)) {
+                continue;
+              }
+              if (beforeCycle.has(key)) {
+                staging.set(key, user);
+              } else if (droppedFunctions.has(key)) {
+                usersNow.add(key);
+              } else {
+                blocked.push({
+                  code: "UnsupportedFunction",
+                  message: `Function ${functionText(user)} names ${transformText(transform)}, which this migration drops before it can change the function; change them in separate migrations`,
+                  table: resolvedIdentity(user.identity),
+                });
+              }
+            }
+          }
+          if (blocked.length) {
+            return yield* fail(blocked);
+          }
+          for (const user of staging.values()) {
+            operations.push({
+              _tag: "CreateFunction",
+              definition: {
+                ...(yield* routineSyntax(withoutClause(user), declared)),
+                orReplace: true,
+              },
+            });
+          }
           const ordered = (orderFunctions(listed, beforeLanguageFunctions) ?? listed).toReversed();
           const inDropped = (fn: DatabaseFunction) =>
             typeof fn.definition["language"] === "string" &&
             pendingLanguageDrops.has(fn.definition["language"]);
-          const routines = ordered.filter((fn) => !isAggregate(fn) && inDropped(fn));
-          const rest = ordered.filter((fn) => !isAggregate(fn) && !inDropped(fn));
+          const isUser = (fn: DatabaseFunction) => usersNow.has(functionKey(fn));
+          const routines = ordered.filter(
+            (fn) => !isAggregate(fn) && (inDropped(fn) || isUser(fn)),
+          );
+          const rest = ordered.filter((fn) => !isAggregate(fn) && !inDropped(fn) && !isUser(fn));
           // An aggregate is dropped before the functions it names, with `DROP AGGREGATE`.
           const groups = [ordered.filter(isAggregate), routines];
           for (const group of groups) {
@@ -4915,6 +4996,10 @@ export const lowerMigration = (
                 functions: yield* Effect.forEach(group, functionSignature),
               });
             }
+          }
+          for (const [id, { operation }] of relevant) {
+            operations.push(operation);
+            pendingTransformDrops.delete(id);
           }
           dropLanguages(listed);
           if (rest.length) {
@@ -5050,7 +5135,77 @@ export const lowerMigration = (
           recreatedFunctions.has(key) || replacedInPlace.has(key) ? [fn] : [],
         ),
       ];
-      for (const fn of orderFunctions(written, afterLanguageFunctions) ?? written) {
+      const orderedWritten = orderFunctions(written, afterLanguageFunctions) ?? written;
+      // A function on a cycle through transforms is written without its clause until the transforms
+      // its clause names exist, unless those exist already (ADR 0073 Decision 6.9).
+      const beforeKeys = new Set(beforeFunctions.map(functionKey));
+      const beforeTransformIds = new Set(
+        (before.transforms ?? []).map((item) => transformId(item.type, item.language)),
+      );
+      const onCycle = cycleFunctions([...afterFunctions.values()], after.transforms ?? []);
+      const staged = new Set(
+        orderedWritten
+          .filter((fn) => {
+            const key = functionKey(fn);
+            return (
+              onCycle.has(key) &&
+              alteredFunctions.get(key) === undefined &&
+              (!beforeKeys.has(key) ||
+                recreatedFunctions.has(key) ||
+                clauseTransforms(fn).some((id) => !beforeTransformIds.has(id)))
+            );
+          })
+          .map(functionKey),
+      );
+      const transformLanguages = new Set(
+        [...transforms.writes.values()].map(({ transform }) => transform.language),
+      );
+      const standalone = new Map(
+        [...afterLanguageFunctions].filter(
+          ([name]) => pendingLanguages.has(name) && transformLanguages.has(name),
+        ),
+      );
+      const transformLists = new Map<string, MigrationOperation[]>();
+      const listFor = (keys: readonly (readonly MigrationOperation[] | undefined)[]) =>
+        [lateCreates, operations, early].find((item) => keys.includes(item)) ?? early;
+      for (const step of orderWithTransforms({
+        existing: transforms.replaced,
+        functions: orderedWritten,
+        languages: standalone,
+        staged,
+        transforms: [...transforms.writes.values()].map(({ transform }) => transform),
+      })) {
+        if (step._ === "language") {
+          const names = standalone.get(step.name) ?? [];
+          listFor(
+            orderedWritten
+              .filter((fn) => names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])))
+              .map((fn) => listOf.get(functionKey(fn))),
+          ).push(...pendingLanguages.get(step.name)!);
+          pendingLanguages.delete(step.name);
+          continue;
+        }
+        if (step._ === "transform") {
+          const id = transformId(step.transform.type, step.transform.language);
+          const list = listFor(
+            functionsOf(step.transform, orderedWritten).map((fn) => listOf.get(functionKey(fn))),
+          );
+          list.push(transforms.writes.get(id)!.operation);
+          transformLists.set(id, list);
+          continue;
+        }
+        if (step._ === "complete") {
+          const list = listFor([
+            listOf.get(functionKey(step.fn)),
+            ...clauseTransforms(step.fn).map((id) => transformLists.get(id)),
+          ]);
+          list.push({
+            _tag: "CreateFunction",
+            definition: { ...(yield* routineSyntax(step.fn, declared)), orReplace: true },
+          });
+          continue;
+        }
+        const { fn } = step;
         const key = functionKey(fn);
         writtenFunctions.add(key);
         const list = lateAfter.has(key)
@@ -5060,7 +5215,11 @@ export const lowerMigration = (
             : early;
         // A language precedes the first routine written in it, and follows the functions it names.
         const language = fn.definition["language"];
-        if (typeof language === "string" && pendingLanguages.has(language)) {
+        if (
+          typeof language === "string" &&
+          pendingLanguages.has(language) &&
+          !standalone.has(language)
+        ) {
           list.push(...pendingLanguages.get(language)!);
           pendingLanguages.delete(language);
         }
@@ -5069,7 +5228,7 @@ export const lowerMigration = (
           list.push({
             _tag: "CreateFunction",
             definition: {
-              ...(yield* routineSyntax(fn, declared)),
+              ...(yield* routineSyntax(step.staged ? withoutClause(fn) : fn, declared)),
               orReplace: replacedInPlace.has(key),
             },
           });
@@ -5145,6 +5304,9 @@ export const lowerMigration = (
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
+    // A dropped transform whose functions all stay is dropped once its routines are gone.
+    operations.push(...[...pendingTransformDrops.values()].map(({ operation }) => operation));
+    pendingTransformDrops.clear();
     // A dropped language whose functions all stay is dropped once its routines are gone.
     operations.push(...pendingLanguageDrops.values());
     pendingLanguageDrops.clear();
@@ -5467,6 +5629,7 @@ export const lowerMigration = (
             ...statistics.writes,
             ...eventTriggers.writes,
             ...[...languages.writes.values()].flat(),
+            ...[...transforms.writes.values()].map(({ operation }) => operation),
             ...methods.creates,
             ...[...methods.recreates.values()].map((item) => item.create),
           ],

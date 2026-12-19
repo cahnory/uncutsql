@@ -436,6 +436,10 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.createLanguage.encode(operation.definition);
       case "AlterLanguage":
         return yield* grammar.alterLanguage.encode(operation.statement);
+      case "CreateTransform":
+        return yield* grammar.createTransform.encode(operation.definition);
+      case "DropTransform":
+        return yield* grammar.dropTransform.encode(operation.statement);
       case "DropLanguage":
         return yield* grammar.dropLanguage.encode({ _tag: "DropLanguage", name: operation.name });
       case "CreateView":

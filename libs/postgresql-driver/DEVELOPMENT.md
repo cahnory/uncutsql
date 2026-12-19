@@ -672,11 +672,11 @@ the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omit
 defaults are `true` (presence only) and the body is `prosrc` verbatim.
 
 - Refused, each as `Unsupported live schema object …`: `aggregate s.f`,
-  `event_trigger function s.f`, and `function s.f` followed by `with TRANSFORM`,
+  `event_trigger function s.f`, and `function s.f` followed by
   `with polymorphic type anyarray`, `with argument type t` or `with result type t` (outside the
   column type list; `record` needs two `OUT` or `TABLE` columns), `with an empty or unreadable
   search_path` or `with an argument default reading a sequence`. See Routines (PGO-06-8) for what
-  is read.
+  is read. A routine's `TRANSFORM FOR TYPE` is read from `protrftypes` into `postgresql:transforms`, and the `pg_transform` rows that no extension owns into the model's `transforms`; the fingerprint has a `transforms` entry and a `transforms` attribute on functions (ADR 0073 Decisions 2.1 and 6.7, PGC-02-9).
 - Extension-owned functions are excluded (see Managed scope).
 - `proconfig` is the model's `set` object, each parameter's text as stored (PGO-06-1); a `search_path` is checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`

@@ -35,7 +35,7 @@ import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
-import { lateFunctionKeys } from "./model/functions.ts";
+import { lateFunctionKeys, typeValue } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
@@ -43,6 +43,7 @@ import type { IndexWriting } from "./model/partition-index-writing.ts";
 import { keyParents } from "./model/partition-indexes.ts";
 import { partitionKeyModel } from "./model/partitioning.ts";
 import { partitionLinkOf } from "./model/partitions.ts";
+import { transformId } from "./model/routine-transforms.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { withoutQualifiers } from "./model/statistics.ts";
@@ -990,6 +991,25 @@ const assignment = (
         : [],
     ),
   );
+  // A transform is written with the function it runs; the position keeps the last one a clause names.
+  const transforms = new Map(
+    statements.flatMap((item, at) => {
+      if (item._tag !== "CreateTransform") {
+        return [];
+      }
+      const run = item.fromSql ?? item.toSql;
+      return [
+        [
+          transformId(typeValue(item.type as never, []), item.language),
+          {
+            at,
+            category:
+              run === undefined ? category("5-functions") : functionCategory(run.name, run.schema),
+          },
+        ] as const,
+      ];
+    }),
+  );
   // Statistics are written with their table (a comment names the statistics only).
   const statisticsTables = new Map(
     statements.flatMap((item) =>
@@ -1080,8 +1100,23 @@ const assignment = (
       case "CreateSequence":
         return category("4-sequences");
       case "CreateAggregate":
-      case "CreateFunction":
         return functionCategory(statement.name, statement.schema);
+      case "CreateFunction": {
+        // A function replaced with its clause goes into the part of the last transform it names, right
+        // after that `CREATE TRANSFORM` (ADR 0073 Decision 6.9).
+        const clause = statement.options.find((option) => option._tag === "Transform");
+        const language = statement.options.find((option) => option._tag === "Language");
+        if (statement.orReplace && clause !== undefined && language !== undefined) {
+          const last = clause.types
+            .map((type) => transforms.get(transformId(typeValue(type as never, []), language.name)))
+            .filter((item) => item !== undefined)
+            .toSorted((left, right) => right.at - left.at)[0];
+          if (last !== undefined) {
+            return last.category;
+          }
+        }
+        return functionCategory(statement.name, statement.schema);
+      }
       case "AlterEventTriggerOwner":
       case "AlterEventTriggerRename":
       case "AlterEventTriggerState":
@@ -1098,10 +1133,11 @@ const assignment = (
       case "DropConversion":
         return conversions.get(key(statement.name, statement.schema)) ?? category("5-functions");
       // A transform is written with the function it runs, after it (Decision 6.4 of ADR 0073).
-      case "CreateTransform": {
-        const run = statement.fromSql ?? statement.toSql;
-        return run === undefined ? category("5-functions") : functionCategory(run.name, run.schema);
-      }
+      case "CreateTransform":
+        return (
+          transforms.get(transformId(typeValue(statement.type as never, []), statement.language))
+            ?.category ?? category("5-functions")
+        );
       case "DropTransform":
         return category("5-functions");
       case "AlterLanguageOwner":

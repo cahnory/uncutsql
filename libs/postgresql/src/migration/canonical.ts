@@ -43,6 +43,7 @@ import {
 import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
+import { transformText } from "../model/routine-transforms.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
 import {
   alterSequenceSyntax,
@@ -54,6 +55,7 @@ import {
 import { byStatistics, statisticsStatements } from "../model/statistics.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
+import { transformStatements } from "../model/transform-statements.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -1290,6 +1292,14 @@ export const canonicalDatabaseSchema = (
     const accessMethods = [...(model.accessMethods ?? [])].toSorted((left, right) =>
       compareCodePoints(left.name, right.name),
     );
+    // Checks the shape of every transform before it is read.
+    const transformWritten = transformStatements(model.transforms ?? []);
+    if ("error" in transformWritten) {
+      return yield* refuse(transformWritten.error);
+    }
+    const transforms = [...(model.transforms ?? [])].toSorted((left, right) =>
+      compareCodePoints(transformText(left), transformText(right)),
+    );
     // Checks the shape of every rule before it is read.
     yield* ruleStatements(model);
     const rules = [...(model.rules ?? [])].toSorted(byRule);
@@ -1315,6 +1325,7 @@ export const canonicalDatabaseSchema = (
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
+      ...(transforms.length ? { transforms } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),

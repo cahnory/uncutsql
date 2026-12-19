@@ -10,6 +10,7 @@ import type {
   DatabaseExternals,
   DatabaseFunction,
   DatabaseSchema,
+  DatabaseTransform,
   DatabaseTrigger,
   ExtractOptions,
   ExtractResult,
@@ -194,6 +195,8 @@ const entriesOf = (
     `${identity.schema}.${identity.name}`;
   const identified = (item: { readonly identity: { name: string; schema?: string } }) =>
     tableKey(item.identity);
+  const transformKey = ({ language, type }: DatabaseTransform) =>
+    `for ${JSON.stringify(type)} language ${language}`;
   const triggered = ({ name, target }: DatabaseTrigger) =>
     `${target.schema}.${target.name}.${name}`;
   add("schema", model.namespaces, named, named);
@@ -210,6 +213,7 @@ const entriesOf = (
   add("statistics", model.statistics, identified, qualified);
   add("language", model.languages, named, named);
   add("access method", model.accessMethods, named, named);
+  add("transform", model.transforms, transformKey, transformKey);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

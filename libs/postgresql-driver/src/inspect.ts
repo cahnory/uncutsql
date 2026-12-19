@@ -20,6 +20,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -459,7 +460,14 @@ const queries = (scope: readonly string[]) => ({
       (SELECT json_build_object('schema', sn.nspname, 'name', s.proname)
         FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
         WHERE s.oid = p.prosupport) AS support,
+      -- ADR 0073 Decision 6.7: the types of TRANSFORM FOR TYPE, in stored order, repeats kept.
       p.protrftypes IS NOT NULL AS transform,
+      ARRAY(SELECT format_type(u.type, NULL)
+        FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i) ORDER BY u.i) AS "transformTypes",
+      (SELECT json_agg(${extensionTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS "transformExtensionTypes",
+      (SELECT json_agg(${enumTypeOf("u.type")} ORDER BY u.i)
+        FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS "transformEnumTypes",
       ${description("pg_proc", "p.oid")} AS comment
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -759,6 +767,24 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY n.nspname, s.stxname`,
+  // ADR 0073 Decision 2.1: the user transforms, the `pg_transform` rows that are not extension
+  // members: the type, the language and the two functions named by schema and name.
+  transforms: `
+    SELECT ${unitAddress("pg_transform", "tr.oid")} AS unit,
+      format_type(tr.trftype, NULL) AS type,
+      ${extensionTypeOf("tr.trftype")} AS "extensionType", ${enumTypeOf("tr.trftype")} AS "enumType",
+      l.lanname AS language,
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = tr.trffromsql) AS "fromSql",
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = tr.trftosql) AS "toSql",
+      ${description("pg_transform", "tr.oid")} AS comment
+    FROM pg_transform tr
+    JOIN pg_language l ON l.oid = tr.trflang
+    WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+    ORDER BY format_type(tr.trftype, NULL) COLLATE "C", l.lanname COLLATE "C"`,
   // ADR 0027 Decision 5. `tgargs` holds each argument followed by a NUL, so it is read as hex.
   triggers: `
     SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit,
@@ -2035,9 +2061,6 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     }
     const procedure = row["kind"] === "p";
     const language = text(row["language"]);
-    if (row["transform"] === true) {
-      return yield* refuse("with TRANSFORM");
-    }
     const allTypes = strings(row["allTypes"]);
     const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
     const names = strings(row["names"]);
@@ -2141,6 +2164,20 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     const sqlBody = row["sqlBody"] === true;
     // The C form keeps the object file as the body and the symbol as the link symbol.
     const c = language === "c";
+    // `TRANSFORM FOR TYPE`: the stored types, in order, repeats kept (ADR 0073 Decision 6.7).
+    const transformExtensionTypes = (row["transformExtensionTypes"] ?? []) as readonly unknown[];
+    const transformEnumTypes = (row["transformEnumTypes"] ?? []) as readonly unknown[];
+    const transformList: SchemaValue[] = [];
+    for (const [at, formatted] of strings(row["transformTypes"]).entries()) {
+      transformList.push(
+        yield* typeValue(
+          formatted,
+          "argument",
+          transformExtensionTypes[at],
+          transformEnumTypes[at],
+        ),
+      );
+    }
     return {
       // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
       definition: {
@@ -2159,6 +2196,7 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
         ...(cost === defaultCost ? {} : { cost }),
         ...(!setOf || rows === "1000" ? {} : { rows }),
         ...(support === null ? {} : { support }),
+        ...(transformList.length === 0 ? {} : { "postgresql:transforms": transformList }),
         ...(Object.keys(settings).length === 0 ? {} : { set: settings }),
         // A symbol equal to the function name is PostgreSQL's default and is omitted.
         ...(c && text(row["body"]) !== name ? { linkSymbol: text(row["body"]) } : {}),
@@ -2454,6 +2492,27 @@ const accessMethodModel = (row: Row): DatabaseAccessMethod => {
     kind: row["kind"] === "index" ? "index" : "table",
     name: text(row["name"]),
   };
+};
+
+/** The model of a live user transform (ADR 0073 Decision 2.1): its type, language and the functions it names. */
+const transformModel = (row: Row): DatabaseTransform | undefined => {
+  const type = liveType(text(row["type"]), 0, row["extensionType"], row["enumType"]);
+  if (type === undefined) {
+    return undefined;
+  }
+  const reference = (value: unknown) => {
+    const { name, schema } = value as { name: string; schema: string };
+    return { name, schema };
+  };
+  return {
+    ...commentOf(row),
+    definition: {
+      ...(row["fromSql"] === null ? {} : { "postgresql:fromSql": reference(row["fromSql"]) }),
+      ...(row["toSql"] === null ? {} : { "postgresql:toSql": reference(row["toSql"]) }),
+    },
+    language: text(row["language"]),
+    type: type as unknown as SchemaValue,
+  } as DatabaseTransform;
 };
 
 /** The model of a live user language (ADR 0073 Decision 2.1): its functions and `postgresql:trusted` when true. */
@@ -2878,6 +2937,22 @@ const buildModel = (
     const accessMethods = rows.accessMethods
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "access method", accessMethodModel(row), row["name"]));
+    const transforms = rows.transforms
+      .filter((row) => !isOmitted(collection, row))
+      .flatMap((row) => {
+        const model = transformModel(row);
+        return model === undefined
+          ? []
+          : [
+              unitOf(
+                collection,
+                row,
+                "transform",
+                model,
+                `for ${text(row["type"])} language ${text(row["language"])}`,
+              ),
+            ];
+      });
     const languages = rows.languages
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "language", languageModel(row), row["name"]));
@@ -2954,6 +3029,7 @@ const buildModel = (
       ...(statistics.length ? { statistics } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
+      ...(transforms.length ? { transforms } : {}),
     };
   });
 

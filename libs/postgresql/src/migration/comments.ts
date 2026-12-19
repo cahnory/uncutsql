@@ -16,7 +16,7 @@ import type { CommentTarget } from "../codecs/comment.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { defaultComment, functionComments } from "../model/comments.ts";
 import { domainChecks, notNullOf } from "../model/domains.ts";
-import { typeSyntax } from "../model/functions.ts";
+import { typeSyntax, typeValue } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { viewColumns } from "../model/triggers.ts";
 import { isMaterialized } from "../model/views.ts";
@@ -272,6 +272,18 @@ const commentSlots = (phase: CommentPhase) => {
         break;
       case "CreateAccessMethod":
         created.add(slot("accessMethod", operation.definition.name));
+        break;
+      case "CreateTransform":
+        // `CREATE OR REPLACE TRANSFORM` keeps the comment of the transform it replaces.
+        if (operation.definition.orReplace !== true) {
+          created.add(
+            slot(
+              "transform",
+              JSON.stringify(typeValue(operation.definition.type as never, [])),
+              operation.definition.language,
+            ),
+          );
+        }
         break;
       case "CreateLanguage":
         // `CREATE OR REPLACE LANGUAGE` keeps the comment of the language it replaces.

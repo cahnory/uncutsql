@@ -180,7 +180,10 @@ const queries = {
       p.prosecdef AS definer, p.proparallel AS parallel, p.procost AS cost, p.prorows AS rows,
       p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body,
       p.prokind AS kind, p.proleakproof AS leakproof, p.prosupport::regproc::text AS support,
-      pg_get_function_sqlbody(p.oid) AS "sqlBody"
+      pg_get_function_sqlbody(p.oid) AS "sqlBody",
+      (SELECT array_agg(t.oid::regtype::text ORDER BY k.ordinality)
+        FROM unnest(p.protrftypes) WITH ORDINALITY AS k(oid, ordinality)
+        JOIN pg_type t ON t.oid = k.oid) AS transforms
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
@@ -430,6 +433,20 @@ const queries = {
     LEFT JOIN pg_class r ON r.oid = c.reltoastrelid AND c.reltoastrelid <> 0
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  // Transforms (ADR 0073 Decision 2.1): the type, the language and the two functions as
+  // `schema.name`; a routine's `protrftypes` is the `transforms` column of `functions`.
+  transforms: `
+    SELECT tr.trftype::regtype::text AS type, l.lanname AS language,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trffromsql) AS "fromSql",
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trftosql) AS "toSql",
+      obj_description(tr.oid, 'pg_transform') AS comment
+    FROM pg_transform tr
+    JOIN pg_language l ON l.oid = tr.trflang
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_transform'::regclass AND d.objid = tr.oid AND d.deptype = 'e')
     ORDER BY 1, 2`,
   // The triggers with their link to the parent trigger (`tgparentid`) and their state, by table:
   // user triggers by name, the foreign-key sides as `table.constraint:check | action` (their names

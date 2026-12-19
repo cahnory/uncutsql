@@ -195,6 +195,7 @@ native("a database without domains and collations has no row for them in its fin
       "schemas",
       "sequences",
       "statistics",
+      "transforms",
       "triggers",
       "views",
     ]);

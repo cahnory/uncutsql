@@ -335,6 +335,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "language" ||
         (second === "procedural" && third === "language") ||
         (second === "access" && third === "method") ||
+        second === "transform" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
@@ -443,6 +444,8 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
     kind === "trigger" ||
     kind === "function" ||
     kind === "procedure" ||
+    // ADR 0073 Decision 6.4: `CREATE [OR REPLACE] TRANSFORM`.
+    kind === "transform" ||
     (kind === "constraint" && wordAt(tokens, at + 1) === "trigger")
   );
 };
