@@ -1147,6 +1147,10 @@ const assignment = (
       case "CreateOperator":
       case "DropOperator":
         return category("5-functions");
+      // A cast follows its function and its types.
+      case "CreateCast":
+      case "DropCast":
+        return category("5-functions");
       case "AlterLanguageOwner":
       case "AlterLanguageRename":
       case "CreateLanguage":

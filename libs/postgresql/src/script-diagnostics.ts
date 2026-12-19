@@ -38,6 +38,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const eventTriggers = new Set<string>();
   const languages = new Set<string>();
   const operators = new Set<string>();
+  const casts = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -198,6 +199,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.to);
         break;
       }
+      case "CreateCast": {
+        casts.add(`${statement.source.name}>${statement.target.name}`);
+        break;
+      }
       case "CreateOperator": {
         // A link names a shell the statement creates.
         operators.add(statement.name);
@@ -214,6 +219,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     }
   }
   return {
+    casts,
     eventTriggers,
     extensions,
     languages,
@@ -265,6 +271,13 @@ const external = (statements: readonly Statement[]) => {
             ? statement.name
             : undefined;
       return named !== undefined && !names.languages.has(named);
+    }
+    if (code === "UndeclaredCast") {
+      // The cast may be declared by another document.
+      return (
+        statement._tag === "DropCast" &&
+        !names.casts.has(`${statement.source.name}>${statement.target.name}`)
+      );
     }
     if (code === "UndeclaredOperator") {
       // The operator may be declared by another document.

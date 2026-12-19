@@ -67,6 +67,12 @@ export interface BuiltinType {
   readonly element: string | undefined;
   readonly name: string;
   readonly preferred: boolean;
+  /** `typalign`: `c`har, `s`hort, `i`nt or `d`ouble alignment. */
+  readonly typalign: string;
+  /** `typbyval`: the value is passed by value. */
+  readonly typbyval: boolean;
+  /** `typlen`: the length in bytes, -1 for varlena, -2 for a C string. */
+  readonly typlen: number;
   /** `pg_type.typtype`: `b`ase, `c`omposite, `d`omain, `e`num, `p`seudo, `r`ange, `m`ultirange. */
   readonly typtype: string;
 }
@@ -178,7 +184,8 @@ export const builtinCasts = lazy((): readonly BuiltinCast[] =>
 
 export const builtinTypes = lazy((): readonly BuiltinType[] =>
   typesRows.map((row) => {
-    const [name, category, preferred, element, array, typtype, collatable] = row.split("\t");
+    const [name, category, preferred, element, array, typtype, collatable, typlen, byval, align] =
+      row.split("\t");
     return {
       array: optional(array),
       category: category!,
@@ -186,6 +193,9 @@ export const builtinTypes = lazy((): readonly BuiltinType[] =>
       element: optional(element),
       name: name!,
       preferred: preferred === "1",
+      typalign: align!,
+      typbyval: byval === "1",
+      typlen: Number(typlen),
       typtype: typtype!,
     };
   }),

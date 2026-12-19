@@ -60,7 +60,9 @@ const queries = {
     SELECT typname::text AS name, typcategory::text AS category,
       CASE WHEN typispreferred THEN '1' ELSE '0' END AS preferred,
       ${typeName("pg_type.typelem")} AS element, ${typeName("pg_type.typarray")} AS "array",
-      typtype::text AS "typtype", CASE WHEN typcollation <> 0 THEN '1' ELSE '0' END AS collatable
+      typtype::text AS "typtype", CASE WHEN typcollation <> 0 THEN '1' ELSE '0' END AS collatable,
+      typlen::text AS typlen, CASE WHEN typbyval THEN '1' ELSE '0' END AS typbyval,
+      typalign::text AS typalign
     FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace`,
 } as const;
 

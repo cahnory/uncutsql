@@ -10,6 +10,7 @@ import { argumentsOf, isAggregate, isProcedure, typeValue } from "./functions.ts
 import type { Properties } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
+import { resolutionDataType } from "./type-resolution.ts";
 
 /*
  * Transforms (ADR 0073 Decisions 6.4 and 6.7). A transform is `{ type, language, definition }`; the
@@ -33,8 +34,26 @@ export interface TransformFunction {
   readonly result: string;
   readonly schema: string;
   readonly setReturning: boolean;
+  /**
+   * The input and result types as model types, `undefined` for one the model cannot write (casts
+   * compare them; ADR 0073 Decision 5.1).
+   */
+  readonly types?: {
+    readonly arguments: readonly (Properties | undefined)[];
+    readonly result: Properties | undefined;
+  };
   readonly volatility: "immutable" | "stable" | "volatile";
 }
+
+/** A catalog type name as the model writes it (`int4` is `integer`). */
+const catalogText = (typname: string): string => {
+  const type = resolutionDataType(typname);
+  return type === undefined ? typname : typeText(type);
+};
+
+/** The model type of a type `format_type` writes, with `[]` for an array. */
+const writtenType = (text: string): Properties =>
+  text.endsWith("[]") ? { dimensions: 1, name: text.slice(0, -2) } : { name: text };
 
 /** The model of `CREATE TRANSFORM`; `replaced` is the transform it replaces, whose comment it keeps. */
 export const transformModel = (
@@ -124,7 +143,7 @@ export const resolveTransformFunction = (
     const procedure: string[] = [];
     if (schema === "pg_catalog") {
       for (const fn of builtinFunctions()) {
-        if (fn.name === written.name && matches(fn.argumentTypes)) {
+        if (fn.name === written.name && matches(fn.argumentTypes.map(catalogText))) {
           if (fn.kind === "procedure") {
             procedure.push(fn.argumentTypes.join(", "));
           } else {
@@ -135,6 +154,10 @@ export const resolveTransformFunction = (
               result: fn.result,
               schema,
               setReturning: fn.setReturning,
+              types: {
+                arguments: fn.argumentTypes.map((type) => resolutionDataType(type)),
+                result: resolutionDataType(fn.result),
+              },
               volatility: fn.volatility,
             });
           }
@@ -155,6 +178,10 @@ export const resolveTransformFunction = (
         result: fn.result.replace(/^SETOF /, ""),
         schema,
         setReturning: fn.result.startsWith("SETOF "),
+        types: {
+          arguments: fn.arguments.map(writtenType),
+          result: writtenType(fn.result.replace(/^SETOF /, "")),
+        },
         volatility: fn.volatility,
       });
     }
@@ -182,6 +209,14 @@ export const resolveTransformFunction = (
         name: fn.name,
         ...declaredResult(fn),
         schema,
+        types: {
+          arguments: argumentsOf(fn)
+            .filter((argument) => argument["mode"] === undefined || argument["mode"] === "variadic")
+            .map((argument) => argument["type"] as Properties),
+          result: isRecord(fn.definition["returns"])
+            ? (fn.definition["returns"]["type"] as Properties | undefined)
+            : undefined,
+        },
         volatility: volatility === "immutable" || volatility === "stable" ? volatility : "volatile",
       });
     }

@@ -56,6 +56,7 @@ import type {
   CreateAccessMethod,
   CreateAggregate,
   CreateBaseType,
+  CreateCast,
   CreateCollationStatement,
   CreateCompositeType,
   CreateConversion,
@@ -87,6 +88,7 @@ import type {
   Delete,
   DerivedTable,
   DropAccessMethod,
+  DropCast,
   DropCollation,
   DropConversion,
   DropDomain,
@@ -223,6 +225,8 @@ assertType<
     | DropTransform
     | AlterConversion
     | AlterOperator
+    | CreateCast
+    | DropCast
     | CreateConversion
     | CreateOperator
     | DropConversion

@@ -333,6 +333,7 @@ export type {
   CreateConversion,
   DropConversion,
 } from "./codecs/conversion.ts";
+export type { CreateCast, CreateCastMethod, DropCast } from "./codecs/cast.ts";
 export type {
   AlterOperator,
   AlterOperatorOwner,

@@ -610,6 +610,41 @@ const dropAccessMethod = {
     "DROP ACCESS METHOD s.m",
   ],
 };
+const createCast = {
+  accepted: [
+    "CREATE CAST (a AS b) WITH FUNCTION f(a)",
+    "create cast (s.a as b[]) with function s.f as assignment",
+    "CREATE CAST (a AS b) WITH FUNCTION f(a, int, bool) AS IMPLICIT",
+    "CREATE CAST (a AS b) WITHOUT FUNCTION",
+    "CREATE CAST (a AS b) WITH INOUT AS ASSIGNMENT",
+  ],
+  rejected: [
+    "CREATE CAST",
+    "CREATE CAST (a AS b)",
+    "CREATE CAST (a b) WITH INOUT",
+    "CREATE CAST a AS b WITH INOUT",
+    "CREATE CAST (a AS b) WITH FUNCTION",
+    "CREATE CAST (a AS b) WITH FUNCTION f WITHOUT FUNCTION",
+    "CREATE CAST (a AS b) WITH INOUT AS EXPLICIT",
+    "CREATE CAST (a AS b) WITH INOUT AS ASSIGNMENT AS IMPLICIT",
+    "CREATE OR REPLACE CAST (a AS b) WITH INOUT",
+  ],
+};
+const dropCast = {
+  accepted: [
+    "DROP CAST (a AS b)",
+    "drop cast if exists (s.a as b[]) cascade",
+    "DROP CAST (a AS b) RESTRICT",
+  ],
+  rejected: [
+    "DROP CAST",
+    "DROP CAST a AS b",
+    "DROP CAST (a)",
+    "DROP CAST (a AS b) CASCADE RESTRICT",
+    "DROP CAST (a AS b), (c AS d)",
+    "DROP CAST IF (a AS b)",
+  ],
+};
 const createTransform = {
   accepted: [
     "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION f(internal))",
@@ -1343,6 +1378,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE AGGREGATE a (SFUNC = f, STYPE = int)",
     ],
   },
+  createCast,
   createCollation,
   createConversion,
   createDomain,
@@ -1585,6 +1621,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   deleteStatement,
   dropAccessMethod,
+  dropCast,
   dropCollation,
   dropConversion,
   dropDomain,
@@ -1770,6 +1807,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
   "statements.ALTER_VIEW.codec": alterView,
+  "statements.CAST.codec": createCast,
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.CONVERSION.codec": createConversion,
@@ -1801,6 +1839,7 @@ const postgresqlCorpus: RuleCorpus = {
       "DROP AGGREGATE",
     ],
   },
+  "statements.DROP_CAST.codec": dropCast,
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_CONVERSION.codec": dropConversion,
   "statements.DROP_DOMAIN.codec": dropDomain,

@@ -17,6 +17,7 @@ import {
 import type {
   Constraint,
   DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
@@ -73,6 +74,7 @@ import type {
 } from "./codecs/alter-table.ts";
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
+import type { CreateCast, DropCast } from "./codecs/cast.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
@@ -334,6 +336,15 @@ import {
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  castKey,
+  castStatements,
+  createCast,
+  existingCast,
+  orderCasts,
+  typeFacts,
+} from "./model/declared-casts.ts";
+import type { CastTable, CastTypes } from "./model/declared-casts.ts";
 import {
   alteredDomain,
   baseOf,
@@ -1900,6 +1911,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return {
         name: `${(statement.type as { readonly name: string }).name} ${statement.language}`,
       };
+    case "CreateCast":
+    case "DropCast":
+      return {
+        name: `${(statement.source as { readonly name: string }).name} ${(statement.target as { readonly name: string }).name}`,
+      };
     case "AlterPolicyChange":
     case "AlterPolicyRename":
     case "AlterRuleRename":
@@ -2269,6 +2285,7 @@ interface ReplayCopy {
   readonly addedLabels: ReadonlySet<string>;
   readonly adopting: ReadonlySet<string>;
   readonly anyEncoding: ReadonlySet<string>;
+  readonly casts: ReadonlyMap<string, DatabaseCast>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly comments: ReadonlyMap<string, string>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
@@ -2477,6 +2494,8 @@ const replayWalk = (
     });
     // Declared access methods by name (ADR 0073 Decision 6.3); the built-in and extension ones are not here.
     const transforms = new Map<string, DatabaseTransform>(from?.transforms);
+    // Declared casts by `castKey` (ADR 0073 Decision 5.1); the built-in ones and the extensions' are not here.
+    const casts = new Map<string, DatabaseCast>(from?.casts);
     const accessMethods = new Map<string, DatabaseAccessMethod>(from?.accessMethods);
     const accessMethodScope = (): AccessMethodScope => ({
       accessMethods,
@@ -8391,6 +8410,69 @@ const replayWalk = (
         );
       }
     };
+    // Casts (ADR 0073 Decision 5.1), in the order of PostgreSQL's `CreateCast` and `CastCreate`.
+    const castTypes = (): CastTypes => ({ domains, enums, types });
+    const castTable = (): CastTable => ({
+      casts,
+      extensions: [...extensions, ...externalExtensions].map((item) => item.name),
+    });
+    const createCastStatement = (statement: CreateCast) => {
+      const identity = statementIdentity(statement);
+      const source = typeValue(statement.source as never, []);
+      const target = typeValue(statement.target as never, []);
+      const verb = `CREATE CAST (${typeText(source)} AS ${typeText(target)})`;
+      for (const [role, written, value] of [
+        ["source", statement.source, source],
+        ["target", statement.target, target],
+      ] as const) {
+        if (isPseudoTypeName(written) || typeFacts(value, castTypes())?.kind === "p") {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: ${role} data type ${(written as { readonly name: string }).name} is a pseudo-type`,
+          );
+          return;
+        }
+      }
+      const created = createCast(statement, source, target, castTypes(), castTable(), callScope);
+      if (created.problem !== undefined) {
+        report(identity, created.problem.code, `${verb}: ${created.problem.message}`);
+        return;
+      }
+      casts.set(castKey(created.cast!), created.cast!);
+    };
+    const dropCastStatement = (statement: DropCast) => {
+      const identity = statementIdentity(statement);
+      const source = typeValue(statement.source as never, []);
+      const target = typeValue(statement.target as never, []);
+      const verb = `DROP CAST (${typeText(source)} AS ${typeText(target)})`;
+      const key = castKey({ source: source as SchemaValue, target: target as SchemaValue });
+      if (casts.has(key)) {
+        casts.delete(key);
+        return;
+      }
+      const existing = existingCast(source, target, castTable());
+      const text = `cast from ${typeText(source)} to ${typeText(target)}`;
+      if (existing?.kind === "builtin") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop ${text} because it is required by the database system`,
+        );
+      } else if (existing?.kind === "extension") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop ${text} because extension ${existing.extension} requires it`,
+        );
+      } else if (statement.ifExists !== true) {
+        report(
+          identity,
+          "UndeclaredCast",
+          `${verb}: cast from type ${typeText(source)} to type ${typeText(target)} does not exist`,
+        );
+      }
+    };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
     const createTransform = (statement: CreateTransform) => {
       const identity = statementIdentity(statement);
@@ -11129,6 +11211,7 @@ const replayWalk = (
         ? { conversions: [...orderConversions([...conversions.values()])] }
         : {}),
       ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
+      ...(casts.size ? { casts: [...orderCasts([...casts.values()])] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size
@@ -11390,6 +11473,7 @@ const replayWalk = (
       },
     );
     const structure: TypeStructure = {
+      casts,
       comments,
       conversions,
       declaredExternalFunctions: externalFunctions,
@@ -11558,6 +11642,8 @@ const replayWalk = (
       // The types of a transform: a name that resolves nowhere ends the statement (PostgreSQL refuses
       // it first), and `DROP TRANSFORM IF EXISTS` skips it without a word.
       const ofTransform =
+        written._tag === "CreateCast" ||
+        written._tag === "DropCast" ||
         written._tag === "CreateOperator" ||
         written._tag === "AlterOperatorOwner" ||
         written._tag === "AlterOperatorSet" ||
@@ -11569,6 +11655,7 @@ const replayWalk = (
           written.options.some((option) => option._tag === "Transform"));
       const quiet =
         (written._tag === "DropTransform" && written.ifExists === true) ||
+        (written._tag === "DropCast" && written.ifExists === true) ||
         (written._tag === "DropOperator" &&
           written.ifExists === true &&
           written.operators.length === 1);
@@ -11890,6 +11977,12 @@ const replayWalk = (
         case "DropOperator":
           dropOperator(statement);
           break;
+        case "CreateCast":
+          createCastStatement(statement);
+          break;
+        case "DropCast":
+          dropCastStatement(statement);
+          break;
         case "CreateTransform":
           createTransform(statement);
           break;
@@ -12012,6 +12105,7 @@ const replayWalk = (
       addedLabels,
       adopting,
       anyEncoding,
+      casts,
       collations,
       comments,
       conversions,
@@ -12430,6 +12524,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderOperators(model.operators ?? []) as unknown as SchemaValue,
       orderOperators(restored.operators ?? []) as unknown as SchemaValue,
     ) &&
+    // Casts are written by source and target.
+    schemaValueEqual(
+      orderCasts(model.casts ?? []) as unknown as SchemaValue,
+      orderCasts(restored.casts ?? []) as unknown as SchemaValue,
+    ) &&
     // Transforms are written by type and language.
     schemaValueEqual(
       [...(model.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
@@ -12511,6 +12610,10 @@ export const fromDatabaseSchema = (
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
       return yield* refuse(operatorWritten.error);
+    }
+    const castWritten = castStatements(model.casts ?? []);
+    if ("error" in castWritten) {
+      return yield* refuse(castWritten.error);
     }
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -12925,6 +13028,8 @@ export const fromDatabaseSchema = (
       ...conversionWritten.statements,
       // An operator follows the functions and types it names.
       ...operatorWritten.statements,
+      // A cast follows its function and its types.
+      ...castWritten.statements,
       ...domainSplit.deferred
         .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),

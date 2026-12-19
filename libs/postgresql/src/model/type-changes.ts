@@ -19,6 +19,7 @@ import { isUserTypeName } from "../codecs/type-name.ts";
 import { dropColumn, dropFunctions, dropTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { isUserDataType } from "./data-type.ts";
+import { castKey, castText } from "./declared-casts.ts";
 import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
@@ -76,6 +77,7 @@ export type TypeUser =
   | { readonly domain: string; readonly kind: "domain" }
   | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
+  | { readonly cast: string; readonly kind: "cast" }
   | { readonly kind: "operator"; readonly operator: string }
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
@@ -168,6 +170,13 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       ];
     }
   }
+  for (const [key, cast] of state.casts ?? []) {
+    yield [
+      castText(cast.source, cast.target),
+      [cast.source, cast.target],
+      { cast: key, kind: "cast" },
+    ];
+  }
   for (const [key, operator] of state.operators ?? []) {
     yield [
       `operator ${operator.identity.schema}.${operator.identity.name}`,
@@ -237,6 +246,7 @@ export const dropTypes = (
   const statistics: DatabaseStatistics[] = [];
   const transforms: DatabaseTransform[] = [];
   const operators = new Set<string>();
+  const casts = new Set<string>();
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -266,6 +276,9 @@ export const dropTypes = (
       } else if (owner?.kind === "statistics") {
         // The engine drops the statistics object, as it does a policy.
         statistics.push(owner.statistics);
+      } else if (owner?.kind === "cast") {
+        // The engine drops the cast that names the type.
+        casts.add(owner.cast);
       } else if (owner?.kind === "operator") {
         // The engine drops the operator that has the type as an operand.
         operators.add(owner.operator);
@@ -294,6 +307,7 @@ export const dropTypes = (
     if (state.operators !== undefined) {
       operators.forEach((key) => removeOperator(state.operators!, key));
     }
+    casts.forEach((key) => state.casts?.delete(key));
     for (const transform of transforms) {
       state.transforms?.delete(transformId(transform.type, transform.language));
       for (const fn of transformUsers(state.functions.values(), transform)) {
@@ -381,6 +395,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
         tables: state.declaredExternalTables,
       },
       functions: [...state.functions.values()],
+      ...(state.casts === undefined ? {} : { casts: [...state.casts.values()] }),
       policies: [...(state.policies?.values() ?? [])],
       rules: [...(state.rules?.values() ?? [])],
       statistics: [...(state.statistics?.values() ?? [])],
@@ -394,6 +409,12 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     }),
     renames,
   );
+  if (state.casts !== undefined) {
+    // The types of a cast, and of its function's arguments, follow a rename.
+    const renamed = model.casts ?? [];
+    state.casts.clear();
+    renamed.forEach((item) => state.casts!.set(castKey(item), item));
+  }
   if (state.rules !== undefined) {
     const ruleKeys = [...state.rules.keys()];
     refill(

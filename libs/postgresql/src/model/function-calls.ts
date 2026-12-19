@@ -23,6 +23,7 @@ import {
 import type { ResultColumns } from "./builtin-functions.ts";
 import { conversionFunction } from "./conversions.ts";
 import { toDataType } from "./data-type.ts";
+import { castFunction, castKey, castText, isCastFunction } from "./declared-casts.ts";
 import { defaultKey, domainChecks } from "./domains.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
 import {
@@ -788,6 +789,7 @@ export const eventTriggerFunction = (
 /** What holds a reference to a function. */
 export type FunctionDependentKind =
   | "aggregate support"
+  | "cast"
   | "check constraint"
   | "column default"
   | "conversion"
@@ -813,6 +815,8 @@ export type FunctionDependentKind =
 export interface FunctionDependent {
   /** The argument of a `function argument default`, by position. */
   readonly argument?: number;
+  /** The key of a cast (`castKey`), which `identity` names as messages write it. */
+  readonly cast?: string;
   /** The column of a default or generated column, or of a column CHECK. */
   readonly column?: string;
   /** The name of a CHECK constraint, when it has one; of a domain constraint. */
@@ -1138,6 +1142,17 @@ export const functionDependents = (
         .map(functionKey),
       { conversion: tableKey(item.identity), identity: item.identity, kind: "conversion" },
     );
+  }
+  for (const item of model.casts ?? []) {
+    // A cast runs the overload of the argument types it records.
+    const ref = castFunction(item);
+    if (ref !== undefined) {
+      addKeys(functions.filter((fn) => isCastFunction(fn, ref)).map(functionKey), {
+        cast: castKey(item),
+        identity: { name: castText(item.source, item.target) },
+        kind: "cast",
+      });
+    }
   }
   for (const item of model.operators ?? []) {
     // An operator runs its function and its estimators, with the types PostgreSQL requires.

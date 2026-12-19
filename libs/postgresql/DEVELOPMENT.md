@@ -4142,7 +4142,7 @@ brought back within it.
 - functions, aggregates, window functions and procedures (`pg_proc`, `pg_catalog` only): name, kind, input and all argument types, argument modes and names, variadic element type, number of defaults, result, set-returning, volatility;
 - operators: name, left, right, result;
 - casts: source, target, context (`implicit`, `assignment`, `explicit`), method;
-- types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`).
+- types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`), `typlen`, `typbyval`, `typalign` (the physical properties `CREATE CAST … WITHOUT FUNCTION` compares; PGC-03-5).
 - languages (`pg_language` without an `e` dependency, so `internal`, `c` and `sql`): name, trusted (`builtinLanguages()`);
 - access methods (`pg_am`): name, `index` or `table`, handler (`builtinAccessMethods()`);
 - conversions (`pg_conversion`): name, namespace, source and target encoding, function, default (`builtinConversions()`);
@@ -4856,6 +4856,32 @@ Tests: `tests/conversions.test.ts`, `tests/native/conversions.ts`, `tests/conver
 **Known limits (dependencies).** (1) A use counts as a dependent of every declared operator of its name and arity, so a built-in use of a name a declared operator shares (`a + b` over integers, with a declared `+` for text) refuses `DROP OPERATOR`, where PostgreSQL does not. (2) Uses in `BETWEEN` (`>=`, `<=`) and `LIKE`/`SIMILAR TO` (`~~`) are not found, and an extension's operator of a declared one's name is not told apart in `SET SCHEMA`. (3) `CASCADE` does not drop a domain's constraint or default, or a partition key, that uses the operator (`DependentObject`, as for functions). (4) `DROP SCHEMA … CASCADE` and `DROP TYPE … CASCADE` drop the operators they hold without their dependents. `FunctionDependentKind` gains `partition key`, so a partition key that calls a function now depends on it too.
 
 Tests: `tests/operators.test.ts` (codec, replay, dependencies, round trip, typing and shell refusals), `tests/data-flow.test.ts` (volatile operator function, opaque condition), the `declared operators` group of `tests/fixtures/query-result-cases.ts` and `tests/native/operators.ts` (the engine's messages, the shell calls, and the catalog compared with the model for sequences of shells and links) and the corpus entries in `tests/conformance.test.ts`.
+
+## Casts (ADR 0073 Decision 5.1; PGC-03-5)
+
+**Parse** (`codecs/cast.ts`; tags `CreateCast`, `DropCast`, under the keys `CAST` and `DROP_CAST`). `CREATE CAST (source AS target) WITH FUNCTION f[(argtypes)] | WITHOUT FUNCTION | WITH INOUT [AS ASSIGNMENT | AS IMPLICIT]`: the node keeps `method` (`function`, `binary`, `inout`) and `function`, the `RoutineReference` of transforms, exactly for `WITH FUNCTION`. `DROP CAST [IF EXISTS] (source AS target) [CASCADE | RESTRICT]` (`RESTRICT` is not kept).
+
+**Model** (`model/declared-casts.ts`; core `casts`, sorted by key). `{ source, target, definition }` with the types as model type values. Definition, defaults absent: `postgresql:function` `{ schema, name, arguments }` (the model types of the function's input arguments) for `WITH FUNCTION`; `postgresql:method` `"binary"` or `"inout"` otherwise; `postgresql:context` `"assignment"` or `"implicit"` only when the cast is not explicit-only. Casts have no owner and no schema. Built-in casts and those of declared catalog extensions are not in the model. `fromDatabaseSchema` writes the casts after the functions and types (`castStatements`), and `sameModel` compares the list. `castKey` is local to the module: core does not export its own.
+
+**Replay** (`createCast`, `dropCast` in `database.ts`; checked in `tests/native/casts.ts`, PostgreSQL 18.7), in the order of `CreateCast` and `CastCreate`:
+
+- Types resolve (`UndeclaredType`). A pseudo-type is `IncompatibleChange` 42809 `source | target data type x is a pseudo-type`. A domain source or target is accepted, as PostgreSQL only warns.
+- `WITH FUNCTION`: the lookup is the one of transforms (`resolveTransformFunction`: the written arguments or the only function of the name, among built-in, catalog-extension and declared functions; `UndeclaredFunction` 42883, a procedure `f(e) is not a function`). Then, `IncompatibleChange` 42P17: one to three arguments, the first binary-coercible from the source (PostgreSQL's `IsBinaryCoercible`: equal, polymorphic target, a domain through its base, a binary cast built in or declared), `integer` then `boolean`, a result binary-coercible to the target, a normal function (PostgreSQL 18 words aggregates and window functions as `cast function must be a normal function`), not set-returning.
+- Source equal to target is `IncompatibleChange` 42P17 `source data type and target data type are the same`, after the function's checks, unless the function takes more than one argument (a length coercion).
+- `WITHOUT FUNCTION`: equal `typlen`, `typbyval` and `typalign` (`source and target data types are not physically compatible`), then composite, enum, array and domain refusals with PostgreSQL's messages. The properties come from the built-in catalog, from declared enums, composites and ranges (variable length, double alignment; an enum is four bytes by value), from declared base types (`model/base-types.ts`, `LIKE` resolved through the liked type) and from domains through their base type.
+- `WITH INOUT` needs no function.
+- A cast that exists is `DuplicateCast` 42710 `cast from type s to type t already exists`: built in (`builtinCasts()`), from a declared catalog extension (`ExtensionCast`) or declared.
+- `DROP CAST`: a missing cast is `UndeclaredCast` 42704 `cast from type s to type t does not exist`, no effect with `IF EXISTS`, which also skips a type that does not resolve, as PostgreSQL does. A built-in cast is `DependentObject` 2BP01 `cannot drop cast from integer to bigint because it is required by the database system`, an extension's `… because extension x requires it`, also under `IF EXISTS` and `CASCADE`.
+- Dependencies. `functionDependents` has the kind `cast`: `DROP FUNCTION` of the function is `DependentObject` without `CASCADE`, which drops the cast (`removeCaller`); `ALTER FUNCTION … RENAME | SET SCHEMA` follows (`followCallers`). `typeUsers` lists casts by source and target: `DROP TYPE` is `DependentObject`, `CASCADE` drops the cast, and `ALTER TYPE … RENAME | SET SCHEMA` renames the types of the cast and of its function's arguments (`carry`). `DROP SCHEMA` reaches casts through its types and functions.
+- `schemaDependencies`: the kind `cast`, declared by `CREATE CAST` and needed by `DROP CAST`. `UndeclaredCast` is treated like `UndeclaredLanguage` in script diagnostics (another document may declare the cast). `extract` puts casts with the functions.
+
+**Planner decision (physical properties).** When the model does not hold a type's physical properties (an extension or external type, or `LIKE` of one), the `WITHOUT FUNCTION` check is not made, and nor is the binary-coercibility check of a function's argument or result involving it. This is the rule `model/base-types.ts` applies to `LIKE`.
+
+**Known limits.** (1) Typing and fit checks with declared casts are PGC-03-6; `diff`, `generate` and the driver are PGC-03-7 and PGC-03-8. (2) `COMMENT ON CAST` and `ALTER EXTENSION … ADD | DROP CAST` keep their status (PGC-09). (3) A function that is a built-in or extension function is recorded with the model types of its catalog arguments; one whose argument type the model cannot write (`bpchar`) is not written back by `fromDatabaseSchema`. (4) A domain over an extension type, a table's row type and external enums have no physical properties here, so a `WITHOUT FUNCTION` between them is not checked. (5) `ALTER TYPE … RENAME` of a type follows into casts, not into the operators and transforms that name it (as before).
+
+**Breaking changes.** `CREATE | DROP CAST` parse and replay; `Structure` gains `casts`; `FunctionDependentKind` and `FunctionDependent` gain `cast`; `TypeUser` gains `cast`; `TransformFunction` gains `types`; `BuiltinType` gains `typlen`, `typbyval` and `typalign`; the `Expected …` list of unsupported statements names `CAST`.
+
+Tests: `tests/casts.test.ts`, `tests/native/casts.ts`.
 
 ## Event triggers (ADR 0061 Decision 10.3, PGO-08-3)
 

@@ -18,6 +18,7 @@ import { aggregateSupports } from "./aggregates.ts";
 import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { conversionFunction } from "./conversions.ts";
+import { castFunction, castText, isCastFunction } from "./declared-casts.ts";
 import { callReaches, eventTriggerFunction, operatorUseOf, returnsSet } from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
 import {
@@ -277,6 +278,29 @@ const followStored = (
               },
             }
           : trigger;
+      },
+    );
+  }
+  if (move !== undefined && state.casts !== undefined) {
+    const { from, to } = move;
+    // A cast runs the overload of the argument types it records.
+    store(
+      state.casts,
+      (item) => castText(item.source, item.target),
+      (item) => {
+        const ref = castFunction(item);
+        return ref !== undefined &&
+          ref.name === from.name &&
+          ref.schema === from.identity.schema &&
+          isCastFunction(from, ref)
+          ? {
+              ...item,
+              definition: {
+                ...item.definition,
+                "postgresql:function": { ...ref, name: to.name, schema: to.identity.schema! },
+              },
+            }
+          : item;
       },
     );
   }

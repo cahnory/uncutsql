@@ -15,7 +15,7 @@ import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
 import { schemaName, schemaPlan } from "./model/schema-elements.ts";
 
-type Kind = "operator" | "relation" | "schema" | "transform" | "type";
+type Kind = "cast" | "operator" | "relation" | "schema" | "transform" | "type";
 
 interface Written {
   readonly name: string;
@@ -85,6 +85,10 @@ const operatorSchemaKey = (
     operandKey(left),
     operandKey(right),
   ]);
+
+/** The key of the cast between two types, as replay keys the types. */
+const castSchemaKey = (source: TypeName, target: TypeName): string =>
+  JSON.stringify([operandKey({ type: source }), operandKey({ type: target })]);
 
 /** The keys a document declares and the keys it needs from other documents. */
 export const schemaDependencies = (document: readonly Statement[]): DocumentDependencies => {
@@ -251,6 +255,17 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               `operator ${item.name}`,
             );
           }
+          break;
+        // A cast is declared by its types; its function and types are placed by the order of the statements.
+        case "CreateCast":
+          declare("cast", castSchemaKey(current.source, current.target));
+          break;
+        case "DropCast":
+          need(
+            "cast",
+            castSchemaKey(current.source, current.target),
+            `cast (${current.source.name} AS ${current.target.name})`,
+          );
           break;
         case "CreateTransform":
           declare("transform", transformKey(current.type, current.language, false));

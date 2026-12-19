@@ -17,6 +17,8 @@ import { alterTriggerRule } from "./codecs/alter-trigger.ts";
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import { alterViewRule } from "./codecs/alter-view.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
+import { createCastRule, dropCastRule } from "./codecs/cast.ts";
+import type { CreateCast, DropCast } from "./codecs/cast.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import {
@@ -242,6 +244,8 @@ export interface PostgresqlGrammar {
    * of ADR 0023 Decision 3, with the body kept raw.
    */
   readonly createAggregate: Codec<CreateAggregate>;
+  /** `CREATE CAST (source AS target) WITH FUNCTION f | WITHOUT FUNCTION | WITH INOUT [AS …]`. */
+  readonly createCast: Codec<CreateCast>;
   /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
   readonly createCollation: Codec<CreateCollationStatement>;
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
@@ -301,6 +305,8 @@ export interface PostgresqlGrammar {
   /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
   readonly deleteStatement: Codec<Delete>;
   readonly dropAccessMethod: Codec<DropAccessMethod>;
+  /** `DROP CAST [IF EXISTS] (source AS target) [CASCADE | RESTRICT]`. */
+  readonly dropCast: Codec<DropCast>;
   /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropCollation: Codec<DropCollation>;
   /** `DROP CONVERSION [IF EXISTS] [schema.]name [CASCADE | RESTRICT]`. */
@@ -616,6 +622,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterOperator = alterOperatorRule(operatorRules);
   const createOperator = createOperatorRule(operatorRules);
   const dropOperator = dropOperatorRule(operatorRules);
+  const createCast = createCastRule({ names, typeName: type });
+  const dropCast = dropCastRule({ typeName: type });
   const domainRules = { checkExpression, defaultExpression, names, typeName: type };
   const alterDomain = alterDomainRule(domainRules);
   const createDomain = createDomainRule(domainRules);
@@ -683,6 +691,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       commit,
       createAccessMethod,
       createAggregate,
+      createCast,
       createCollation,
       createConversion,
       createDomain,
@@ -710,6 +719,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalType,
       deleteStatement,
       dropAccessMethod,
+      dropCast,
       dropCollation,
       dropConversion,
       dropDomain,
@@ -768,6 +778,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     commit,
     createAccessMethod,
     createAggregate,
+    createCast,
     createCollation,
     createConversion,
     createDomain,
@@ -796,6 +807,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     defaultExpression,
     deleteStatement,
     dropAccessMethod,
+    dropCast,
     dropCollation,
     dropConversion,
     dropDomain,

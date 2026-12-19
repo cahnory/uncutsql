@@ -11,6 +11,7 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCast,
   DatabaseColumn,
   DatabaseConversion,
   DatabaseDomain,
@@ -165,6 +166,8 @@ import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
 export interface Structure {
+  /** The casts, by `castKey` (ADR 0073 Decision 5.1). */
+  readonly casts?: Map<string, DatabaseCast>;
   /** By slot, as `resolveComment` writes them. */
   readonly comments: Map<string, string>;
   /** The conversions, by `tableKey` of their identity (ADR 0073 Decision 5.4). */
@@ -1542,6 +1545,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "cast":
+      return dependent.identity.name;
     case "conversion":
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "operator":
@@ -1642,6 +1647,9 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "cast":
+      state.casts?.delete(caller.cast!);
+      return undefined;
     case "conversion":
       state.conversions?.delete(caller.conversion!);
       return undefined;
@@ -1708,6 +1716,7 @@ const removeCaller = (
 
 /** The structure as the model the dependents are found in. */
 const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFunction> }) => ({
+  casts: [...(state.casts?.values() ?? [])],
   conversions: [...(state.conversions?.values() ?? [])],
   domains: [...(state.domains?.values() ?? [])],
   eventTriggers: [...(state.eventTriggers?.values() ?? [])],
