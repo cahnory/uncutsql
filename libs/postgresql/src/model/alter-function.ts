@@ -12,6 +12,7 @@ import { isOwnerWord } from "../codecs/alter-table.ts";
 import { aggregateSupports } from "./aggregates.ts";
 import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
+import { conversionFunction } from "./conversions.ts";
 import { callReaches, eventTriggerFunction, returnsSet } from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
 import {
@@ -260,6 +261,28 @@ const followCallers = (
               },
             }
           : trigger;
+      },
+    );
+  }
+  if (state.conversions !== undefined) {
+    // A conversion runs the overload of six arguments.
+    store(
+      state.conversions,
+      (item) => `conversion ${named(item.identity)}`,
+      (item) => {
+        const executed = conversionFunction(item);
+        return executed !== undefined &&
+          executed.name === from.name &&
+          executed.schema === from.identity.schema &&
+          from.signature.length === 6
+          ? {
+              ...item,
+              definition: {
+                ...item.definition,
+                "postgresql:function": { name: to.name, schema: to.identity.schema! },
+              },
+            }
+          : item;
       },
     );
   }

@@ -976,6 +976,20 @@ const assignment = (
         : [],
     ),
   );
+  // A conversion is written with its function, after it (Decision 5.4 of ADR 0073). An `ALTER` or `DROP`
+  // finds it by the name it is written with, so a conversion that moved or was renamed falls back.
+  const conversions = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateConversion"
+        ? [
+            [
+              key(item.name, item.schema),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
   // Statistics are written with their table (a comment names the statistics only).
   const statisticsTables = new Map(
     statements.flatMap((item) =>
@@ -1077,6 +1091,12 @@ const assignment = (
       case "CreateAccessMethod":
       case "DropAccessMethod":
         return accessMethods.get(statement.name) ?? category("5-functions");
+      case "AlterConversionOwner":
+      case "AlterConversionRename":
+      case "AlterConversionSetSchema":
+      case "CreateConversion":
+      case "DropConversion":
+        return conversions.get(key(statement.name, statement.schema)) ?? category("5-functions");
       // A transform is written with the function it runs, after it (Decision 6.4 of ADR 0073).
       case "CreateTransform": {
         const run = statement.fromSql ?? statement.toSql;

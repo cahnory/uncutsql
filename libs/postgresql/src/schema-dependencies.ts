@@ -167,6 +167,18 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           }
           break;
         }
+        // A conversion needs its schema, and the target of `SET SCHEMA`. Its function is not a key
+        // of a document (as for a transform): the order of the statements places it.
+        case "CreateConversion":
+        case "AlterConversionOwner":
+        case "AlterConversionRename":
+        case "DropConversion":
+          needSchema(current.schema);
+          break;
+        case "AlterConversionSetSchema":
+          needSchema(current.schema);
+          needSchema(current.target);
+          break;
         case "CreateTransform":
           declare("transform", transformKey(current.type, current.language, false));
           break;

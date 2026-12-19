@@ -12,6 +12,7 @@ import {
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -158,6 +159,8 @@ import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 export interface Structure {
   /** By slot, as `resolveComment` writes them. */
   readonly comments: Map<string, string>;
+  /** The conversions, by `tableKey` of their identity (ADR 0073 Decision 5.4). */
+  readonly conversions?: Map<string, DatabaseConversion>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
   /** The domains, where the statement reads them (`TypeStructure`). */
@@ -1529,6 +1532,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "conversion":
+      return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "transform":
       return dependent.identity.name;
     case "policy":
@@ -1618,6 +1623,9 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "conversion":
+      state.conversions?.delete(caller.conversion!);
+      return undefined;
     case "transform": {
       // The routines that use the transform go with it.
       const found = state.transforms?.get(caller.transform!);
@@ -1690,6 +1698,7 @@ export const dropFunctions = (
     }
   }
   const dependents = functionDependents({
+    conversions: [...(state.conversions?.values() ?? [])],
     domains: [...(state.domains?.values() ?? [])],
     eventTriggers: [...(state.eventTriggers?.values() ?? [])],
     functions: [...state.functions.values()],

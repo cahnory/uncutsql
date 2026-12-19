@@ -19,6 +19,12 @@ import { alterViewRule } from "./codecs/alter-view.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import {
+  alterConversionRule,
+  createConversionRule,
+  dropConversionRule,
+} from "./codecs/conversion.ts";
+import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import { createAggregateRule } from "./codecs/create-aggregate.ts";
 import type { CreateAggregate } from "./codecs/create-aggregate.ts";
 import {
@@ -188,6 +194,8 @@ export interface PostgresqlGrammar {
   /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
   /** `ALTER COLLATION [schema.]name` with one action. */
   readonly alterCollation: Codec<AlterCollation>;
+  /** `ALTER CONVERSION [schema.]name` with `RENAME TO`, `OWNER TO` or `SET SCHEMA`. */
+  readonly alterConversion: Codec<AlterConversion>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
@@ -233,6 +241,8 @@ export interface PostgresqlGrammar {
   /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
   readonly createCollation: Codec<CreateCollationStatement>;
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
+  /** `CREATE [DEFAULT] CONVERSION [schema.]name FOR 'source' TO 'destination' FROM function`. */
+  readonly createConversion: Codec<CreateConversion>;
   readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EVENT TRIGGER name ON event [WHEN …] EXECUTE FUNCTION f()`. */
   readonly createEventTrigger: Codec<CreateEventTrigger>;
@@ -287,6 +297,8 @@ export interface PostgresqlGrammar {
   readonly dropAccessMethod: Codec<DropAccessMethod>;
   /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropCollation: Codec<DropCollation>;
+  /** `DROP CONVERSION [IF EXISTS] [schema.]name [CASCADE | RESTRICT]`. */
+  readonly dropConversion: Codec<DropConversion>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropDomain: Codec<DropDomain>;
   /** `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]`. */
@@ -589,6 +601,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
   const dropCollation = dropCollationRule(names);
+  const alterConversion = alterConversionRule(names);
+  const createConversion = createConversionRule(names);
+  const dropConversion = dropConversionRule(names);
   const domainRules = { checkExpression, defaultExpression, names, typeName: type };
   const alterDomain = alterDomainRule(domainRules);
   const createDomain = createDomainRule(domainRules);
@@ -632,6 +647,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterCollation,
+      alterConversion,
       alterDomain,
       alterEventTrigger,
       alterExtension,
@@ -655,6 +671,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createAccessMethod,
       createAggregate,
       createCollation,
+      createConversion,
       createDomain,
       createEventTrigger,
       createExtension,
@@ -680,6 +697,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       deleteStatement,
       dropAccessMethod,
       dropCollation,
+      dropConversion,
       dropDomain,
       dropEventTrigger,
       dropExtension,
@@ -711,6 +729,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statement = statementRule(statements);
   return Object.freeze({
     alterCollation,
+    alterConversion,
     alterDomain,
     alterEventTrigger,
     alterExtension,
@@ -734,6 +753,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createAccessMethod,
     createAggregate,
     createCollation,
+    createConversion,
     createDomain,
     createEventTrigger,
     createExtension,
@@ -760,6 +780,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     deleteStatement,
     dropAccessMethod,
     dropCollation,
+    dropConversion,
     dropDomain,
     dropEventTrigger,
     dropExtension,

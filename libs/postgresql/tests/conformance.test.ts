@@ -690,6 +690,50 @@ const dropLanguage = {
     "DROP LANGUAGE s.l",
   ],
 };
+const createConversion = {
+  accepted: [
+    "CREATE CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM f",
+    "create default conversion s.c for 'latin1' to 'utf8' from t.f",
+    "CREATE DEFAULT CONVERSION \"C\" FOR 'a''b' TO 'c' FROM \"F\"",
+  ],
+  rejected: [
+    "CREATE CONVERSION",
+    "CREATE CONVERSION c FOR 'LATIN1' TO 'UTF8'",
+    "CREATE CONVERSION c FOR LATIN1 TO UTF8 FROM f",
+    "CREATE CONVERSION c TO 'UTF8' FOR 'LATIN1' FROM f",
+    "CREATE OR REPLACE CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM f",
+    "CREATE CONVERSION IF NOT EXISTS c FOR 'LATIN1' TO 'UTF8' FROM f",
+    "CREATE DEFAULT DEFAULT CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM f",
+    "CREATE CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM f(integer)",
+  ],
+};
+const alterConversion = {
+  accepted: [
+    "ALTER CONVERSION c RENAME TO d",
+    "alter conversion s.c owner to CURRENT_USER",
+    "ALTER CONVERSION s.c SET SCHEMA t",
+  ],
+  rejected: [
+    "ALTER CONVERSION c",
+    "ALTER CONVERSION c RENAME d",
+    "ALTER CONVERSION c OWNER TO",
+    "ALTER CONVERSION c SET SCHEMA s.t",
+    "ALTER CONVERSION IF EXISTS c RENAME TO d",
+  ],
+};
+const dropConversion = {
+  accepted: [
+    "DROP CONVERSION c",
+    "drop conversion if exists s.c cascade",
+    "DROP CONVERSION c RESTRICT",
+  ],
+  rejected: [
+    "DROP CONVERSION",
+    "DROP CONVERSION c CASCADE RESTRICT",
+    "DROP CONVERSION c, d",
+    "DROP CONVERSION IF c",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -990,6 +1034,7 @@ const alterRoutine = (word: string) => ({
 
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
+  alterConversion,
   alterDomain,
   alterEventTrigger,
   alterExtension,
@@ -1252,6 +1297,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createCollation,
+  createConversion,
   createDomain,
   createEventTrigger,
   createExtension: {
@@ -1492,6 +1538,7 @@ const postgresqlCorpus: RuleCorpus = {
   deleteStatement,
   dropAccessMethod,
   dropCollation,
+  dropConversion,
   dropDomain,
   dropEventTrigger,
   dropExtension,
@@ -1628,6 +1675,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
+  "statements.ALTER_CONVERSION.codec": alterConversion,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
@@ -1674,6 +1722,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_VIEW.codec": alterView,
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
+  "statements.CONVERSION.codec": createConversion,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
@@ -1703,6 +1752,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.DROP_COLLATION.codec": dropCollation,
+  "statements.DROP_CONVERSION.codec": dropConversion,
   "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,

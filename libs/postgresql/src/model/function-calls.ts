@@ -20,6 +20,7 @@ import {
   internalTriggerFunctions,
 } from "./builtin-functions.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
+import { conversionFunction } from "./conversions.ts";
 import { toDataType } from "./data-type.ts";
 import { defaultKey, domainChecks } from "./domains.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
@@ -657,9 +658,20 @@ const plpgsqlFunctions: ReadonlySet<string> = new Set([
 
 /** What `CREATE LANGUAGE` asks of a function: the input types, and the result when it is checked. */
 export interface LanguageFunctionShape {
+  /** The input types, by their catalog names (`int4`, `bool`). */
   readonly arguments: readonly string[];
+  /** The input types as PostgreSQL writes them in a message, when they differ from `arguments`. */
+  readonly display?: readonly string[];
   readonly result?: string;
+  /** The message of a wrong result, from the function name as written. */
+  readonly resultMessage?: (name: string) => string;
 }
+
+/** The names the model gives the types whose catalog name differs. */
+const catalogAlias: Readonly<Record<string, string>> = { bool: "boolean", int4: "integer" };
+
+const catalogName = (name: unknown): unknown =>
+  Object.entries(catalogAlias).find(([, alias]) => alias === name)?.[0] ?? name;
 
 /** The function `CREATE LANGUAGE` names, or why it names none (ADR 0073 Decision 6.1). */
 export interface ResolvedLanguageFunction {
@@ -670,7 +682,8 @@ export interface ResolvedLanguageFunction {
 const sameTypes = (found: readonly unknown[], wanted: readonly string[]): boolean =>
   found.length === wanted.length &&
   found.every(
-    (type, at) => isRecord(type) && type["name"] === wanted[at] && type["kind"] === undefined,
+    (type, at) =>
+      isRecord(type) && catalogName(type["name"]) === wanted[at] && type["kind"] === undefined,
   );
 
 /**
@@ -689,10 +702,15 @@ export const resolveLanguageFunction = (
   const { name } = written;
   const schemas =
     written.schema === undefined ? ["pg_catalog", defaultNamespace] : [written.schema];
+  const text = `${written.schema === undefined ? "" : `${written.schema}.`}${name}`;
   const wrongResult: CallProblem = {
     code: "IncompatibleChange",
-    message: `function ${name} must return type ${shape.result}`,
+    message: shape.resultMessage?.(text) ?? `function ${name} must return type ${shape.result}`,
   };
+  const returns = (fn: DatabaseFunction): boolean =>
+    [shape.result!, catalogAlias[shape.result!]].some(
+      (type) => type !== undefined && returnsType(fn, type),
+    );
   for (const schema of schemas) {
     if (schema === "pg_catalog") {
       const builtin = builtinFunctions().find(
@@ -708,7 +726,7 @@ export const resolveLanguageFunction = (
       if (builtin !== undefined) {
         return {
           function: { name, schema },
-          ...(shape.result === undefined || builtin.result === shape.result
+          ...(shape.result === undefined || catalogName(builtin.result) === shape.result
             ? {}
             : { problem: wrongResult }),
         };
@@ -724,7 +742,8 @@ export const resolveLanguageFunction = (
       useExtensions(schema, name, provided, scope.extensions);
       return {
         function: { name, schema },
-        ...(shape.result === undefined || provided.every((fn) => fn.result === shape.result)
+        ...(shape.result === undefined ||
+        provided.every((fn) => catalogName(fn.result) === shape.result)
           ? {}
           : { problem: wrongResult }),
       };
@@ -739,17 +758,14 @@ export const resolveLanguageFunction = (
       declared.forEach((fn) => scope.used?.(fn));
       return {
         function: { name, schema },
-        ...(shape.result === undefined || declared.every((fn) => returnsType(fn, shape.result!))
-          ? {}
-          : { problem: wrongResult }),
+        ...(shape.result === undefined || declared.every(returns) ? {} : { problem: wrongResult }),
       };
     }
   }
-  const text = `${written.schema === undefined ? "" : `${written.schema}.`}${name}`;
   return {
     problem: {
       code: "UndeclaredFunction",
-      message: `function ${text}(${shape.arguments.join(", ")}) does not exist`,
+      message: `function ${text}(${(shape.display ?? shape.arguments).join(", ")}) does not exist`,
     },
   };
 };
@@ -771,6 +787,7 @@ export type FunctionDependentKind =
   | "aggregate support"
   | "check constraint"
   | "column default"
+  | "conversion"
   | "domain constraint"
   | "domain default"
   | "event trigger"
@@ -795,6 +812,8 @@ export interface FunctionDependent {
   readonly column?: string;
   /** The name of a CHECK constraint, when it has one; of a domain constraint. */
   readonly constraint?: string;
+  /** The key of a conversion (`tableKey` of its identity), which `identity` names. */
+  readonly conversion?: string;
   /** The name of an event trigger, which `identity` names too. */
   readonly eventTrigger?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
@@ -983,6 +1002,22 @@ export const functionDependents = (
         )
         .map(functionKey),
       { eventTrigger: item.name, identity: { name: item.name }, kind: "event trigger" },
+    );
+  }
+  for (const item of model.conversions ?? []) {
+    // A conversion runs the overload of six arguments.
+    const executed = conversionFunction(item);
+    addKeys(
+      functions
+        .filter(
+          (fn) =>
+            executed !== undefined &&
+            fn.identity.schema === executed.schema &&
+            fn.name === executed.name &&
+            fn.signature.length === 6,
+        )
+        .map(functionKey),
+      { conversion: tableKey(item.identity), identity: item.identity, kind: "conversion" },
     );
   }
   for (const item of model.transforms ?? []) {

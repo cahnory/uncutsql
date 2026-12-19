@@ -16,6 +16,7 @@ import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { AlterTrigger } from "./alter-trigger.ts";
 import type { AlterView } from "./alter-view.ts";
 import type { CommentOn } from "./comment.ts";
+import type { AlterConversion, CreateConversion, DropConversion } from "./conversion.ts";
 import type { CreateAggregate } from "./create-aggregate.ts";
 import type {
   AlterCollation,
@@ -98,6 +99,9 @@ class UnsupportedStatementError extends ParseError {
 export type Statement =
   | CreateAccessMethod
   | DropAccessMethod
+  | AlterConversion
+  | CreateConversion
+  | DropConversion
   | AlterCollation
   | AlterDomain
   | AlterExtension
@@ -190,6 +194,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_AGGREGATE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
+  /** Under `ALTER_CONVERSION`, the key of the statements read after `ALTER CONVERSION`. */
+  readonly ALTER_CONVERSION: StatementMember<AlterConversion>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
@@ -232,6 +238,8 @@ export interface PostgresqlStatementMembers {
   readonly COLLATION: StatementMember<CreateCollationStatement>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
   readonly COMMENT_ON: StatementMember<CommentOn>;
+  /** Under `CONVERSION`, the key of the statements read after `CREATE [DEFAULT] CONVERSION`. */
+  readonly CONVERSION: StatementMember<CreateConversion>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
   readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
   /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
@@ -248,6 +256,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_AGGREGATE: StatementMember<DropFunction>;
   /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
   readonly DROP_COLLATION: StatementMember<DropCollation>;
+  /** Under `DROP_CONVERSION`, the key of the statements read after `DROP CONVERSION`. */
+  readonly DROP_CONVERSION: StatementMember<DropConversion>;
   /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
   readonly DROP_DOMAIN: StatementMember<DropDomain>;
   /** Under `DROP_EVENT`, the key of the statements read after `DROP EVENT`. */
@@ -460,6 +470,7 @@ const alterFunctionMember = (
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
+  readonly alterConversion: Codec<AlterConversion>;
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
@@ -483,6 +494,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createAccessMethod: Codec<CreateAccessMethod>;
   readonly createAggregate: Codec<CreateAggregate>;
   readonly createCollation: Codec<CreateCollationStatement>;
+  readonly createConversion: Codec<CreateConversion>;
   readonly createDomain: Codec<CreateDomain>;
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
@@ -508,6 +520,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly deleteStatement: Codec<Delete>;
   readonly dropAccessMethod: Codec<DropAccessMethod>;
   readonly dropCollation: Codec<DropCollation>;
+  readonly dropConversion: Codec<DropConversion>;
   readonly dropDomain: Codec<DropDomain>;
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
@@ -550,6 +563,15 @@ export const postgresqlStatementMembers = (codecs: {
       AlterCollationRefreshVersion: true,
       AlterCollationRename: true,
       AlterCollationSetSchema: true,
+    },
+  },
+  ALTER_CONVERSION: {
+    codec: codecs.alterConversion,
+    modifiers: [],
+    tags: {
+      AlterConversionOwner: true,
+      AlterConversionRename: true,
+      AlterConversionSetSchema: true,
     },
   },
   ALTER_DOMAIN: {
@@ -683,6 +705,11 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { CreateCollation: true, CreateCollationFrom: true },
   },
   COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
+  CONVERSION: {
+    codec: codecs.createConversion,
+    modifiers: ["default"],
+    tags: { CreateConversion: true },
+  },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
     modifiers: [],
@@ -707,6 +734,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_ACCESS: { codec: codecs.dropAccessMethod, modifiers: [], tags: { DropAccessMethod: true } },
   DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
+  DROP_CONVERSION: { codec: codecs.dropConversion, modifiers: [], tags: { DropConversion: true } },
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
   DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },

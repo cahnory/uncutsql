@@ -326,6 +326,14 @@ export type {
 export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 export type {
+  AlterConversion,
+  AlterConversionOwner,
+  AlterConversionRename,
+  AlterConversionSetSchema,
+  CreateConversion,
+  DropConversion,
+} from "./codecs/conversion.ts";
+export type {
   AlterLanguage,
   AlterLanguageOwner,
   AlterLanguageRename,

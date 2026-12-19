@@ -68,6 +68,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   for (const item of state.statistics?.values() ?? []) {
     yield named("statistics object", item.identity);
   }
+  for (const item of state.conversions?.values() ?? []) {
+    yield named("conversion", item.identity);
+  }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
   }
@@ -111,6 +114,9 @@ const dropHeld = (
       };
     }
     state.collations.delete(key);
+  }
+  if (state.conversions !== undefined) {
+    keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
   }
   for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
     const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
@@ -325,6 +331,9 @@ const moveResidents = (
   rekey(state.types, identified());
   rekey(state.domains, identified());
   rekey(state.collations, identified());
+  if (state.conversions !== undefined) {
+    rekey(state.conversions, identified());
+  }
   rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
   // Event trigger names are not schema-qualified: the key stays, the executed function follows.
   if (state.eventTriggers !== undefined) {

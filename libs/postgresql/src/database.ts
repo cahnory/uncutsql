@@ -18,6 +18,7 @@ import type {
   DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -71,6 +72,7 @@ import type {
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
   AlterCollation,
@@ -293,6 +295,16 @@ import {
   isLeadingKind,
   tableConstraintModel,
 } from "./model/constraints.ts";
+import {
+  conversionEncoding,
+  conversionFunctionShape,
+  conversionModel,
+  conversionSource,
+  hasDefaultConversion,
+  movedConversion,
+  orderConversions,
+  withConversionOwner,
+} from "./model/conversions.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
 import {
@@ -2199,6 +2211,7 @@ interface ReplayCopy {
   readonly anyEncoding: ReadonlySet<string>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly comments: ReadonlyMap<string, string>;
+  readonly conversions: ReadonlyMap<string, DatabaseConversion>;
   readonly dataFacts: readonly DataFact[];
   readonly diagnostics: readonly DiffDiagnostic[];
   readonly documentEnums: readonly DatabaseEnum[];
@@ -2332,6 +2345,8 @@ const replayWalk = (
     // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
     const collations = new Map<string, DatabaseCollation>(from?.collations);
     const anyEncoding = new Set<string>(from?.anyEncoding);
+    // Conversions by `tableKey` of their identity (ADR 0073 Decisions 5.4 to 5.6); the built-in ones are not here.
+    const conversions = new Map<string, DatabaseConversion>(from?.conversions);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -7780,6 +7795,197 @@ const replayWalk = (
       }
       accessMethods.delete(statement.name);
     };
+    // Conversions (ADR 0073 Decisions 5.4 to 5.6), in the order of PostgreSQL's `CreateConversionCommand`
+    // and `ConversionCreate`. The conversion function is not called, as PostgreSQL calls it at creation.
+    const createConversion = (statement: CreateConversion) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE ${statement.default === true ? "DEFAULT " : ""}CONVERSION ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in conversion ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Conversion ${label}`),
+        );
+        return;
+      }
+      const source = conversionEncoding(statement.source, "source");
+      if ("problem" in source) {
+        report(identity, "IncompatibleChange", `${verb}: ${source.problem}`);
+        return;
+      }
+      const destination = conversionEncoding(statement.destination, "destination");
+      if ("problem" in destination) {
+        report(identity, "IncompatibleChange", `${verb}: ${destination.problem}`);
+        return;
+      }
+      // PostgreSQL refuses it before it looks at the function.
+      if (source.name === "SQL_ASCII" || destination.name === "SQL_ASCII") {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: encoding conversion to or from "SQL_ASCII" is not supported`,
+        );
+        return;
+      }
+      const resolved = resolveLanguageFunction(
+        statement.function,
+        conversionFunctionShape,
+        callScope,
+        isDeclaredExtension(defaultExtension.name),
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      const key = tableKey(identity);
+      if (conversions.has(key)) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: conversion ${JSON.stringify(identity.name)} already exists`,
+        );
+        return;
+      }
+      // Only CREATE checks the default (Decision 5.6): SET SCHEMA and RENAME TO may leave two.
+      if (
+        statement.default === true &&
+        hasDefaultConversion(identity.schema!, source.name, destination.name, conversions)
+      ) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: default conversion for ${source.name} to ${destination.name} already exists`,
+        );
+        return;
+      }
+      conversions.set(
+        key,
+        conversionModel(identity, {
+          default: statement.default === true,
+          destination: destination.name,
+          function: resolved.function!,
+          source: source.name,
+        }),
+      );
+    };
+    /** The conversion a statement names, after reporting why it names none. */
+    const namedConversion = (
+      statement: AlterConversion | DropConversion,
+      verb: string,
+      quiet: boolean,
+    ): DatabaseConversion | "builtin" | undefined => {
+      const identity = statementIdentity(statement);
+      if (
+        statement.schema !== undefined &&
+        statement.schema !== "pg_catalog" &&
+        !namespaces.has(statement.schema)
+      ) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(statement.schema)} does not exist, or no earlier statement declares it`,
+          );
+        }
+        return undefined;
+      }
+      const found = conversionSource(statement, conversions);
+      if (found === undefined) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredConversion",
+            `${verb}: conversion ${JSON.stringify(statement.name)} does not exist`,
+          );
+        }
+        return undefined;
+      }
+      return found.kind === "builtin" ? "builtin" : found.conversion;
+    };
+    const alterConversion = (statement: AlterConversion) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb =
+        statement._tag === "AlterConversionRename"
+          ? `ALTER CONVERSION ${label} RENAME TO ${statement.target}`
+          : statement._tag === "AlterConversionSetSchema"
+            ? `ALTER CONVERSION ${label} SET SCHEMA ${statement.target}`
+            : `ALTER CONVERSION ${label} OWNER TO`;
+      const found = namedConversion(statement, verb, false);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        // A built-in conversion is no object of a schema file (Decision 5.5).
+        report(
+          identity,
+          "UndeclaredConversion",
+          `${verb}: conversion ${JSON.stringify(statement.name)} is built in, which no schema file declares`,
+        );
+        return;
+      }
+      const key = tableKey(found.identity);
+      if (statement._tag === "AlterConversionOwner") {
+        conversions.set(
+          key,
+          withConversionOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      const renamed = statement._tag === "AlterConversionRename";
+      const moved = relationIdentity(
+        renamed ? found.identity.schema : statement.target,
+        renamed ? statement.target : found.identity.name,
+      );
+      if (!renamed && !namespaces.has(moved.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema ${JSON.stringify(moved.schema)} does not exist, or no earlier statement declares it`,
+        );
+        return;
+      }
+      // A move into its own schema changes nothing; a rename to its own name is a duplicate.
+      if (!renamed && tableKey(moved) === key) {
+        return;
+      }
+      // Only the name is checked, not the default of the encodings (Decision 5.6).
+      if (conversions.has(tableKey(moved))) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: conversion ${JSON.stringify(moved.name)} already exists in schema ${JSON.stringify(moved.schema)}`,
+        );
+        return;
+      }
+      conversions.delete(key);
+      conversions.set(tableKey(moved), movedConversion(found, moved));
+    };
+    const dropConversion = (statement: DropConversion) => {
+      const identity = statementIdentity(statement);
+      const verb = `DROP CONVERSION ${identity.schema}.${identity.name}`;
+      const found = namedConversion(statement, verb, statement.ifExists === true);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop conversion ${statement.name} because it is required by the database system`,
+        );
+        return;
+      }
+      conversions.delete(tableKey(found.identity));
+    };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
     const createTransform = (statement: CreateTransform) => {
       const identity = statementIdentity(statement);
@@ -10514,6 +10720,9 @@ const replayWalk = (
       ...(types.size ? { types: [...types.values()] } : {}),
       ...(domains.size ? { domains: [...domains.values()] } : {}),
       ...(collations.size ? { collations: [...collations.values()] } : {}),
+      ...(conversions.size
+        ? { conversions: [...orderConversions([...conversions.values()])] }
+        : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size
@@ -10776,6 +10985,7 @@ const replayWalk = (
     );
     const structure: TypeStructure = {
       comments,
+      conversions,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
       domains,
@@ -11242,6 +11452,17 @@ const replayWalk = (
         case "CreateAccessMethod":
           createAccessMethod(statement);
           break;
+        case "CreateConversion":
+          createConversion(statement);
+          break;
+        case "AlterConversionOwner":
+        case "AlterConversionRename":
+        case "AlterConversionSetSchema":
+          alterConversion(statement);
+          break;
+        case "DropConversion":
+          dropConversion(statement);
+          break;
         case "CreateTransform":
           createTransform(statement);
           break;
@@ -11366,6 +11587,7 @@ const replayWalk = (
       anyEncoding,
       collations,
       comments,
+      conversions,
       dataFacts,
       diagnostics,
       documentEnums,
@@ -11769,6 +11991,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     schemaValueEqual(
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
       [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
+    ) &&
+    // Conversions are not written yet (PGC-02-9): a model that holds one is refused, not dropped.
+    schemaValueEqual(
+      orderConversions(model.conversions ?? []) as unknown as SchemaValue,
+      orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
     ) &&
     // Transforms are not written yet (PGC-02-9): a model that holds one is refused, not dropped.
     schemaValueEqual(

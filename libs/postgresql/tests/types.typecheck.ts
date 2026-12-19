@@ -19,6 +19,7 @@ import type {
 import type {
   AllColumns,
   AlterCollation,
+  AlterConversion,
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
@@ -56,6 +57,7 @@ import type {
   CreateBaseType,
   CreateCollationStatement,
   CreateCompositeType,
+  CreateConversion,
   CreateDomain,
   CreateEnumType,
   CreateEventTrigger,
@@ -84,6 +86,7 @@ import type {
   DerivedTable,
   DropAccessMethod,
   DropCollation,
+  DropConversion,
   DropDomain,
   DropEventTrigger,
   DropExtension,
@@ -215,6 +218,9 @@ assertType<
     | DropAccessMethod
     | CreateTransform
     | DropTransform
+    | AlterConversion
+    | CreateConversion
+    | DropConversion
     | CreatePolicy
     | CreateStatistics
     | CreateRule
