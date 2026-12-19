@@ -143,12 +143,14 @@ import {
 } from "./canonical.ts";
 import {
   castable,
+  declaredAssignment,
   enumRetype,
   involvesExtensionType,
   keepsEveryValue,
   migrationCastable,
   outsideClosedList,
 } from "./casts.ts";
+import type { DeclaredCastList } from "./casts.ts";
 import { collationOperations } from "./collation-changes.ts";
 import { columnPropertyChanges } from "./column-properties.ts";
 import {
@@ -1417,11 +1419,16 @@ const constraintColumns = (item: Constraint): readonly string[] =>
 const typeLabel = (type: DataType): string => dataTypeLabel(type);
 
 /** How a kept column changes its type, and whether PostgreSQL can convert it. */
-const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
+const conversionOf = (
+  before: DatabaseColumn,
+  after: DatabaseColumn,
+  declared: DeclaredCastList,
+) => {
   const beforeType = before.dataType as unknown as DataType;
   const afterType = after.dataType as unknown as DataType;
   const typeChanged = !schemaValueEqual(before.dataType, after.dataType);
   const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
+  const viaCast = declaredAssignment(beforeType, afterType, declared);
   const conversion = typeChanged && involvesEnum ? enumRetype(beforeType, afterType) : undefined;
   // PostgreSQL refuses `USING` on a generated column, and without it the generation keeps
   // casts to the old type.
@@ -1436,11 +1443,12 @@ const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
     unsupported:
       typeChanged &&
       (involvesEnum
-        ? conversion === undefined || generatedEnum
-        : !migrationCastable(beforeType, afterType) ||
+        ? (conversion === undefined && !viaCast) || generatedEnum
+        : !migrationCastable(beforeType, afterType, declared) ||
           // No guard checks a cast that may fail or alter the values of these types.
           ((outsideClosedList(beforeType) || outsideClosedList(afterType)) &&
-            !keepsEveryValue(beforeType, afterType))),
+            !keepsEveryValue(beforeType, afterType) &&
+            !viaCast)),
   };
 };
 
@@ -2117,7 +2125,7 @@ export const lowerMigration = (
       // and added again.
       const split = keptPairs.filter((pair) => {
         const answer = typeChanges.get(JSON.stringify([oldKey, pair.before.key]));
-        const { typeChanged, unsupported } = conversionOf(pair.renamed, pair.after);
+        const { typeChanged, unsupported } = conversionOf(pair.renamed, pair.after, after.casts);
         return typeChanged
           ? answer?.migrate === true && !unsupported
           : rebuiltColumn(pair.renamed, pair.after, rebuiltAfter);
@@ -2161,7 +2169,7 @@ export const lowerMigration = (
         const change =
           findKind(pair.renamed, "Generated")?.properties["storage"] === "STORED"
             ? "stops being generated"
-            : conversionOf(pair.renamed, pair.after).typeChanged
+            : conversionOf(pair.renamed, pair.after, after.casts).typeChanged
               ? "changes type"
               : undefined;
         if (change !== undefined) {
@@ -2534,7 +2542,7 @@ export const lowerMigration = (
           involvesEnum,
           typeChanged,
           unsupported: unsupportedType,
-        } = conversionOf(pair.renamed, pair.after);
+        } = conversionOf(pair.renamed, pair.after, after.casts);
         const guardedConversion = typeChanged
           ? typeConversion({
               after: { column: pair.after, schema: after, table: afterTable },
@@ -2568,7 +2576,7 @@ export const lowerMigration = (
                   ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because an enum converts only to or from another enum, text, character varying or character; add a new column, copy the data outside uncutsql, then remove the old column`
                   : involvesExtensionType(beforeType, afterType)
                     ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                    : castable(beforeType, afterType)
+                    : castable(beforeType, afterType, after.casts)
                       ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because PostgreSQL may fail on or alter a value in this conversion and no guard checks it for these types; add a new column, copy the data outside uncutsql, then remove the old column`
                       : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,

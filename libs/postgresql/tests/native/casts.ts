@@ -326,6 +326,50 @@ const cases: readonly Case[] = [
     before: `CREATE SCHEMA s2; CREATE TYPE s2.e AS ENUM ('a'); CREATE CAST (s2.e AS integer) WITH INOUT;`,
     sql: "DROP SCHEMA s2 CASCADE; CREATE SCHEMA s2; CREATE TYPE s2.e AS ENUM ('a'); CREATE CAST (s2.e AS integer) WITH INOUT",
   },
+  // A stored expression that casts through the function depends on it, not on `pg_cast` (PGC-03-6).
+  {
+    before: `${toInteger} ${cast}; CREATE TABLE t (a e); CREATE VIEW v AS SELECT a::integer AS x FROM t;`,
+    code: "DependentObject",
+    ours: "view public.v depends on function",
+    refused: [
+      "2BP01",
+      "cannot drop function ef(e) because other objects depend on it. cast from e to integer depends on function ef(e)\nview v depends on function ef(e)",
+    ],
+    sql: "DROP FUNCTION ef(e)",
+  },
+  {
+    before: `${toInteger} ${cast}; CREATE TABLE t (a e); CREATE VIEW v AS SELECT a::integer AS x FROM t;`,
+    sql: "DROP CAST (e AS integer)",
+  },
+  {
+    before: `${toInteger} ${cast}; CREATE TABLE t (a e); CREATE VIEW v AS SELECT a::integer AS x FROM t;`,
+    sql: "DROP FUNCTION ef(e) CASCADE; CREATE VIEW v AS SELECT 1 AS x",
+  },
+  {
+    before: `${toInteger} ${cast}; CREATE TABLE t (a e, CHECK (a::integer > 0));`,
+    code: "DependentObject",
+    ours: "depends on function",
+    refused: [
+      "2BP01",
+      "cannot drop function ef(e) because other objects depend on it. cast from e to integer depends on function ef(e)\nconstraint t_a_check on table t depends on function ef(e)",
+    ],
+    sql: "DROP FUNCTION ef(e)",
+  },
+  // A declared assignment cast converts a RETURN body, an explicit-only one does not.
+  {
+    before: `${internal("uf", "uuid", "boolean")} CREATE CAST (uuid AS boolean) WITH FUNCTION uf(uuid) AS ASSIGNMENT;`,
+    sql: "CREATE FUNCTION g(x uuid) RETURNS boolean LANGUAGE sql RETURN x",
+  },
+  {
+    before: `${internal("uf", "uuid", "boolean")} CREATE CAST (uuid AS boolean) WITH FUNCTION uf(uuid);`,
+    code: "IncompatibleChange",
+    ours: "return type mismatch",
+    refused: [
+      "42P13",
+      "return type mismatch in function declared to return boolean. Actual return type is uuid.",
+    ],
+    sql: "CREATE FUNCTION g(x uuid) RETURNS boolean LANGUAGE sql RETURN x",
+  },
 ];
 
 export const castTests = (native: Native, server: NativeServer): void => {

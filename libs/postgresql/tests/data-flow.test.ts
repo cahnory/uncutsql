@@ -805,6 +805,52 @@ test("a declared operator runs its function: volatile gives side writes, its con
   );
 });
 
+// ADR 0073 Decision 5.3: a cast WITH FUNCTION is a call of its function, as an operator is.
+test("a declared cast runs its function: volatile gives side writes", () => {
+  const declared = (volatility: string, context: string) =>
+    `CREATE TYPE e AS ENUM ('a', 'b');
+     CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT 1';
+     CREATE CAST (e AS integer) WITH FUNCTION ef(e)${context};
+     CREATE TABLE t (a e, n integer);`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  // An assignment or implicit cast may run in any statement; an explicit one where a cast is written.
+  assert.equal(
+    last(`${declared("VOLATILE", " AS ASSIGNMENT")} SELECT n FROM t;`).sideWrites,
+    "every table",
+  );
+  assert.equal(
+    last(`${declared("VOLATILE", "")} SELECT a::integer FROM t;`).sideWrites,
+    "every table",
+  );
+  assert.deepEqual(last(`${declared("VOLATILE", "")} SELECT n FROM t;`).sideWrites, []);
+  assert.deepEqual(last(`${declared("STABLE", " AS ASSIGNMENT")} SELECT n FROM t;`).sideWrites, []);
+  // A cast without a function runs none.
+  assert.deepEqual(
+    last(`CREATE TYPE e AS ENUM ('a'); CREATE TABLE t (n integer); SELECT n::integer FROM t;`)
+      .sideWrites,
+    [],
+  );
+});
+
+test("ALTER COLUMN TYPE through a declared assignment cast converts the column opaquely", () => {
+  const declared = `CREATE TYPE e AS ENUM ('a', 'b');
+     CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+     CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS ASSIGNMENT;
+     CREATE TABLE t (v e);`;
+  const flow = flows(`${declared} ALTER TABLE t ALTER COLUMN v TYPE integer;`).at(
+    -1,
+  ) as unknown as {
+    readonly steps: readonly {
+      readonly _tag: string;
+      readonly classification?: string;
+      readonly value?: { readonly _tag: string };
+    }[];
+  };
+  const [step] = flow.steps.filter((item) => item._tag === "ColumnConverted");
+  assert.equal(step?.value?._tag, "Opaque");
+  assert.equal(step?.classification, "both");
+});
+
 test("a volatile call under a foreign-key action", () => {
   const routine = (volatility: string) =>
     `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;

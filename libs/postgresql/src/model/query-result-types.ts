@@ -34,6 +34,7 @@ import {
   toDataType,
 } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { castFunction } from "./declared-casts.ts";
 import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
@@ -60,6 +61,7 @@ import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } fr
 import type { JsonTyping } from "./sql-json.ts";
 import { checkIsDocument, xmlColumnNames, xmlTableColumns, xmlTags, xmlType } from "./sql-xml.ts";
 import {
+  castPair,
   castRefusal,
   catalogOutputs,
   commonType,
@@ -71,8 +73,15 @@ import {
   resolutionType,
   typeLabel,
   typeNamed,
+  withDeclaredCasts,
 } from "./type-resolution.ts";
-import type { ArgumentLabel, CallCandidate, OperatorCandidate, Typed } from "./type-resolution.ts";
+import type {
+  ArgumentLabel,
+  CallCandidate,
+  DeclaredCasts,
+  OperatorCandidate,
+  Typed,
+} from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
@@ -379,6 +388,62 @@ const extensionTypeOf = (written: string, schema: string): DataType | undefined 
         ? undefined
         : { name: base, schema };
   return type && (array ? { ...type, dimensions: 1 } : type);
+};
+
+/**
+ * The casts the structure declares and those of its declared catalog extensions, by context (ADR
+ * 0073 Decision 5.2): what the typing adds to the built-in cast table. `undefined` when there are none.
+ */
+export const declaredCastsOf = (structure: DatabaseSchema): DeclaredCasts | undefined => {
+  const explicit = new Set<string>();
+  const assignment = new Set<string>();
+  const implicit = new Set<string>();
+  const functions = new Set<string>();
+  const add = (
+    source: DataType | undefined,
+    target: DataType | undefined,
+    context: string | undefined,
+    runs: boolean,
+  ) => {
+    if (source === undefined || target === undefined) {
+      return;
+    }
+    const pair = castPair(resolutionType(source), resolutionType(target));
+    explicit.add(pair);
+    if (context === "assignment" || context === "implicit") {
+      assignment.add(pair);
+    }
+    if (context === "implicit") {
+      implicit.add(pair);
+    }
+    if (runs) {
+      functions.add(pair);
+    }
+  };
+  for (const cast of structure.casts ?? []) {
+    const context = cast.definition["postgresql:context"];
+    add(
+      cast.source as unknown as DataType,
+      cast.target as unknown as DataType,
+      typeof context === "string" ? context : undefined,
+      castFunction(cast) !== undefined,
+    );
+  }
+  for (const found of extensionObjects(structure)) {
+    if (found.name === defaultExtension.name) {
+      continue;
+    }
+    const schema = extensionSchema(found);
+    for (const cast of extensionByName(found.name)?.casts ?? []) {
+      add(
+        extensionTypeOf(cast.source, schema),
+        extensionTypeOf(cast.target, schema),
+        cast.context,
+        cast.method === "function",
+      );
+    }
+  }
+  return explicit.size === 0 ? undefined : { assignment, explicit, functions, implicit };
 };
 
 const resultRules = (
@@ -1188,13 +1253,15 @@ export const analyseQuery = (
 } => {
   const problems = new Map<string, ExpressionProblem>();
   const rules = resultRules(structure, problems);
-  const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
-    ctes: new Map(),
-    ...(outer === undefined ? {} : { levels: [Array.isArray(outer) ? outer : [outer]] }),
-    ...(parameters === undefined ? {} : { parameters }),
-    relation: modelRelation(structure, rules),
-    rules,
-  });
+  const columns = withDeclaredCasts(declaredCastsOf(structure), () =>
+    outputColumns(resolveQuery(query) as unknown as Record_, {
+      ctes: new Map(),
+      ...(outer === undefined ? {} : { levels: [Array.isArray(outer) ? outer : [outer]] }),
+      ...(parameters === undefined ? {} : { parameters }),
+      relation: modelRelation(structure, rules),
+      rules,
+    }),
+  );
   return {
     columns: columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" })),
     problems: [...problems.values()],

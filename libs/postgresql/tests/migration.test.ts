@@ -599,6 +599,29 @@ test("lowering refuses an unanswered bigint to integer change", () => {
   ]);
 });
 
+// ADR 0073 Decision 5.3: a column converted through a declared cast is never lossless.
+test("a retype through a declared assignment cast asks and is classified as converting", () => {
+  const cast = `CREATE TYPE e AS ENUM ('a', 'b');
+    CREATE FUNCTION ef(e) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+    CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS ASSIGNMENT;`;
+  const before = modelOf(`${cast} CREATE TABLE t (v e)`);
+  const after = modelOf(`${cast} CREATE TABLE t (v integer)`);
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, column }) => [code, column]),
+    [["UnresolvedTypeChange", "v"]],
+  );
+  // Without the cast the change is refused as unsupported: an enum converts to text only.
+  const bare = modelOf("CREATE TYPE e AS ENUM ('a', 'b'); CREATE TABLE t (v e)");
+  const bareAfter = modelOf("CREATE TYPE e AS ENUM ('a', 'b'); CREATE TABLE t (v integer)");
+  const refused = lower(upMigration(bare, bareAfter), bare, bareAfter);
+  assert.ok(Result.isFailure(refused));
+  assert.ok(refused.failure instanceof MigrationPlanError);
+  assert.equal(refused.failure.diagnostics[0]?.code, "UnsupportedTypeChange");
+});
+
 test("numeric to integer requires both loss and failure answers", () => {
   const before = modelOf("CREATE TABLE t (v numeric)");
   const after = modelOf("CREATE TABLE t (v integer)");

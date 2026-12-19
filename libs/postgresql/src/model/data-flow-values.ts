@@ -16,13 +16,13 @@ import type {
   TableIdentity,
   ValueExpression,
 } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import { binaryPrecedence } from "../codecs/expression/precedence.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { FromItem } from "../codecs/query/types.ts";
-import { assignable, lossless, silentlyAlters } from "../migration/casts.ts";
+import { assignable, declaredAssignment, lossless, silentlyAlters } from "../migration/casts.ts";
 import { comparesAsKeyType, exceedsLength, statesValue } from "../migration/type-change.ts";
 import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
@@ -663,6 +663,14 @@ const typedLiteralValue = (
   );
 };
 
+/** The columns a value reads. */
+export const valueReads = (value: ValueExpression): readonly ColumnRef[] => [
+  ...taggedNodes(value, "Column").map(
+    (node) => ({ column: node["column"], table: node["table"] }) as ColumnRef,
+  ),
+  ...taggedNodes(value, "Opaque").flatMap((node) => node["reads"] as readonly ColumnRef[]),
+];
+
 /** A `Convert` with PostgreSQL's failure behavior and the target's domain. */
 export const converted = (
   value: ValueExpression,
@@ -672,6 +680,14 @@ export const converted = (
   schema: DatabaseSchema,
   mayError = !lossless(from, to),
 ): ValueExpression => {
+  // A declared cast runs its own function, or its own conversion: opaque over its input, from which
+  // no fit is proven (ADR 0073 Decision 5.3).
+  if (declaredAssignment(from, to, schema.casts, kind === "explicit")) {
+    return {
+      _tag: "Opaque",
+      reads: valueReads(value),
+    };
+  }
   const domain = typeDomain(to, schema);
   return {
     _tag: "Convert",
@@ -884,7 +900,7 @@ export const assignedValue = (
   if (dataTypeLabel(found.type) === dataTypeLabel(target)) {
     return found.value;
   }
-  return assignable(found.type, target)
+  return assignable(found.type, target, context.schema.casts)
     ? converted(found.value, found.type, target, "implicit", context.schema)
     : undefined;
 };

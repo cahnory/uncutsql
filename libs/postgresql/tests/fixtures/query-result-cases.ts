@@ -41,6 +41,15 @@ CREATE FUNCTION dneg(integer) RETURNS numeric LANGUAGE sql AS 'SELECT 1::numeric
 CREATE OPERATOR @+@ (FUNCTION = dadd, LEFTARG = integer, RIGHTARG = integer);
 CREATE OPERATOR @+@ (FUNCTION = dcat, LEFTARG = text, RIGHTARG = integer);
 CREATE OPERATOR @#@ (FUNCTION = dneg, RIGHTARG = integer);
+CREATE EXTENSION citext;
+CREATE TYPE shade AS ENUM ('light', 'dark');
+CREATE TABLE dc (sh shade, ci citext, i integer);
+CREATE FUNCTION shade_int(shade) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION shade_big(shade) RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+CREATE FUNCTION big_shade(bigint) RETURNS shade LANGUAGE sql AS 'SELECT ''light''::shade';
+CREATE CAST (shade AS integer) WITH FUNCTION shade_int(shade) AS IMPLICIT;
+CREATE CAST (shade AS bigint) WITH FUNCTION shade_big(shade);
+CREATE CAST (bigint AS shade) WITH FUNCTION big_shade(bigint);
 CREATE AGGREGATE dsum(integer) (SFUNC = int4pl, STYPE = integer);
 CREATE AGGREGATE dstar(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');
 CREATE AGGREGATE dfinal(integer) (SFUNC = int4pl, STYPE = integer, FINALFUNC = dtext);
@@ -77,6 +86,25 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "b:numeric",
       "c:integer",
     ],
+  ]),
+  // ADR 0073 Decisions 5.2 and 5.3: declared and extension casts join the cast table. An explicit
+  // cast to and from an enum, an implicit one that changes operator and function resolution, and
+  // citext's implicit cast to text (the extension cast).
+  ...group("declared casts", [
+    [
+      "SELECT bi::shade AS a, sh::bigint AS b, CAST(bi AS shade) AS c FROM s, dc",
+      "a:shade",
+      "b:bigint",
+      "c:shade",
+    ],
+    [
+      "SELECT sh + 1 AS a, sh = 1 AS b, abs(sh) AS c, sh * i AS d FROM dc",
+      "a:integer",
+      "b:boolean",
+      "c:integer",
+      "d:integer",
+    ],
+    ["SELECT length(ci) AS a, upper(ci) AS b FROM dc", "a:integer", "b:text"],
   ]),
   ...group("calls of declared aggregates", [
     [

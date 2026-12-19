@@ -46,6 +46,7 @@ import { builtinFunctions } from "./builtin-catalog.ts";
 import { mergeSides, queryColumns, unresolvedNames } from "./column-uses.ts";
 import type { MergeSides, NameReads, ReturningReads } from "./column-uses.ts";
 import type { DataType } from "./data-type.ts";
+import { castFunction, isCastFunction } from "./declared-casts.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { baseOf, defaultKey, domainChecks } from "./domains.ts";
 import { isAggregate } from "./functions.ts";
@@ -262,6 +263,12 @@ export const qualified = <Node>(
     ctes,
   );
 
+/** Whether `node` writes a cast: `CAST`, `::`, `type 'text'` or `type(value)` (any call may be one). */
+const castsWritten = (node: unknown): boolean =>
+  ["CastExpression", "TypedLiteral", "FunctionCall"].some(
+    (tag) => taggedNodes(node, tag).length > 0,
+  );
+
 /** The operators PostgreSQL makes of the keyword forms of a comparison. */
 const keywordOperators: Readonly<Record<string, string>> = {
   ILIKE: "~~*",
@@ -338,7 +345,10 @@ const operatorUses = (node: unknown): readonly OperatorUse[] => {
  * The declared and declared external functions `node` calls, matched by name and schema, and with
  * `operators` those of the declared operators it can run (ADR 0073 Decision 3.4: an operator call
  * is a call of its function; sound before exact, every visible operator of the name and arity
- * counts). Only the volatile-call rule reads the operators: a condition with one is opaque instead.
+ * counts), and the functions of the declared casts it can run (ADR 0073 Decision 5.3, as for
+ * operators: an assignment or implicit cast may run in any statement, an explicit one where the node
+ * writes a cast). Only the volatile-call rule reads the operators and casts: a condition with one
+ * is opaque instead.
  */
 const declaredCalled = (node: unknown, structure: Structure, operators: boolean) => {
   const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
@@ -350,7 +360,15 @@ const declaredCalled = (node: unknown, structure: Structure, operators: boolean)
         return ref === undefined ? [] : declared.filter((fn) => isOperatorFunction(fn, ref, types));
       }),
   );
+  const written = operators && structure.casts?.size ? castsWritten(node) : false;
+  const cast = (operators ? [...(structure.casts?.values() ?? [])] : []).flatMap((item) => {
+    const ref = castFunction(item);
+    return ref === undefined || (item.definition["postgresql:context"] === undefined && !written)
+      ? []
+      : declared.filter((fn) => isCastFunction(fn, ref));
+  });
   return [
+    ...cast,
     ...taggedNodes(node, "FunctionCall").flatMap((call) =>
       declared.filter(
         ({ identity }) =>

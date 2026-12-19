@@ -22,7 +22,7 @@ import { defaultNamespace } from "./identity.ts";
 import { typeText } from "./routine-transforms.ts";
 import { resolveTransformFunction } from "./transforms.ts";
 import type { TransformFunction } from "./transforms.ts";
-import { binaryCoercible, resolutionType } from "./type-resolution.ts";
+import { catalogBinaryCoercible, resolutionType } from "./type-resolution.ts";
 
 /*
  * Declared casts (ADR 0073 Decision 5.1). A cast is `{ source, target, definition }` with the types
@@ -269,7 +269,7 @@ const isBinaryCoercible = (
     }
     return undefined;
   }
-  if (binaryCoercible(source, target)) {
+  if (catalogBinaryCoercible(source, target)) {
     return true;
   }
   const declared = table.casts.get(

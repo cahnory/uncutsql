@@ -2,6 +2,7 @@ import { Result } from "effect";
 
 import { functionKey, operatorKey, tableKey } from "@uncutsql/core";
 import type {
+  DatabaseCast,
   DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseOperator,
@@ -23,6 +24,7 @@ import {
 import type { ResultColumns } from "./builtin-functions.ts";
 import { conversionFunction } from "./conversions.ts";
 import { toDataType } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
 import { castFunction, castKey, castText, isCastFunction } from "./declared-casts.ts";
 import { defaultKey, domainChecks } from "./domains.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
@@ -49,6 +51,7 @@ import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
 import { partitionByOption } from "./table-options.ts";
 import { isTransformFunction, transformFunctions } from "./transforms.ts";
+import { resolutionType } from "./type-resolution.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
@@ -1073,6 +1076,47 @@ export const operatorDependents = (
 };
 
 /**
+ * The keys of the declared functions a cast written under `node` may run (ADR 0073 Decision 5.3).
+ * PostgreSQL records a stored expression's dependency on the cast function, not on `pg_cast`
+ * (checked on 18.7: `DROP CAST` leaves a view, `DROP FUNCTION` lists it). Without typing the
+ * operand, a `CAST`, `::` or `type 'text'` reaches the function of every declared cast whose
+ * target type it names. A cast applied without being written (implicit, assignment) is not seen.
+ */
+const calledCastFunctionKeys = (
+  node: unknown,
+  casts: readonly DatabaseCast[],
+  functions: readonly DatabaseFunction[],
+): ReadonlySet<string> => {
+  const targets = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (isRecord(value)) {
+      if (value["_tag"] === "CastExpression" || value["_tag"] === "TypedLiteral") {
+        const found = Result.getOrUndefined(
+          toDataType(value["type"] as Parameters<typeof toDataType>[0]),
+        );
+        if (found !== undefined) {
+          const { dimensions: _dimensions, modifiers: _modifiers, ...base } = found;
+          targets.add(resolutionType(base as DataType));
+        }
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(node);
+  const keys = new Set<string>();
+  for (const item of targets.size === 0 ? [] : casts) {
+    const ref = castFunction(item);
+    const { dimensions: _dimensions, modifiers: _modifiers, ...target } = item.target as DataType;
+    if (ref !== undefined && targets.has(resolutionType(target as DataType))) {
+      functions.filter((fn) => isCastFunction(fn, ref)).forEach((fn) => keys.add(functionKey(fn)));
+    }
+  }
+  return keys;
+};
+
+/**
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
  * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
@@ -1091,8 +1135,10 @@ export const functionDependents = (
       result.set(key, [...(result.get(key) ?? []), dependent]);
     }
   };
+  const casts = model.casts ?? [];
   storedExpressions(model, (node, dependent) => {
     addKeys(calledFunctionKeys(node, functions), dependent);
+    addKeys(calledCastFunctionKeys(node, casts, functions), dependent);
   });
   for (const trigger of model.triggers ?? []) {
     const definition = isRecord(trigger.definition) ? trigger.definition : {};

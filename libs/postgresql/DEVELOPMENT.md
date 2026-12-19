@@ -1364,7 +1364,9 @@ keep every value, a closed list of exactly `cidr`→`inet`, `macaddr`→`macaddr
 `macaddr8`→`macaddr`, …) and every assignment cast may alter or reject values, so any other castable
 pair is `UnsupportedTypeChange` because no guard checks it. Automatic I/O conversion to
 text for these types is not written either. Fixtures: `types-retype` (applied up and down
-natively), `unsupported/types-retype-refused`.
+natively), `unsupported/types-retype-refused`. A declared assignment or implicit cast between the
+two types is also castable (`declaredAssignment`), and the conversion is `may_fail`-and-`may_lose`
+(`both`) with no predicate, so the fit check asks (see "Casts", Retypes).
 
 `tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
 validation.
@@ -4877,11 +4879,21 @@ Tests: `tests/operators.test.ts` (codec, replay, dependencies, round trip, typin
 
 **Planner decision (physical properties).** When the model does not hold a type's physical properties (an extension or external type, or `LIKE` of one), the `WITHOUT FUNCTION` check is not made, and nor is the binary-coercibility check of a function's argument or result involving it. This is the rule `model/base-types.ts` applies to `LIKE`.
 
-**Known limits.** (1) Typing and fit checks with declared casts are PGC-03-6; `diff`, `generate` and the driver are PGC-03-7 and PGC-03-8. (2) `COMMENT ON CAST` and `ALTER EXTENSION … ADD | DROP CAST` keep their status (PGC-09). (3) A function that is a built-in or extension function is recorded with the model types of its catalog arguments; one whose argument type the model cannot write (`bpchar`) is not written back by `fromDatabaseSchema`. (4) A domain over an extension type, a table's row type and external enums have no physical properties here, so a `WITHOUT FUNCTION` between them is not checked. (5) `ALTER TYPE … RENAME` of a type follows into casts, not into the operators and transforms that name it (as before).
+**Typing** (PGC-03-6; ADR 0073 Decision 5.2). `declaredCastsOf(structure)` (`model/query-result-types.ts`) builds the declared casts and those of declared catalog extensions (`ExtensionCast`, types read by `extensionTypeOf`) as sets of `from>to` resolution types by context: explicit (every cast), assignment (assignment and implicit), implicit, and the ones that run a function. `withDeclaredCasts` (`model/type-resolution.ts`) scopes them over one synchronous typing, as `analyseQuery` and the `RETURN` checks of `database.ts` do. The helper reads them next to the lazy built-in sets, so `implicit()` (operator and function resolution, the common type), `lacksCastTy` (`lacksAssignment`, `castRefusal`) and `castIsFunction` see them, and a declared cast takes precedence over the I/O conversion as in `find_coercion_pathway`. A pair of label types (enums, composites, user base types) is castable in the context the cast declares. Types the helper does not know are never refused, as before.
+
+**Retypes.** `castable`, `migrationCastable`, `retypableWithoutUsing` and `assignable` (`migration/casts.ts`) take the model's casts; `declaredAssignment` matches an assignment or implicit cast by base types (modifiers ignored, same array dimension count, arrays element by element). Replay's `ALTER COLUMN … TYPE` without `USING` accepts such a retype, and `generate` does not refuse it (`conversionOf` in `migration/lower.ts`). `typeConversion` (`migration/type-change.ts`) gives it `{ assignment: true, classification: "both" }` with no guard predicate: never lossless, so the fit check asks (ADR 0073 Decision 5.3; ADR 0048 Decision 7). The casts are read from `TypeChange.after.schema`.
+
+**Data flow.** `converted` (`model/data-flow-values.ts`) returns `Opaque` over the reads of its input when a declared cast converts the types (any declared cast for an explicit `CAST`, `::` or `type 'text'`; an assignment or implicit one for an assignment, as `INSERT … SELECT` does): no fit is proven through it, so the fit checks ask. The column of an `ALTER COLUMN … TYPE` through a cast is a `ColumnConverted` with an `Opaque` value and the classification `both`.
+
+**Planner decision (volatile-call rule).** A cast `WITH FUNCTION` is a call of its function for `runCalls` (ADR 0061 Decision 8), as Decision 3.4 gives operators: `callsVolatileDeclared` counts the function of every declared cast whose context is assignment or implicit in any data statement (no typing says it does not run), and that of an explicit-only cast in a statement that writes a cast (`CAST`, `::`, `type 'text'`, or any function call, since `type(value)` is one). `WITHOUT FUNCTION` and `WITH INOUT` run no declared function. A volatile one (no volatility stored) gives `sideWrites: "every table"`.
+
+**Dependencies** (checked on PostgreSQL 18.7, `tests/native/casts.ts`). A stored expression that casts through a cast function depends on the function, not on `pg_cast`: `DROP CAST` leaves the view or constraint, `DROP FUNCTION` lists the cast and the expression (`cast from e to integer depends on function ef(e)`, then `view v depends on function ef(e)`), and `CASCADE` drops both. `calledCastFunctionKeys` (`model/function-calls.ts`) adds to `functionDependents` the function of every declared cast whose target type a `CAST`, `::` or `type 'text'` under the expression names (the operand is not typed: sound before exact). A cast applied without being written (implicit, assignment, `type(value)`) is not seen as a dependency, which PostgreSQL records: a known limit.
+
+**Known limits.** (1) `diff`, `generate` and the driver are PGC-03-7 and PGC-03-8. (2) `COMMENT ON CAST` and `ALTER EXTENSION … ADD | DROP CAST` keep their status (PGC-09). (3) A function that is a built-in or extension function is recorded with the model types of its catalog arguments; one whose argument type the model cannot write (`bpchar`) is not written back by `fromDatabaseSchema`. (4) A domain over an extension type, a table's row type and external enums have no physical properties here, so a `WITHOUT FUNCTION` between them is not checked. (5) `ALTER TYPE … RENAME` of a type follows into casts, not into the operators and transforms that name it (as before).
 
 **Breaking changes.** `CREATE | DROP CAST` parse and replay; `Structure` gains `casts`; `FunctionDependentKind` and `FunctionDependent` gain `cast`; `TypeUser` gains `cast`; `TransformFunction` gains `types`; `BuiltinType` gains `typlen`, `typbyval` and `typalign`; the `Expected …` list of unsupported statements names `CAST`.
 
-Tests: `tests/casts.test.ts`, `tests/native/casts.ts`.
+Tests: `tests/casts.test.ts`, `tests/native/casts.ts`, the `declared casts` group of `tests/fixtures/query-result-cases.ts`, `tests/fit-guard.test.ts`, `tests/data-flow.test.ts`, `tests/migration.test.ts`.
 
 ## Event triggers (ADR 0061 Decision 10.3, PGO-08-3)
 

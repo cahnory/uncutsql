@@ -312,3 +312,39 @@ test("a document diagnostic of a missing cast may be satisfied by another docume
   // Declared in this document: the refusal is the document's own.
   assert.deepEqual(refusals(`${enumType} DROP CAST (e AS integer)`)[0]?.[0], "UndeclaredCast");
 });
+
+const assigned = `${toInteger} CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS ASSIGNMENT;`;
+
+test("ALTER COLUMN TYPE without USING follows declared assignment and implicit casts", () => {
+  accepted(`${assigned} CREATE TABLE t (c e); ALTER TABLE t ALTER COLUMN c TYPE integer;`);
+  accepted(
+    `${toInteger} CREATE CAST (e AS integer) WITH FUNCTION ef(e) AS IMPLICIT; CREATE TABLE t (c e[]); ALTER TABLE t ALTER COLUMN c TYPE integer[];`,
+  );
+  // Explicit-only, or the other direction: PostgreSQL asks for USING.
+  refused(
+    `${withFunction} CREATE TABLE t (c e); ALTER TABLE t ALTER COLUMN c TYPE integer;`,
+    "IncompatibleChange",
+    "does not cast",
+  );
+  refused(
+    `${assigned} CREATE TABLE t (c integer); ALTER TABLE t ALTER COLUMN c TYPE e;`,
+    "IncompatibleChange",
+    "does not cast",
+  );
+});
+
+test("declared casts are read by the typing of queries", () => {
+  // A RETURN body whose type only a declared assignment cast converts to the declared one.
+  const body = (cast: string) =>
+    `CREATE FUNCTION uf(uuid) RETURNS boolean LANGUAGE sql AS 'SELECT true'; ${cast}
+     CREATE FUNCTION g(x uuid) RETURNS boolean LANGUAGE sql RETURN x;`;
+  refused(body(""), "IncompatibleChange", "return type mismatch");
+  accepted(body("CREATE CAST (uuid AS boolean) WITH FUNCTION uf(uuid) AS ASSIGNMENT;"));
+  accepted(body("CREATE CAST (uuid AS boolean) WITH FUNCTION uf(uuid) AS IMPLICIT;"));
+  // An explicit-only cast is not an assignment cast.
+  refused(
+    body("CREATE CAST (uuid AS boolean) WITH FUNCTION uf(uuid);"),
+    "IncompatibleChange",
+    "return type mismatch",
+  );
+});

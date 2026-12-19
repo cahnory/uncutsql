@@ -90,6 +90,7 @@ import {
   loweredCondition,
   matchesOnce,
   typeDomain,
+  valueReads,
 } from "./data-flow-values.ts";
 import type { ScopedTable, ValueContext } from "./data-flow-values.ts";
 import {
@@ -188,6 +189,7 @@ const constraintOf = (column: DatabaseColumn, kind: string) =>
 
 /** The enums and domains at the statement, as a schema. */
 const enumSchema = ({
+  casts,
   domains,
   enums,
   externalEnums,
@@ -196,6 +198,8 @@ const enumSchema = ({
   domains: [...domains.values()],
   enums: [...enums.values()],
   externals: { enums: externalEnums },
+  // The declared casts: a value through one is opaque (ADR 0073 Decision 5.3).
+  ...(casts?.size ? { casts: [...casts.values()] } : {}),
   // The declared operators: a condition or value that uses one is opaque (ADR 0073 Decision 3.4).
   ...(operators?.size ? { operators: [...operators.values()] } : {}),
   tables: [],
@@ -308,6 +312,7 @@ const changeOf = (
   after: DatabaseColumn,
 ): TypeChange => {
   const schema = (own: DatabaseTable): DatabaseSchema => ({
+    ...(structure.casts?.size ? { casts: [...structure.casts.values()] } : {}),
     enums: [...structure.enums.values()],
     externals: { enums: structure.externalEnums },
     tables: [own],
@@ -339,21 +344,21 @@ const conversionValue = (
   const unchanged = same(source, target);
   const classification = typeChange.classify(change);
   const types = typeChange.displayTypes(change);
-  const conversion = (kind: "explicit" | "implicit"): ValueExpression =>
-    unchanged
-      ? read
-      : {
-          ...(converted(
-            read,
-            source,
-            target,
-            kind,
-            change.after.schema,
-            classification !== "lossless" && classification !== "may_lose",
-          ) as Extract<ValueExpression, { readonly _tag: "Convert" }>),
-          from: types.source,
-          to: types.target,
-        };
+  const conversion = (kind: "explicit" | "implicit"): ValueExpression => {
+    if (unchanged) {
+      return read;
+    }
+    const value = converted(
+      read,
+      source,
+      target,
+      kind,
+      change.after.schema,
+      classification !== "lossless" && classification !== "may_lose",
+    );
+    // A declared cast is opaque over the column.
+    return value._tag === "Convert" ? { ...value, from: types.source, to: types.target } : value;
+  };
   const isRead = (value: Expression) =>
     value._tag === "ColumnReference" && value.column === column.name && value.table === undefined;
   /** `c::T`, or `c::text::e`: no cast leads to an enum from another type. */
@@ -2293,14 +2298,6 @@ const refreshFlows = (statement: RefreshMaterializedView, state: ReplayState): r
     },
   ];
 };
-
-/** The columns a value reads. */
-const valueReads = (value: ValueExpression): readonly ColumnRef[] => [
-  ...taggedNodes(value, "Column").map(
-    (node) => ({ column: node["column"], table: node["table"] }) as ColumnRef,
-  ),
-  ...taggedNodes(value, "Opaque").flatMap((node) => node["reads"] as readonly ColumnRef[]),
-];
 
 /** A flow whose rows and values cannot be known: opaque over what they read. */
 const opaqueFlow = (flow: Flow): Flow => ({

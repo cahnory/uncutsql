@@ -604,7 +604,12 @@ import {
 } from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
-import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
+import {
+  analyseQuery,
+  createTableInsert,
+  declaredCastsOf,
+  selectIntoTable,
+} from "./model/query-result-types.ts";
 import type { OuterRelation } from "./model/query-result-types.ts";
 import {
   multirangeIdentity,
@@ -721,7 +726,7 @@ import {
 } from "./model/triggers.ts";
 import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
-import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
+import { lacksAssignment, typeLabel, withDeclaredCasts } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
   attributesOf,
@@ -3358,6 +3363,11 @@ const replayWalk = (
           return analysis.columns;
         };
         /** `RETURN expression`: typed as the one column of a query over the parameters. */
+        /** Whether no assignment cast, built in or declared, converts `from` to `to`. */
+        const lacksAssigned = (from: DataType, to: DataType): boolean =>
+          withDeclaredCasts(declaredCastsOf(modelUserTypes<DatabaseSchema>(declaredSchema())), () =>
+            lacksAssignment(from, to),
+          );
         const returnColumn = (expression: Expression) => {
           undeclared(expression);
           reads(expression);
@@ -3401,7 +3411,7 @@ const replayWalk = (
             isRecord(declaredType) &&
             typeof declaredType["name"] === "string" &&
             !hasOutput &&
-            lacksAssignment(result, declaredType as unknown as DataType)
+            lacksAssigned(result, declaredType as unknown as DataType)
           ) {
             report(
               identity,
@@ -3533,7 +3543,7 @@ const replayWalk = (
                 );
               } else if (
                 last[0]!.type !== "untyped" &&
-                lacksAssignment(last[0]!.type as DataType, declaredType as unknown as DataType)
+                lacksAssigned(last[0]!.type as DataType, declaredType as unknown as DataType)
               ) {
                 mismatch(
                   `Final statement returns ${typeLabel(last[0]!.type as DataType)} instead of ${typeLabel(declaredType as unknown as DataType)} at column 1.`,

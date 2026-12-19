@@ -169,9 +169,46 @@ const polymorphic = new Set([
   "anycompatiblemultirange",
 ]);
 
+/**
+ * The casts a database declares, besides the catalog's (ADR 0073 Decision 5.2): resolution types
+ * joined as `from>to`, by the contexts they work in. A cast works in the context it is declared for
+ * and in the stricter ones.
+ */
+export interface DeclaredCasts {
+  readonly assignment: ReadonlySet<string>;
+  /** Every declared cast, whatever its context. */
+  readonly explicit: ReadonlySet<string>;
+  /** The casts that run a function (`WITH FUNCTION`). */
+  readonly functions: ReadonlySet<string>;
+  readonly implicit: ReadonlySet<string>;
+}
+
+let declaredCasts: DeclaredCasts | undefined;
+
+/** The key a cast has in {@link DeclaredCasts}. */
+export const castPair = (from: string, to: string): string => `${from}>${to}`;
+
+/** The declared cast table the typing of `run` reads (the one typing helper; `run` is synchronous). */
+export const withDeclaredCasts = <Result>(
+  casts: DeclaredCasts | undefined,
+  run: () => Result,
+): Result => {
+  const outer = declaredCasts;
+  declaredCasts = casts;
+  try {
+    return run();
+  } finally {
+    declaredCasts = outer;
+  }
+};
+
 /** `from` converts to `to` in an implicit context (`pg_cast`, element by element for arrays). */
 const implicit = (from: Ty, to: Ty): boolean => {
-  if (from === to || implicitCasts().has(`${from}>${to}`)) {
+  if (
+    from === to ||
+    implicitCasts().has(`${from}>${to}`) ||
+    declaredCasts?.implicit.has(castPair(from, to)) === true
+  ) {
     return true;
   }
   if (to === "record" && isComposite(from)) {
@@ -225,7 +262,12 @@ const assignmentCasts = lazy(
  * (`find_coercion_pathway`).
  */
 const lacksCastTy = (from: Ty, to: Ty, explicit: boolean): boolean => {
-  if (from === to || (explicit ? anyCasts() : assignmentCasts()).has(`${from}>${to}`)) {
+  const declared = explicit ? declaredCasts?.explicit : declaredCasts?.assignment;
+  if (
+    from === to ||
+    (explicit ? anyCasts() : assignmentCasts()).has(`${from}>${to}`) ||
+    declared?.has(castPair(from, to)) === true
+  ) {
     return false;
   }
   if (isArray(from) && isArray(to)) {
@@ -289,8 +331,11 @@ export const castIsFunction = (from: DataType, to: DataType): boolean | undefine
   if (!certain(source) || !certain(target)) {
     return undefined;
   }
-  return builtinCasts().some(
-    (cast) => cast.source === source && cast.target === target && cast.method === "function",
+  return (
+    declaredCasts?.functions.has(castPair(source, target)) === true ||
+    builtinCasts().some(
+      (cast) => cast.source === source && cast.target === target && cast.method === "function",
+    )
   );
 };
 
@@ -1094,7 +1139,7 @@ export const isPolymorphicType = (ty: string): boolean => polymorphic.has(ty);
 export const convertsImplicitly = (from: string, to: string): boolean => implicit(from, to);
 
 /** Whether the catalog holds a binary-coercible cast from `from` to `to`. */
-export const binaryCoercible = (from: string, to: string): boolean =>
+export const catalogBinaryCoercible = (from: string, to: string): boolean =>
   from === to ||
   builtinCasts().some(
     (cast) => cast.source === from && cast.target === to && cast.method === "binary",

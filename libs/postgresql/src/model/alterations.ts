@@ -3769,7 +3769,10 @@ const alteredColumn = (
         if (generated !== undefined) {
           return incompatible("is a generated column, whose type changes without USING");
         }
-      } else if (before !== null && !retypableWithoutUsing(before, after)) {
+      } else if (
+        before !== null &&
+        !retypableWithoutUsing(before, after, [...(state.casts?.values() ?? [])])
+      ) {
         return incompatible(
           `has type ${dataTypeLabel(before)}, which PostgreSQL does not cast to ${dataTypeLabel(after)} without USING`,
         );
