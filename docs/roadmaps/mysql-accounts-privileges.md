@@ -88,12 +88,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### MYP-03 — Accounts, roles, passwords, role grants, `SET ROLE`, server settings
 
-- [ ] `CREATE USER` and `ALTER USER` with every option: authentication factors, plugins, `IDENTIFIED BY | WITH … BY | AS`, `RANDOM PASSWORD`, `INITIAL AUTHENTICATION`, `ADD | MODIFY | DROP nFACTOR`, registration forms, `REQUIRE`, resource limits, password and lock options, `COMMENT`, `ATTRIBUTE`, `DEFAULT ROLE`, `IF [NOT] EXISTS`, `USER()`; passwords kept as "set" only (ADR 0071 Decisions 4.1 to 4.3).
+- [ ] `CREATE USER` and `ALTER USER` with every option: authentication factors, plugins, `IDENTIFIED BY | WITH … BY | AS`, `RANDOM PASSWORD`, `INITIAL AUTHENTICATION`, `ADD | MODIFY | DROP nFACTOR`, `REQUIRE`, resource limits, password and lock options, `COMMENT`, `ATTRIBUTE`, `DEFAULT ROLE`, `IF [NOT] EXISTS`, `USER()`; passwords kept as "set" only (ADR 0071 Decisions 4.1 to 4.3).
 - [ ] `DROP USER`, `RENAME USER`, `CREATE ROLE`, `DROP ROLE` with lists and `IF [NOT] EXISTS`; the definer refusal; the migration account refusal (Decisions 3.4, 4.5, 4.6).
 - [ ] `SET PASSWORD` every form; `SET DEFAULT ROLE`; role grants and revokes with `WITH ADMIN OPTION`, `IF EXISTS`, `IGNORE UNKNOWN USER`; cycles refused (Decisions 4.3, 4.4).
 - [ ] `SET ROLE` every form, active roles per document (Decision 8), reusing PGP-07's per-document state.
 - [ ] As ADR 0071 open question 4 settles: `SET GLOBAL | PERSIST | PERSIST_ONLY` of `partial_revokes` and `mandatory_roles` in the server state (Decision 9).
 - [ ] Driver: these forms join the allowlist; `SET ROLE` and the result-returning forms are refused before any statement runs; passwords and authentication strings are masked in stop messages and progress through `redactUrlMessage` (Decision 11.1, 11.2).
+
+Registration forms (`INITIATE`, `FINISH` and `UNREGISTER`) are excluded under ADR 0071 Decision 1.6 and ADR 0064 Decision 1.1: the pinned community build lacks server-side WebAuthn and FINISH needs a live authenticator challenge/response. They are documented as exclusions, not positive or skipped coverage; the driver keeps its defensive refusal.
 
 **Acceptance:** the report shows the accounts, roles and `SET PASSWORD` sections and the role forms of `GRANT` and `REVOKE` covered and modelled; the earlier-roadmap probes whose setups create an account replay their setups. A driver test per refused form; a native test where a failing `CREATE USER … IDENTIFIED BY` reports its statement with the password masked.
 **Depends on:** MYP-02

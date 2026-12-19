@@ -195,12 +195,32 @@ const classify = (replay: ProbeReplay): ProbeModel => {
   }
 };
 
+/**
+ * Static stand-in for the native-only {{secondConnectionId}} token: the safe literal 1. The native
+ * runner renders the real connection id into the probe; static analysis renders 1 instead, so the
+ * token never reaches a dialect parser. Every other token is left byte-identical.
+ */
+const renderSecondConnectionId = (sql: string): string =>
+  sql.replaceAll("{{secondConnectionId}}", "1");
+
+/** SQLite and PostgreSQL keep their SQL byte-identical: the token is a MySQL harness concept. */
+const identitySql = (sql: string): string => sql;
+
 /** Replays one probe; a failure or a defect is its outcome, so one probe never stops a run. */
-const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel => {
+const replayOutcome = (
+  replay: Replay,
+  item: Item,
+  probe: string,
+  render: (sql: string) => string,
+): ProbeModel => {
   try {
     const result = Effect.runSync(
       Effect.result(
-        replay(item.setup ?? "", probe, item.openTransaction ? { oneDocument: true } : undefined),
+        replay(
+          render(item.setup ?? ""),
+          render(probe),
+          item.openTransaction ? { oneDocument: true } : undefined,
+        ),
       ),
     );
     return Result.isSuccess(result) ? classify(result.success) : failureOf(result.failure);
@@ -229,8 +249,9 @@ const modelOf = (
   item: Item,
   parsed: readonly boolean[],
   newReplay: () => Replay,
+  render: (sql: string) => string,
 ): readonly ProbeModel[] => {
-  const replay = replayFor(item.setup ?? "", newReplay);
+  const replay = replayFor(render(item.setup ?? ""), newReplay);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {
@@ -239,7 +260,7 @@ const modelOf = (
     if (blocked) {
       return blocked;
     }
-    const model = replayOutcome(replay, item, probe);
+    const model = replayOutcome(replay, item, probe, render);
     if (model.outcome === "blocked by setup") {
       blocked = model;
     }
@@ -254,13 +275,16 @@ export const statusOf = (parsed: readonly boolean[]): Status =>
 export const analyzeCatalog = (catalog: Catalog): SectionResult[] => {
   const parse = parsers[catalog.dialect];
   const newReplay = replayers[catalog.dialect];
+  // Static analysis only: the native runner renders the real id, here the token becomes the literal
+  // 1 before parse and replay. MySQL only; SQLite/PostgreSQL and every other token stay identical.
+  const render = catalog.dialect === "mysql" ? renderSecondConnectionId : identitySql;
   return catalog.sections.map((section) => ({
     items: section.items.map((item) => {
-      const parsed = item.probes.map((probe) => parses(parse, probe));
-      const refused = (item.rejects ?? []).map((reject) => !parses(parse, reject));
+      const parsed = item.probes.map((probe) => parses(parse, render(probe)));
+      const refused = (item.rejects ?? []).map((reject) => !parses(parse, render(reject)));
       return {
         item,
-        model: modelOf(item, parsed, newReplay),
+        model: modelOf(item, parsed, newReplay, render),
         parsed,
         refused,
         status: statusOf(parsed),

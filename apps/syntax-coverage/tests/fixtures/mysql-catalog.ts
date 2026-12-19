@@ -95,6 +95,65 @@ const catalog: Catalog = {
     {
       items: [
         {
+          cleanup:
+            "ALTER UNDO TABLESPACE cov_fixture_undo_a SET INACTIVE;\nDROP UNDO TABLESPACE cov_fixture_undo_a",
+          cleanupStatements: [
+            "ALTER UNDO TABLESPACE cov_fixture_undo_a SET INACTIVE",
+            "DROP UNDO TABLESPACE cov_fixture_undo_a",
+          ],
+          form: "undo setup and cleanup barriers",
+          probes: ["ALTER UNDO TABLESPACE cov_fixture_undo_a SET ACTIVE"],
+          reference,
+          setup:
+            "CREATE UNDO TABLESPACE cov_fixture_undo_a ADD DATAFILE 'cov_fixture_undo_a.ibu';\nALTER UNDO TABLESPACE cov_fixture_undo_a SET INACTIVE",
+          setupStatements: [
+            "CREATE UNDO TABLESPACE cov_fixture_undo_a ADD DATAFILE 'cov_fixture_undo_a.ibu'",
+            "ALTER UNDO TABLESPACE cov_fixture_undo_a SET INACTIVE",
+          ],
+        },
+        {
+          cleanup: "DROP UNDO TABLESPACE cov_fixture_undo_b",
+          cleanupStatements: ["DROP UNDO TABLESPACE cov_fixture_undo_b"],
+          form: "undo pre-cleanup barrier",
+          probes: ["ALTER UNDO TABLESPACE cov_fixture_undo_b SET INACTIVE"],
+          reference,
+          setup: "CREATE UNDO TABLESPACE cov_fixture_undo_b ADD DATAFILE 'cov_fixture_undo_b.ibu'",
+          setupStatements: [
+            "CREATE UNDO TABLESPACE cov_fixture_undo_b ADD DATAFILE 'cov_fixture_undo_b.ibu'",
+          ],
+        },
+      ],
+      title: "undo barriers",
+    },
+    {
+      items: [
+        {
+          form: "LOAD DATA [LOCAL] INFILE workspace",
+          nativeFiles: { inputs: { "cov_data.tsv": "1\tone\n2\ttwo\n" } },
+          probes: [
+            "LOAD DATA INFILE '{{secureFilePriv}}/cov_data.tsv' INTO TABLE cov_files",
+            "LOAD DATA LOCAL INFILE '{{secureFilePriv}}/cov_data.tsv' INTO TABLE cov_files",
+          ],
+          reference,
+          setup: "CREATE TABLE cov_files (a INT PRIMARY KEY, b VARCHAR(20));",
+        },
+        {
+          form: "INTO OUTFILE fresh workspace",
+          nativeFiles: { outputs: ["cov_out.txt"] },
+          probes: [
+            "SELECT a FROM cov_files INTO OUTFILE '{{secureFilePriv}}/cov_out.txt'",
+            "SELECT b FROM cov_files INTO OUTFILE '{{secureFilePriv}}/cov_out.txt'",
+          ],
+          reference,
+          setup:
+            "CREATE TABLE cov_files (a INT PRIMARY KEY, b VARCHAR(20));\nINSERT INTO cov_files VALUES (1, 'one');",
+        },
+      ],
+      title: "file workspaces",
+    },
+    {
+      items: [
+        {
           form: "SHUTDOWN",
           ownServer: "SHUTDOWN stops the disposable server",
           probes: ["SHUTDOWN;"],

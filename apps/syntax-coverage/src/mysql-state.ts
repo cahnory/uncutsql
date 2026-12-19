@@ -80,6 +80,31 @@ const queries: readonly StateQuery[] = [
     source: "mysql.global_grants",
     sql: "SELECT * FROM mysql.global_grants ORDER BY USER, HOST, PRIV",
   },
+  // Replication metadata lives outside the grant tables. RESET REPLICA ALL must remove every
+  // channel and worker row, not merely make SHOW REPLICA STATUS empty on the default channel.
+  {
+    secrets: ["User_password"],
+    source: "mysql.slave_master_info",
+    sql: "SELECT * FROM mysql.slave_master_info",
+  },
+  { source: "mysql.slave_relay_log_info", sql: "SELECT * FROM mysql.slave_relay_log_info" },
+  { source: "mysql.slave_worker_info", sql: "SELECT * FROM mysql.slave_worker_info" },
+  {
+    source: "performance_schema.replication_applier_configuration",
+    sql: "SELECT * FROM performance_schema.replication_applier_configuration",
+  },
+  {
+    source: "performance_schema.replication_applier_status",
+    sql: "SELECT * FROM performance_schema.replication_applier_status",
+  },
+  {
+    source: "performance_schema.replication_connection_configuration",
+    sql: "SELECT * FROM performance_schema.replication_connection_configuration",
+  },
+  {
+    source: "performance_schema.replication_connection_status",
+    sql: "SELECT * FROM performance_schema.replication_connection_status",
+  },
   {
     secrets: ["Password"],
     source: "mysql.servers",
@@ -98,8 +123,10 @@ const queries: readonly StateQuery[] = [
     sql: "SELECT * FROM mysql.component ORDER BY component_id",
   },
   {
+    // UNINSTALL PLUGIN leaves a DELETED row for some plugins (version_tokens) until restart.
+    // mysql.plugin above is the installed-state authority; a DELETED row is not a leaked plugin.
     source: "information_schema.PLUGINS",
-    sql: "SELECT * FROM INFORMATION_SCHEMA.PLUGINS ORDER BY PLUGIN_NAME, PLUGIN_VERSION",
+    sql: "SELECT * FROM INFORMATION_SCHEMA.PLUGINS WHERE PLUGIN_STATUS <> 'DELETED' ORDER BY PLUGIN_NAME, PLUGIN_VERSION",
   },
   {
     source: "information_schema.RESOURCE_GROUPS",

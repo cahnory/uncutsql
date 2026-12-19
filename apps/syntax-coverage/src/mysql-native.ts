@@ -1,15 +1,20 @@
 // Native check of the MySQL catalog on a throwaway embedded 8.4.13.1 server. Every probe gets a
 // fresh cov_db and session. Server-wide state is swept after each item and restored from a stopped
 // template after a leak. ownServer probes run later, each on a disposable copy of that template.
-// The report's dynamic loaders intentionally share this export name with postgresql-native.ts.
+// An item's setupStatements/cleanupStatements run statement by statement with an undo-truncation
+// barrier (waitForUndoTruncation) after each and once before a cleanup array; string setup and
+// cleanup run exactly as one query, as before. The report's dynamic loaders intentionally share
+// this export name with postgresql-native.ts.
 // fallow-ignore-file duplicate-export
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { Buffer } from "node:buffer";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import mysql2 from "mysql2/promise";
-import type { Connection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { Connection, ConnectionOptions, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 
 import {
   pinnedVersion,
@@ -20,6 +25,7 @@ import {
 } from "@uncutsql/mysql/native-testing";
 import type { MysqlCluster } from "@uncutsql/mysql/native-testing";
 
+import { nativeFileIdentity } from "./catalog.ts";
 import type { Catalog, Item } from "./catalog.ts";
 import { snapshotServer, stateDifferences } from "./mysql-state.ts";
 import type { ServerSnapshot } from "./mysql-state.ts";
@@ -68,12 +74,18 @@ const closeClient = async (client: Connection | undefined): Promise<void> => {
   }
 };
 
+type InfileStreamFactory = NonNullable<ConnectionOptions["infileStreamFactory"]>;
+
 const connectClient = (
   cluster: MysqlCluster,
   database?: string,
   milliseconds = 30_000,
+  infileStreamFactory?: InfileStreamFactory,
 ): Promise<Connection | typeof timeoutMarker> => {
-  const pending = mysql2.createConnection(cluster.connection(database));
+  const pending = mysql2.createConnection({
+    ...cluster.connection(database),
+    ...(infileStreamFactory === undefined ? {} : { infileStreamFactory }),
+  });
   return within(pending, milliseconds, () => {
     void pending.then(
       (late) => late.destroy(),
@@ -85,9 +97,10 @@ const connectClient = (
 export const connectionOrError = async (
   cluster: MysqlCluster,
   database?: string,
+  infileStreamFactory?: InfileStreamFactory,
 ): Promise<Connection | Error> => {
   try {
-    const client = await connectClient(cluster, database);
+    const client = await connectClient(cluster, database, 30_000, infileStreamFactory);
     return client === timeoutMarker
       ? new Error(`MySQL connection timed out after 30 s on ${cluster.socket}`)
       : client;
@@ -110,6 +123,72 @@ export const transactionProblem = (expected: boolean, serverStatus: number): str
   return open
     ? "the setup leaves a transaction open but openTransaction is not set"
     : "openTransaction is set but the setup leaves no transaction open";
+};
+
+/** Undo tablespaces still truncating after SET INACTIVE, by name (empty when none). */
+const inactiveUndoTablespaces = async (client: Connection): Promise<string[]> => {
+  const [rows] = await client.query<RowDataPacket[]>(
+    "SELECT NAME FROM INFORMATION_SCHEMA.INNODB_TABLESPACES WHERE SPACE_TYPE = 'Undo' AND STATE = 'inactive'",
+  );
+  return rows.map((row) => String(row["NAME"]));
+};
+
+/**
+ * Waits until no undo tablespace is still truncating. Proven on the pinned 8.4.13.1
+ * (the 2026-12-19 native undo experiment): after ALTER UNDO TABLESPACE … SET INACTIVE the server truncates
+ * asynchronously — DROP failed with errno 1529 ER_DROP_FILEGROUP_FAILED (MY-011825 "still being
+ * truncated") while INFORMATION_SCHEMA.INNODB_TABLESPACES.STATE was 'inactive' at 0/103/503 ms,
+ * and succeeded once STATE turned 'empty' at ~1003 ms. Polls every `pollMs` (100 ms by default)
+ * up to `timeoutMs` (30 s by default); returns undefined once the barrier is clear, or a problem
+ * naming the stuck tablespaces on timeout.
+ */
+export const waitForUndoTruncation = async (
+  client: Connection,
+  where: string,
+  options?: { readonly pollMs?: number; readonly timeoutMs?: number },
+): Promise<string | undefined> => {
+  const pollMs = options?.pollMs ?? 100;
+  const timeoutMs = options?.timeoutMs ?? 30_000;
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const stuck = await inactiveUndoTablespaces(client);
+    if (stuck.length === 0) {
+      return undefined;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      return `${where}: undo tablespace truncation did not finish within ${timeoutMs} ms; still inactive: ${stuck.join(", ")}`;
+    }
+    await sleep(Math.min(pollMs, remaining));
+  }
+};
+
+/**
+ * Runs an item's setupStatements or cleanupStatements one by one, with the undo-truncation
+ * barrier after each statement — and once before an array cleanup, whose probe may have
+ * inactivated a tablespace itself. Query errors propagate to the caller; a barrier timeout is
+ * returned as a problem. String setup/cleanup never comes here and runs exactly as before.
+ */
+const runStatementsWithUndoBarrier = async (
+  client: Connection,
+  statements: readonly string[],
+  where: string,
+  beforeCleanup: boolean,
+): Promise<string | undefined> => {
+  if (beforeCleanup) {
+    const problem = await waitForUndoTruncation(client, where);
+    if (problem !== undefined) {
+      return problem;
+    }
+  }
+  for (const sql of statements) {
+    await client.query(sql);
+    const problem = await waitForUndoTruncation(client, where);
+    if (problem !== undefined) {
+      return problem;
+    }
+  }
+  return undefined;
 };
 
 const showDatabases = async (client: Connection): Promise<Set<string>> => {
@@ -160,6 +239,289 @@ const settingsProblem = async (admin: Connection): Promise<string | undefined> =
     : `unexpected MySQL settings: ${JSON.stringify(actual)}`;
 };
 
+const statementsOf = (item: Item) => [
+  ...item.probes.map((sql) => ({ rejection: false, sql })),
+  ...(item.rejects ?? []).map((sql) => ({ rejection: true, sql })),
+];
+
+interface ProbeContext {
+  readonly infileStreamFactory?: InfileStreamFactory;
+  readonly render: (sql: string) => string;
+  readonly verifyOutputs?: () => Promise<string | undefined>;
+}
+
+const identityProbeContext: ProbeContext = { render: (sql) => sql };
+
+const escapeSqlString = (value: string): string =>
+  value.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+
+/** Render only the explicit native-path tokens; all other SQL text stays byte-identical. */
+export const renderNativeSql = (
+  sql: string,
+  replacements: Readonly<Record<string, string>>,
+): string =>
+  Object.entries(replacements).reduce(
+    (rendered, [token, path]) => rendered.replaceAll(token, escapeSqlString(path)),
+    sql,
+  );
+
+const nativePath = (directory: string, name: string): string => {
+  const target = resolve(directory, name);
+  const fromDirectory = relative(directory, target);
+  if (
+    fromDirectory.length === 0 ||
+    fromDirectory === ".." ||
+    fromDirectory.startsWith(`..${sep}`) ||
+    isAbsolute(fromDirectory)
+  ) {
+    // oxlint-disable-next-line workspace/no-throw -- the probe-loop boundary reports this catalog/path violation as a named failure
+    throw new Error(`native file path escapes its workspace: ${JSON.stringify(name)}`);
+  }
+  return target;
+};
+
+const itemHasToken = (item: Item, token: string): boolean =>
+  [
+    ...statementsOf(item).map(({ sql }) => sql),
+    ...(item.setup === undefined ? [] : [item.setup]),
+    ...(item.setupStatements ?? []),
+    ...(item.cleanup === undefined ? [] : [item.cleanup]),
+    ...(item.cleanupStatements ?? []),
+  ].some((sql) => sql.includes(token));
+
+const itemNeedsWorkspace = (item: Item): boolean =>
+  item.nativeFiles !== undefined || itemHasToken(item, "{{secureFilePriv}}");
+
+/**
+ * Whether one statement needs a disposable second session: the token sits in the statement itself
+ * or in the item's setup/cleanup texts, which run for every statement. Setup is the intended place
+ * — it is never parsed, so the token never reaches the analyzer.
+ */
+const statementNeedsSecondConnection = (item: Item, sql: string): boolean =>
+  sql.includes("{{secondConnectionId}}") ||
+  [
+    item.setup,
+    item.cleanup,
+    ...(item.setupStatements ?? []),
+    ...(item.cleanupStatements ?? []),
+  ].some((text) => text !== undefined && text.includes("{{secondConnectionId}}"));
+
+interface PreparedProbe {
+  readonly context: ProbeContext;
+  readonly directory?: string;
+  readonly dispose: () => Promise<void>;
+}
+
+/** Create the fresh per-statement file workspace and its restricted LOCAL INFILE stream. */
+export const prepareProbe = async (
+  secure: string,
+  item: Item,
+  replacements: Readonly<Record<string, string>> = {},
+): Promise<PreparedProbe> => {
+  if (!itemNeedsWorkspace(item)) {
+    return {
+      context: { render: (sql) => renderNativeSql(sql, replacements) },
+      dispose: async () => {},
+    };
+  }
+  const directory = await mkdtemp(join(secure, "probe-"));
+  try {
+    const declared = new Map<string, string>();
+    for (const [kind, names] of [
+      ["input", Object.keys(item.nativeFiles?.inputs ?? {})],
+      ["output", item.nativeFiles?.outputs ?? []],
+    ] as const) {
+      for (const name of names) {
+        nativePath(directory, name);
+        const key = nativeFileIdentity(name);
+        const other = declared.get(key);
+        if (other !== undefined) {
+          // oxlint-disable-next-line workspace/no-throw -- the probe-loop boundary reports this collision as a named failure and disposes the workspace
+          throw new Error(
+            `native ${kind} path ${JSON.stringify(name)} duplicates ${other} after case/Unicode normalization`,
+          );
+        }
+        declared.set(key, `${kind} ${JSON.stringify(name)}`);
+      }
+    }
+    const allReplacements = { ...replacements, "{{secureFilePriv}}": directory };
+    const inputs = item.nativeFiles?.inputs ?? {};
+    for (const [name, content] of Object.entries(inputs)) {
+      await writeFile(nativePath(directory, name), content, "utf8");
+    }
+    const allowedInputs = new Map(
+      Object.entries(inputs).map(([name, content]) => [nativePath(directory, name), content]),
+    );
+    const outputs = item.nativeFiles?.outputs ?? [];
+    return {
+      context: {
+        render: (sql) => renderNativeSql(sql, allReplacements),
+        ...(allowedInputs.size === 0
+          ? {}
+          : {
+              infileStreamFactory: (path: string): Readable => {
+                const content = allowedInputs.get(path);
+                return content === undefined
+                  ? new Readable({
+                      read() {
+                        this.destroy(new Error(`undeclared LOCAL INFILE path: ${path}`));
+                      },
+                    })
+                  : Readable.from([Buffer.from(content)]);
+              },
+            }),
+        ...(outputs.length === 0
+          ? {}
+          : {
+              verifyOutputs: async (): Promise<string | undefined> => {
+                for (const name of outputs) {
+                  const path = nativePath(directory, name);
+                  try {
+                    const info = await stat(path);
+                    if (!info.isFile() || info.size === 0) {
+                      return `native output ${JSON.stringify(name)} is not a non-empty file`;
+                    }
+                  } catch (error) {
+                    return `native output ${JSON.stringify(name)}: ${message(error)}`;
+                  }
+                }
+                return undefined;
+              },
+            }),
+      },
+      directory,
+      dispose: async () => rm(directory, { force: true, recursive: true }),
+    };
+  } catch (error) {
+    await rm(directory, { force: true, recursive: true });
+    // oxlint-disable-next-line workspace/no-throw -- rethrow to the probe loop, which records the failure and always disposes
+    throw error;
+  }
+};
+
+/** The disposable target session of a {{secondConnectionId}} statement. */
+interface SecondConnection {
+  readonly dispose: () => Promise<void>;
+  /** The target's own numeric CONNECTION_ID(), never the admin or probe connection's. */
+  readonly id: number;
+}
+
+/**
+ * Opens the disposable target session of a {{secondConnectionId}} statement: a connection on the
+ * same cluster and database as the probe, whose numeric CONNECTION_ID() the setup can stash in a
+ * user variable, running SELECT SLEEP(60) so a KILL probe has a live query to kill. The admin
+ * connection polls INFORMATION_SCHEMA.PROCESSLIST until the target's query is visible, so the
+ * probe never races the SLEEP's start. The returned dispose destroys the target — never the admin
+ * or probe connection — and awaits the target query's caught promise; the statement loops call it
+ * in finally, on success and every error path. A startup failure destroys the target here before
+ * rethrowing, so the loops never hold a half-open session.
+ */
+const startSecondConnection = async (
+  admin: Connection,
+  cluster: MysqlCluster,
+  where: string,
+): Promise<SecondConnection> => {
+  let target: Connection | undefined;
+  let query: Promise<unknown> | undefined;
+  try {
+    // cov_db is dropped between statements, so create it for the target handshake; runProbe drops
+    // and recreates it before the probe, which the sleeping target survives (SLEEP holds no locks).
+    await admin.query(`CREATE DATABASE IF NOT EXISTS ${quoteName(database)}`);
+    const connected = await connectionOrError(cluster, database);
+    if (connected instanceof Error) {
+      // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
+      throw connected;
+    }
+    target = connected;
+    const [rows] = await target.query<RowDataPacket[]>("SELECT CONNECTION_ID() AS id");
+    const id = Number(rows[0]?.["id"]);
+    if (!Number.isInteger(id)) {
+      // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
+      throw new Error(`${where}: second connection returned no numeric CONNECTION_ID()`);
+    }
+    // Start the SLEEP without awaiting it; the caught promise is awaited in dispose.
+    query = target.query("SELECT SLEEP(60)").catch(() => undefined);
+    const deadline = performance.now() + 10_000;
+    for (;;) {
+      const [processlist] = await admin.query<RowDataPacket[]>(
+        `SELECT INFO FROM INFORMATION_SCHEMA.PROCESSLIST WHERE ID = ${id}`,
+      );
+      const info = processlist[0]?.["INFO"];
+      if (typeof info === "string" && info.includes("SLEEP(60)")) {
+        const session = target;
+        const running = query;
+        return {
+          dispose: async () => {
+            session.destroy();
+            await running;
+          },
+          id,
+        };
+      }
+      if (performance.now() >= deadline) {
+        // oxlint-disable-next-line workspace/no-throw -- the statement loop records this as a named failure and skips the probe
+        throw new Error(
+          `${where}: second connection ${id} did not appear in PROCESSLIST within 10 s`,
+        );
+      }
+      await sleep(50);
+    }
+  } catch (error) {
+    target?.destroy();
+    await query;
+    // oxlint-disable-next-line workspace/no-throw -- rethrow to the statement loop, which records the failure; the target is already destroyed and its query awaited
+    throw error;
+  }
+};
+
+/** A clone destination is a fresh sibling of data/, inside the disposable server directory. */
+export const cloneDirectoryFor = async (cluster: MysqlCluster): Promise<string> => {
+  const directory = join(cluster.directory, "clone");
+  const isWithin = (from: string): boolean =>
+    from.length === 0 || (from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from));
+  const fromDatadir = relative(cluster.datadir, directory);
+  const fromOwnDirectory = relative(cluster.directory, directory);
+  if (isWithin(fromDatadir) || fromOwnDirectory.length === 0 || !isWithin(fromOwnDirectory)) {
+    // oxlint-disable-next-line workspace/no-throw -- the own-server loop reports this containment violation as a probe failure
+    throw new Error(
+      `clone destination must be outside the source datadir and inside the disposable server directory: ${directory}`,
+    );
+  }
+  try {
+    await stat(directory);
+    // oxlint-disable-next-line workspace/no-throw -- the own-server loop reports a non-fresh destination as a probe failure
+    throw new Error(`clone destination already exists: ${directory}`);
+  } catch (error) {
+    if ((error as { readonly code?: unknown } | null)?.code !== "ENOENT") {
+      // oxlint-disable-next-line workspace/no-throw -- rethrow to the own-server loop, which records the failure and stops the server
+      throw error;
+    }
+  }
+  return directory;
+};
+
+const verifyClone = async (admin: Connection, directory: string): Promise<string | undefined> => {
+  try {
+    const [rows] = await admin.query<RowDataPacket[]>(
+      "SELECT STATE FROM performance_schema.clone_status",
+    );
+    if (rows.length === 0) {
+      return "performance_schema.clone_status is empty after CLONE LOCAL DATA DIRECTORY";
+    }
+    const incomplete = rows.filter((row) => String(row["STATE"]) !== "Completed");
+    if (incomplete.length > 0) {
+      return `clone status is not Completed: ${JSON.stringify(rows)}`;
+    }
+    const entries = await readdir(directory);
+    const missing = ["#clone", "mysql.ibd", "undo_001"].filter((entry) => !entries.includes(entry));
+    return missing.length === 0
+      ? undefined
+      : `clone directory ${directory} is missing ${missing.join(", ")}`;
+  } catch (error) {
+    return `clone verification failed for ${directory}: ${message(error)}`;
+  }
+};
+
 interface ProbeResult {
   /** A probe error deferred while we determine whether an ownServer exit was expected. */
   readonly error?: unknown;
@@ -175,8 +537,10 @@ const runProbe = async (
   sql: string,
   rejection: boolean,
   deferProbeError: boolean,
+  context: ProbeContext = identityProbeContext,
 ): Promise<ProbeResult> => {
   const where = `${section} / ${item.form}`;
+  const renderedSql = context.render(sql);
   const failures: string[] = [];
   let deferred: unknown;
   let step = "setup";
@@ -184,33 +548,50 @@ const runProbe = async (
   try {
     await admin.query(`DROP DATABASE IF EXISTS ${quoteName(database)}`);
     await admin.query(`CREATE DATABASE ${quoteName(database)}`);
-    const connected = await connectionOrError(cluster, database);
+    const connected = await connectionOrError(cluster, database, context.infileStreamFactory);
     if (connected instanceof Error) {
-      failures.push(`${where}: setup: ${connected.message} in ${sql.trim()}`);
+      failures.push(`${where}: setup: ${connected.message} in ${renderedSql.trim()}`);
       return { failures };
     }
     client = connected;
-    if (item.setup !== undefined) {
-      await client.query(item.setup);
+    if (item.setupStatements !== undefined) {
+      const problem = await runStatementsWithUndoBarrier(
+        client,
+        item.setupStatements.map(context.render),
+        where,
+        false,
+      );
+      if (problem !== undefined) {
+        failures.push(problem);
+        return { failures };
+      }
+    } else if (item.setup !== undefined) {
+      await client.query(context.render(item.setup));
     }
     // DO 0 returns an OK packet without changing the transaction. On the pinned server its
     // serverStatus has bit 0 set after START TRANSACTION, BEGIN and XA START, and clear otherwise.
     const [header] = await client.query<ResultSetHeader>("DO 0");
     const problem = transactionProblem(item.openTransaction === true, header.serverStatus);
     if (problem !== undefined) {
-      failures.push(`${where}: ${problem} in ${sql.trim()}`);
+      failures.push(`${where}: ${problem} in ${renderedSql.trim()}`);
     } else {
       step = "probe";
-      await client.query(sql);
+      await client.query(renderedSql);
+      if (!rejection && context.verifyOutputs !== undefined) {
+        const outputProblem = await context.verifyOutputs();
+        if (outputProblem !== undefined) {
+          failures.push(`${where}: ${outputProblem}`);
+        }
+      }
       if (rejection) {
-        failures.push(`${where}: the engine accepts the rejection probe in ${sql.trim()}`);
+        failures.push(`${where}: the engine accepts the rejection probe in ${renderedSql.trim()}`);
       }
     }
   } catch (error) {
     if (deferProbeError && step === "probe") {
       deferred = error;
     } else if (step !== "probe" || !rejection || !isExpectedRejection(error)) {
-      failures.push(`${where}: ${step}: ${message(error)} in ${sql.trim()}`);
+      failures.push(`${where}: ${step}: ${message(error)} in ${renderedSql.trim()}`);
     }
   } finally {
     if (deferProbeError) {
@@ -228,6 +609,7 @@ const finishProbe = async (
   baseline: ReadonlySet<string>,
   section: string,
   item: Item,
+  context: ProbeContext = identityProbeContext,
 ): Promise<string[]> => {
   const where = `${section} / ${item.form}`;
   const failures: string[] = [];
@@ -236,9 +618,23 @@ const finishProbe = async (
   } catch (error) {
     failures.push(`${where}: database cleanup: ${message(error)}`);
   }
-  if (item.cleanup !== undefined) {
+  if (item.cleanupStatements !== undefined) {
     try {
-      await admin.query(item.cleanup);
+      const problem = await runStatementsWithUndoBarrier(
+        admin,
+        item.cleanupStatements.map(context.render),
+        where,
+        true,
+      );
+      if (problem !== undefined) {
+        failures.push(problem);
+      }
+    } catch (error) {
+      failures.push(`${where}: cleanup: ${message(error)}`);
+    }
+  } else if (item.cleanup !== undefined) {
+    try {
+      await admin.query(context.render(item.cleanup));
     } catch (error) {
       failures.push(`${where}: cleanup: ${message(error)}`);
     }
@@ -277,14 +673,21 @@ const isServerSqlError = (error: unknown): boolean => {
   const candidate = error as {
     readonly code?: unknown;
     readonly errno?: unknown;
+    readonly sqlMessage?: unknown;
     readonly sqlState?: unknown;
   } | null;
-  return (
-    typeof candidate?.code === "string" &&
-    candidate.code.startsWith("ER_") &&
-    typeof candidate.errno === "number" &&
-    typeof candidate.sqlState === "string"
-  );
+  if (typeof candidate?.errno !== "number" || typeof candidate.sqlState !== "string") {
+    return false;
+  }
+  if (candidate.code === undefined) {
+    // mysql2 leaves code undefined for refusals it does not map yet (errno 6006, sqlState
+    // '0A000': "EXPLAIN INTO does not support implicit FORMAT", the 2026-12-19 native EXPLAIN/replication experiment); the
+    // numeric errno, sqlState and sqlMessage still name a refusal returned by mysqld. Driver
+    // and transport errors carry no server sqlState/sqlMessage, so they stay excluded; a
+    // disconnect errno never names a refusal, even if a driver error carried those fields.
+    return typeof candidate.sqlMessage === "string" && !disconnectErrnos.has(candidate.errno);
+  }
+  return typeof candidate.code === "string" && candidate.code.startsWith("ER_");
 };
 
 const interruptedServerCodes: ReadonlySet<string> = new Set([
@@ -294,14 +697,27 @@ const interruptedServerCodes: ReadonlySet<string> = new Set([
   "ER_SERVER_LOST",
 ]);
 
+/**
+ * The same interruptions by numeric errno, for refusals whose code mysql2 leaves unmapped:
+ * ER_QUERY_INTERRUPTED (1317), ER_CONNECTION_KILLED (1927) and ER_SESSION_WAS_KILLED (3169).
+ * ER_SERVER_GONE_ERROR (2006) and ER_SERVER_LOST (2013) are disconnect errnos, which
+ * isServerSqlError already excludes from its code-absent fallback.
+ */
+const interruptedServerErrnos: ReadonlySet<number> = new Set([1317, 1927, 3169]);
+
 /** A normal refusal is valid for a rejection; an interrupted or killed session is not. */
-const isExpectedRejection = (error: unknown): boolean => {
+export const isExpectedRejection = (error: unknown): boolean => {
   if (!isServerSqlError(error)) {
     return false;
   }
-  const candidate = error as { readonly code?: unknown; readonly sqlState?: unknown };
+  const candidate = error as {
+    readonly code?: unknown;
+    readonly errno?: unknown;
+    readonly sqlState?: unknown;
+  };
   return (
     (typeof candidate.code !== "string" || !interruptedServerCodes.has(candidate.code)) &&
+    (typeof candidate.errno !== "number" || !interruptedServerErrnos.has(candidate.errno)) &&
     candidate.sqlState !== "70100"
   );
 };
@@ -395,12 +811,27 @@ interface OwnReadiness {
  * A live admin connection, or the definitive process exit. When `restartAfter` is set, the old
  * process is not accepted: RESTART must have exited 16 and its replacement must accept DO 0.
  * When `expectExit` is set, a live old process is not accepted either: SHUTDOWN must have exited.
+ * Only when neither restart nor exit is expected may `reuse` — the probe's own admin session —
+ * answer first: a current-account password change leaves existing sessions authenticated, so a
+ * fresh root connection would be refused while the old session is still lively. RESTART and
+ * SHUTDOWN never reuse it, because the old session dies with the process.
  */
 const ownReadiness = async (
   cluster: MysqlCluster,
   restartAfter?: number,
   expectExit = false,
+  reuse?: Connection,
 ): Promise<OwnReadiness> => {
+  if (reuse !== undefined && restartAfter === undefined && !expectExit) {
+    try {
+      const ready = await within(reuse.query("DO 0"), 1_000, () => {});
+      if (ready !== timeoutMarker) {
+        return { admin: reuse, timedOut: false };
+      }
+    } catch {
+      // The old session is gone; fall through to a fresh connection or the exit race.
+    }
+  }
   const exited: Promise<OwnReadiness> = cluster.waitForExit().then(
     (exitCode) => ({ exitCode, timedOut: false }),
     (processError: unknown) => ({ processError, timedOut: false }),
@@ -436,11 +867,6 @@ const ownReadiness = async (
     }
   }
 };
-
-const statementsOf = (item: Item) => [
-  ...item.probes.map((sql) => ({ rejection: false, sql })),
-  ...(item.rejects ?? []).map((sql) => ({ rejection: true, sql })),
-];
 
 /**
  * Checks `catalog` on embedded MySQL only. External and disabled configurations exit 1 before any
@@ -515,9 +941,60 @@ export const embeddedCheck = async (
         continue;
       }
       for (const { rejection, sql } of statementsOf(item)) {
-        const result = await runProbe(admin, cluster, section, item, sql, rejection, false);
-        failures.push(...result.failures);
-        failures.push(...(await finishProbe(admin, baselineDatabases, section, item)));
+        let prepared: PreparedProbe | undefined;
+        let second: SecondConnection | undefined;
+        try {
+          const replacements: Record<string, string> = {};
+          if (statementNeedsSecondConnection(item, sql)) {
+            try {
+              second = await startSecondConnection(admin, cluster, `${section} / ${item.form}`);
+              replacements["{{secondConnectionId}}"] = String(second.id);
+            } catch (error) {
+              failures.push(`${section} / ${item.form}: second connection: ${message(error)}`);
+              continue;
+            }
+          }
+          prepared = await prepareProbe(secure, item, replacements);
+          try {
+            const result = await runProbe(
+              admin,
+              cluster,
+              section,
+              item,
+              sql,
+              rejection,
+              false,
+              prepared.context,
+            );
+            failures.push(...result.failures);
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: probe execution: ${message(error)}`);
+          }
+          try {
+            failures.push(
+              ...(await finishProbe(admin, baselineDatabases, section, item, prepared.context)),
+            );
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: probe cleanup: ${message(error)}`);
+          }
+        } catch (error) {
+          failures.push(`${section} / ${item.form}: probe workspace: ${message(error)}`);
+        } finally {
+          try {
+            await prepared?.dispose();
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: workspace cleanup: ${message(error)}`);
+          }
+          if (second !== undefined) {
+            try {
+              await second.dispose();
+            } catch (error) {
+              failures.push(
+                `${section} / ${item.form}: second connection cleanup: ${message(error)}`,
+              );
+            }
+          }
+        }
       }
       const differences = stateDifferences(
         baselineState,
@@ -557,12 +1034,15 @@ export const embeddedCheck = async (
       }
       for (const { rejection, sql } of statementsOf(item)) {
         const own = await startEmbedded({
-          args,
+          args: [...args, ...(item.ownServerArgs ?? [])],
           copyDatadir: runningTemplate.datadir,
           superviseRestart: true,
         });
         let ownAdmin: Connection | undefined;
         let readinessAdmin: Connection | undefined;
+        let prepared: PreparedProbe | undefined;
+        let second: SecondConnection | undefined;
+        let cloneDirectory: string | undefined;
         let stopExpectation: "exit" | "live" = "live";
         try {
           const connected = await connectionOrError(own);
@@ -573,54 +1053,150 @@ export const embeddedCheck = async (
             continue;
           }
           ownAdmin = connected;
-          const restartsBefore = own.restartCount();
-          const result = await runProbe(ownAdmin, own, section, item, sql, rejection, true);
-          failures.push(...result.failures);
-          const expectedRestart =
-            /^\s*RESTART\b/i.test(sql) &&
-            (result.error === undefined || isDisconnectError(result.error));
-          const expectedShutdown =
-            /^\s*SHUTDOWN\b/i.test(sql) &&
-            (result.error === undefined || isDisconnectError(result.error));
-          stopExpectation = expectedShutdown ? "exit" : "live";
-          const readiness = await ownReadiness(
-            own,
-            expectedRestart ? restartsBefore : undefined,
-            expectedShutdown,
-          );
-          readinessAdmin = readiness.admin;
-          if (readiness.admin !== undefined) {
-            failures.push(
-              ...(await finishProbe(readiness.admin, baselineDatabases, section, item)),
-            );
-          } else if (item.cleanup !== undefined) {
-            failures.push(`${section} / ${item.form}: cleanup cannot run after the server stopped`);
+          const replacements: Record<string, string> = {};
+          if (itemHasToken(item, "{{cloneDirectory}}")) {
+            cloneDirectory = await cloneDirectoryFor(own);
+            replacements["{{cloneDirectory}}"] = cloneDirectory;
           }
-          const readinessToClose = readinessAdmin;
-          readinessAdmin = undefined;
-          readinessToClose?.destroy();
-          const ownToClose = ownAdmin;
-          ownAdmin = undefined;
-          ownToClose?.destroy();
-          failures.push(
-            ...ownProbeProblems({
-              error: result.error,
-              ...(expectedRestart ? { expectedRestart: true } : {}),
-              ...(readiness.exitCode === undefined ? {} : { exitCode: readiness.exitCode }),
-              live: readiness.admin !== undefined,
-              probeFailed: result.failures.length > 0,
-              ...(readiness.processError === undefined
-                ? {}
-                : { processError: readiness.processError }),
-              rejection,
+          if (itemHasToken(item, "{{probeDataDirectory}}")) {
+            // The probe database directory inside this disposable datadir; runProbe creates cov_db
+            // before setup, so staging SQL can write MYD/MYI files there. The token alone needs no
+            // file workspace: prepareProbe renders replacements without one.
+            replacements["{{probeDataDirectory}}"] = join(own.datadir, database);
+          }
+          if (statementNeedsSecondConnection(item, sql)) {
+            try {
+              second = await startSecondConnection(ownAdmin, own, `${section} / ${item.form}`);
+              replacements["{{secondConnectionId}}"] = String(second.id);
+            } catch (error) {
+              failures.push(`${section} / ${item.form}: second connection: ${message(error)}`);
+              continue;
+            }
+          }
+          prepared = await prepareProbe(secure, item, replacements);
+          const restartsBefore = own.restartCount();
+          let result: ProbeResult | undefined;
+          try {
+            result = await runProbe(
+              ownAdmin,
+              own,
+              section,
+              item,
               sql,
-              timedOut: readiness.timedOut,
-              where: `${section} / ${item.form}`,
-            }),
-          );
+              rejection,
+              true,
+              prepared.context,
+            );
+            failures.push(...result.failures);
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: probe execution: ${message(error)}`);
+          }
+          if (result !== undefined) {
+            const expectedRestart =
+              /^\s*RESTART\b/i.test(sql) &&
+              (result.error === undefined || isDisconnectError(result.error));
+            const expectedShutdown =
+              /^\s*SHUTDOWN\b/i.test(sql) &&
+              (result.error === undefined || isDisconnectError(result.error));
+            stopExpectation = expectedShutdown ? "exit" : "live";
+            const readiness = await ownReadiness(
+              own,
+              expectedRestart ? restartsBefore : undefined,
+              expectedShutdown,
+              ownAdmin,
+            );
+            readinessAdmin = readiness.admin;
+            if (
+              cloneDirectory !== undefined &&
+              !rejection &&
+              result.error === undefined &&
+              result.failures.length === 0
+            ) {
+              const cloneProblem =
+                readiness.admin === undefined
+                  ? `clone verification cannot run after the server stopped: ${cloneDirectory}`
+                  : await verifyClone(readiness.admin, cloneDirectory);
+              if (cloneProblem !== undefined) {
+                failures.push(`${section} / ${item.form}: ${cloneProblem}`);
+              }
+            }
+            if (readiness.admin !== undefined) {
+              failures.push(
+                ...(await finishProbe(
+                  readiness.admin,
+                  baselineDatabases,
+                  section,
+                  item,
+                  prepared?.context,
+                )),
+              );
+            } else if (item.cleanup !== undefined || item.cleanupStatements !== undefined) {
+              failures.push(
+                `${section} / ${item.form}: cleanup cannot run after the server stopped`,
+              );
+            }
+            // readinessAdmin may be the reused ownAdmin; destroy each distinct connection once.
+            const readinessToClose = readinessAdmin;
+            readinessAdmin = undefined;
+            if (readinessToClose !== undefined && readinessToClose !== ownAdmin) {
+              readinessToClose.destroy();
+            }
+            const ownToClose = ownAdmin;
+            ownAdmin = undefined;
+            ownToClose?.destroy();
+            failures.push(
+              ...ownProbeProblems({
+                error: result.error,
+                ...(expectedRestart ? { expectedRestart: true } : {}),
+                ...(readiness.exitCode === undefined ? {} : { exitCode: readiness.exitCode }),
+                live: readiness.admin !== undefined,
+                probeFailed: result.failures.length > 0,
+                ...(readiness.processError === undefined
+                  ? {}
+                  : { processError: readiness.processError }),
+                rejection,
+                sql,
+                timedOut: readiness.timedOut,
+                where: `${section} / ${item.form}`,
+              }),
+            );
+          } else if (prepared !== undefined && ownAdmin !== undefined) {
+            try {
+              failures.push(
+                ...(await finishProbe(
+                  ownAdmin,
+                  baselineDatabases,
+                  section,
+                  item,
+                  prepared.context,
+                )),
+              );
+            } catch (error) {
+              failures.push(`${section} / ${item.form}: probe cleanup: ${message(error)}`);
+            }
+          }
+        } catch (error) {
+          failures.push(`${section} / ${item.form}: own probe: ${message(error)}`);
         } finally {
-          readinessAdmin?.destroy();
+          // readinessAdmin may be the reused ownAdmin; destroy each distinct connection once.
+          if (readinessAdmin !== undefined && readinessAdmin !== ownAdmin) {
+            readinessAdmin.destroy();
+          }
           ownAdmin?.destroy();
+          try {
+            await prepared?.dispose();
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: workspace cleanup: ${message(error)}`);
+          }
+          if (second !== undefined) {
+            try {
+              await second.dispose();
+            } catch (error) {
+              failures.push(
+                `${section} / ${item.form}: second connection cleanup: ${message(error)}`,
+              );
+            }
+          }
           try {
             await own.stop({ expect: stopExpectation });
           } catch (error) {
