@@ -2232,8 +2232,9 @@ const propertyStatements = (beforeSql: string, afterSql: string): readonly strin
 
 test("a new table writes its storage clauses in CREATE TABLE and its owner after its indexes", () => {
   const text = sqlOf(
-    "",
-    `CREATE UNLOGGED TABLE t (a integer NOT NULL) USING columnar WITH (fillfactor = 70) TABLESPACE fast;
+    "CREATE EXTENSION unlisted_ext",
+    `CREATE EXTENSION unlisted_ext;
+     CREATE UNLOGGED TABLE t (a integer NOT NULL) USING columnar WITH (fillfactor = 70) TABLESPACE fast;
      CREATE UNIQUE INDEX t_a ON t (a);
      ALTER TABLE t OWNER TO alice;
      ALTER TABLE t REPLICA IDENTITY USING INDEX t_a;
@@ -2251,22 +2252,29 @@ test("a new table writes its storage clauses in CREATE TABLE and its owner after
 });
 
 test("a changed table lowers each property to its action, and a removed one to the default", () => {
-  const before = `CREATE UNLOGGED TABLE t (a integer) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false) TABLESPACE fast;
+  const before = `CREATE EXTENSION unlisted_ext;
+     CREATE UNLOGGED TABLE t (a integer) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false) TABLESPACE fast;
      ALTER TABLE t OWNER TO alice`;
-  assert.deepEqual(propertyStatements("CREATE TABLE t (a integer)", before), [
-    "ALTER TABLE public.t SET UNLOGGED;",
-    "ALTER TABLE public.t SET ACCESS METHOD columnar;",
-    "ALTER TABLE public.t SET (fillfactor = 70, toast.autovacuum_enabled = false);",
-    "ALTER TABLE public.t SET TABLESPACE fast;",
-    "ALTER TABLE public.t OWNER TO alice;",
-  ]);
-  assert.deepEqual(propertyStatements(before, "CREATE TABLE t (a integer)"), [
-    "ALTER TABLE public.t SET LOGGED;",
-    "ALTER TABLE public.t SET ACCESS METHOD DEFAULT;",
-    "ALTER TABLE public.t RESET (fillfactor, toast.autovacuum_enabled);",
-    "ALTER TABLE public.t SET TABLESPACE pg_default;",
-    "ALTER TABLE public.t OWNER TO CURRENT_USER;",
-  ]);
+  assert.deepEqual(
+    propertyStatements("CREATE EXTENSION unlisted_ext; CREATE TABLE t (a integer)", before),
+    [
+      "ALTER TABLE public.t SET UNLOGGED;",
+      "ALTER TABLE public.t SET ACCESS METHOD columnar;",
+      "ALTER TABLE public.t SET (fillfactor = 70, toast.autovacuum_enabled = false);",
+      "ALTER TABLE public.t SET TABLESPACE fast;",
+      "ALTER TABLE public.t OWNER TO alice;",
+    ],
+  );
+  assert.deepEqual(
+    propertyStatements(before, "CREATE EXTENSION unlisted_ext; CREATE TABLE t (a integer)"),
+    [
+      "ALTER TABLE public.t SET LOGGED;",
+      "ALTER TABLE public.t SET ACCESS METHOD DEFAULT;",
+      "ALTER TABLE public.t RESET (fillfactor, toast.autovacuum_enabled);",
+      "ALTER TABLE public.t SET TABLESPACE pg_default;",
+      "ALTER TABLE public.t OWNER TO CURRENT_USER;",
+    ],
+  );
 });
 
 test("parameters added and removed together are one SET and one RESET", () => {

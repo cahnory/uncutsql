@@ -580,6 +580,36 @@ const dropRule = {
     "DROP RULE r, q ON t",
   ],
 };
+const createAccessMethod = {
+  accepted: [
+    "CREATE ACCESS METHOD m TYPE INDEX HANDLER h",
+    'create access method "M" type table handler s.h',
+  ],
+  rejected: [
+    "CREATE ACCESS METHOD",
+    "CREATE ACCESS METHOD m",
+    "CREATE ACCESS METHOD m TYPE HANDLER h",
+    "CREATE ACCESS METHOD m TYPE SEQUENCE HANDLER h",
+    "CREATE ACCESS METHOD m TYPE INDEX",
+    "CREATE ACCESS METHOD m HANDLER h TYPE INDEX",
+    "CREATE ACCESS METHOD s.m TYPE INDEX HANDLER h",
+    "CREATE OR REPLACE ACCESS METHOD m TYPE INDEX HANDLER h",
+  ],
+};
+const dropAccessMethod = {
+  accepted: [
+    "DROP ACCESS METHOD m",
+    "drop access method if exists m cascade",
+    "DROP ACCESS METHOD m RESTRICT",
+  ],
+  rejected: [
+    "DROP ACCESS METHOD",
+    "DROP ACCESS METHOD m CASCADE RESTRICT",
+    "DROP ACCESS METHOD m, n",
+    "DROP ACCESS METHOD IF m",
+    "DROP ACCESS METHOD s.m",
+  ],
+};
 const createLanguage = {
   accepted: [
     "CREATE LANGUAGE l HANDLER h",
@@ -1169,6 +1199,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
+  createAccessMethod,
   createAggregate: {
     accepted: [
       "CREATE AGGREGATE a(int) (SFUNC = int4pl, STYPE = int)",
@@ -1235,6 +1266,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t (a text_pattern_ops, b pg_catalog.uuid_ops DESC)",
       "CREATE INDEX i ON t USING gin (data jsonb_path_ops)",
       "CREATE INDEX i ON t USING hnsw (a public.vector_cosine_ops)",
+      "CREATE INDEX i ON t USING rum (a)",
+      'CREATE INDEX i ON t USING "Obj_AM" (a)',
       "CREATE INDEX i ON t USING gin (a gin_trgm_ops, b extensions.gin_trgm_ops)",
       "CREATE UNIQUE INDEX i ON t USING btree (a) INCLUDE (b, c) WHERE a > 0",
       "CREATE INDEX CONCURRENTLY i ON t (a)",
@@ -1247,7 +1280,6 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: [
       "CREATE INDEX IF NOT EXISTS ON t (a)",
       "CREATE INDEX s.i ON t (a)",
-      "CREATE INDEX i ON t USING rum (a)",
       "CREATE INDEX i ON t USING (a)",
       "CREATE INDEX i ON t (a + 1)",
       "CREATE INDEX i ON t USING gin (a my_ops)",
@@ -1423,6 +1455,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
   deleteStatement,
+  dropAccessMethod,
   dropCollation,
   dropDomain,
   dropEventTrigger,
@@ -1535,6 +1568,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.ACCESS.codec": createAccessMethod,
   "statements.AGGREGATE.codec": {
     accepted: [
       "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)",
@@ -1618,6 +1652,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.DOMAIN.codec": createDomain,
+  "statements.DROP_ACCESS.codec": dropAccessMethod,
   "statements.DROP_AGGREGATE.codec": {
     accepted: [
       "DROP AGGREGATE a(INTEGER)",
@@ -1733,7 +1768,7 @@ const postgresqlCorpus: RuleCorpus = {
       "NOT NULL a",
       "CHECK (a) NOT VALID",
     ],
-    rejected: ["CONSTRAINT c", "EXCLUDE USING nope (a WITH &&)", "UNIQUE (a) NOT VALID"],
+    rejected: ["CONSTRAINT c", "UNIQUE (a) NOT VALID"],
   },
   "tableConstraints.Check": {
     accepted: [

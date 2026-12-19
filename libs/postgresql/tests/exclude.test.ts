@@ -108,7 +108,6 @@ test("the clauses keep PostgreSQL's order and refuse what its grammar refuses", 
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WHERE a > 0)",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WHERE (a > 0) INCLUDE (a))",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) WITH (fillfactor = 70) INCLUDE (a))",
-    "CREATE TABLE t (a integer, EXCLUDE USING nope (a WITH =))",
     "CREATE TABLE t (a integer, EXCLUDE (a WITH =) NOT VALID)",
     "CREATE TABLE t (a integer EXCLUDE (a WITH =))",
   ]) {

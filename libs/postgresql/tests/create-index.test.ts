@@ -288,9 +288,6 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
 });
 
 test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
-  unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
-  unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
   unsupported("CREATE INDEX i ON t USING gin (a my_ops)", "operator class my_ops");
   unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
   unsupported(

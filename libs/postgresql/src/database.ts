@@ -15,6 +15,7 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseDomain,
@@ -45,6 +46,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
+import type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 import type { AlterFunctionStatement } from "./codecs/alter-function.ts";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type {
@@ -170,6 +172,17 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import {
+  accessMethodModel,
+  accessMethodSource,
+  capabilitiesOf,
+  declaredMethodClassProblems,
+  dropAccessMethodDependents,
+  resolveIndexMethod,
+  tableMethodProblem,
+  withResolvedMethods,
+} from "./model/access-methods.ts";
+import type { AccessMethodScope } from "./model/access-methods.ts";
 import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
 import { alterRoutine, keptByReplace, writtenRoutineName } from "./model/alter-function.ts";
 import {
@@ -691,6 +704,8 @@ interface TableHooks {
     item: ExcludeTableConstraint,
     columnTypes: ColumnTypes,
   ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
+  /** The built-in method whose capabilities the declared index method has (ADR 0073 Decision 6.3). */
+  readonly indexLike: (written: string | undefined) => string | undefined;
   /**
    * The column of the parent that a partition's `name [WITH OPTIONS] …` element names: present
    * exactly when the table is a partition, whose elements take their types from its parent.
@@ -930,7 +945,10 @@ const tableModel = (
                     }),
               }
             : element;
-      const refusedIndex = constraintIndexRefusal(element);
+      const refusedIndex = constraintIndexRefusal(
+        element,
+        element._tag === "Exclude" ? hooks.indexLike(element.method) : undefined,
+      );
       if (refusedIndex !== undefined) {
         report("IncompatibleChange", `${label}: ${refusedIndex}`);
       }
@@ -966,7 +984,13 @@ const tableModel = (
         }
       }
       // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
-      const model = createdValid(tableConstraintModel(written, declaredTypes));
+      const model = createdValid(
+        tableConstraintModel(
+          written,
+          declaredTypes,
+          written._tag === "Exclude" ? hooks.indexLike(written.method) : undefined,
+        ),
+      );
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
@@ -1779,8 +1803,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterEventTriggerState":
     case "AlterLanguageOwner":
     case "AlterLanguageRename":
+    case "CreateAccessMethod":
     case "CreateEventTrigger":
     case "CreateLanguage":
+    case "DropAccessMethod":
     case "DropEventTrigger":
     case "DropLanguage":
       return { name: statement.name };
@@ -2147,6 +2173,7 @@ type DataFact = { facts: DataFacts; position: number; statement: Statement };
  * `replayAfter` fail.
  */
 interface ReplayCopy {
+  readonly accessMethods: ReadonlyMap<string, DatabaseAccessMethod>;
   readonly addedLabels: ReadonlySet<string>;
   readonly adopting: ReadonlySet<string>;
   readonly anyEncoding: ReadonlySet<string>;
@@ -2349,6 +2376,24 @@ const replayWalk = (
       extensions: [...extensions, ...externalExtensions],
       languages,
     });
+    // Declared access methods by name (ADR 0073 Decision 6.3); the built-in and extension ones are not here.
+    const accessMethods = new Map<string, DatabaseAccessMethod>(from?.accessMethods);
+    const accessMethodScope = (): AccessMethodScope => ({
+      accessMethods,
+      extensions: [...extensions, ...externalExtensions],
+    });
+    /** The problem of the table access method a statement writes, or none when it resolves. */
+    const tableMethodRefusal = (written: string | undefined) =>
+      written === undefined ? undefined : tableMethodProblem(written, accessMethodScope());
+    /** The built-in method whose capabilities the declared method `written` has, if any. */
+    const indexLike = (written: string | undefined) =>
+      written === undefined ? undefined : capabilitiesOf(written, accessMethodScope());
+    /** The problems of the access method of an index or exclusion constraint that does not resolve. */
+    const indexMethodProblems = (written: string | undefined) => {
+      const found =
+        written === undefined ? undefined : resolveIndexMethod(written, accessMethodScope());
+      return found !== undefined && "problem" in found ? [found.problem] : [];
+    };
     /** Whether an earlier statement, or the database, declares the extension, managed or external. */
     const isDeclaredExtension = (name: string) =>
       extensions.some((item) => item.name === name) ||
@@ -2414,10 +2459,18 @@ const replayWalk = (
       return found.every((table) => table !== undefined) ? (found as DatabaseTable[]) : [];
     };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
-      ...excludeProblems(item, columnTypes).map((message) => ({
+      ...indexMethodProblems(item.method).map(({ code, message }) => ({ code, message })),
+      ...excludeProblems(item, columnTypes, indexLike(item.method)).map((message) => ({
         code: "UnsupportedIndexMethodOption",
         message,
       })),
+      ...declaredMethodClassProblems(excludeAsIndex(item), columnTypes, accessMethodScope()).map(
+        ({ column, message }) => ({
+          code: "UndeclaredOperatorClass",
+          ...(column === undefined ? {} : { column }),
+          message,
+        }),
+      ),
       ...indexExtensionProblems(excludeAsIndex(item), extensionScope, columnTypes).map(
         ({ code, column, message }) => ({
           code,
@@ -4134,6 +4187,7 @@ const replayWalk = (
         calls(identity, position, place, node, column, over),
       collation: collateProblem,
       excludeProblems: excludeProblemsOf,
+      indexLike,
       resolveDefault: (model, column) => resolveDefault(identity, model, column),
       scan: (place, node, column) => scan(identity, place, node, column),
       temporalKeyProblems: temporalKeyProblemsOf,
@@ -4233,6 +4287,10 @@ const replayWalk = (
         partitionBy === undefined ? { properties: statement } : partitionedProperties(statement);
       if ("refusal" in wanted) {
         return refuse(wanted.refusal.reason, wanted.refusal.code);
+      }
+      const methodProblem = tableMethodRefusal(wanted.properties.using);
+      if (methodProblem !== undefined) {
+        return refuse(methodProblem.message, methodProblem.code);
       }
       const properties = tableOptionsOf(wanted.properties);
       if ("refusal" in properties) {
@@ -4650,7 +4708,17 @@ const replayWalk = (
       if (undeclared.length) {
         return;
       }
-      const refusedParameters = indexParameterRefusal(statement);
+      const methodProblem = indexMethodProblems(statement.method)[0];
+      if (methodProblem !== undefined) {
+        report(
+          identity,
+          methodProblem.code,
+          `CREATE INDEX ${identity.schema}.${identity.name}: ${methodProblem.message}`,
+        );
+        return;
+      }
+      const like = indexLike(statement.method) as Parameters<typeof methodViolations>[2];
+      const refusedParameters = indexParameterRefusal(statement, like);
       if (refusedParameters !== undefined) {
         report(
           identity,
@@ -4708,7 +4776,19 @@ const replayWalk = (
           );
         }
       }
-      for (const violation of methodViolations(statement, columnTypes)) {
+      for (const problem of declaredMethodClassProblems(
+        statement,
+        columnTypes,
+        accessMethodScope(),
+      )) {
+        report(
+          identity,
+          "UndeclaredOperatorClass",
+          `Index ${identity.schema}.${identity.name}: ${problem.message}`,
+          problem.column,
+        );
+      }
+      for (const violation of methodViolations(statement, columnTypes, like)) {
         report(
           identity,
           "UnsupportedIndexMethodOption",
@@ -4718,7 +4798,7 @@ const replayWalk = (
       for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
         report(identity, problem.code, problem.message, problem.column);
       }
-      const index = indexModel(resolved, columnTypes);
+      const index = indexModel(resolved, columnTypes, like);
       // A term on a column the typing helper leaves untyped cannot be checked (ADR 0061 Decision 3.6).
       const untypedRead = viewOwner?.output?.find(
         (column) => column.type === "untyped" && indexUsesColumn(index, column.name),
@@ -4878,6 +4958,12 @@ const replayWalk = (
         return;
       }
       // A materialized view keeps the table properties of its `USING`, `WITH` and `TABLESPACE`.
+      const viewMethodProblem =
+        statement.materialized === true ? tableMethodRefusal(statement.using) : undefined;
+      if (viewMethodProblem !== undefined) {
+        report(plainIdentity, viewMethodProblem.code, `${verb}: ${viewMethodProblem.message}`);
+        return;
+      }
       const materializedProperties =
         statement.materialized === true ? materializedOptionsOf(statement) : { options: {} };
       if ("refusal" in materializedProperties) {
@@ -5428,6 +5514,12 @@ const replayWalk = (
           case "SetTablespace":
           case "SetParameters":
           case "ResetParameters": {
+            const setMethod =
+              action._tag === "SetAccessMethod" ? tableMethodRefusal(action.method) : undefined;
+            if (setMethod !== undefined) {
+              refused(identity, verb, { code: setMethod.code, reason: setMethod.message });
+              return;
+            }
             const altered = alteredTableOptions(current.options ?? {}, action);
             if ("refusal" in altered) {
               refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
@@ -6055,6 +6147,12 @@ const replayWalk = (
         if (refusal !== undefined) {
           refused(target, verb, refusal);
         }
+        return;
+      }
+      const setMethod =
+        action._tag === "SetAccessMethod" ? tableMethodRefusal(action.method) : undefined;
+      if (setMethod !== undefined) {
+        refused(target, verb, { code: setMethod.code, reason: setMethod.message });
         return;
       }
       const next = alteredTableOptions(table.options, action);
@@ -7136,7 +7234,11 @@ const replayWalk = (
           | undefined;
       const model =
         action._tag === "AddConstraint"
-          ? tableConstraintModel(written!, addedTypes)
+          ? tableConstraintModel(
+              written!,
+              addedTypes,
+              written?._tag === "Exclude" ? indexLike(written.method) : undefined,
+            )
           : columnConstraintModel({
               _tag: "Default",
               expression: calls(
@@ -7216,7 +7318,14 @@ const replayWalk = (
         return;
       }
       const refusedIndex =
-        action._tag === "AddConstraint" ? constraintIndexRefusal(action.constraint) : undefined;
+        action._tag === "AddConstraint"
+          ? constraintIndexRefusal(
+              action.constraint,
+              action.constraint._tag === "Exclude"
+                ? indexLike(action.constraint.method)
+                : undefined,
+            )
+          : undefined;
       if (refusedIndex !== undefined) {
         report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
         return;
@@ -7574,6 +7683,71 @@ const replayWalk = (
         statement.name,
         languageModel(statement, { ...found, handler: found.handler! }, replaced),
       );
+    };
+    // Access methods (ADR 0073 Decision 6.3): `h(internal)` returns the handler type of the kind.
+    const accessMethodShapes = {
+      index: { arguments: ["internal"], result: "index_am_handler" },
+      table: { arguments: ["internal"], result: "table_am_handler" },
+    } as const;
+    const createAccessMethod = (statement: CreateAccessMethod) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE ACCESS METHOD ${statement.name}`;
+      // PostgreSQL looks the name up before the handler.
+      if (accessMethodSource(statement.name, accessMethodScope()) !== undefined) {
+        report(
+          identity,
+          "DuplicateAccessMethod",
+          `${verb}: access method "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const resolved = resolveLanguageFunction(
+        statement.handler,
+        accessMethodShapes[statement.kind],
+        callScope,
+        isDeclaredExtension(defaultExtension.name),
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      accessMethods.set(
+        statement.name,
+        accessMethodModel(statement.name, statement.kind, resolved.function!),
+      );
+    };
+    const dropAccessMethod = (statement: DropAccessMethod) => {
+      const identity = { name: statement.name };
+      const verb = `DROP ACCESS METHOD ${statement.name}`;
+      const source = accessMethodSource(statement.name, accessMethodScope());
+      if (source === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredAccessMethod",
+            `${verb}: access method "${statement.name}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (source.kind !== "declared") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop access method ${statement.name} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      const refusal = dropAccessMethodDependents(
+        structure,
+        source.method,
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
+      }
+      accessMethods.delete(statement.name);
     };
     const alterLanguage = (statement: AlterLanguage) => {
       const identity = { name: statement.name };
@@ -10204,6 +10378,9 @@ const replayWalk = (
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
+      ...(accessMethods.size
+        ? { accessMethods: [...accessMethods.values()].sort(byAccessMethod) }
+        : {}),
       ...(languages.size ? { languages: [...languages.values()].sort(byLanguage) } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
@@ -10331,6 +10508,15 @@ const replayWalk = (
           NotModelledYet,
           `${label} column ${untyped.name} has a type UncutSQL cannot infer (add a cast, such as ${untyped.name}::text); this is not supported yet`,
           untyped.written,
+        );
+        return;
+      }
+      const asMethodProblem = tableMethodRefusal(statement.using);
+      if (asMethodProblem !== undefined) {
+        report(
+          identity,
+          asMethodProblem.code,
+          `CREATE TABLE ${identity.schema}.${identity.name}: ${asMethodProblem.message}`,
         );
         return;
       }
@@ -10610,7 +10796,10 @@ const replayWalk = (
           ? positionCopyQuery(resolved)
           : resolved;
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
-      const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
+      const statement = withResolvedMethods(
+        read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read,
+        accessMethodScope(),
+      );
       transactionRules(statement, position);
       // `$n` has a value only in a SQL-standard function body and in PREPARE.
       const stray = strayParameter(statement);
@@ -10873,6 +11062,12 @@ const replayWalk = (
         case "DropEventTrigger":
           dropEventTrigger(statement);
           break;
+        case "CreateAccessMethod":
+          createAccessMethod(statement);
+          break;
+        case "DropAccessMethod":
+          dropAccessMethod(statement);
+          break;
         case "CreateLanguage":
           createLanguage(statement);
           break;
@@ -10982,6 +11177,7 @@ const replayWalk = (
       locate(before, position);
     }
     const copy = (): ReplayCopy => ({
+      accessMethods,
       addedLabels,
       adopting,
       anyEncoding,
@@ -11255,6 +11451,9 @@ const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
 const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger): number =>
   compareCodePoints(left.name, right.name);
 
+const byAccessMethod = (left: DatabaseAccessMethod, right: DatabaseAccessMethod): number =>
+  compareCodePoints(left.name, right.name);
+
 const byLanguage = (left: DatabaseLanguage, right: DatabaseLanguage): number =>
   compareCodePoints(left.name, right.name);
 
@@ -11378,6 +11577,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     schemaValueEqual(
       [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
       [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
+    ) &&
+    // Access methods are not written yet (PGC-02-8): a model that holds one is refused, not dropped.
+    schemaValueEqual(
+      [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
+      [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
     ) &&
     // Languages are written by name.
     schemaValueEqual(

@@ -18,7 +18,7 @@ import type { NativeServer } from "./server.ts";
 
 const schemaDocument = document(schema, trivia);
 
-const diagnosticsOf = (
+export const diagnosticsOf = (
   sql: string,
 ): { readonly functions: readonly DatabaseFunction[]; readonly refusals: readonly string[][] } => {
   const parsed = Effect.runSync(Effect.result(schemaDocument.decode(sql)));
@@ -38,7 +38,7 @@ const diagnosticsOf = (
 };
 
 /** What the engine says about `sql`: nothing when it runs. */
-const outcome = async (client: pg.Client, sql: string) => {
+export const outcome = async (client: pg.Client, sql: string) => {
   try {
     await client.query(sql);
     return undefined;

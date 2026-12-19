@@ -196,10 +196,12 @@ export const methodCapabilities: Readonly<
 export const methodViolations = (
   statement: CreateIndex,
   columnTypes: ColumnTypes,
+  like?: IndexMethod,
 ): readonly string[] => {
   const method = statement.method ?? "btree";
-  const allowed = isIndexMethod(method)
-    ? methodCapabilities[method]
+  const capable = like ?? method;
+  const allowed = isIndexMethod(capable)
+    ? methodCapabilities[capable]
     : { include: true, multiColumn: true, ordered: true, unique: true };
   return [
     ...(statement.unique && !allowed.unique ? ["unique indexes"] : []),
@@ -271,12 +273,13 @@ export const undeclaredIndexColumns = (
 export const indexModel = (
   statement: NamedCreateIndex,
   columnTypes: ColumnTypes,
+  like?: IndexMethod,
 ): DatabaseIndex => {
   // The caller refuses a bad list (`indexParameterRefusal`) before modelling the index.
   const checked =
     statement.parameters === undefined
       ? { parameters: [] }
-      : indexStorageParameters(statement.method ?? "btree", statement.parameters);
+      : indexStorageParameters(statement.method ?? "btree", statement.parameters, like);
   const parameters = "parameters" in checked ? checked.parameters : [];
   const options: Properties = {
     ...(statement.concurrently === true ? { [concurrentlyOption]: true } : {}),
@@ -310,11 +313,14 @@ export const indexModel = (
  * PostgreSQL's refusal of the `WITH (…)` list of `statement`, or `undefined` when it holds
  * (SQLSTATE 22023). A list of an extension access method is not checked.
  */
-export const indexParameterRefusal = (statement: CreateIndex): string | undefined => {
+export const indexParameterRefusal = (
+  statement: CreateIndex,
+  like?: IndexMethod,
+): string | undefined => {
   const checked =
     statement.parameters === undefined
       ? undefined
-      : indexStorageParameters(statement.method ?? "btree", statement.parameters);
+      : indexStorageParameters(statement.method ?? "btree", statement.parameters, like);
   return checked !== undefined && "refusal" in checked ? checked.refusal : undefined;
 };
 

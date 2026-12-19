@@ -323,6 +323,7 @@ export type {
   DropEventTrigger,
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
+export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 export type {
   AlterLanguage,
   AlterLanguageOwner,

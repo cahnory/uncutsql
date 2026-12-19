@@ -151,6 +151,8 @@ test("each action sits in its PostgreSQL pass: SET WITHOUT OIDS drops, the other
 });
 
 const base = "CREATE TABLE t (a integer, b text);\n";
+// Table access methods are checked (ADR 0073 Decision 6.3); a name that an unlisted extension may provide is recorded.
+const unlisted = "CREATE EXTENSION unlisted_ext;\n";
 
 test("persistence, access method and tablespace set and remove their keys; defaults are absent", () => {
   assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET UNLOGGED`), { "postgresql:unlogged": true });
@@ -163,13 +165,13 @@ test("persistence, access method and tablespace set and remove their keys; defau
   assert.deepEqual(optionsOf(`CREATE UNLOGGED TABLE t (a integer);\nALTER TABLE t SET UNLOGGED`), {
     "postgresql:unlogged": true,
   });
-  assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD columnar`), {
+  assert.deepEqual(optionsOf(`${unlisted}${base}ALTER TABLE t SET ACCESS METHOD columnar`), {
     "postgresql:accessMethod": "columnar",
   });
   for (const method of ["heap", "DEFAULT"]) {
     assert.deepEqual(
       optionsOf(
-        `CREATE TABLE t (a integer) USING columnar;\nALTER TABLE t SET ACCESS METHOD ${method}`,
+        `${unlisted}CREATE TABLE t (a integer) USING columnar;\nALTER TABLE t SET ACCESS METHOD ${method}`,
       ),
       {},
     );
@@ -286,7 +288,7 @@ test("several tablespace, access method or persistence changes refuse as Postgre
       "ALTER TABLE public.t SET TABLESPACE a: cannot have multiple SET TABLESPACE subcommands",
     ],
     [
-      base,
+      `${unlisted}${base}`,
       "SET ACCESS METHOD x, SET ACCESS METHOD heap",
       "ALTER TABLE public.t SET ACCESS METHOD heap: cannot have multiple SET ACCESS METHOD subcommands",
     ],
@@ -312,9 +314,12 @@ test("several tablespace, access method or persistence changes refuse as Postgre
   assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET LOGGED, SET UNLOGGED`), {
     "postgresql:unlogged": true,
   });
-  assert.deepEqual(optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD x`), {
-    "postgresql:accessMethod": "x",
-  });
+  assert.deepEqual(
+    optionsOf(`${unlisted}${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD x`),
+    {
+      "postgresql:accessMethod": "x",
+    },
+  );
   assert.deepEqual(
     optionsOf(`${base}ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD heap`),
     {},
@@ -351,7 +356,7 @@ test("the table-level actions lock ACCESS EXCLUSIVE and rewrite only when they c
   const rewritten = [exclusive, "rewrite t"];
   assert.deepEqual(
     costsOf(
-      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a integer)",
       `ALTER TABLE t SET UNLOGGED;
        ALTER TABLE t SET UNLOGGED;
        ALTER TABLE t SET LOGGED;
@@ -379,7 +384,7 @@ test("the table-level actions lock ACCESS EXCLUSIVE and rewrite only when they c
   // Several actions of one statement rewrite the table once.
   assert.deepEqual(
     costsOf(
-      "CREATE TABLE t (a integer)",
+      "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a integer)",
       "ALTER TABLE t SET UNLOGGED, SET TABLESPACE fast, SET ACCESS METHOD x",
     ),
     [rewritten],

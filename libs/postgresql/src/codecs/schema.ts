@@ -5,6 +5,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { CreateAccessMethod, DropAccessMethod } from "./access-method.ts";
 import type { AlterFunctionStatement } from "./alter-function.ts";
 import type { AlterIndexStatement } from "./alter-index.ts";
 import type { AlterMaterializedViewStatement } from "./alter-materialized-view.ts";
@@ -94,6 +95,8 @@ class UnsupportedStatementError extends ParseError {
 
 /** A schema statement. */
 export type Statement =
+  | CreateAccessMethod
+  | DropAccessMethod
   | AlterCollation
   | AlterDomain
   | AlterExtension
@@ -177,6 +180,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ACCESS`, the key of the statements read after `CREATE ACCESS METHOD`. */
+  readonly ACCESS: StatementMember<CreateAccessMethod>;
   readonly AGGREGATE: StatementMember<CreateAggregate>;
   /** Under `ALTER_AGGREGATE`, the key of the statements read after `ALTER AGGREGATE`. */
   readonly ALTER_AGGREGATE: StatementMember<AlterFunctionStatement>;
@@ -234,6 +239,8 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
   /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
   readonly DOMAIN: StatementMember<CreateDomain>;
+  /** Under `DROP_ACCESS`, the key of the statements read after `DROP ACCESS METHOD`. */
+  readonly DROP_ACCESS: StatementMember<DropAccessMethod>;
   /** Under `DROP_AGGREGATE`, the key of the statements read after `DROP AGGREGATE`. */
   readonly DROP_AGGREGATE: StatementMember<DropFunction>;
   /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
@@ -467,6 +474,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
+  readonly createAccessMethod: Codec<CreateAccessMethod>;
   readonly createAggregate: Codec<CreateAggregate>;
   readonly createCollation: Codec<CreateCollationStatement>;
   readonly createDomain: Codec<CreateDomain>;
@@ -491,6 +499,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
+  readonly dropAccessMethod: Codec<DropAccessMethod>;
   readonly dropCollation: Codec<DropCollation>;
   readonly dropDomain: Codec<DropDomain>;
   readonly dropEventTrigger: Codec<DropEventTrigger>;
@@ -518,6 +527,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
+  ACCESS: { codec: codecs.createAccessMethod, modifiers: [], tags: { CreateAccessMethod: true } },
   AGGREGATE: {
     codec: codecs.createAggregate,
     modifiers: ["or", "replace"],
@@ -686,6 +696,7 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { DeclareExternalType: true },
   },
   DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
+  DROP_ACCESS: { codec: codecs.dropAccessMethod, modifiers: [], tags: { DropAccessMethod: true } },
   DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },

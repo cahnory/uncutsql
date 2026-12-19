@@ -134,6 +134,7 @@ const keyMethod = (item: { readonly withoutOverlaps?: true }): string =>
 /** PostgreSQL's refusal of the `WITH (…)` list of a key's index, or `undefined` when it holds. */
 export const constraintIndexRefusal = (
   item: ColumnConstraint | TableConstraint,
+  like?: string,
 ): string | undefined => {
   if (
     (item._tag !== "PrimaryKey" && item._tag !== "Unique" && item._tag !== "Exclude") ||
@@ -146,6 +147,7 @@ export const constraintIndexRefusal = (
       ? (item.method ?? "btree")
       : keyMethod(item as { readonly withoutOverlaps?: true }),
     item.parameters,
+    item._tag === "Exclude" ? like : undefined,
   );
   return "refusal" in checked ? checked.refusal : undefined;
 };
@@ -155,9 +157,11 @@ export const constraintIndexRefusal = (
  * as the checked `name=value` texts of `reloptions`, and `tablespace`; each is absent when empty or
  * default. A bad list is refused by `constraintIndexRefusal` before the model is built.
  */
-const keyIndex = (item: KeyIndex, method = "btree"): Properties => {
+const keyIndex = (item: KeyIndex, method = "btree", like?: string): Properties => {
   const checked =
-    item.parameters === undefined ? undefined : indexStorageParameters(method, item.parameters);
+    item.parameters === undefined
+      ? undefined
+      : indexStorageParameters(method, item.parameters, like);
   const parameters = checked !== undefined && "parameters" in checked ? checked.parameters : [];
   return {
     ...(item.include === undefined || item.include.length === 0
@@ -260,6 +264,7 @@ const excludeElementModel = (
 export const tableConstraintModel = (
   item: TableConstraint,
   columnTypes: ColumnTypes = () => undefined,
+  like?: string,
 ): Constraint => {
   switch (item._tag) {
     case "Exclude": {
@@ -268,7 +273,7 @@ export const tableConstraintModel = (
         ...named(item),
         elements: item.elements.map((element) => excludeElementModel(method, element, columnTypes)),
         ...(method === "btree" ? {} : { method }),
-        ...keyIndex(item, method),
+        ...keyIndex(item, method, like),
         ...(item.where === undefined ? {} : { where: value(item.where) }),
         ...deferrabilityProperties(item),
       });

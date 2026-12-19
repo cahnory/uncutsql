@@ -1,6 +1,8 @@
 import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createAccessMethodRule, dropAccessMethodRule } from "./codecs/access-method.ts";
+import type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
 import { alterMaterializedViewRule } from "./codecs/alter-materialized-view.ts";
@@ -220,6 +222,7 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
+  readonly createAccessMethod: Codec<CreateAccessMethod>;
   /**
    * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
    * of ADR 0023 Decision 3, with the body kept raw.
@@ -278,6 +281,7 @@ export interface PostgresqlGrammar {
   readonly defaultExpression: Codec<Expression>;
   /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
   readonly deleteStatement: Codec<Delete>;
+  readonly dropAccessMethod: Codec<DropAccessMethod>;
   /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropCollation: Codec<DropCollation>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
@@ -575,6 +579,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterLanguage = alterLanguageRule(names);
   const createLanguage = createLanguageRule(names);
   const dropLanguage = dropLanguageRule(names);
+  const createAccessMethod = createAccessMethodRule(names);
+  const dropAccessMethod = dropAccessMethodRule(names);
   const dropType = dropTypeRule(names);
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
@@ -640,6 +646,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       begin,
       commentOn,
       commit,
+      createAccessMethod,
       createAggregate,
       createCollation,
       createDomain,
@@ -664,6 +671,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalTable,
       declareExternalType,
       deleteStatement,
+      dropAccessMethod,
       dropCollation,
       dropDomain,
       dropEventTrigger,
@@ -715,6 +723,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     commentOn,
     commit,
+    createAccessMethod,
     createAggregate,
     createCollation,
     createDomain,
@@ -740,6 +749,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalType,
     defaultExpression,
     deleteStatement,
+    dropAccessMethod,
     dropCollation,
     dropDomain,
     dropEventTrigger,

@@ -968,6 +968,14 @@ const assignment = (
         : [],
     ),
   );
+  // An access method is written with its handler, after it (Decision 6.3 of ADR 0073).
+  const accessMethods = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateAccessMethod"
+        ? [[item.name, functionCategory(item.handler.name, item.handler.schema)] as const]
+        : [],
+    ),
+  );
   // Statistics are written with their table (a comment names the statistics only).
   const statisticsTables = new Map(
     statements.flatMap((item) =>
@@ -1066,6 +1074,9 @@ const assignment = (
       case "CreateEventTrigger":
       case "DropEventTrigger":
         return eventTriggers.get(statement.name) ?? category("5-functions");
+      case "CreateAccessMethod":
+      case "DropAccessMethod":
+        return accessMethods.get(statement.name) ?? category("5-functions");
       case "AlterLanguageOwner":
       case "AlterLanguageRename":
       case "CreateLanguage":

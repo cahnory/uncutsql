@@ -51,6 +51,7 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateAccessMethod,
   CreateAggregate,
   CreateBaseType,
   CreateCollationStatement,
@@ -80,6 +81,7 @@ import type {
   DeclareExternalType,
   Delete,
   DerivedTable,
+  DropAccessMethod,
   DropCollation,
   DropDomain,
   DropEventTrigger,
@@ -207,6 +209,8 @@ assertType<
     | CreateTable
     | CreateEventTrigger
     | CreateLanguage
+    | CreateAccessMethod
+    | DropAccessMethod
     | CreatePolicy
     | CreateStatistics
     | CreateRule
