@@ -285,6 +285,27 @@ test("a MySQL directory is read, replayed and generated in dependency order", (t
   assert.equal(directory.migrations, single.migrations);
 });
 
+test("the MySQL CLI loads drop and database targets before changing them", (t) => {
+  const changes =
+    "ALTER DATABASE db CHARACTER SET utf8mb4;\nDROP DATABASE db;\nDROP TABLE t;\nDROP VIEW v;";
+  const objects =
+    "CREATE DATABASE db;\nCREATE TABLE t (id INT PRIMARY KEY);\nCREATE VIEW v AS SELECT 1 AS x;";
+  const directory = project(
+    t,
+    mysql,
+    { "a_changes.uncut.sql": changes, "z_objects.uncut.sql": objects },
+    "mysql",
+  );
+  const single = project(t, mysql, { "schema.uncut.sql": `${objects}\n${changes}` }, "mysql");
+  for (const p of [directory, single]) {
+    const check = p.run("check");
+    assert.equal(check.status, 0, check.stderr);
+    const codegen = p.run("codegen");
+    assert.equal(codegen.status, 0, codegen.stderr);
+  }
+  assert.equal(directory.read("out/model.json"), single.read("out/model.json"));
+});
+
 test("the MySQL CLI refuses a directory cycle with both paths", (t) => {
   const p = project(
     t,

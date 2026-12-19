@@ -104,16 +104,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         }
         break;
       case "DropTable":
-        // This slice collects only the qualified-database edge; the relation target's replay-order
-        // need remains open scope.
         for (const table of statement.tables) {
-          needDatabase(table.database);
+          needTable(table.database, table.name);
         }
         break;
       case "DropView":
-        // The view target's replay-order need is open scope here too.
         for (const view of statement.views) {
-          needDatabase(view.database);
+          needTable(view.database, view.name);
         }
         break;
       case "RenameTable":
@@ -125,7 +122,7 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         break;
       case "AlterDatabase":
       case "DropDatabase":
-        // This slice adds no bare-database edge; its replay-order need remains open scope.
+        needDatabase(statement.name);
         break;
     }
   });

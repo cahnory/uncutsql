@@ -142,14 +142,25 @@ test("a qualified name needs its database", () => {
   assert.deepEqual(needed("CREATE TABLE a (id INT PRIMARY KEY);"), []);
 });
 
-test("DROP and bare database statements add no relation edge in the ADR 0065 subset", () => {
-  assert.deepEqual(needed("DROP TABLE a;"), []);
-  assert.deepEqual(needed("DROP TABLE db.a;"), [[databaseKey("db"), "database db"]]);
-  assert.deepEqual(needed("DROP VIEW db.v;"), [[databaseKey("db"), "database db"]]);
-  // A bare database name is not a qualified name. Their replay-order needs remain an open scope
-  // question, not evidence that replay has no dependency.
-  assert.deepEqual(needed("ALTER DATABASE db CHARACTER SET utf8mb4;"), []);
-  assert.deepEqual(needed("DROP DATABASE db;"), []);
+test("DROP and database statements need the targets replay resolves", () => {
+  assert.deepEqual(needed("DROP TABLE a;"), [[key(undefined, "a"), "table a"]]);
+  assert.deepEqual(needed("DROP TABLE db.a;"), [
+    [databaseKey("db"), "database db"],
+    [key("db", "a"), "table db.a"],
+  ]);
+  assert.deepEqual(needed("DROP VIEW db.v;"), [
+    [databaseKey("db"), "database db"],
+    [key("db", "v"), "table db.v"],
+  ]);
+  assert.deepEqual(needed("DROP TABLE a, db.b;"), [
+    [key(undefined, "a"), "table a"],
+    [databaseKey("db"), "database db"],
+    [key("db", "b"), "table db.b"],
+  ]);
+  assert.deepEqual(needed("ALTER DATABASE db CHARACTER SET utf8mb4;"), [
+    [databaseKey("db"), "database db"],
+  ]);
+  assert.deepEqual(needed("DROP DATABASE db;"), [[databaseKey("db"), "database db"]]);
 });
 
 test("RENAME TABLE needs each source and declares each destination left to right", () => {
@@ -298,6 +309,33 @@ test("orderSchemaDocuments loads a valid three-name swap after its sources and r
     tableB.columns.map((column) => column.name),
     ["a"],
   );
+});
+
+test("orderSchemaDocuments loads drop targets before dropping and replays them", () => {
+  const drop = parse("DROP TABLE t; DROP VIEW v;");
+  const objects = parse("CREATE TABLE t (id INT PRIMARY KEY); CREATE VIEW v AS SELECT 1 AS x;");
+  const documents = [drop, objects] as const;
+  const order = orderSchemaDocuments(dialect, documents);
+  assert.ok(Result.isSuccess(order));
+  assert.deepEqual(order.success, [1, 0]);
+  const ordered = order.success.flatMap((index) => documents[index]!);
+  const replayed = Effect.runSync(Effect.result(dialect.toDatabaseSchema(ordered)));
+  assert.ok(Result.isSuccess(replayed));
+  assert.deepEqual(replayed.success.tables, []);
+  assert.deepEqual(replayed.success.views ?? [], []);
+});
+
+test("orderSchemaDocuments loads a database before altering and dropping it", () => {
+  const change = parse("ALTER DATABASE db CHARACTER SET utf8mb4; DROP DATABASE db;");
+  const create = parse("CREATE DATABASE db;");
+  const documents = [change, create] as const;
+  const order = orderSchemaDocuments(dialect, documents);
+  assert.ok(Result.isSuccess(order));
+  assert.deepEqual(order.success, [1, 0]);
+  const ordered = order.success.flatMap((index) => documents[index]!);
+  const replayed = Effect.runSync(Effect.result(dialect.toDatabaseSchema(ordered)));
+  assert.ok(Result.isSuccess(replayed));
+  assert.deepEqual(replayed.success.namespaces ?? [], []);
 });
 
 test("orderSchemaDocuments refuses a cycle between documents", () => {
