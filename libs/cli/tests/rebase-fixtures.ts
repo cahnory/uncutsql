@@ -25,6 +25,7 @@ import { compactGenerated } from "../src/compact.ts";
 // The CLI does not depend on the dialects, so they are loaded from their source.
 
 export const dialects = {
+  mysql: new URL("../../mysql/src/index.ts", import.meta.url).href,
   postgresql: new URL("../../postgresql/src/index.ts", import.meta.url).href,
   sqlite: new URL("../../sqlite/src/index.ts", import.meta.url).href,
 };
@@ -53,7 +54,12 @@ export const project = (t: TestContext, dialect: keyof typeof dialects) => {
   const path = (...names: string[]) => join(cwd, ...names);
   writeFileSync(
     path("uncutsql.config.json"),
-    JSON.stringify({ dialect: dialects[dialect], schema: "schema.sql" }),
+    JSON.stringify({
+      dialect: dialects[dialect],
+      // ADR 0040: the experimental MySQL dialect loads only when the project accepts it by name.
+      ...(dialect === "mysql" ? { experimentalDialect: "mysql" } : {}),
+      schema: "schema.sql",
+    }),
   );
   const spawn = (args: string[], input?: string) =>
     spawnSync(
@@ -122,7 +128,11 @@ export const withoutHooks = (
   );
   writeFileSync(
     f.path("uncutsql.config.json"),
-    JSON.stringify({ dialect: "./dialect.ts", schema: "schema.sql" }),
+    JSON.stringify({
+      dialect: "./dialect.ts",
+      ...(dialect === "mysql" ? { experimentalDialect: "mysql" } : {}),
+      schema: "schema.sql",
+    }),
   );
 };
 
