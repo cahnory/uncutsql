@@ -305,6 +305,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "policy" ||
         (second === "event" && third === "trigger") ||
         createsReplaceable(tokens) ||
+        // ADR 0073 Decision 6.1: `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE`.
+        createsLanguage(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -328,6 +330,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "policy" ||
         (second === "event" && third === "trigger") ||
         second === "statistics" ||
+        second === "language" ||
+        (second === "procedural" && third === "language") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
@@ -358,7 +362,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "procedure" ||
         second === "routine" ||
         // ADR 0061 Decision 14.2: `ALTER STATISTICS … SET STATISTICS`, `OWNER TO`, `RENAME TO`, `SET SCHEMA`.
-        second === "statistics"
+        second === "statistics" ||
+        // ADR 0073 Decision 6.1: `ALTER [PROCEDURAL] LANGUAGE`.
+        second === "language" ||
+        (second === "procedural" && third === "language")
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -435,6 +442,18 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
     kind === "procedure" ||
     (kind === "constraint" && wordAt(tokens, at + 1) === "trigger")
   );
+};
+
+/** Whether the statement is `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` (ADR 0073 Decision 6.1). */
+const createsLanguage = (tokens: readonly Token[]): boolean => {
+  let at = afterOrReplace(tokens);
+  if (wordAt(tokens, at) === "trusted") {
+    at += 1;
+  }
+  if (wordAt(tokens, at) === "procedural") {
+    at += 1;
+  }
+  return wordAt(tokens, at) === "language";
 };
 
 const isIdentifier = (token: Token | undefined) =>

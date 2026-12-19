@@ -95,6 +95,10 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = s.stxnamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
       UNION ALL
+      SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
+      FROM pg_language l
+      WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+      UNION ALL
       SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
       FROM pg_type t
       JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -216,6 +220,21 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
       AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
     ORDER BY 1, 2, 3`,
+  // ADR 0073 Decision 2.1: user languages (neither built in nor owned by an extension) with their
+  // functions as `schema.name` (NULL when absent), the trusted flag and the owner unless it is the
+  // running role.
+  languages: `
+    SELECT l.lanname AS name, l.lanpltrusted AS trusted,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanplcallfoid) AS handler,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.laninline) AS inline,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanvalidator) AS validator,
+      NULLIF(pg_get_userbyid(l.lanowner), current_user) AS role
+    FROM pg_language l
+    WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+    ORDER BY 1`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,

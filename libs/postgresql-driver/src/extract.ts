@@ -208,6 +208,7 @@ const entriesOf = (
   add("view", model.views, identified, qualified);
   add("trigger", model.triggers, triggerKey, triggered);
   add("statistics", model.statistics, identified, qualified);
+  add("language", model.languages, named, named);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

@@ -88,6 +88,7 @@ import {
 } from "../model/indexes.ts";
 import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
+import { languageFunctionNames } from "../model/languages.ts";
 import { materializedPropertyStatements } from "../model/materialized-views.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
@@ -171,6 +172,7 @@ import {
   withoutKeyIndexProperties,
 } from "./index-properties.ts";
 import { childrenFirst, planInheritance } from "./inheritance.ts";
+import { languageOperations } from "./languages.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -4298,6 +4300,33 @@ export const lowerMigration = (
       statements: afterStatements,
     });
 
+    // Languages (ADR 0073 Decision 2.5): written with the functions, dropped with them.
+    const languages = languageOperations({ procedures, statements: afterStatements });
+    {
+      const refused: MigrationDiagnostic[] = [];
+      // A language names functions of at most one argument (handler, inline handler, validator).
+      const goneNames = new Map(
+        beforeFunctions
+          .filter((fn) => earlyFunctionDrops.has(functionKey(fn)) && fn.signature.length <= 1)
+          .map((fn) => [JSON.stringify([fn.identity.schema ?? null, fn.name]), fn] as const),
+      );
+      for (const item of before.languages ?? []) {
+        const kept = (after.languages ?? []).some((next) => next.name === item.name);
+        const named = (languageFunctionNames(before.languages ?? []).get(item.name) ?? [])
+          .map((name) => goneNames.get(name))
+          .find((fn) => fn !== undefined);
+        if (kept && named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Language ${item.name} names function ${functionText(named)}, which this migration recreates before it can change the language; change them in separate migrations`,
+            table: resolvedIdentity(named.identity),
+          });
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
     const createdTables = parentsFirst(
       after.tables.filter((table) => created.has(resolvedTableKey(table.identity))),
@@ -4777,6 +4806,20 @@ export const lowerMigration = (
     // created after phase 12 creates them (`lateFunctionKeys`).
     const lateFunctions = lateFunctionKeys(beforeFunctions);
     const droppedFunctions = new Set<string>();
+    // A dropped language goes after the routines written in it and before the functions it names.
+    const pendingLanguageDrops = new Map(languages.drops);
+    const beforeLanguageFunctions = languageFunctionNames(before.languages ?? []);
+    const dropLanguages = (listed: readonly DatabaseFunction[]) => {
+      for (const [name, operation] of pendingLanguageDrops) {
+        const names = beforeLanguageFunctions.get(name) ?? [];
+        if (
+          listed.some((fn) => names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])))
+        ) {
+          operations.push(operation);
+          pendingLanguageDrops.delete(name);
+        }
+      }
+    };
     const dropFunctions = (keys: ReadonlySet<string>) =>
       Effect.gen(function* () {
         const listed = beforeFunctions.filter(
@@ -4784,18 +4827,28 @@ export const lowerMigration = (
         );
         if (listed.length) {
           listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
-          const ordered = (orderFunctions(listed) ?? listed).toReversed();
+          const ordered = (orderFunctions(listed, beforeLanguageFunctions) ?? listed).toReversed();
+          const inDropped = (fn: DatabaseFunction) =>
+            typeof fn.definition["language"] === "string" &&
+            pendingLanguageDrops.has(fn.definition["language"]);
+          const routines = ordered.filter((fn) => !isAggregate(fn) && inDropped(fn));
+          const rest = ordered.filter((fn) => !isAggregate(fn) && !inDropped(fn));
           // An aggregate is dropped before the functions it names, with `DROP AGGREGATE`.
-          for (const group of [
-            ordered.filter(isAggregate),
-            ordered.filter((fn) => !isAggregate(fn)),
-          ]) {
+          const groups = [ordered.filter(isAggregate), routines];
+          for (const group of groups) {
             if (group.length) {
               operations.push({
                 _tag: "DropFunctions",
                 functions: yield* Effect.forEach(group, functionSignature),
               });
             }
+          }
+          dropLanguages(listed);
+          if (rest.length) {
+            operations.push({
+              _tag: "DropFunctions",
+              functions: yield* Effect.forEach(rest, functionSignature),
+            });
           }
         }
       });
@@ -4909,6 +4962,8 @@ export const lowerMigration = (
     // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
     // attribute it does not state, so the definition is always complete.
     const writtenFunctions = new Set<string>();
+    const pendingLanguages = new Map(languages.writes);
+    const afterLanguageFunctions = languageFunctionNames(after.languages ?? []);
     // Created after the views, in the order of `orderFunctions`.
     const lateCreates: MigrationOperation[] = [];
     const lateAfter = lateFunctionKeys([...afterFunctions.values()]);
@@ -4922,7 +4977,7 @@ export const lowerMigration = (
           recreatedFunctions.has(key) || replacedInPlace.has(key) ? [fn] : [],
         ),
       ];
-      for (const fn of orderFunctions(written) ?? written) {
+      for (const fn of orderFunctions(written, afterLanguageFunctions) ?? written) {
         const key = functionKey(fn);
         writtenFunctions.add(key);
         const list = lateAfter.has(key)
@@ -4930,6 +4985,12 @@ export const lowerMigration = (
           : recreatedFunctions.has(key)
             ? operations
             : early;
+        // A language precedes the first routine written in it, and follows the functions it names.
+        const language = fn.definition["language"];
+        if (typeof language === "string" && pendingLanguages.has(language)) {
+          list.push(...pendingLanguages.get(language)!);
+          pendingLanguages.delete(language);
+        }
         const actions = alteredFunctions.get(key);
         if (actions === undefined) {
           list.push({
@@ -4977,6 +5038,20 @@ export const lowerMigration = (
         }
       }
     }
+    // A language no written routine uses follows the last function it names that is written.
+    for (const [name, written] of pendingLanguages) {
+      const names = afterLanguageFunctions.get(name) ?? [];
+      const lists = [...afterFunctions.values()]
+        .filter(
+          (fn) =>
+            writtenFunctions.has(functionKey(fn)) &&
+            names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])),
+        )
+        .map((fn) => listOf.get(functionKey(fn))!);
+      const target = [lateCreates, operations, early].find((item) => lists.includes(item)) ?? early;
+      target.push(...written);
+    }
+    pendingLanguages.clear();
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
@@ -4985,6 +5060,9 @@ export const lowerMigration = (
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
+    // A dropped language whose functions all stay is dropped once its routines are gone.
+    operations.push(...pendingLanguageDrops.values());
+    pendingLanguageDrops.clear();
     // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
     // dependents. The old columns of a tail are among them, so these drops follow theirs.
     // Decision 7.4: domains are dropped after the tables, in the order the types they read allow.
@@ -5303,6 +5381,7 @@ export const lowerMigration = (
             ...policies.writes,
             ...statistics.writes,
             ...eventTriggers.writes,
+            ...[...languages.writes.values()].flat(),
           ],
           writtenTriggers: triggerCreates,
           writtenViews: viewCreates,

@@ -465,6 +465,7 @@ import {
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
 import {
+  languageFunctionNames,
   languageModel,
   languageSource,
   languageStatements,
@@ -12090,7 +12091,10 @@ export const fromDatabaseSchema = (
     const views = publicNames.size
       ? qualifyBuiltinCalls(model.views ?? [], publicNames)
       : (model.views ?? []);
-    const orderedFunctions = orderFunctions(model.functions ?? []);
+    const orderedFunctions = orderFunctions(
+      model.functions ?? [],
+      languageFunctionNames(model.languages ?? []),
+    );
     if (orderedFunctions === undefined) {
       return yield* refuse(
         "Database model contains functions whose argument defaults call each other in a cycle",
@@ -12239,10 +12243,19 @@ export const fromDatabaseSchema = (
           statements: [created, ...functionOwner(item), ...functionComments(item)],
         })),
     );
-    const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);
-    const lateFunctions = writtenFunctions
-      .filter((item) => item.late)
-      .map((item) => item.statements);
+    // A language follows the functions it names and precedes the first routine written in it.
+    const pendingLanguages = new Map(languageWritten.byName);
+    const withLanguages = writtenFunctions.map((item, at) => {
+      const name = orderedFunctions[at]!.definition["language"];
+      const own = typeof name === "string" ? pendingLanguages.get(name) : undefined;
+      pendingLanguages.delete(name as string);
+      return { ...item, statements: [...(own ?? []), ...item.statements] };
+    });
+    const functions = [
+      ...withLanguages.filter((item) => !item.late).map((item) => item.statements),
+      [...pendingLanguages.values()].flat(),
+    ];
+    const lateFunctions = withLanguages.filter((item) => item.late).map((item) => item.statements);
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = yield* indexWritings(tables);
@@ -12434,8 +12447,6 @@ export const fromDatabaseSchema = (
       ...policyWritten,
       // Statistics follow their table and every function their expressions call.
       ...statisticsWritten,
-      // Languages follow the handler functions they name (ADR 0073 Decision 6.1).
-      ...languageWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // The comments of the objects that carry theirs, once all of them are created.

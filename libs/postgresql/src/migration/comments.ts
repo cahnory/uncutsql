@@ -270,6 +270,12 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateEventTrigger":
         created.add(slot("eventTrigger", operation.definition.name));
         break;
+      case "CreateLanguage":
+        // `CREATE OR REPLACE LANGUAGE` keeps the comment of the language it replaces.
+        if (operation.definition.orReplace !== true) {
+          created.add(slot("language", operation.definition.name));
+        }
+        break;
     }
   }
   // Recreated objects: PostgreSQL dropped their comments with them.

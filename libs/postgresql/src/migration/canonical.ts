@@ -39,6 +39,7 @@ import {
   dependsOnOption,
   includeOption,
 } from "../model/indexes.ts";
+import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
@@ -1272,6 +1273,14 @@ export const canonicalDatabaseSchema = (
     const eventTriggers = (model.eventTriggers ?? [])
       .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    // Checks the shape of every language before it is read; the owner is not state (as for functions).
+    const languageWritten = languageStatements(model.languages ?? []);
+    if ("error" in languageWritten) {
+      return yield* refuse(languageWritten.error);
+    }
+    const languages = (model.languages ?? [])
+      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
     // Checks the shape of every rule before it is read.
     yield* ruleStatements(model);
     const rules = [...(model.rules ?? [])].toSorted(byRule);
@@ -1295,6 +1304,7 @@ export const canonicalDatabaseSchema = (
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
+      ...(languages.length ? { languages } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),

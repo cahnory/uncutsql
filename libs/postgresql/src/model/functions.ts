@@ -1311,11 +1311,13 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
 
 /**
  * The functions in declaration order, each after the functions its argument defaults and its
- * `RETURN` body call (any
- * overload of the called name), or `undefined` when those calls are circular.
+ * `RETURN` body call (any overload of the called name) and, for a routine in a declared language, the
+ * functions that language names, or `undefined` when those calls are circular.
  */
 export const orderFunctions = (
   functions: readonly DatabaseFunction[],
+  /** The function names (`JSON.stringify([schema, name])`) each declared language names: a routine in it follows them. */
+  languageFunctions: ReadonlyMap<string, readonly string[]> = new Map(),
 ): readonly DatabaseFunction[] | undefined => {
   const byName = new Map<string, DatabaseFunction[]>();
   for (const fn of callableFunctions(functions)) {
@@ -1348,7 +1350,15 @@ export const orderFunctions = (
       : [];
     // An aggregate follows the support functions it names (Decision 9), whatever their arguments.
     const aggregateNames = isAggregate(fn) ? aggregateSupportNames(fn) : [];
-    for (const name of new Set([...calledNames(defaults), ...supportName, ...aggregateNames])) {
+    const language = fn.definition["language"];
+    const languageNames =
+      typeof language === "string" ? (languageFunctions.get(language) ?? []) : [];
+    for (const name of new Set([
+      ...calledNames(defaults),
+      ...supportName,
+      ...aggregateNames,
+      ...languageNames,
+    ])) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {
           visit(callee);

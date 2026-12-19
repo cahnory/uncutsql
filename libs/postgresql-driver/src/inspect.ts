@@ -13,6 +13,7 @@ import type {
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
@@ -529,6 +530,25 @@ const queries = (scope: readonly string[]) => ({
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
       AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
     ORDER BY n.nspname, i.relname`,
+  // ADR 0073 Decision 2.1: the user languages, the `pg_language` rows that are neither built in
+  // (an OID below `FirstNormalObjectId`) nor members of an extension. The functions are named by
+  // schema and name; `inline` and `validator` are absent when they are 0.
+  languages: `
+    SELECT ${unitAddress("pg_language", "l.oid")} AS unit, l.lanname AS name,
+      l.lanpltrusted AS trusted,
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = l.lanplcallfoid) AS handler,
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = l.laninline) AS inline,
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = l.lanvalidator) AS validator,
+      ${description("pg_language", "l.oid")} AS comment
+    FROM pg_language l
+    WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+    ORDER BY l.lanname COLLATE "C"`,
   namespaces: `
     SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
     FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
@@ -2410,6 +2430,25 @@ const statisticsModel = (row: Row): Effect.Effect<DatabaseStatistics, RefusalErr
     };
   });
 
+/** The model of a live user language (ADR 0073 Decision 2.1): its functions and `postgresql:trusted` when true. */
+const languageModel = (row: Row): DatabaseLanguage => {
+  const reference = (value: unknown) => {
+    const { name, schema } = value as { name: string; schema: string };
+    return { name, schema };
+  };
+  const name = text(row["name"]);
+  return {
+    ...commentOf(row),
+    definition: {
+      "postgresql:handler": reference(row["handler"]),
+      ...(row["inline"] === null ? {} : { "postgresql:inline": reference(row["inline"]) }),
+      ...(row["validator"] === null ? {} : { "postgresql:validator": reference(row["validator"]) }),
+      ...(row["trusted"] === true ? { "postgresql:trusted": true } : {}),
+    },
+    name,
+  };
+};
+
 const triggerModel = (row: Row): DatabaseTrigger => {
   const schema = text(row["schema"]);
   const name = text(row["name"]);
@@ -2807,6 +2846,9 @@ const buildModel = (
     statistics.sort((left, right) =>
       compareCodePoints(identityKey(left.identity), identityKey(right.identity)),
     );
+    const languages = rows.languages
+      .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
+      .map((row) => unitOf(collection, row, "language", languageModel(row), row["name"]));
     const extensions = rows.extensions
       .map(extensionOfRow)
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
@@ -2878,6 +2920,7 @@ const buildModel = (
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
       ...(statistics.length ? { statistics } : {}),
+      ...(languages.length ? { languages } : {}),
     };
   });
 

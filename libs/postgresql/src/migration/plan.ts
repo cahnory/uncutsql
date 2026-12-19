@@ -67,6 +67,7 @@ import type {
   CreateEventTrigger,
 } from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { AlterLanguageOwner, CreateLanguage } from "../codecs/language.ts";
 import type { AlterPolicyChange, CreatePolicy } from "../codecs/policy.ts";
 import type { CreateRule } from "../codecs/rule.ts";
 import type {
@@ -233,6 +234,12 @@ export type MigrationOperation =
     }
   /** Never `IF EXISTS` or `CASCADE`; the first statement of the migration. */
   | { readonly _tag: "DropEventTrigger"; readonly name: string }
+  /** `CREATE LANGUAGE`, or `CREATE OR REPLACE LANGUAGE` when `definition.orReplace` (ADR 0073 Decision 6.1). */
+  | { readonly _tag: "CreateLanguage"; readonly definition: CreateLanguage }
+  /** `ALTER LANGUAGE … OWNER TO`. */
+  | { readonly _tag: "AlterLanguage"; readonly statement: AlterLanguageOwner }
+  /** Never `IF EXISTS` or `CASCADE`; after the routines written in the language, before its functions. */
+  | { readonly _tag: "DropLanguage"; readonly name: string }
   /** `CREATE VIEW`, or `CREATE OR REPLACE VIEW` when `definition.orReplace` (ADR 0061 Decision 3.2). */
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */

@@ -115,15 +115,35 @@ const referenceOf = (value: unknown): LanguageFunctionReference | undefined =>
     ? { name: value["name"], schema: value["schema"] }
     : undefined;
 
+/** The functions each language names, as keys of `orderFunctions`: a routine in it is written after them. */
+export const languageFunctionNames = (
+  items: readonly DatabaseLanguage[],
+): ReadonlyMap<string, readonly string[]> =>
+  new Map(
+    items.map((item) => [
+      item.name,
+      [handlerKey, inlineKey, validatorKey].flatMap((key) => {
+        const reference = referenceOf(item.definition[key]);
+        return reference === undefined ? [] : [JSON.stringify([reference.schema, reference.name])];
+      }),
+    ]),
+  );
+
 /**
  * The statements that write `items` by name: `CREATE LANGUAGE … HANDLER`, then its owner when it has
- * one. A definition that is not the model of this dialect is `{ error }`. The lowering of the list
- * (`diff`, `generate`, the driver) comes in PGC-02-8.
+ * one; `byName` holds each language's own. A definition that is not the model of this dialect is
+ * `{ error }`.
  */
 export const languageStatements = (
   items: readonly DatabaseLanguage[],
-): { readonly error: string } | { readonly statements: readonly Statement[] } => {
+):
+  | { readonly error: string }
+  | {
+      readonly byName: ReadonlyMap<string, readonly Statement[]>;
+      readonly statements: readonly Statement[];
+    } => {
   const statements: Statement[] = [];
+  const byName = new Map<string, Statement[]>();
   for (const item of items.toSorted((left, right) => compareCodePoints(left.name, right.name))) {
     const { definition } = item;
     const handler = referenceOf(definition[handlerKey]);
@@ -141,7 +161,9 @@ export const languageStatements = (
     ) {
       return { error: `Language ${item.name} has a definition PostgreSQL does not represent` };
     }
-    statements.push({
+    const own: Statement[] = [];
+    byName.set(item.name, own);
+    own.push({
       _tag: "CreateLanguage",
       handler,
       ...(inline === undefined ? {} : { inline }),
@@ -150,8 +172,9 @@ export const languageStatements = (
       ...(validator === undefined ? {} : { validator }),
     });
     if (typeof owner === "string") {
-      statements.push({ _tag: "AlterLanguageOwner", name: item.name, role: owner });
+      own.push({ _tag: "AlterLanguageOwner", name: item.name, role: owner });
     }
+    statements.push(...own);
   }
-  return { statements };
+  return { byName, statements };
 };

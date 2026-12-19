@@ -98,6 +98,14 @@ const trigger: Row = {
   schema: "s",
   table: "t",
 };
+const language: Row = {
+  handler: "public.h",
+  inline: null,
+  name: "pl",
+  role: null,
+  trusted: false,
+  validator: null,
+};
 const statistics: Row = {
   kinds: "dfm",
   name: "st",
@@ -214,6 +222,15 @@ const cases: readonly Case[] = [
     entry: "functions",
     object: "function s.f(x integer)",
     row: fn,
+  },
+  {
+    changed: {
+      line: "handler public.h2 instead of public.h; inline public.i instead of none; trusted true instead of false; role owner instead of none",
+      row: { ...language, handler: "public.h2", inline: "public.i", role: "owner", trusted: true },
+    },
+    entry: "languages",
+    object: "language pl",
+    row: language,
   },
   {
     changed: {
@@ -383,6 +400,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "identity sequence of column s.t.c",
       "sequence s.q",
       "function s.f(x integer)",
+      "language pl",
       "statistics s.st",
       "trigger s.t.g",
       "view s.v",

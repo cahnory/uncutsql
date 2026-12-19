@@ -70,7 +70,7 @@ const relationComments: ReadonlySet<string> = new Set([
 
 const commentName = (row: Row): string => {
   const kind = String(row["kind"]);
-  if (kind === "schema" || kind === "extension") {
+  if (kind === "schema" || kind === "extension" || kind === "language") {
     return String(row["name"]);
   }
   const name = `${row["schema"]}.${row["name"]}`;
@@ -153,6 +153,11 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: () => "function",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["identityArguments"]})`,
   },
+  languages: {
+    ...columns("name"),
+    attributes: sameNames("handler", "inline", "validator", "trusted", "role"),
+    kind: () => "language",
+  },
   statistics: {
     ...columns("schema", "name"),
     attributes: {
@@ -184,7 +189,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
-      row["kind"] === "extension"
+      row["kind"] === "extension" || row["kind"] === "language"
         ? [row["kind"], row["name"] ?? null]
         : ["kind", "schema", "name", "sub"].map((name) => row[name] ?? null),
     kind: (row) => `comment on ${row["kind"]}`,

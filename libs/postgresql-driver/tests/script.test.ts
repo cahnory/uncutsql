@@ -187,6 +187,13 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "ALTER STATISTICS app.s SET STATISTICS 100",
     "ALTER STATISTICS app.s OWNER TO CURRENT_USER",
     "DROP STATISTICS IF EXISTS app.s",
+    // ADR 0073 Decision 6.1: languages, created, replaced, altered and dropped.
+    "CREATE LANGUAGE pl HANDLER app.h",
+    "CREATE OR REPLACE TRUSTED PROCEDURAL LANGUAGE pl HANDLER app.h INLINE app.i VALIDATOR app.v",
+    "ALTER LANGUAGE pl OWNER TO CURRENT_USER",
+    "ALTER PROCEDURAL LANGUAGE pl OWNER TO owner",
+    "DROP LANGUAGE pl",
+    "DROP PROCEDURAL LANGUAGE IF EXISTS pl",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",

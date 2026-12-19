@@ -262,6 +262,22 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE con.contype IN ('p', 'u', 'x') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // User languages (ADR 0073 Decision 2.1): not built in, not extension members; the functions
+  // as `schema.name`, the trusted flag, the owner and the comment.
+  languages: `
+    SELECT l.lanname AS name, l.lanpltrusted AS trusted,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanplcallfoid) AS handler,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.laninline) AS inline,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanvalidator) AS validator,
+      NULLIF(pg_get_userbyid(l.lanowner), current_user) AS owner,
+      obj_description(l.oid, 'pg_language') AS comment
+    FROM pg_language l
+    WHERE l.oid >= 16384 AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_language'::regclass AND d.objid = l.oid AND d.deptype = 'e')
+    ORDER BY 1`,
   // The properties of a materialized view (ADR 0061 Decision 5.1): owner (null for the role that
   // runs the statements), access method, storage parameters, tablespace and clustered index, as for
   // a table. Its column properties are rows of `columns` and its indexes rows of `indexes`.

@@ -425,6 +425,12 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           _tag: "DropEventTrigger",
           name: operation.name,
         });
+      case "CreateLanguage":
+        return yield* grammar.createLanguage.encode(operation.definition);
+      case "AlterLanguage":
+        return yield* grammar.alterLanguage.encode(operation.statement);
+      case "DropLanguage":
+        return yield* grammar.dropLanguage.encode({ _tag: "DropLanguage", name: operation.name });
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
       case "AlterView":
