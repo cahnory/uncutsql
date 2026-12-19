@@ -45,7 +45,7 @@ Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | ------------------------ |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 open) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                |
-| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ⬜ Todo                  |
+| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | ⬜ Todo                  |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                  |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                  |
@@ -74,7 +74,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F10 done
-    class F2 active
+    class F2,F3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -121,11 +121,13 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 
 ### MYF-03 — Schema dependencies, managed databases, externals
 
-- [ ] `schemaDependencies`: keys `relation` and `database`; needs of foreign keys, views, `CREATE INDEX`, `ALTER TABLE`, qualified names (ADR 0065 Decision 10.2). A directory with a view before its table loads in dependency order.
+- [x] `schemaDependencies`: keys `relation` and `database`; needs of foreign keys, views, `CREATE INDEX`, `ALTER TABLE`, qualified names (ADR 0065 Decision 10.2). A directory with a view before its table loads in dependency order.
 - [ ] Managed databases: `supportsManagedSchemas: true`; `managedSchemas` lists database names; the connection database is always managed and not listed; `checkManagedScope` diagnostics as ADR 0024 Decision 1 (Decision 10.3).
 - [ ] `DECLARE EXTERNAL TABLE [db.]name (…)` in the MySQL grammar, with MySQL column types, keys and `NOT NULL`; built as a family that later roadmaps extend (functions with MYO, the accounts and privileges roadmap's members with MYP).
 - [ ] `toDatabaseSchema` honours `externals` and `onExternalUse`; `supportsExternals: true`; seeded externals in static replay (ADR 0036 amendment, ADR 0038).
 - [ ] Driver: preflight and per-run externals check from `INFORMATION_SCHEMA` (ADR 0024 Decision 5, ADR 0038 Decision 2). Prove natively which keys InnoDB accepts as a foreign-key target, as ADR 0024 P2.
+
+**Progress (2026-12-19): schemaDependencies done, managed databases and externals active.** The hook shares replay's foreign-key database resolution, keeps view needs before declaration, and processes rename sources/destinations left to right. Reviewer verdict: APPROVE with no remaining findings. Pure proof: 17/17 focused dependency tests; 18/18 CLI load-order tests, including real temporary-directory replay/generation and cycle paths; 594 MySQL tests passed with 192 native tests explicitly skipped; 238/238 MariaDB tests outside `native.test.ts`; MySQL/CLI typechecks and scoped lint/format green. `DROP TABLE`/`DROP VIEW` relation-target and bare `ALTER DATABASE`/`DROP DATABASE` replay-order edges remain **rescope MYF-R3** (ADR 0065 Open question 10); no full mirror-replay coverage is claimed.
 
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01

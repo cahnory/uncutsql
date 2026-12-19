@@ -107,6 +107,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "normalizeSchema",
     "parse",
     "resolveSemanticSchema",
+    "schemaDependencies",
     "supportsDropGuards",
     "toDatabaseSchema",
   ]);

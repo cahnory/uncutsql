@@ -9,6 +9,7 @@ import { schema } from "./grammar.ts";
 import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
+import { schemaDependencies } from "./schema-dependencies.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
@@ -37,6 +38,7 @@ export const dialect: Dialect<
   normalizeSchema,
   parse: schemaDocument.decode,
   resolveSemanticSchema,
+  schemaDependencies,
   supportsDropGuards: true,
   toDatabaseSchema,
 };
