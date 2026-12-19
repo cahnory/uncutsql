@@ -1,8 +1,7 @@
 // The precondition failures of toDatabaseSchema that the language service shows for one document
 // (ADR 0036 Decision 6). Another document may declare what this one never does.
-import { Effect } from "effect";
-
-import type { DiffDiagnostic } from "@uncutsql/core";
+import { scriptDiagnosticsFrame } from "@uncutsql/core";
+import type { DiffDiagnostic, ScriptDiagnosticsAdapter } from "@uncutsql/core";
 
 import { toDatabaseSchema } from "./database.ts";
 import { triggerReferences, viewReferences } from "./references.ts";
@@ -115,23 +114,25 @@ export interface ScriptDiagnostics {
   readonly shown: ReadonlyMap<number, readonly DiffDiagnostic[]>;
 }
 
-export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics => {
-  const failed = new Set<number>();
-  const shown = new Map<number, DiffDiagnostic[]>();
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(statements)));
-  if (result._tag === "Success" || result.failure._tag !== "SchemaDiffError") {
-    return { failed, shown };
-  }
-  const isExternal = external(statements);
-  for (const diagnostic of result.failure.diagnostics) {
-    const index = diagnostic.statement!;
-    if (isExternal(statements[index]!, diagnostic)) {
-      continue;
-    }
+/**
+ * The SQLite adapter of the core frame: external diagnostics are suppressed, a reference that
+ * only resolves at the end of the script is shown but does not fail its statement, and the
+ * result is exactly `failed` and `shown`. A failure that is not a `SchemaDiffError` is empty,
+ * which the frame's default answers.
+ */
+const adapter: ScriptDiagnosticsAdapter<Statement, ScriptDiagnostics> = {
+  record: (accumulator, diagnostic, index) => {
     if (!atEnd(diagnostic)) {
-      failed.add(index);
+      accumulator.failed.add(index!);
     }
-    shown.set(index, [...(shown.get(index) ?? []), diagnostic]);
-  }
-  return { failed, shown };
+    accumulator.shown.set(index!, [...(accumulator.shown.get(index!) ?? []), diagnostic]);
+  },
+  result: ({ failed, shown }) => ({ failed, shown }),
+  visitor: (statements) => {
+    const isExternal = external(statements);
+    return (statement, diagnostic) => isExternal(statement!, diagnostic);
+  },
 };
+
+export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics =>
+  scriptDiagnosticsFrame(statements, (all) => toDatabaseSchema(all), adapter);

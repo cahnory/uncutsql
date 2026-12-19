@@ -261,7 +261,7 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
 
   /** A name token of a table: an occurrence of the column of `table` that it names. */
   const columnUse = (node: SourceNode, statement: number, table: Table) => {
-    occurrence(node, tables.columnKey(table, nameOf(node)));
+    occurrence(node, tables.columnKey(table, nameOf(node), statement));
     site(node, statement, "column", tables.columnScope(table));
   };
 
@@ -290,7 +290,7 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
   const foreignKeys = (node: SourceNode, statement: number, holder: Table) => {
     for (const clause of descendants(node, "ForeignKeyClause")) {
       const target = clause.children[0]!;
-      const keys: ParentKeys = tables.parent(holder, nameOf(target));
+      const keys: ParentKeys = tables.parent(holder, nameOf(target), statement);
       references.push({ end: target.end, key: keys.table, start: target.start });
       site(target, statement, "table", () => keyOf(holder.namespace), true);
       for (const list of descendants(clause, "ReferencedColumns")) {
@@ -329,9 +329,9 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     table.columns.add(uppercaseAscii(name));
     declared.push({
       born,
-      key: tables.columnKey(table, name),
+      key: tables.columnKey(table, name, born),
       kind: "column",
-      lifetime: tables.columnLifetime(table, name),
+      lifetime: tables.columnLifetime(table, name, born),
       name,
       renamable: table.renamable,
       scope: tables.columnScope(table),
@@ -614,7 +614,12 @@ const walk = (source: string, parsed = parse(source), probe?: number) => {
     const temporary = statement._tag !== "CreateVirtualTable" && statement.temporary;
     const namespace = statement.schema ?? (temporary ? "temp" : "main");
     const existing = tables.at(namespace, symbol.name);
-    const table = tables.create(namespace, symbol.name, !temporary && isRenamable(namespace));
+    const table = tables.create(
+      namespace,
+      symbol.name,
+      !temporary && isRenamable(namespace),
+      index,
+    );
     if (statement._tag !== "CreateTable" || failed.has(index)) {
       unconverted.add(index);
       if (existing === undefined) {

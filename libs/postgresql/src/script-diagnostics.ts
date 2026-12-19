@@ -1,9 +1,12 @@
 // The precondition failures of toDatabaseSchema that the language service shows for one document
 // (ADR 0036 Decision 6). Another document may declare what this one never does.
-import { Effect } from "effect";
-
-import { NotModelledYet, OpaqueStatement, UnmatchedTransaction } from "@uncutsql/core";
-import type { DiffDiagnostic } from "@uncutsql/core";
+import {
+  NotModelledYet,
+  OpaqueStatement,
+  scriptDiagnosticsFrame,
+  UnmatchedTransaction,
+} from "@uncutsql/core";
+import type { DiffDiagnostic, ScriptDiagnosticsAdapter } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
@@ -187,29 +190,30 @@ export interface ScriptDiagnostics {
   readonly shown: ReadonlyMap<number, readonly DiffDiagnostic[]>;
 }
 
-export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics => {
-  const failed = new Set<number>();
-  const shown = new Map<number, DiffDiagnostic[]>();
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(statements)));
-  if (result._tag === "Success") {
-    return { failed, hasLocalFailure: false, shown };
-  }
-  const isExternal = external(statements);
-  let hasLocalFailure = false;
-  for (const diagnostic of result.failure.diagnostics) {
-    const index = diagnostic.statement;
-    if (index !== undefined && isExternal(statements[index]!, diagnostic)) {
-      continue;
-    }
-    hasLocalFailure = true;
+/**
+ * The PostgreSQL adapter of the core frame: external diagnostics are suppressed before anything
+ * else, every other diagnostic is a local failure, and only precondition and outcome codes at a
+ * statement are failed and shown (ADR 0036 Decisions 3 and 6, ADR 0053 Decision 3.3).
+ */
+const adapter: ScriptDiagnosticsAdapter<Statement, ScriptDiagnostics> = {
+  record: (accumulator, diagnostic, index) => {
+    accumulator.localFailure = true;
     if (
       index === undefined ||
       !(preconditions.test(diagnostic.code) || outcomes.has(diagnostic.code))
     ) {
-      continue;
+      return;
     }
-    failed.add(index);
-    shown.set(index, [...(shown.get(index) ?? []), diagnostic]);
-  }
-  return { failed, hasLocalFailure, shown };
+    accumulator.failed.add(index);
+    accumulator.shown.set(index, [...(accumulator.shown.get(index) ?? []), diagnostic]);
+  },
+  result: ({ failed, localFailure, shown }) => ({ failed, hasLocalFailure: localFailure, shown }),
+  visitor: (statements) => {
+    const isExternal = external(statements);
+    return (statement, diagnostic, index) =>
+      index !== undefined && isExternal(statement!, diagnostic);
+  },
 };
+
+export const scriptDiagnostics = (statements: readonly Statement[]): ScriptDiagnostics =>
+  scriptDiagnosticsFrame(statements, (all) => toDatabaseSchema(all), adapter);

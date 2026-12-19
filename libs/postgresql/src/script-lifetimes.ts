@@ -1,57 +1,16 @@
 // Names inside one document (ADR 0036 Decision 6). An object's lifetime runs from the statement
 // that names it to the DROP or rename that ends it. Keys are read after the whole document is
 // walked: only then is it known which lifetime reaches the end and so keeps the plain key.
+import { space } from "@uncutsql/core";
+import type { Lifetime, Space } from "@uncutsql/core";
+
+export type { Lifetime, Space };
 
 /** Keys hold semantic names (folded when bare, verbatim when quoted), so core compares them exactly. */
 export const keyOf = (...parts: string[]) => JSON.stringify(parts);
 
 /** A key or scope, known once the walk is over. */
 export type Key = () => string;
-
-/** The time one name denotes an object; statements are counted by their index. */
-export interface Lifetime {
-  /** The statement that gave the name; negative for an object that another document declares. */
-  readonly born: number;
-  /** The DROP or rename that ended it; absent while it runs. */
-  endedAt?: number;
-  readonly id: number;
-  readonly name: string;
-}
-
-/** The successive lifetimes of each name. */
-export interface Space<A extends Lifetime> {
-  readonly add: (key: string, lifetime: A) => A;
-  /** The lifetime that a reference of `statement` names: the running one, else the next one. */
-  readonly at: (key: string, statement: number) => A | undefined;
-  /** Whether the name ever denotes an object. */
-  readonly has: (key: string) => boolean;
-  /** The lifetime running at the point the walk has reached. */
-  readonly live: (key: string) => A | undefined;
-}
-
-const space = <A extends Lifetime>(): Space<A> => {
-  const names = new Map<string, A[]>();
-  return {
-    add: (key, lifetime) => {
-      names.set(key, [...(names.get(key) ?? []), lifetime]);
-      return lifetime;
-    },
-    at: (key, statement) => {
-      const found = names.get(key);
-      return (
-        found?.find(
-          ({ born, endedAt }) =>
-            born <= statement && (endedAt === undefined || endedAt > statement),
-        ) ?? found?.find(({ born }) => born > statement)
-      );
-    },
-    has: (key) => names.has(key),
-    live: (key) => {
-      const last = names.get(key)?.at(-1);
-      return last?.endedAt === undefined ? last : undefined;
-    },
-  };
-};
 
 /** A table (or the relation that triggers name), which keeps its columns across renames. */
 export interface Table {

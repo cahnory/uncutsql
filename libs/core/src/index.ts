@@ -205,6 +205,13 @@ export type {
   TypeChangeDecision,
   TypeMigrationDecision,
 } from "./decisions.ts";
+export { space } from "./script-lifetimes.ts";
+export type { KeyFold, Lifetime, Space } from "./script-lifetimes.ts";
+export { scriptDiagnosticsFrame } from "./script-diagnostics.ts";
+export type {
+  ScriptDiagnosticAccumulator,
+  ScriptDiagnosticsAdapter,
+} from "./script-diagnostics.ts";
 export {
   completionCandidates,
   declarationAt,

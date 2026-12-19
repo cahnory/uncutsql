@@ -1,4 +1,8 @@
+import { space } from "@uncutsql/core";
+import type { Lifetime, Space } from "@uncutsql/core";
 import { uppercaseAscii } from "@uncutsql/core/utils";
+
+export type { Lifetime };
 
 // Names inside one document (ADR 0036 Decision 6). An object's lifetime runs from the statement
 // that names it to the DROP or rename that ends it. Keys are read after the whole document is
@@ -10,18 +14,10 @@ export const keyOf = (...parts: string[]) => JSON.stringify(parts.map(uppercaseA
 /** A key or scope, known once the walk is over. */
 export type Key = () => string;
 
-/** The time one name denotes a table or a column. */
-export interface Lifetime {
-  /** The statement that ended it; absent while it runs. */
-  endedAt?: number;
-  readonly id: number;
-  readonly name: string;
-}
-
 /** A table, which keeps its columns across renames. */
 export interface Table {
-  /** The running lifetime of each column that a statement named, by folded name. */
-  readonly columnLifetimes: Map<string, Lifetime>;
+  /** The successive lifetimes of each column that a statement named, by folded name. */
+  readonly columnLifetimes: Space<Lifetime>;
   readonly columns: Set<string>;
   /** The DROP TABLE that removed it. */
   droppedAt?: number;
@@ -36,6 +32,8 @@ export interface Table {
 
 /** A foreign-key parent token, which SQLite resolves by name at the end of the script. */
 interface Parent {
+  /** The statement that wrote the reference, the born of a lifetime it lazily creates. */
+  readonly born: number;
   bound?: ParentKeys;
   /** The keys of the columns renamed since the token, which SQLite rewrote with the rename. */
   readonly columns: Map<string, Key>;
@@ -83,23 +81,20 @@ export const lifetimes = (source: string) => {
     (table: Table): Key =>
     () =>
       keyOf(table.namespace, table.name) + ended(table.droppedAt, table.id);
-  const columnKey = (table: Table, column: string): Key => {
+  const columnKey = (table: Table, column: string, born: number): Key => {
     // A column that another document declares keeps the key of the name written with it.
     if (table.lifetime === undefined && !table.columns.has(uppercaseAscii(column))) {
       const key = keyOf(table.namespace, table.name, column);
       return () => key;
     }
-    const lifetime = columnLifetime(table, column);
+    const lifetime = columnLifetime(table, column, born);
     return () =>
       keyOf(table.namespace, table.name, column) +
       (lifetime.endedAt === undefined ? ended(table.droppedAt, table.id) : suffix(lifetime.id));
   };
-  const columnLifetime = (table: Table, column: string): Lifetime => {
-    const folded = uppercaseAscii(column);
-    const found = table.columnLifetimes.get(folded) ?? { id: (count += 1), name: column };
-    table.columnLifetimes.set(folded, found);
-    return found;
-  };
+  const columnLifetime = (table: Table, column: string, born: number): Lifetime =>
+    table.columnLifetimes.live(column) ??
+    table.columnLifetimes.add(column, { born, id: (count += 1), name: column });
 
   const at = (namespace: string, name: string) => live.get(keyOf(namespace, name));
 
@@ -118,7 +113,7 @@ export const lifetimes = (source: string) => {
 
   const table = (namespace: string, name: string, renamable: boolean): Table => {
     const created: Table = {
-      columnLifetimes: new Map(),
+      columnLifetimes: space<Lifetime>(uppercaseAscii),
       columns: new Set(),
       id: (count += 1),
       name,
@@ -130,9 +125,9 @@ export const lifetimes = (source: string) => {
   };
 
   /** CREATE TABLE. A second CREATE of a live name declares into the same lifetime. */
-  const create = (namespace: string, name: string, renamable: boolean) => {
+  const create = (namespace: string, name: string, renamable: boolean, born: number) => {
     const found = at(namespace, name) ?? table(namespace, name, renamable);
-    found.lifetime ??= { id: (count += 1), name };
+    found.lifetime ??= { born, id: (count += 1), name };
     return found;
   };
 
@@ -150,7 +145,7 @@ export const lifetimes = (source: string) => {
       if (target !== undefined) {
         parent.target = target;
         parent.bound = {
-          column: (name) => columnKey(target, name),
+          column: (name) => columnKey(target, name, parent.born),
           scope: columnScope(target),
           table: tableKey(target, parent.name),
         };
@@ -160,8 +155,8 @@ export const lifetimes = (source: string) => {
   };
 
   /** The keys of a foreign key of `holder` that names `name` as its parent. */
-  const parent = (holder: Table, name: string): ParentKeys => {
-    const entry: Parent = { columns: new Map(), holder, name };
+  const parent = (holder: Table, name: string, born: number): ParentKeys => {
+    const entry: Parent = { born, columns: new Map(), holder, name };
     pending.push(entry);
     parents.push(entry);
     // The binding may happen later, so every key reads it when it is resolved.
@@ -210,7 +205,7 @@ export const lifetimes = (source: string) => {
     }
     live.delete(keyOf(namespace, renamed.name));
     renamed.name = to;
-    renamed.lifetime = { id: (count += 1), name: to };
+    renamed.lifetime = { born: statement, id: (count += 1), name: to };
     live.set(keyOf(namespace, to), renamed);
     return renamed;
   };
@@ -220,7 +215,7 @@ export const lifetimes = (source: string) => {
    * foreign-key tokens that named it keep that key.
    */
   const endColumn = (renamed: Table, from: string, statement: number): Key => {
-    const key = columnKey(renamed, from);
+    const key = columnKey(renamed, from, statement);
     const folded = uppercaseAscii(from);
     for (const entry of parents) {
       const names =
@@ -231,8 +226,8 @@ export const lifetimes = (source: string) => {
         entry.columns.set(folded, key);
       }
     }
-    columnLifetime(renamed, from).endedAt = statement;
-    renamed.columnLifetimes.delete(folded);
+    // Ending the running lifetime hides the folded name from `live`; a later naming adds a new one.
+    columnLifetime(renamed, from, statement).endedAt = statement;
     renamed.columns.delete(folded);
     return key;
   };
