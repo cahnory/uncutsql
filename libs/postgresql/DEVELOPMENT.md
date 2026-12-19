@@ -955,6 +955,8 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 
 Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`.
 
+Procedural languages the server may not load (ADR 0073 Decision 15.4): the five entries take their control-file fields from `pg_available_extension_versions` and their members from the shipped `<name>--<defaultVersion>.sql`, under the generation rules: `plperl` and `plperlu` have `<name>_call_handler()` and `<name>_validator(oid)`, `plpython3u` has `plpython3_call_handler()` and `plpython3_validator(oid)`, and `pltcl` and `pltclu` have `<name>_call_handler()`, all returning `language_handler` (inline handlers take `internal` and are left out). Native checks are skipped per extension, with `extension <name> is not available on this server` or `the library of extension <name> cannot be loaded on this server`; `UNCUTSQL_POSTGRES_URL` pointing to a server with the languages runs them all.
+
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
 - 2b, right after `CREATE SCHEMA`: `CREATE EXTENSION` and `ALTER EXTENSION … UPDATE TO` in one
@@ -1006,6 +1008,16 @@ SELECT am.amname, x.opcname, format_type(x.opcintype, NULL), x.opcdefault FROM p
 JOIN pg_am am ON am.oid = x.opcmethod WHERE <member of pg_opclass>;
 -- index access methods
 SELECT amname FROM pg_am x WHERE <member of pg_am>;
+```
+
+Control-file fields, without installing the extension (no library needed; ADR 0073 Decision 15.4):
+
+```sql
+-- control-file fields, without installing the extension
+SELECT a.comment, a.default_version, v.relocatable, v.schema, v.requires::text[], v.trusted
+FROM pg_available_extensions a
+JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+WHERE a.name = $1;
 ```
 
 `tests/native.test.ts` runs the same queries and compares each entry. A contrib extension missing
