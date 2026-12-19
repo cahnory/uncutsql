@@ -193,7 +193,9 @@ export interface ScriptDiagnostics {
 /**
  * The PostgreSQL adapter of the core frame: external diagnostics are suppressed before anything
  * else, every other diagnostic is a local failure, and only precondition and outcome codes at a
- * statement are failed and shown (ADR 0036 Decisions 3 and 6, ADR 0053 Decision 3.3).
+ * statement are failed and shown (ADR 0036 Decisions 3 and 6, ADR 0053 Decision 3.3). The frame's
+ * default maps a non-`SchemaDiffError` to an empty result; PostgreSQL replay declares only that
+ * error, so this broadens only the out-of-contract failure path, characterized in core's tests.
  */
 const adapter: ScriptDiagnosticsAdapter<Statement, ScriptDiagnostics> = {
   record: (accumulator, diagnostic, index) => {

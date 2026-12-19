@@ -105,7 +105,15 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 - [ ] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
 - [ ] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
 
-**Progress (2026-12-19): shared frames done, MySQL service active.** Core now owns the lifetime/space and script-diagnostics frames, with PostgreSQL and SQLite adapters and characterization tests. Parent-run pure suites pass: core 38/38, PostgreSQL 103/103, SQLite 65/65, D1 44/44 and libSQL 254/254; the five packages' typechecks and the 13 touched files' lint/format are green. No package-wide PostgreSQL native glob was run. The MySQL service, exports and VS Code integration remain open.
+**Progress (2026-12-19): shared frames done, MySQL service active.** Core now owns the lifetime/space and script-diagnostics frames, with PostgreSQL and SQLite adapters and characterization tests. The MySQL service, exports and VS Code integration remain open. Parent-run pure selections, not package-wide suites:
+
+- Core `tests/script-lifetimes.test.ts`, `tests/script-diagnostics.test.ts` and `tests/language-service.test.ts`: 38/38.
+- PostgreSQL `tests/extension-language-service.test.ts`, `tests/language-service-comments.test.ts`, `tests/language-service-context.test.ts`, `tests/language-service-script.test.ts`, `tests/language-service-triggers.test.ts`, `tests/language-service-types.test.ts`, `tests/language-service.test.ts` and `tests/script-diagnostics.test.ts`: 104/104.
+- SQLite `tests/language-service.test.ts`, `tests/language-service-context.test.ts`, `tests/language-service-script.test.ts`, `tests/script-diagnostics.test.ts` and `tests/script-lifetimes.test.ts`: 65/65.
+- D1 `tests/conformance.test.ts` and `tests/package.test.ts`: 44/44.
+- libSQL's ten root `tests/*.test.ts` files, excluding `tests/native/*.test.ts`: 254/254.
+
+The five packages' typechecks and the touched files' lint/format are green. No package-wide PostgreSQL suite and no native suite was run. The frame's non-`SchemaDiffError` default is explicit in the PostgreSQL adapter: it broadens only replay's out-of-contract failure path and is characterized in core's tests.
 
 **Acceptance:** the extension serves a MySQL project as it serves a PostgreSQL one; PostgreSQL and SQLite language-service tests pass unchanged; `analyze` stays within ADR 0025 Decision 6's latency budget on the MySQL fixtures.
 **Depends on:** MYF-01

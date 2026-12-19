@@ -54,6 +54,16 @@ test("a local failure is flagged before code filtering, so an unlisted code is n
   assert.equal(result.hasLocalFailure, true);
 });
 
+test("an outcome fails and shows its statement", () => {
+  const result = diagnose("SELECT set_config('search_path', 'x', false);");
+  assert.deepEqual([...result.failed], [0]);
+  assert.deepEqual(
+    result.shown.get(0)?.map((item) => item.code),
+    ["NotModelledYet"],
+  );
+  assert.equal(result.hasLocalFailure, true);
+});
+
 test("diagnostics keep their order, per statement and overall", () => {
   const result = diagnose(
     "CREATE TABLE t (a int);\nALTER TABLE t ADD COLUMN a int;\nALTER TABLE t ADD COLUMN a int;",
