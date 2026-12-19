@@ -130,6 +130,13 @@ const operator: Row = {
   role: null,
   schema: "s",
 };
+const cast: Row = {
+  context: "e",
+  function: "app.f",
+  method: "f",
+  source: "integer",
+  target: "bigint",
+};
 const transform: Row = {
   fromSql: "app.f",
   language: "plpgsql",
@@ -288,6 +295,15 @@ const cases: readonly Case[] = [
     entry: "operators",
     object: "operator s.+++(integer, integer)",
     row: operator,
+  },
+  {
+    changed: {
+      line: "function none instead of app.f; method i instead of f; context a instead of e",
+      row: { ...cast, context: "a", function: null, method: "i" },
+    },
+    entry: "casts",
+    object: "cast from integer to bigint",
+    row: cast,
   },
   {
     changed: {
@@ -470,6 +486,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "access method am",
       "conversion s.cv",
       "operator s.+++(integer, integer)",
+      "cast from integer to bigint",
       "transform for integer language plpgsql",
       "statistics s.st",
       "trigger s.t.g",

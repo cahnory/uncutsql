@@ -26,6 +26,8 @@ import { withoutSubqueries } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { punctuation } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { isUserTypeName } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
@@ -946,6 +948,38 @@ const assignment = (
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
       : category("5-functions");
+  // A cast without a function is written with its source type when a type statement declares it and
+  // its target is no relation, after the types; otherwise after the functions.
+  const declaredTypes = new Set(
+    statements.flatMap((item) =>
+      item._tag === "CreateBaseType" ||
+      item._tag === "CreateCompositeType" ||
+      item._tag === "CreateEnumType" ||
+      item._tag === "CreateRangeType" ||
+      item._tag === "CreateShellType" ||
+      item._tag === "CreateDomain"
+        ? [key(item.name, item.schema)]
+        : [],
+    ),
+  );
+  const declaredType = (type: TypeName) =>
+    !isUserTypeName(type) || declaredTypes.has(key(type.name, type.schema));
+  const casts = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateCast" && item.function !== undefined
+        ? [
+            [
+              JSON.stringify([item.source, item.target]),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const castCategory = (source: TypeName, target: TypeName): readonly string[] =>
+    isUserTypeName(source) && declaredType(source) && declaredType(target)
+      ? category("2-types")
+      : category("5-functions");
   // An event trigger is written with the function it runs, after it (ADR 0061 Decision 10.3).
   const eventTriggers = new Map(
     statements.flatMap((item) =>
@@ -1179,10 +1213,17 @@ const assignment = (
           category("5-functions")
         );
       }
-      // A cast follows its function and its types.
+      // A cast goes with its function, or with its source type when it has none (ADR 0073 Decision
+      // 2.5): after the types, with a target that a table or an extension gives it written later.
       case "CreateCast":
+        return statement.function === undefined
+          ? castCategory(statement.source, statement.target)
+          : functionCategory(statement.function.name, statement.function.schema);
       case "DropCast":
-        return category("5-functions");
+        return (
+          casts.get(JSON.stringify([statement.source, statement.target])) ??
+          castCategory(statement.source, statement.target)
+        );
       case "AlterLanguageOwner":
       case "AlterLanguageRename":
       case "CreateLanguage":

@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | 🔄 In progress |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending     |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending     |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending     |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending     |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,7 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2 done
-    class C3 active
+    class C1,C2,C3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -151,8 +150,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       Parsed and replayed with PostgreSQL 18.7's checks, `casts` in the model, the built-in type rows carry `typlen`/`typbyval`/`typalign`, and drops of a cast's function or types follow (`libs/postgresql/DEVELOPMENT.md`, "Casts"); `fromDatabaseSchema` writes them; typing is PGC-03-6, `diff` and `generate` PGC-03-7.
 - [x] Typing: declared casts in the cast table, by context; implicit casts in resolution; `ALTER COLUMN … TYPE` without `USING` follows declared assignment casts (`migration/casts.ts`); values through a declared cast are `Opaque` and the fit checks ask (Decisions 5.2, 5.3).
       Declared and extension casts join the one typing helper, retypes and replay follow assignment and implicit ones (`ColumnConverted`, asks), values through a cast are `Opaque`, and a cast function is a volatile call; stored expressions that cast depend on the function (`libs/postgresql/DEVELOPMENT.md`, "Casts").
-- [ ] `diff` and `generate` for operators and casts, after their functions and types; a change PostgreSQL makes in place with `ALTER OPERATOR`, any other with drop and create. Migration fixtures applied natively.
-      Operators done (PGC-03-7): `generate` creates, alters in place and drops them around their functions, dependents and shells, fixtures `operators-*` applied natively, and the driver inspects, fingerprints and extracts them (`libs/postgresql/DEVELOPMENT.md`, "Operators"). Casts are still open.
+- [x] `diff` and `generate` for operators and casts, after their functions and types; a change PostgreSQL makes in place with `ALTER OPERATOR`, any other with drop and create. Migration fixtures applied natively.
+      Operators done (PGC-03-7): `generate` creates, alters in place and drops them around their functions, dependents and shells, fixtures `operators-*` applied natively, and the driver inspects, fingerprints and extracts them (`libs/postgresql/DEVELOPMENT.md`, "Operators"). Casts done (PGC-03-8): `generate` writes them as drop and create (PostgreSQL has no `ALTER CAST`) around their functions, types and the retypes that use them, a kept cast whose function is recreated is `UnsupportedFunction`, fixtures `casts-*` applied natively, and the driver inspects, fingerprints and extracts them (`libs/postgresql/DEVELOPMENT.md`, "Casts").
+
+**Status (2026-12-19): done.** Syntax coverage after PGC-03: PostgreSQL 74.5% covered and 69.9% modelled; OPERATOR and CAST are covered and modelled except `ALTER OPERATOR … OWNER TO` (roles). Planner decisions of the milestone, in short: shell operators are model entries, and a shell no written `CREATE OPERATOR` creates is a known limit (`UnsupportedFunction`); unknown operator attributes are refused and the obsolete sort attributes are read as `MERGES`; operators of catalog extensions resolve, and the no-refusal rule applies only to unlisted extensions; only declared operators are opaque in flows; `WITHOUT FUNCTION` is unchecked where physical properties are unknown; a `WITH FUNCTION` cast is a call of its function.
 
 **Acceptance:** the coverage report shows `OPERATOR` and `CAST` covered, and modelled except `ALTER OPERATOR … OWNER TO` (roles). Typing tests compare the result type of expressions with declared operators and casts with PostgreSQL's, natively; a fit test shows an `INSERT` through a declared assignment cast asking.
 **Depends on:** PGC-02

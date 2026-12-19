@@ -7,6 +7,7 @@ import { functionKey, tableKey as identityKey, triggerKey } from "@uncutsql/core
 import type {
   Constraint,
   DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
@@ -251,6 +252,37 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_am am
     WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
     ORDER BY am.amname COLLATE "C"`,
+  // ADR 0073 Decision 2.1: the user casts, the `pg_cast` rows of OID 16384 and above that are not
+  // extension members: the two types, the context, the method, and the function with the types of
+  // its input arguments.
+  casts: `
+    SELECT ${unitAddress("pg_cast", "c.oid")} AS unit,
+      format_type(c.castsource, NULL) AS source,
+      ${extensionTypeOf("c.castsource")} AS "sourceExtensionType",
+      ${enumTypeOf("c.castsource")} AS "sourceEnumType",
+      ${domainTypeOf("c.castsource")} AS "sourceDomainType",
+      ${compositeTypeOf("c.castsource")} AS "sourceCompositeType",
+      format_type(c.casttarget, NULL) AS target,
+      ${extensionTypeOf("c.casttarget")} AS "targetExtensionType",
+      ${enumTypeOf("c.casttarget")} AS "targetEnumType",
+      ${domainTypeOf("c.casttarget")} AS "targetDomainType",
+      ${compositeTypeOf("c.casttarget")} AS "targetCompositeType",
+      c.castcontext::text AS context, c.castmethod::text AS method,
+      (SELECT json_build_object('schema', fn.nspname, 'name', p.proname, 'arguments',
+          (SELECT COALESCE(json_agg(json_build_object('type', format_type(u.type, NULL),
+            'extensionType', ${extensionTypeOf("u.type")}, 'enumType', ${enumTypeOf("u.type")},
+            'domainType', ${domainTypeOf("u.type")},
+            'compositeType', ${compositeTypeOf("u.type")}) ORDER BY u.i), '[]'::json)
+            FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY u(type, i)))
+        FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+        WHERE p.oid = c.castfunc) AS function,
+      ${description("pg_cast", "c.oid")} AS comment
+    FROM pg_cast c
+    WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+      -- The cast of a range type to its multirange type belongs to the range (internal dependency).
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_cast'::regclass AND d.objid = c.oid AND d.deptype = 'i')
+    ORDER BY format_type(c.castsource, NULL) COLLATE "C", format_type(c.casttarget, NULL) COLLATE "C"`,
   // ADR 0057 Decision 5.10: the canonical form keeps a collation's identity and comment only.
   collations: `
     SELECT ${unitAddress("pg_collation", "co.oid")} AS unit, n.nspname AS schema,
@@ -2603,6 +2635,64 @@ const liveOperatorModel = (row: Row): DatabaseOperator | undefined => {
   };
 };
 
+/**
+ * The model of a live user cast (ADR 0073 Decision 2.1): the two types, the function with its input
+ * argument types for `WITH FUNCTION`, otherwise the method, and the context unless explicit.
+ * `undefined` for a type outside the model.
+ */
+const castModel = (row: Row): DatabaseCast | undefined => {
+  const side = (name: "source" | "target") =>
+    liveType(
+      text(row[name]),
+      0,
+      row[`${name}ExtensionType`],
+      row[`${name}EnumType`],
+      row[`${name}DomainType`],
+      row[`${name}CompositeType`],
+    );
+  const source = side("source");
+  const target = side("target");
+  const found = row["function"] as {
+    arguments: readonly Record<string, unknown>[];
+    name: string;
+    schema: string;
+  } | null;
+  const argumentTypes = (found?.arguments ?? []).map((argument) =>
+    liveType(
+      text(argument["type"]),
+      0,
+      argument["extensionType"],
+      argument["enumType"],
+      argument["domainType"],
+      argument["compositeType"],
+    ),
+  );
+  if (source === undefined || target === undefined || argumentTypes.includes(undefined)) {
+    return undefined;
+  }
+  return {
+    ...commentOf(row),
+    definition: {
+      ...(found === null
+        ? { "postgresql:method": row["method"] === "i" ? "inout" : "binary" }
+        : {
+            "postgresql:function": {
+              arguments: argumentTypes as unknown as SchemaValue[],
+              name: found.name,
+              schema: found.schema,
+            },
+          }),
+      ...(row["context"] === "a"
+        ? { "postgresql:context": "assignment" }
+        : row["context"] === "i"
+          ? { "postgresql:context": "implicit" }
+          : {}),
+    },
+    source: source as unknown as SchemaValue,
+    target: target as unknown as SchemaValue,
+  };
+};
+
 /** The model of a live user transform (ADR 0073 Decision 2.1): its type, language and the functions it names. */
 const transformModel = (row: Row): DatabaseTransform | undefined => {
   const type = liveType(text(row["type"]), 0, row["extensionType"], row["enumType"]);
@@ -3068,6 +3158,22 @@ const buildModel = (
               ),
             ];
       });
+    const casts = rows.casts
+      .filter((row) => !isOmitted(collection, row))
+      .flatMap((row) => {
+        const model = castModel(row);
+        return model === undefined
+          ? []
+          : [
+              unitOf(
+                collection,
+                row,
+                "cast",
+                model,
+                `cast from ${text(row["source"])} to ${text(row["target"])}`,
+              ),
+            ];
+      });
     const transforms = rows.transforms
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3162,6 +3268,7 @@ const buildModel = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
+      ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
     };
   });

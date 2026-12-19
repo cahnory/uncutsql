@@ -56,6 +56,7 @@ export const emptySchema: DatabaseSchema = {
 /** The catalog fingerprint of an empty database. */
 export const emptyFingerprint: CatalogFingerprint = {
   accessMethods: [],
+  casts: [],
   columns: [],
   comments: [],
   constraints: [],
@@ -80,6 +81,7 @@ export const emptyFingerprint: CatalogFingerprint = {
 /** Fingerprint entries added after 0.1.x, so absent from the history rows it wrote. */
 const laterEntries: ReadonlySet<string> = new Set([
   "accessMethods",
+  "casts",
   "comments",
   "conversions",
   "enums",
@@ -221,6 +223,7 @@ const decodeState = (row: Record<string, unknown>) =>
       database: yield* parse(databaseJson),
       fingerprint: {
         accessMethods: [],
+        casts: [],
         comments: [],
         conversions: [],
         enums: [],

@@ -442,6 +442,14 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           name: operation.name,
           schema: operation.schema,
         });
+      case "CreateCast":
+        return yield* grammar.createCast.encode(operation.definition);
+      case "DropCast":
+        return yield* grammar.dropCast.encode({
+          _tag: "DropCast",
+          source: operation.source,
+          target: operation.target,
+        });
       case "CreateOperator":
         return yield* grammar.createOperator.encode(operation.definition);
       case "AlterOperator":

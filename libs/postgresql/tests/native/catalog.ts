@@ -39,6 +39,16 @@ const queries = {
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // User casts (ADR 0073 Decision 2.1): not built in (OID >= 16384), not extension members or range casts; the types,
+  // the function as `schema.name(arguments)`, the context, the method and the comment.
+  casts: `
+    SELECT format_type(c.castsource, NULL) AS source, format_type(c.casttarget, NULL) AS target,
+      c.castfunc::regprocedure::text AS function, c.castcontext AS context,
+      c.castmethod AS method, obj_description(c.oid, 'pg_cast') AS comment
+    FROM pg_cast c
+    WHERE c.oid >= 16384 AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_cast'::regclass AND d.objid = c.oid AND d.deptype IN ('e', 'i'))
+    ORDER BY 1, 2`,
   // Collations (ADR 0057 Decision 8): provider, locale and the options, not the version, which is
   // the server's.
   collations: `

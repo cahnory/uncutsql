@@ -183,6 +183,12 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: () => "operator",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
   },
+  casts: {
+    ...columns("source", "target"),
+    attributes: sameNames("function", "method", "context"),
+    kind: () => "cast",
+    name: (row) => `from ${row["source"]} to ${row["target"]}`,
+  },
   transforms: {
     ...columns("type", "language"),
     attributes: { "FROM SQL": "fromSql", "TO SQL": "toSql" },

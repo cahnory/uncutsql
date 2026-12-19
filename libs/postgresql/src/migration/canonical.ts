@@ -27,6 +27,7 @@ import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
 import { conversionStatements, orderConversions } from "../model/conversions.ts";
+import { castStatements, orderCasts } from "../model/declared-casts.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -1312,6 +1313,12 @@ export const canonicalDatabaseSchema = (
       ...item,
       definition: withoutOwner(item.definition),
     }));
+    // Checks the shape of every cast before it is read.
+    const castWritten = castStatements(model.casts ?? []);
+    if ("error" in castWritten) {
+      return yield* refuse(castWritten.error);
+    }
+    const casts = orderCasts(model.casts ?? []);
     // Checks the shape of every transform before it is read.
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -1347,6 +1354,7 @@ export const canonicalDatabaseSchema = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
+      ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),

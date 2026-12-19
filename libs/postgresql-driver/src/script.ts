@@ -311,6 +311,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "access" && third === "method") ||
         // ADR 0073 Decision 3.1: `CREATE OPERATOR`, not `CLASS` or `FAMILY` (PGC-04).
         isOperatorStatement(tokens) ||
+        // ADR 0073 Decision 5.1: `CREATE CAST`.
+        second === "cast" ||
         // ADR 0073 Decision 5.4: `CREATE [DEFAULT] CONVERSION`.
         second === "conversion" ||
         (second === "default" && third === "conversion") ||
@@ -342,6 +344,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "access" && third === "method") ||
         second === "conversion" ||
         isOperatorStatement(tokens) ||
+        // ADR 0073 Decision 5.1: `DROP CAST`.
+        second === "cast" ||
         second === "transform" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")

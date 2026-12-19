@@ -53,6 +53,7 @@ import {
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { castFunction, isCastFunction } from "../model/declared-casts.ts";
 import { dependencyOrder, referencedTypes } from "../model/domains.ts";
 import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
@@ -150,6 +151,7 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
+import { castName, castOperations } from "./cast-objects.ts";
 import {
   castable,
   declaredAssignment,
@@ -1867,6 +1869,8 @@ export const lowerMigration = (
       before: before.operators ?? [],
     });
     const beforeOperators = before.operators ?? [];
+    // ADR 0073 Decision 2.5: a cast is dropped and created, never altered.
+    const casts = castOperations({ after: after.casts ?? [], before: before.casts ?? [] });
     const dependents = new Map<string, readonly FunctionDependent[]>([
       ...functionDependents(before),
       ...operatorDependents(before),
@@ -4437,6 +4441,29 @@ export const lowerMigration = (
         return yield* fail(refused);
       }
     }
+    {
+      // A kept cast runs a function this migration recreates before the cast can change.
+      const refused: MigrationDiagnostic[] = [];
+      for (const item of casts.kept) {
+        const reference = castFunction(item);
+        const named =
+          reference === undefined
+            ? undefined
+            : beforeFunctions.find(
+                (fn) => isCastFunction(fn, reference) && earlyFunctionDrops.has(functionKey(fn)),
+              );
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Cast ${castName(item)} runs function ${functionText(named)}, which this migration recreates before it can change the cast; change them in separate migrations`,
+            table: resolvedIdentity(named.identity),
+          });
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // Languages (ADR 0073 Decision 2.5): written with the functions, dropped with them.
     const languages = languageOperations({ procedures, statements: afterStatements });
     {
@@ -5009,6 +5036,8 @@ export const lowerMigration = (
     operations.push(...conversions.drops);
     // An operator goes after its dependents and before its functions and types.
     operations.push(...operators.drops);
+    // A cast goes before its function and types, once its dependents are released.
+    operations.push(...casts.drops);
     // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
     // created after phase 12 creates them (`lateFunctionKeys`).
     const lateFunctions = lateFunctionKeys(beforeFunctions);
@@ -5404,6 +5433,16 @@ export const lowerMigration = (
           }),
       );
       (runsLate ? lateCreates : operations).push(...operators.creates);
+      const castRunsLate = casts.created.some((item) => {
+        const reference = castFunction(item);
+        return (
+          reference !== undefined &&
+          [...afterFunctions.values()].some(
+            (fn) => lateAfter.has(functionKey(fn)) && isCastFunction(fn, reference),
+          )
+        );
+      });
+      (castRunsLate ? lateCreates : operations).push(...casts.creates);
       for (const key of operators.gone) {
         const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
         const rebuilt = rebuiltDependents.get(key);
@@ -5763,6 +5802,7 @@ export const lowerMigration = (
             ...methods.creates,
             ...conversions.creates,
             ...operators.creates,
+            ...casts.creates,
             ...[...methods.recreates.values()].map((item) => item.create),
           ],
           writtenTriggers: triggerCreates,

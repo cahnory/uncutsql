@@ -30,6 +30,7 @@ import type {
 } from "../codecs/alter-table.ts";
 import type { AlterTriggerDependsOn } from "../codecs/alter-trigger.ts";
 import type { AlterView } from "../codecs/alter-view.ts";
+import type { CreateCast } from "../codecs/cast.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { AlterConversionOwner, CreateConversion } from "../codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "../codecs/create-aggregate.ts";
@@ -259,6 +260,10 @@ export type MigrationOperation =
   | { readonly _tag: "AlterOperator"; readonly statement: AlterOperatorOwner | AlterOperatorSet }
   /** Never `IF EXISTS` or `CASCADE`; after its dependents, before its functions and types. */
   | { readonly _tag: "DropOperator"; readonly operator: OperatorSignature }
+  /** `CREATE CAST`, after the function and types it names (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateCast"; readonly definition: CreateCast }
+  /** Never `IF EXISTS` or `CASCADE`; before its function and types. */
+  | { readonly _tag: "DropCast"; readonly source: TypeName; readonly target: TypeName }
   /** `CREATE LANGUAGE`, or `CREATE OR REPLACE LANGUAGE` when `definition.orReplace` (ADR 0073 Decision 6.1). */
   | { readonly _tag: "CreateLanguage"; readonly definition: CreateLanguage }
   /** `ALTER LANGUAGE … OWNER TO`. */

@@ -293,6 +293,15 @@ const commentSlots = (phase: CommentPhase) => {
           ),
         );
         break;
+      case "CreateCast":
+        created.add(
+          slot(
+            "cast",
+            JSON.stringify(typeValue(operation.definition.source as never, [])),
+            JSON.stringify(typeValue(operation.definition.target as never, [])),
+          ),
+        );
+        break;
       case "CreateOperator":
         created.add(
           slot(

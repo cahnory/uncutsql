@@ -32,6 +32,19 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_am am
     WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
     ORDER BY 1`,
+  // ADR 0073 Decision 2.1: user casts (OID 16384 and above, not extension members): the types, the
+  // function as `schema.name` (NULL without), the method and the context.
+  casts: `
+    SELECT format_type(c.castsource, NULL) AS source, format_type(c.casttarget, NULL) AS target,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = c.castfunc) AS function,
+      c.castmethod::text AS method, c.castcontext::text AS context
+    FROM pg_cast c
+    WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+      -- The cast of a range type to its multirange type belongs to the range (internal dependency).
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_cast'::regclass AND d.objid = c.oid AND d.deptype = 'i')
+    ORDER BY format_type(c.castsource, NULL) COLLATE "C", format_type(c.casttarget, NULL) COLLATE "C"`,
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.

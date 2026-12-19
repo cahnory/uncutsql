@@ -77,6 +77,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     items.filter((item) => !omitted.has(item));
   const {
     accessMethods,
+    casts,
     collations,
     conversions,
     domains,
@@ -124,6 +125,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("accessMethods", accessMethods),
     ...optional("conversions", conversions),
     ...optional("operators", operators),
+    ...optional("casts", casts),
     ...optional("transforms", transforms),
     ...optional("languages", languages),
   };
@@ -171,6 +173,7 @@ export const unitAddresses = (): string => {
     own("pg_am"),
     own("pg_conversion"),
     own("pg_operator"),
+    own("pg_cast"),
     own("pg_transform"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];
