@@ -1256,9 +1256,15 @@ const sortedEntry = (entry: ExtensionEntry): ExtensionEntry => {
   return {
     ...entry,
     accessMethods: sorted(entry.accessMethods),
+    casts: sorted(entry.casts),
+    foreignDataWrappers: sorted(entry.foreignDataWrappers),
     functions: sorted(entry.functions),
+    languages: sorted(entry.languages),
     operatorClasses: sorted(entry.operatorClasses),
+    operatorFamilies: sorted(entry.operatorFamilies),
+    operators: sorted(entry.operators),
     requires: sorted(entry.requires),
+    textSearch: sorted(entry.textSearch),
     types: sorted(entry.types),
   };
 };
@@ -1355,13 +1361,54 @@ const liveExtension = async (
       x.opcdefault AS "default"
     FROM pg_opclass x JOIN pg_am am ON am.oid = x.opcmethod WHERE ${member("pg_opclass")}`,
   );
-  const methods = await rows<{ amname: string }>(
-    `SELECT amname FROM pg_am x WHERE ${member("pg_am")}`,
+  const methods = await rows<{ amname: string; amtype: string }>(
+    `SELECT amname, amtype FROM pg_am x WHERE ${member("pg_am")}`,
+  );
+  // The catalog lists index methods only: no extension provides a table access method.
+  assert.deepEqual(
+    methods.filter((row) => row.amtype !== "i"),
+    [],
+    `${name}: table access methods`,
+  );
+  const operators = await rows<ExtensionEntry["operators"][number]>(
+    `SELECT oprname AS name, CASE WHEN oprleft = 0 THEN NULL ELSE format_type(oprleft, NULL) END AS "left",
+      format_type(oprright, NULL) AS "right", format_type(oprresult, NULL) AS result
+    FROM pg_operator x WHERE ${member("pg_operator")}`,
+  );
+  const operatorFamilies = await rows<ExtensionEntry["operatorFamilies"][number]>(
+    `SELECT am.amname AS method, x.opfname AS name FROM pg_opfamily x
+    JOIN pg_am am ON am.oid = x.opfmethod WHERE ${member("pg_opfamily")}`,
+  );
+  const casts = await rows<ExtensionEntry["casts"][number]>(
+    `SELECT format_type(castsource, NULL) AS source, format_type(casttarget, NULL) AS target,
+      CASE castcontext WHEN 'i' THEN 'implicit' WHEN 'a' THEN 'assignment' ELSE 'explicit' END AS context,
+      CASE castmethod WHEN 'b' THEN 'binary' WHEN 'f' THEN 'function' ELSE 'inout' END AS method
+    FROM pg_cast x WHERE ${member("pg_cast")}`,
+  );
+  const languages = await rows<ExtensionEntry["languages"][number]>(
+    `SELECT lanname AS name, lanpltrusted AS trusted FROM pg_language x WHERE ${member("pg_language")}`,
+  );
+  const wrappers = await rows<{ handler: string | null; name: string; validator: string | null }>(
+    `SELECT fdwname AS name, NULLIF(fdwhandler::regproc::text, '-') AS handler,
+      NULLIF(fdwvalidator::regproc::text, '-') AS validator
+    FROM pg_foreign_data_wrapper x WHERE ${member("pg_foreign_data_wrapper")}`,
+  );
+  const textSearch = await rows<ExtensionEntry["textSearch"][number]>(
+    `SELECT 'configuration' AS kind, cfgname AS name FROM pg_ts_config x WHERE ${member("pg_ts_config")}
+    UNION ALL SELECT 'dictionary', dictname FROM pg_ts_dict x WHERE ${member("pg_ts_dict")}
+    UNION ALL SELECT 'parser', prsname FROM pg_ts_parser x WHERE ${member("pg_ts_parser")}
+    UNION ALL SELECT 'template', tmplname FROM pg_ts_template x WHERE ${member("pg_ts_template")}`,
   );
   return {
     accessMethods: methods.map((row) => row.amname),
+    casts,
     comment: extension.comment,
     defaultVersion: extension.defaultVersion,
+    foreignDataWrappers: wrappers.map((wrapper) => ({
+      name: wrapper.name,
+      ...(wrapper.handler === null ? {} : { handler: wrapper.handler }),
+      ...(wrapper.validator === null ? {} : { validator: wrapper.validator }),
+    })),
     functions: functions.map((fn) => {
       assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
       return {
@@ -1374,11 +1421,15 @@ const liveExtension = async (
         ...(fn.kind === "a" ? { aggregate: true as const } : {}),
       };
     }),
+    languages,
     name,
     operatorClasses,
+    operatorFamilies,
+    operators,
     relocatable: extension.relocatable,
     requires: extension.requires,
     ...(extension.schema === null ? {} : { schema: extension.schema }),
+    textSearch,
     trusted: extension.trusted,
     types: types.map((type) => ({
       arrays: type.arrays,
@@ -1474,9 +1525,21 @@ native("the extension catalog entry of vector matches the server", async (t) => 
     for (const fn of [...served].filter((fn) => !written.has(fn))) {
       t.diagnostic(`vector function not in the catalog: ${fn}`);
     }
+    // Operators, casts and families are hypotheses as well: each one written must exist.
+    for (const field of ["casts", "operatorFamilies", "operators"] as const) {
+      const served = new Set(sortedEntry(live)[field].map(canonical));
+      assert.deepEqual(
+        sortedEntry(entry)
+          [field].map(canonical)
+          .filter((item) => !served.has(item)),
+        [],
+        field,
+      );
+    }
+    const hypothesis = { casts: [], functions: [], operatorFamilies: [], operators: [] };
     assert.deepEqual(
-      sortedEntry({ ...live, functions: [] }),
-      sortedEntry({ ...entry, functions: [] }),
+      sortedEntry({ ...live, ...hypothesis }),
+      sortedEntry({ ...entry, ...hypothesis }),
     );
     for (const type of entry.types) {
       assert.ok(type.modifier !== "none", type.name);

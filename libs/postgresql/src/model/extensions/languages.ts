@@ -14,17 +14,23 @@ const language = (
   validator?: string,
 ): ExtensionEntry => ({
   accessMethods: [],
+  casts: [],
   comment,
   defaultVersion: "1.0",
+  foreignDataWrappers: [],
   functions: [
     volatile(`${handler}_call_handler`, [], "language_handler"),
     ...(validator === undefined ? [] : [volatile(`${validator}_validator`, ["oid"], "void")]),
   ],
+  languages: [{ name, trusted }],
   name,
   operatorClasses: [],
+  operatorFamilies: [],
+  operators: [],
   relocatable: false,
   requires: [],
   schema: "pg_catalog",
+  textSearch: [],
   trusted,
   types: [],
 });

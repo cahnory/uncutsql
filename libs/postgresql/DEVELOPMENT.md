@@ -932,7 +932,7 @@ Tests: `tests/schema-dependencies.test.ts`.
 
 `src/model/extensions/` holds the closed catalog of
 [ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
-`contrib.ts` (the ten contrib extensions, generated), `languages.ts` (the five procedural languages,
+`contrib.ts` (the sixteen contrib extensions, generated: the ten of ADR 0026 plus `file_fdw`, `postgres_fdw`, `dblink`, `dict_int`, `dict_xsyn` and `unaccent`), `languages.ts` (the five procedural languages,
 generated, with `schema: 'pg_catalog'`), `vector.ts` (pgvector) and `catalog.ts`
 (the assembled catalog and its lookups, exported from the package). Lookups search the whole
 catalog, so a caller checks that the owning extension is declared. The declarations use names and
@@ -971,16 +971,17 @@ Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower
 - Tests: `tests/extension-migrations.test.ts`. No catalog entry requires another, so the
   requirement order is tested with a replaced catalog lookup.
 
+- Every entry lists, besides types, functions, operator classes and index access methods, the kinds of ADR 0073 Decision 15.1, as empty arrays when it has none: `operators` (`left` is `null` for a prefix operator), `operatorFamilies`, `casts` (`BuiltinCast` shape), `languages`, `foreignDataWrappers` (`handler` and `validator` as `regproc` writes them) and `textSearch` (configuration, dictionary, parser, template). `accessMethods` stays the index methods: the native check asserts that no catalog extension provides a table access method. The unlisted-extension rule (Decision 15.2 (b)) is applied per kind by the kind tasks, not by the catalog. The procedural language entries list the language their script creates (`trusted` from `CREATE TRUSTED LANGUAGE`).
 - Types exclude the array types (`arrays` records them). They include index storage types
-  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views,
-  operators, casts and operator families are not listed.
+  (`gtrgm`, `ghstore`, `gbtreekey*`) and the row types of the `pg_stat_statements` views. Views
+  are not listed.
 - Functions include aggregates (`aggregate`), and leave out those with an `internal` argument or
   result and type input/output functions.
 - No catalog extension has configuration tables (`pg_extension.extconfig` is NULL), which
   ADR 0026 Decision 5 relies on. The native suite checks it.
 - **`vector` is a hypothesis**, written from pgvector's documentation and the corpus: types and
   dimension bounds (16,000 for `vector` and `halfvec`, 1,000,000,000 for `sparsevec`), documented
-  functions (no cast or operator support functions), `hnsw`, `ivfflat`, operator classes and
+  functions, operators (`<->`, `<#>`, `<=>`, `<+>`, `<~>`, `<%>`, comparison, arithmetic, `||`), casts, operator families (named as their classes) (no support functions), `hnsw`, `ivfflat`, operator classes and
   `trusted = false`. Its `comment` is that of pgvector's control file.
 
 Generation: on PostgreSQL 18.7, run `CREATE EXTENSION <name>` in a fresh database, then these
@@ -1007,8 +1008,25 @@ FROM pg_proc x WHERE <member of pg_proc>
 -- operator classes
 SELECT am.amname, x.opcname, format_type(x.opcintype, NULL), x.opcdefault FROM pg_opclass x
 JOIN pg_am am ON am.oid = x.opcmethod WHERE <member of pg_opclass>;
--- index access methods
-SELECT amname FROM pg_am x WHERE <member of pg_am>;
+-- index access methods (the native check also asserts amtype = i)
+SELECT amname, amtype FROM pg_am x WHERE <member of pg_am>;
+-- operators
+SELECT oprname, CASE WHEN oprleft = 0 THEN NULL ELSE format_type(oprleft, NULL) END,
+  format_type(oprright, NULL), format_type(oprresult, NULL)
+FROM pg_operator x WHERE <member of pg_operator>;
+-- operator families
+SELECT am.amname, x.opfname FROM pg_opfamily x JOIN pg_am am ON am.oid = x.opfmethod
+WHERE <member of pg_opfamily>;
+-- casts
+SELECT format_type(castsource, NULL), format_type(casttarget, NULL), castcontext, castmethod
+FROM pg_cast x WHERE <member of pg_cast>;
+-- languages
+SELECT lanname, lanpltrusted FROM pg_language x WHERE <member of pg_language>;
+-- foreign data wrappers
+SELECT fdwname, NULLIF(fdwhandler::regproc::text, -), NULLIF(fdwvalidator::regproc::text, -)
+FROM pg_foreign_data_wrapper x WHERE <member of pg_foreign_data_wrapper>;
+-- text search objects: the same with pg_ts_config (cfgname), pg_ts_dict (dictname),
+-- pg_ts_parser (prsname) and pg_ts_template (tmplname)
 ```
 
 Control-file fields, without installing the extension (no library needed; ADR 0073 Decision 15.4):
