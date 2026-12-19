@@ -2,12 +2,12 @@
 
 ## Goal and scope
 
-MySQL has no syntax coverage measure. `apps/syntax-coverage` lists the forms of SQLite and PostgreSQL 18 only, so nobody knows how much of MySQL 8.4 the MySQL dialect reads. [ADR 0064](../adr/0064-mysql-full-grammar.md) sets the target to 100% of MySQL 8.4, parsed and modelled, and its Decision 5 asks for the measure first.
+The [first MySQL syntax coverage measure](../syntax-coverage/mysql.md) is committed: 84 sections and 978 forms, reading 18.6% parsed and 18.1% modelled on the pinned MySQL 8.4.13.1 server. It did not exist when [ADR 0064](../adr/0064-mysql-full-grammar.md) was accepted and `apps/syntax-coverage` listed SQLite and PostgreSQL 18 only. The ADR sets the target to 100% of MySQL 8.4, parsed and modelled; its Decision 5 asked for the measure first, which MSC-01 to MSC-07 built. MSC-08 covers checks, documentation and release metadata and is complete: the exact `pnpm verify` run passes after the baseline fixes described below.
 
 This roadmap gives MySQL what the [syntax coverage harness](../../apps/syntax-coverage/DEVELOPMENT.md) ([ADR 0053](../adr/0053-full-grammar-and-statement-outcomes.md) Decisions 1 and 3) and the [model coverage roadmap](model-coverage.md) ([ADR 0055](../adr/0055-model-coverage.md)) gave SQLite and PostgreSQL:
 
 - a MySQL 8.4 probe catalog in `apps/syntax-coverage/catalogs/mysql/`, its forms taken from the MySQL 8.4 Reference Manual, never from what the dialect supports;
-- every probe and rejection probe proven on the pinned MySQL 8.4.13.1 server (`pnpm coverage:syntax --native`), with the downloader the MySQL native tests already use ([ADR 0009 Decision 7](../adr/0009-mysql-schema-subset.md#decision-7--native-mysql-tests));
+- every non-skipped probe and rejection probe proven on the pinned MySQL 8.4.13.1 server (`pnpm coverage:syntax --native`), with the downloader the MySQL native tests already use ([ADR 0009 Decision 7](../adr/0009-mysql-schema-subset.md#decision-7--native-mysql-tests)); every `skipNative` item has a documented reason; the catalog has 29 such items covering 60 positive probes, and the report counts those 60 skipped probes;
 - the report `docs/syntax-coverage/mysql.md`, with the Parsed and the Modelled columns from its first version (ADR 0055 applied as is), kept current by `pnpm coverage:syntax --check`;
 - one owning roadmap for every report section, so each later MySQL roadmap closes against its own sections (ADR 0064 Decision 1.3).
 
@@ -181,7 +181,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 | MSC-05 | Catalog       | MSC-02     | Catalog: server objects, accounts, operational (MYC, MYP, MYS modules)   | High            | ✅ Done |
 | MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ✅ Done |
 | MSC-07 | Harness       | MSC-06     | `docs/syntax-coverage/mysql.md` with Parsed and Modelled, counted owners | Low–medium      | ✅ Done |
-| MSC-08 | Harness / all | MSC-07     | `--check` and tests, documentation, README link, release                 | Low             | ⬜ Todo |
+| MSC-08 | Harness / all | MSC-07     | `--check` and tests, documentation, README link, release                 | Low             | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -194,8 +194,7 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5,C6,C7 done
-    class C8 active
+    class C1,C2,C3,C4,C5,C6,C7,C8 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -334,12 +333,14 @@ No other roadmap owns a model defect. Two further probes are blocked by setup in
 
 ### MSC-08 — `--check` and tests, documentation, README link, release
 
-- [ ] `pnpm coverage:syntax --check` covers `mysql.md` (it does once the catalog is in `catalogs`); `tests/report.test.ts` checks that the three reports are current, without a MySQL server (the record is read, as for PostgreSQL).
-- [ ] `apps/syntax-coverage/DEVELOPMENT.md`: MySQL in the intro, the commands (`--native` for both server engines, `--dialect`, why `UNCUTSQL_MYSQL_URL` is refused), the catalog fields (`cleanup` on MySQL, `ownServer`), the sweep, the layout of `catalogs/mysql/`, the NDB exclusions, the time budgets.
-- [ ] Root README: link the MySQL syntax report from the experimental dialects section ("How much of MySQL 8.4's grammar the dialect parses is measured form by form: [MySQL](docs/syntax-coverage/mysql.md)"). The experimental banner stays until MYS closes (ADR 0064 Decision 8). `libs/mysql/README.md` links the report too.
-- [ ] ADR 0053's Context and ADR 0064's Context get the first MySQL figures.
-- [ ] Changeset for `@uncutsql/syntax-coverage` (and `@uncutsql/mysql` if its test harness exports changed).
-- [ ] `pnpm verify` passes.
+- [x] `pnpm coverage:syntax --check` covers `mysql.md` (it does once the catalog is in `catalogs`); `tests/report.test.ts` checks that the three reports are current, without a MySQL server (the record is read, as for PostgreSQL).
+- [x] `apps/syntax-coverage/DEVELOPMENT.md`: MySQL in the intro, the commands (`--native` for both server engines, `--dialect`, why `UNCUTSQL_MYSQL_URL` is refused), the catalog fields (`cleanup` on MySQL, `ownServer`), the sweep, the layout of `catalogs/mysql/`, the NDB exclusions, the time budgets.
+- [x] Root README: link the MySQL syntax report from the experimental dialects section ("How much of MySQL 8.4's grammar the dialect parses is measured form by form: [MySQL](docs/syntax-coverage/mysql.md)"). The experimental banner stays until MYS closes (ADR 0064 Decision 8). `libs/mysql/README.md` links the report too.
+- [x] ADR 0053's Context and ADR 0064's Context get the first MySQL figures.
+- [x] Changeset for `@uncutsql/syntax-coverage` (and `@uncutsql/mysql` if its test harness exports changed).
+- [x] `pnpm verify` passes.
+
+**Verification status — complete.** The initial exact `pnpm verify` on Node 24.22.2 (SQLite 3.53.4) exited 1 in five packages unrelated to the MSC-08 edits; a clean archive of HEAD `033b6f99` reproduced the same 230 normalized failing test names and 678 `spawn cmake ENOENT` messages. Following the decision to fix that baseline, CMake 4.5.2 is installed and the SQLite compatibility changes are applied. The final exact `pnpm verify`, run with Node 24.22.2 and Homebrew's CMake on `PATH`, exited 0: dead-code, format, lint and type checks passed, followed by 11 884 passing tests and 25 skipped tests across the 27 workspace test suites. This includes libsql (313), demo (93), `mariadb` (386), `mariadb-driver` (105), `sqlite` (1 641), `sqlite-driver` (180), D1 (67), D1-driver (110, 14 skipped) and libsql-driver (123). The baseline fix conservatively refuses SQLite foreign-key drops on every version because the measured engine versions disagree; it does not change generated migrations.
 
 **Acceptance:** `pnpm verify` passes; the README and `DEVELOPMENT.md` link and describe the MySQL report; MYF can start from the committed figures.
 **Depends on:** MSC-07

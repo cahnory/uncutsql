@@ -307,6 +307,15 @@ Native facts (bundled SQLite 3.54.1; `libs/sqlite-driver/tests/replay-alter.test
 - `DROP NOT NULL` removes the column's first `NOT NULL` and accepts a column without one.
   `SET NOT NULL` does the same and appends the new one with the statement's conflict clause.
 
+Version compatibility, probed 2026-12-19: SQLite 3.53.3 and 3.53.4 refuse `DROP CONSTRAINT` for a
+column `REFERENCES` and a table `FOREIGN KEY` with `constraint may not be dropped: x`; SQLite 3.54.0
+accepts and removes them, matching the 3.54.1 facts above. Static replay therefore refuses both on
+every version with `IncompatibleChange` (`SQLite versions disagree on dropping a foreign key`),
+rather than guessing the engine version. `CHECK` and `NOT NULL` drops and the name-only `DEFAULT`,
+`COLLATE` and generated-column behavior matched on 3.53.4 and 3.54.0. Renaming to `oid` or `_rowid_`
+and dropping `rowid` also change at 3.54.0: 3.53 accepts them and 3.54 refuses them, so their existing
+conservative replay refusals and native tests use that measured threshold.
+
 Every refusal is `IncompatibleChange`, except `UndeclaredTable`, `UndeclaredColumn` and
 `WrongObjectKind` (a view).
 

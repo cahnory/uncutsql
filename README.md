@@ -153,6 +153,9 @@ measured form by form against the engine itself: [SQLite](docs/syntax-coverage/s
 
 ¹ With `RANDOM ROWID` and vector columns.
 
+How much of MySQL 8.4's grammar the dialect parses is measured form by form:
+[MySQL](docs/syntax-coverage/mysql.md).
+
 Their READMEs describe what each one accepts: [MySQL](libs/mysql/README.md),
 [MariaDB](libs/mariadb/README.md), [DuckDB](libs/duckdb/README.md),
 [Cloudflare D1](libs/d1/README.md), [libSQL](libs/libsql/README.md).

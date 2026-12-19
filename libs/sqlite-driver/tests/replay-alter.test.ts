@@ -193,7 +193,6 @@ test("static replay accepts the column renames that SQLite accepts", () => {
     ["", "ALTER TABLE t RENAME missing TO z"],
     ["", "ALTER TABLE t RENAME rowid TO z"],
     ["", "ALTER TABLE t RENAME a TO B"],
-    ["", "ALTER TABLE t RENAME a TO oid"],
     ["", "ALTER TABLE x RENAME a TO z"],
     ["", "ALTER TABLE i RENAME a TO z"],
     ["CREATE VIEW v AS SELECT 1 AS n", "ALTER TABLE v RENAME n TO z"],
@@ -261,6 +260,39 @@ test("static replay refuses the column renames it cannot mirror, naming the depe
 const engine = String(
   new DatabaseSync(":memory:").prepare("SELECT sqlite_version() v").get()!["v"],
 );
+const versionAtLeast = (major: number, minor: number, patch: number) => {
+  const version = engine.split(".").map(Number);
+  for (const [index, minimum] of [major, minor, patch].entries()) {
+    if (version[index] !== minimum) {
+      return version[index]! > minimum;
+    }
+  }
+  return true;
+};
+
+test("static replay refuses a rename to a rowid alias, on which SQLite versions disagree", () => {
+  const declarations = "CREATE TABLE t (a, b)";
+  const statement = "ALTER TABLE t RENAME a TO oid";
+  // SQLite 3.53 accepts the rename; 3.54 refuses it. Static replay refuses it on every version.
+  const database = open(declarations);
+  try {
+    if (versionAtLeast(3, 54, 0)) {
+      assert.throws(() => database.exec(statement), {
+        message: "cannot rename to rowid alias: oid",
+      });
+    } else {
+      database.exec(statement);
+      assert.equal(
+        database.prepare("SELECT sql FROM sqlite_schema WHERE name = 't'").get()!["sql"],
+        "CREATE TABLE t (oid, b)",
+      );
+    }
+  } finally {
+    database.close();
+  }
+  const result = replay(`${declarations}; ${statement};`);
+  assert.match(JSON.stringify(result), /"code":"IncompatibleChange"/);
+});
 
 test("static replay refuses each DROP COLUMN that SQLite refuses", () => {
   const base = "CREATE TABLE t (a, b, c); CREATE TABLE u (x, b)";
@@ -338,7 +370,7 @@ test("static replay accepts the DROP COLUMN that SQLite accepts", () => {
 test("static replay refuses to drop a rowid alias, on which SQLite versions disagree", () => {
   const declarations = "CREATE TABLE t (rowid, a)";
   // SQLite 3.50 accepts it; 3.54 refuses it.
-  if (engine.startsWith("3.54")) {
+  if (versionAtLeast(3, 54, 0)) {
     assert.equal(accepts(declarations, "ALTER TABLE t DROP rowid"), false);
   }
   const result = replay(`${declarations}; ALTER TABLE t DROP rowid;`);
@@ -392,6 +424,57 @@ test("static replay refuses each constraint action that SQLite refuses", () => {
   }
 });
 
+test("static replay refuses to drop foreign keys, on which SQLite versions disagree", () => {
+  for (const [declaration, storedTable] of [
+    ["a CONSTRAINT x REFERENCES p, b", "CREATE TABLE t (a, b)"],
+    ["a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p", "CREATE TABLE t (a)"],
+  ] as const) {
+    const setup = `CREATE TABLE t (${declaration}); CREATE VIEW broken AS SELECT * FROM gone;`;
+    const statement = "ALTER TABLE t DROP CONSTRAINT x";
+    const database = open(setup);
+    try {
+      if (versionAtLeast(3, 54, 0)) {
+        database.exec(statement);
+        assert.equal(
+          database.prepare("SELECT sql FROM sqlite_schema WHERE name = 't'").get()!["sql"],
+          storedTable,
+          declaration,
+        );
+        assert.equal(
+          database.prepare("SELECT sql FROM sqlite_schema WHERE name = 'broken'").get()!["sql"],
+          "CREATE VIEW broken AS SELECT * FROM gone",
+          declaration,
+        );
+      } else if (versionAtLeast(3, 53, 0)) {
+        // SQLite 3.53 refuses the drop; static replay refuses it on every version.
+        assert.throws(
+          () => database.exec(statement),
+          { message: "constraint may not be dropped: x" },
+          declaration,
+        );
+      } else {
+        // The constraint actions do not exist before SQLite 3.53.
+        assert.throws(
+          () => database.exec(statement),
+          { message: 'near "CONSTRAINT": syntax error' },
+          declaration,
+        );
+      }
+    } finally {
+      database.close();
+    }
+    const result = replay(`${setup}; ${statement};`);
+    assert.equal(result._tag, "Failure", declaration);
+    if (result._tag === "Failure") {
+      assert.deepEqual(
+        (result.failure as SchemaDiffError).diagnostics.map((item) => item.code),
+        ["IncompatibleChange"],
+        declaration,
+      );
+    }
+  }
+});
+
 test("the constraint actions leave the structure that SQLite stores", () => {
   const broken = "CREATE VIEW broken AS SELECT * FROM gone;";
   for (const [declaration, actions] of [
@@ -399,8 +482,6 @@ test("the constraint actions leave the structure that SQLite stores", () => {
     ["a, b CONSTRAINT x NOT NULL", ["ADD CHECK (a)"]],
     ["a CONSTRAINT x CHECK (a), b CONSTRAINT x CHECK (b)", ["DROP CONSTRAINT X"]],
     ["a, CONSTRAINT x CHECK (a), CONSTRAINT x UNIQUE (a)", ["DROP CONSTRAINT x"]],
-    ["a CONSTRAINT x REFERENCES p, b", ["DROP CONSTRAINT x"]],
-    ["a, CONSTRAINT x FOREIGN KEY (a) REFERENCES p", ["DROP CONSTRAINT x"]],
     ["a CONSTRAINT x DEFAULT 1", ["DROP CONSTRAINT x"]],
     ["a CONSTRAINT x COLLATE nocase", ["DROP CONSTRAINT x"]],
     ["a, b CONSTRAINT x AS (a)", ["DROP CONSTRAINT x"]],

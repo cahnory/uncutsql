@@ -12,7 +12,8 @@
 
 The MySQL dialect for [UncutSQL](../../README.md). It reads your MySQL schema files and writes
 the migrations that take a database from one schema to the next. It targets
-**MySQL 8.4 LTS**.
+**MySQL 8.4 LTS**. The [MySQL syntax coverage report](../../docs/syntax-coverage/mysql.md)
+measures the dialect's parsed and modelled coverage form by form against the pinned 8.4.13.1 server.
 
 To apply those migrations, also install [@uncutsql/mysql-driver](../mysql-driver/README.md).
 

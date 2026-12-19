@@ -69,7 +69,8 @@ a parse error at its position.
   column without `AS` computed from the column (`a + 1`), a `NATURAL` or `USING` join on it, and a
   source with unknown columns (a table-valued function or recursive query). Renaming from or to
   `rowid`, `_rowid_` or `oid` (except in `WITHOUT ROWID` tables), or from a column named `true` or
-  `false`, is also refused. `uncutsql generate` writes this statement only in the expand step of a
+  `false`, is also refused. SQLite 3.53 accepts a rename to an alias and 3.54 refuses it, so the
+  conservative refusal applies on every version. `uncutsql generate` writes this statement only in the expand step of a
   `migrate` draft (see below).
 - **`ALTER TABLE [schema.]t ADD [COLUMN] <column definition>`**. As in SQLite, the new column
   cannot be `PRIMARY KEY`, `UNIQUE`, a stored generated column, or `NOT NULL` without a non-NULL
@@ -85,7 +86,9 @@ a parse error at its position.
   **`… ALTER [COLUMN] a DROP NOT NULL`** (SQLite 3.53), with SQLite's refusals: an added name that a
   constraint of the table already has; a `CHECK` with an undeclared column, a subquery, a parameter,
   an aggregate, a window function or `RAISE`; and dropping a missing, `PRIMARY KEY` or `UNIQUE`
-  constraint. As in SQLite, dropping the name of a `DEFAULT`, `COLLATE` or generated column keeps
+  constraint. Dropping a column `REFERENCES` or table `FOREIGN KEY` constraint is refused too:
+  SQLite 3.53 refuses it and 3.54 accepts it, so static replay stays conservative on every version.
+  As in SQLite, dropping the name of a `DEFAULT`, `COLLATE` or generated column keeps
   the constraint. Existing rows are not checked. `uncutsql generate` does not write these statements.
   **Session and transaction statements:**
 
