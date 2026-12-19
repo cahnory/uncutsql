@@ -12,6 +12,8 @@ import { Effect, Result } from "effect";
 
 import { orderSchemaDocuments } from "../../libs/core/src/index.ts";
 import type { LanguageService } from "../../libs/core/src/language-service.ts";
+import { dialect as mysql } from "../../libs/mysql/src/index.ts";
+import type { Statement as MysqlStatement } from "../../libs/mysql/src/index.ts";
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
@@ -26,6 +28,7 @@ import { languageService } from "../../libs/sqlite/src/language-service.ts";
 // synthetic code path once (two parses, two encodes, one lowering).
 const { values: options } = parseArgs({
   options: {
+    "mysql-tables": { default: "25", type: "string" },
     "postgresql-tables": { default: "25", type: "string" },
     runs: { default: "30", type: "string" },
     "synthetic-runs": { default: "3", type: "string" },
@@ -51,6 +54,7 @@ const syntheticIterations: Iterations = {
   warmup: integer("synthetic-warmup", 0),
 };
 const tableCount = integer("tables", 2);
+const mysqlTableCount = integer("mysql-tables", 2);
 const postgresqlTableCount = integer("postgresql-tables", 2);
 
 const root = resolve(import.meta.dirname, "../..");
@@ -218,6 +222,66 @@ const synthesizePostgresql = (tables: number) => {
   return parts.join("\n\n") + "\n";
 };
 
+// Deterministic synthetic MySQL schema (MSC-01): one database, qualified tables with foreign keys,
+// one index per table and a view every third table. Only forms the MySQL dialect parses today are used.
+const mysqlColumnTypes = [
+  "INT",
+  "BIGINT",
+  "VARCHAR(255)",
+  "DECIMAL(10, 2)",
+  "DATETIME",
+  "TEXT",
+] as const;
+const mysqlTable = (t: number) => `app.table_${t}`;
+const mysqlHasView = (t: number) => t % 3 === 0;
+
+/** Statements emitted by `synthesizeMysql`: CREATE DATABASE, then a table, an index and an optional view each. */
+const synthesizedMysqlStatements = (tables: number) => {
+  let count = 1;
+  for (let t = 0; t < tables; t++) {
+    count += 2 + Number(mysqlHasView(t));
+  }
+  return count;
+};
+
+/** The statements of table `t`, as `synthesizeMysql` writes them. */
+const mysqlTableParts = (t: number): string[] => {
+  const columns = [
+    "  id INT PRIMARY KEY",
+    "  code VARCHAR(255) NOT NULL",
+    "  status VARCHAR(32) NOT NULL DEFAULT 'active'",
+    "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+  ];
+  for (let c = 0; c < 3 + (t % 4); c++) {
+    const type = mysqlColumnTypes[(t + c) % mysqlColumnTypes.length]!;
+    columns.push(`  attr_${c} ${type}${c % 2 === 0 ? " NOT NULL" : ""}`);
+  }
+  const constraints: string[] = [];
+  if (t > 0) {
+    columns.push("  parent_id INT");
+    constraints.push(
+      `  INDEX idx_${t}_parent (parent_id)`,
+      `  CONSTRAINT fk_${t}_parent FOREIGN KEY (parent_id) REFERENCES ${mysqlTable(t - 1)} (id) ON DELETE CASCADE`,
+    );
+  }
+  const parts = [
+    `-- Table ${t}\nCREATE TABLE ${mysqlTable(t)} (\n${[...columns, ...constraints].join(",\n")}\n);`,
+    `CREATE ${t % 2 === 0 ? "UNIQUE " : ""}INDEX idx_${t}_code ON ${mysqlTable(t)} (code);`,
+  ];
+  if (mysqlHasView(t)) {
+    parts.push(`CREATE VIEW app.view_${t} AS SELECT id, code FROM ${mysqlTable(t)} WHERE id > 0;`);
+  }
+  return parts;
+};
+
+const synthesizeMysql = (tables: number) => {
+  const parts = ["CREATE DATABASE app;"];
+  for (let t = 0; t < tables; t++) {
+    parts.push(...mysqlTableParts(t));
+  }
+  return parts.join("\n\n") + "\n";
+};
+
 // Measurement helpers.
 const parse = (source: string) => Effect.runSync(schema.decode(source));
 const format = (statements: readonly Statement[]) => Effect.runSync(schema.encode(statements));
@@ -320,6 +384,24 @@ const benchmarkPostgresql = (iterations: Iterations, document: string, source: s
         throw new Error(`${document}: unexpected diagnostic`);
       }
     }),
+  ];
+};
+
+const mysqlParse = (source: string) => Effect.runSync(mysql.parse(source));
+const mysqlLower = (statements: readonly MysqlStatement[]) =>
+  Effect.runSync(Effect.result(mysql.toDatabaseSchema(statements)));
+
+/** The MSC-01 operations and correctness check, through the MySQL dialect record. */
+const benchmarkMysql = (iterations: Iterations, document: string, source: string) => {
+  const bytes = Buffer.byteLength(source);
+  const statements = mysqlParse(source);
+  if (mysqlLower(statements)._tag === "Failure") {
+    throw new Error(`${document}: toDatabaseSchema failed`);
+  }
+  const count = statements.length;
+  return [
+    measure(iterations, document, "parse", bytes, count, () => mysqlParse(source)),
+    measure(iterations, document, "toDatabaseSchema", bytes, count, () => mysqlLower(statements)),
   ];
 };
 
@@ -494,6 +576,10 @@ const postgresqlSynthetic = synthesizePostgresql(postgresqlTableCount);
 const postgresqlSyntheticStatements = synthesizedPostgresqlStatements(postgresqlTableCount);
 const postgresqlBroken = postgresqlSynthetic + "CREATE TABLE broken (id integer,, name text);\n";
 
+// MySQL input (MSC-01): the synthetic schema uses the forms currently accepted by the dialect.
+const mysqlSynthetic = synthesizeMysql(mysqlTableCount);
+const mysqlSyntheticStatements = synthesizedMysqlStatements(mysqlTableCount);
+
 const commit = (() => {
   try {
     const git = (...args: string[]) =>
@@ -511,7 +597,8 @@ console.log("# UncutSQL dialect baseline\n");
 console.log(
   `- command: pnpm bench:dialects --runs ${demoIterations.runs} --warmup ${demoIterations.warmup}` +
     ` --tables ${tableCount} --synthetic-runs ${syntheticIterations.runs}` +
-    ` --synthetic-warmup ${syntheticIterations.warmup} --postgresql-tables ${postgresqlTableCount}`,
+    ` --synthetic-warmup ${syntheticIterations.warmup} --mysql-tables ${mysqlTableCount}` +
+    ` --postgresql-tables ${postgresqlTableCount}`,
 );
 console.log(`- commit: ${commit}`);
 console.log(`- node: ${process.version}`);
@@ -527,6 +614,10 @@ console.log(
 console.log(
   `- PostgreSQL synthetic schema: ${postgresqlTableCount} tables, ${postgresqlSyntheticStatements} statements, ` +
     `${Buffer.byteLength(postgresqlSynthetic)} bytes; fixtures from ${postgresqlFixtureRoot}; demo iterations`,
+);
+console.log(
+  `- MySQL synthetic schema: ${mysqlTableCount} tables, ${mysqlSyntheticStatements} statements, ` +
+    `${Buffer.byteLength(mysqlSynthetic)} bytes; demo iterations`,
 );
 console.log("");
 
@@ -590,6 +681,14 @@ rows.push(
     },
   ),
 );
+
+// MySQL rows use the demo iteration counts and measure only the operations required by MSC-01.
+const mysqlLabel = `mysql: synthetic (${mysqlTableCount} tables)`;
+const mysqlRows = benchmarkMysql(demoIterations, mysqlLabel, mysqlSynthetic);
+if (mysqlRows[0]!.statements !== mysqlSyntheticStatements) {
+  throw new Error("MySQL synthetic statement count does not match the generator");
+}
+rows.push(...mysqlRows);
 
 // The sites need a table with a table-level foreign key, which the third table is the first to have.
 const completionTables = Math.max(tableCount, 3);

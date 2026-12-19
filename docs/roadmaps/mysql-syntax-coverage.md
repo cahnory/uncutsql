@@ -157,7 +157,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 
 | ID     | Owner         | Depends on | Deliverable                                                              | Relative effort | Status  |
 | ------ | ------------- | ---------- | ------------------------------------------------------------------------ | --------------- | ------- |
-| MSC-01 | Docs          | —          | ADR 0064 accepted, time budget, MySQL in `bench:dialects`                | Low             | ⬜ Todo |
+| MSC-01 | Docs          | —          | ADR 0064 accepted, time budget, MySQL in `bench:dialects`                | Low             | ✅ Done |
 | MSC-02 | Harness       | MSC-01     | Third engine: dialect key, MySQL native check, isolation, CLI            | Medium          | ⬜ Todo |
 | MSC-03 | Catalog       | MSC-02     | Catalog: tables, types and expressions (MYT, MYE modules)                | High            | ⬜ Todo |
 | MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ⬜ Todo |
@@ -177,19 +177,20 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class C1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### MSC-01 — ADR 0064 accepted, time budget, MySQL in `bench:dialects`
 
-- [ ] Check ADR 0064 against the code: `apps/syntax-coverage` (`src/catalog.ts`, `src/analyze.ts`, `src/report.ts`, `src/validate.ts`, `src/postgresql-native.ts`), `libs/core/src/replay-probe.ts`, `libs/mysql/src/dialect.ts` (no `toDataFlow`, `experimental: true`), `libs/mysql/tests/native/server.ts` and `download.ts`. Correct its "Code this relies on" section where it is wrong.
-- [ ] Confirm ADR numbers 0064 to 0072 are free on fetched `origin/main` and `origin/roadmap/*` refs.
-- [ ] Confirm with the authors of the other MySQL roadmaps that the section list above is the one their "Goal and scope" names; a section moved between owners is moved here too.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0064 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm coverage:syntax --check` (three runs, darwin arm64) in `apps/syntax-coverage/DEVELOPMENT.md` and set the budget the MySQL catalog must stay within at MSC-07. Starting point: the run stays within today's 4 s; if the MySQL catalog needs more, the budget is raised to at most 5 s and the raise is logged with its measurement (budget raises are delegated to Claude, 2026-12-15).
-- [ ] Add MySQL to `pnpm bench:dialects` (`scripts/bench/dialect-baseline.ts`): synthetic schema `parse` and `toDatabaseSchema`, written with the forms the MySQL dialect parses today, as ADR 0064 says the benchmark covers MySQL from MSC on. Record the baseline in `libs/mysql/DEVELOPMENT.md`. MSC changes no parser, so its budget is "unchanged"; MYF-01 sets the first MySQL parser budget from this baseline.
+- [x] Check ADR 0064 against the code: `apps/syntax-coverage` (`src/catalog.ts`, `src/analyze.ts`, `src/report.ts`, `src/render.ts`, `src/validate.ts`, `src/postgresql-native.ts`), `libs/core/src/replay-probe.ts`, `libs/mysql/src/dialect.ts` (no `toDataFlow`, `experimental: true`), `libs/mysql/tests/native/server.ts` and `download.ts`. Correct its "Code this relies on" section where it is wrong.
+- [x] Confirm ADR numbers 0064 to 0072 are free on fetched `origin/main` and `origin/roadmap/*` refs.
+- [x] Confirm with the authors of the other MySQL roadmaps that the section list above is the one their "Goal and scope" names; a section moved between owners is moved here too.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0064 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm coverage:syntax --check` (three runs, darwin arm64) in `apps/syntax-coverage/DEVELOPMENT.md` and set the budget the MySQL catalog must stay within at MSC-07. Starting point: the run stays within today's 4 s; if the MySQL catalog needs more, the budget is raised to at most 5 s and the raise is logged with its measurement (budget raises are delegated to Claude, 2026-12-15).
+- [x] Add MySQL to `pnpm bench:dialects` (`scripts/bench/dialect-baseline.ts`): synthetic schema `parse` and `toDatabaseSchema`, written with the forms the MySQL dialect parses today, as ADR 0064 says the benchmark covers MySQL from MSC on. Record the baseline in `libs/mysql/DEVELOPMENT.md`. MSC changes no parser, so its budget is "unchanged"; MYF-01 sets the first MySQL parser budget from this baseline.
 
 **Acceptance:** ADR 0064 is Accepted and cites existing paths; the report-run budget and the MySQL benchmark baseline are recorded; the section list is agreed by every MySQL roadmap.
 **Depends on:** —

@@ -480,6 +480,17 @@ document, `combineSchemas` (concatenation in source order), `toDatabaseSchema`, 
 `encodeMigration`, `normalizeSchema`, `resolveSemanticSchema` and `supportsDropGuards: true`. It has no
 `emptyDatabaseSchema`, so the CLI's default empty baseline applies.
 
+### Parser baseline (MSC-01)
+
+Measured 2026-12-18 on darwin arm64 (Apple M5 Pro, 18 logical cores), Node 24.22.2, at base `da5c42f8` with the MSC-01 benchmark-only working-tree change. Command: `pnpm bench:dialects` with defaults, including `--mysql-tables 25`; demo iterations are 5 warm-up + 30 samples. The deterministic synthetic schema has 25 tables, 60 statements and 13,239 bytes and uses only forms parsed at this milestone.
+
+| Operation          | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |
+| ------------------ | --------: | -----: | ------------: | ---------------: |
+| `parse`            |    23.172 | 24.473 |         571.3 |             2589 |
+| `toDatabaseSchema` |     0.300 |  0.417 |       44062.7 |           199695 |
+
+MSC changes no parser, so its budget is **unchanged**. MYF-01 sets the first MySQL parser budget from this baseline.
+
 ## Static replay: databases (ADR 0036 S6-1)
 
 - `toDatabaseSchema` applies statements in source order. `src/documents.ts` keeps the document
