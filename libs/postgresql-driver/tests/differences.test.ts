@@ -116,6 +116,20 @@ const conversion: Row = {
   schema: "s",
   source: "LATIN1",
 };
+const operator: Row = {
+  commutator: null,
+  function: "app.f",
+  hashes: false,
+  join: null,
+  left: "integer",
+  merges: false,
+  name: "+++",
+  negator: null,
+  restrict: null,
+  right: "integer",
+  role: null,
+  schema: "s",
+};
 const transform: Row = {
   fromSql: "app.f",
   language: "plpgsql",
@@ -265,6 +279,15 @@ const cases: readonly Case[] = [
     entry: "conversions",
     object: "conversion s.cv",
     row: conversion,
+  },
+  {
+    changed: {
+      line: "function app.g instead of app.f; hashes true instead of false",
+      row: { ...operator, function: "app.g", hashes: true },
+    },
+    entry: "operators",
+    object: "operator s.+++(integer, integer)",
+    row: operator,
   },
   {
     changed: {
@@ -446,6 +469,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "language pl",
       "access method am",
       "conversion s.cv",
+      "operator s.+++(integer, integer)",
       "transform for integer language plpgsql",
       "statistics s.st",
       "trigger s.t.g",

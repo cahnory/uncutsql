@@ -5,7 +5,14 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
-import { functionKey, sortExtractOmissions, tableKey, triggerKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorKey,
+  operatorLabel,
+  sortExtractOmissions,
+  tableKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
   DatabaseExternals,
   DatabaseFunction,
@@ -214,6 +221,7 @@ const entriesOf = (
   add("language", model.languages, named, named);
   add("access method", model.accessMethods, named, named);
   add("conversion", model.conversions, identified, qualified);
+  add("operator", model.operators, operatorKey, operatorLabel);
   add("transform", model.transforms, transformKey, transformKey);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);

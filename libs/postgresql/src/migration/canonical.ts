@@ -43,6 +43,7 @@ import {
 } from "../model/indexes.ts";
 import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { operatorStatements, orderOperators } from "../model/operators.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
 import { transformText } from "../model/routine-transforms.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
@@ -1302,6 +1303,15 @@ export const canonicalDatabaseSchema = (
       ...item,
       definition: withoutOwner(item.definition),
     }));
+    // Checks the shape of every operator before it is read; the owner is not state.
+    const operatorWritten = operatorStatements(model.operators ?? []);
+    if ("error" in operatorWritten) {
+      return yield* refuse(operatorWritten.error);
+    }
+    const operators = orderOperators(model.operators ?? []).map((item) => ({
+      ...item,
+      definition: withoutOwner(item.definition),
+    }));
     // Checks the shape of every transform before it is read.
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -1336,6 +1346,7 @@ export const canonicalDatabaseSchema = (
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
+      ...(operators.length ? { operators } : {}),
       ...(transforms.length ? { transforms } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),

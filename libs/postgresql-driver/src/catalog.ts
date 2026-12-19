@@ -109,6 +109,14 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = co.connamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
       UNION ALL
+      SELECT 'operator', n.nspname, o.oprname,
+        concat_ws(',', COALESCE(format_type(NULLIF(o.oprleft, 0), NULL), 'NONE'),
+          format_type(o.oprright, NULL)),
+        ${description("pg_operator", "o.oid")}
+      FROM pg_operator o
+      JOIN pg_namespace n ON n.oid = o.oprnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
+      UNION ALL
       SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
       FROM pg_language l
       WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
@@ -266,6 +274,29 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
     ORDER BY 1`,
+  // ADR 0073 Decision 2.1: user operators (managed schemas, not extension members), shells included
+  // (`oprcode = 0`): the operand types, the function, the links and estimators as `schema.name`, the
+  // flags and the owner unless it is the running role.
+  operators: `
+    SELECT n.nspname AS schema, o.oprname AS name,
+      COALESCE(format_type(NULLIF(o.oprleft, 0), NULL), 'NONE') AS "left",
+      format_type(o.oprright, NULL) AS "right",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprcode::oid) AS function,
+      (SELECT cn.nspname || '.' || c.oprname FROM pg_operator c
+        JOIN pg_namespace cn ON cn.oid = c.oprnamespace WHERE c.oid = o.oprcom) AS commutator,
+      (SELECT cn.nspname || '.' || c.oprname FROM pg_operator c
+        JOIN pg_namespace cn ON cn.oid = c.oprnamespace WHERE c.oid = o.oprnegate) AS negator,
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprrest::oid) AS "restrict",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprjoin::oid) AS "join",
+      o.oprcanhash AS hashes, o.oprcanmerge AS merges,
+      NULLIF(pg_get_userbyid(o.oprowner), current_user) AS role
+    FROM pg_operator o
+    JOIN pg_namespace n ON n.oid = o.oprnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
+    ORDER BY 1, 2, 3, 4`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,

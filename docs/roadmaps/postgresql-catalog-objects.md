@@ -152,6 +152,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Typing: declared casts in the cast table, by context; implicit casts in resolution; `ALTER COLUMN … TYPE` without `USING` follows declared assignment casts (`migration/casts.ts`); values through a declared cast are `Opaque` and the fit checks ask (Decisions 5.2, 5.3).
       Declared and extension casts join the one typing helper, retypes and replay follow assignment and implicit ones (`ColumnConverted`, asks), values through a cast are `Opaque`, and a cast function is a volatile call; stored expressions that cast depend on the function (`libs/postgresql/DEVELOPMENT.md`, "Casts").
 - [ ] `diff` and `generate` for operators and casts, after their functions and types; a change PostgreSQL makes in place with `ALTER OPERATOR`, any other with drop and create. Migration fixtures applied natively.
+      Operators done (PGC-03-7): `generate` creates, alters in place and drops them around their functions, dependents and shells, fixtures `operators-*` applied natively, and the driver inspects, fingerprints and extracts them (`libs/postgresql/DEVELOPMENT.md`, "Operators"). Casts are still open.
 
 **Acceptance:** the coverage report shows `OPERATOR` and `CAST` covered, and modelled except `ALTER OPERATOR … OWNER TO` (roles). Typing tests compare the result type of expressions with declared operators and casts with PostgreSQL's, natively; a fit test shows an `INSERT` through a declared assignment cast asking.
 **Depends on:** PGC-02

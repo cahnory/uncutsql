@@ -74,7 +74,7 @@ const commentName = (row: Row): string => {
     return String(row["name"]);
   }
   const name = `${row["schema"]}.${row["name"]}`;
-  if (kind === "function") {
+  if (kind === "function" || kind === "operator") {
     return `${name}(${row["sub"] ?? ""})`;
   }
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
@@ -167,6 +167,21 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("schema", "name"),
     attributes: { for: "source", to: "destination", ...sameNames("default", "function", "role") },
     kind: () => "conversion",
+  },
+  operators: {
+    ...columns("schema", "name", "left", "right"),
+    attributes: sameNames(
+      "function",
+      "commutator",
+      "negator",
+      "restrict",
+      "join",
+      "hashes",
+      "merges",
+      "role",
+    ),
+    kind: () => "operator",
+    name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
   },
   transforms: {
     ...columns("type", "language"),

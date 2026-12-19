@@ -17,6 +17,7 @@ import type {
   DatabaseIndex,
   DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
@@ -150,7 +151,6 @@ export const extensionComment = (extension: string): string => `NULLIF(
  * catalog, namespace column and name column.
  */
 export const unmodeledCatalogs = [
-  ["operator", "pg_operator", "oprnamespace", "oprname"],
   ["operator class", "pg_opclass", "opcnamespace", "opcname"],
   ["operator family", "pg_opfamily", "opfnamespace", "opfname"],
   ["text search configuration", "pg_ts_config", "cfgnamespace", "cfgname"],
@@ -589,6 +589,41 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
     FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
     ORDER BY n.nspname`,
+  // ADR 0073 Decision 2.1: the user operators, the `pg_operator` rows of managed schemas that are
+  // not extension members, shells (`oprcode = 0`) included: the operand types, the function, the
+  // estimators and the two links named by schema and name, and the flags.
+  operators: `
+    SELECT ${unitAddress("pg_operator", "o.oid")} AS unit, n.nspname AS schema, o.oprname AS name,
+      CASE WHEN o.oprleft = 0 THEN NULL ELSE format_type(o.oprleft, NULL) END AS "left",
+      ${extensionTypeOf("o.oprleft")} AS "leftExtensionType",
+      ${enumTypeOf("o.oprleft")} AS "leftEnumType", ${domainTypeOf("o.oprleft")} AS "leftDomainType",
+      ${compositeTypeOf("o.oprleft")} AS "leftCompositeType",
+      format_type(o.oprright, NULL) AS "right",
+      ${extensionTypeOf("o.oprright")} AS "rightExtensionType",
+      ${enumTypeOf("o.oprright")} AS "rightEnumType",
+      ${domainTypeOf("o.oprright")} AS "rightDomainType",
+      ${compositeTypeOf("o.oprright")} AS "rightCompositeType",
+      (SELECT json_build_object('schema', fn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+        WHERE p.oid = o.oprcode::oid) AS function,
+      (SELECT json_build_object('schema', fn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+        WHERE p.oid = o.oprrest::oid) AS "restrict",
+      (SELECT json_build_object('schema', fn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+        WHERE p.oid = o.oprjoin::oid) AS "join",
+      (SELECT json_build_object('schema', on_.nspname, 'name', c.oprname)
+        FROM pg_operator c JOIN pg_namespace on_ ON on_.oid = c.oprnamespace
+        WHERE c.oid = o.oprcom) AS commutator,
+      (SELECT json_build_object('schema', on_.nspname, 'name', c.oprname)
+        FROM pg_operator c JOIN pg_namespace on_ ON on_.oid = c.oprnamespace
+        WHERE c.oid = o.oprnegate) AS negator,
+      o.oprcanhash AS hashes, o.oprcanmerge AS merges,
+      ${description("pg_operator", "o.oid")} AS comment
+    FROM pg_operator o
+    JOIN pg_namespace n ON n.oid = o.oprnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
+    ORDER BY n.nspname COLLATE "C", o.oprname COLLATE "C", o.oprleft, o.oprright`,
   policies: `
     SELECT n.nspname AS schema, c.relname AS "table", p.polname AS name
     FROM pg_policy p
@@ -2525,6 +2560,49 @@ const conversionModel = (row: Row): DatabaseConversion => {
   };
 };
 
+/**
+ * The model of a live user operator (ADR 0073 Decision 2.1): the operand types, and the function,
+ * links, estimators and flags that are set; a shell has no function. `undefined` for an operand
+ * type outside the model.
+ */
+const liveOperatorModel = (row: Row): DatabaseOperator | undefined => {
+  const operand = (side: "left" | "right") =>
+    row[side] === null
+      ? null
+      : liveType(
+          text(row[side]),
+          0,
+          row[`${side}ExtensionType`],
+          row[`${side}EnumType`],
+          row[`${side}DomainType`],
+          row[`${side}CompositeType`],
+        );
+  const left = operand("left");
+  const right = operand("right");
+  if (left === undefined || right === undefined || right === null) {
+    return undefined;
+  }
+  const reference = (key: string, value: string) => {
+    const found = row[key] as { name: string; schema: string } | null;
+    return found === null ? {} : { [value]: { name: found.name, schema: found.schema } };
+  };
+  return {
+    ...commentOf(row),
+    definition: {
+      ...reference("function", "postgresql:function"),
+      ...reference("commutator", "postgresql:commutator"),
+      ...reference("negator", "postgresql:negator"),
+      ...reference("restrict", "postgresql:restrict"),
+      ...reference("join", "postgresql:join"),
+      ...(row["hashes"] === true ? { "postgresql:hashes": true } : {}),
+      ...(row["merges"] === true ? { "postgresql:merges": true } : {}),
+    },
+    identity: { name: text(row["name"]), schema: text(row["schema"]) },
+    ...(left === null ? {} : { left: left as unknown as SchemaValue }),
+    right: right as unknown as SchemaValue,
+  };
+};
+
 /** The model of a live user transform (ADR 0073 Decision 2.1): its type, language and the functions it names. */
 const transformModel = (row: Row): DatabaseTransform | undefined => {
   const type = liveType(text(row["type"]), 0, row["extensionType"], row["enumType"]);
@@ -2973,6 +3051,23 @@ const buildModel = (
       .map((row) =>
         unitOf(collection, row, "conversion", conversionModel(row), row["schema"], row["name"]),
       );
+    const operators = rows.operators
+      .filter((row) => !isOmitted(collection, row))
+      .flatMap((row) => {
+        const model = liveOperatorModel(row);
+        return model === undefined
+          ? []
+          : [
+              unitOf(
+                collection,
+                row,
+                "operator",
+                model,
+                row["schema"],
+                `${text(row["name"])}(${row["left"] === null ? "NONE" : text(row["left"])}, ${text(row["right"])})`,
+              ),
+            ];
+      });
     const transforms = rows.transforms
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3066,6 +3161,7 @@ const buildModel = (
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
+      ...(operators.length ? { operators } : {}),
       ...(transforms.length ? { transforms } : {}),
     };
   });

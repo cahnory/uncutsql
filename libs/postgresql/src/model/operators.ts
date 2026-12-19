@@ -445,7 +445,7 @@ export const operatorStatements = (
 };
 
 /** The link keys and the operator each one names, for `operator`. */
-const links = (
+export const operatorLinks = (
   operator: DatabaseOperator,
 ): readonly { readonly key: string; readonly target: string }[] =>
   operator.left === undefined
@@ -471,7 +471,7 @@ const relink = (
   update: (operator: DatabaseOperator, link: string) => DatabaseOperator,
 ): void => {
   for (const [other, item] of operators) {
-    const stale = links(item).filter((link) => link.target === key);
+    const stale = operatorLinks(item).filter((link) => link.target === key);
     if (stale.length > 0) {
       operators.set(
         other,

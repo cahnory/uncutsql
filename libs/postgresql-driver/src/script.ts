@@ -309,6 +309,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         createsLanguage(tokens) ||
         // ADR 0073 Decision 6.3: `CREATE ACCESS METHOD`.
         (second === "access" && third === "method") ||
+        // ADR 0073 Decision 3.1: `CREATE OPERATOR`, not `CLASS` or `FAMILY` (PGC-04).
+        isOperatorStatement(tokens) ||
         // ADR 0073 Decision 5.4: `CREATE [DEFAULT] CONVERSION`.
         second === "conversion" ||
         (second === "default" && third === "conversion") ||
@@ -339,6 +341,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "procedural" && third === "language") ||
         (second === "access" && third === "method") ||
         second === "conversion" ||
+        isOperatorStatement(tokens) ||
         second === "transform" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
@@ -375,7 +378,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "language" ||
         (second === "procedural" && third === "language") ||
         // ADR 0073 Decision 5.4: `ALTER CONVERSION`.
-        second === "conversion"
+        second === "conversion" ||
+        // ADR 0073 Decision 3.1: `ALTER OPERATOR`, not `CLASS` or `FAMILY` (PGC-04).
+        isOperatorStatement(tokens)
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -454,6 +459,18 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
     kind === "transform" ||
     (kind === "constraint" && wordAt(tokens, at + 1) === "trigger")
   );
+};
+
+/**
+ * Whether the statement is `CREATE`, `ALTER` or `DROP OPERATOR`, and not `OPERATOR CLASS` or
+ * `FAMILY` (PGC-04). A schema named `class` or `family` is told by the dot that follows it.
+ */
+const isOperatorStatement = (tokens: readonly Token[]): boolean => {
+  if (wordAt(tokens, 1) !== "operator") {
+    return false;
+  }
+  const third = wordAt(tokens, 2);
+  return (third !== "class" && third !== "family") || isSymbol(tokens[3], ".");
 };
 
 /** Whether the statement is `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` (ADR 0073 Decision 6.1). */

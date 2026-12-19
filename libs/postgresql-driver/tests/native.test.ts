@@ -309,10 +309,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
   [
-    "CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq)",
-    "operator public.===",
-  ],
-  [
     `CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
       OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
     "operator class public.int4_hash2",

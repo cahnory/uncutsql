@@ -293,6 +293,23 @@ const commentSlots = (phase: CommentPhase) => {
           ),
         );
         break;
+      case "CreateOperator":
+        created.add(
+          slot(
+            "operator",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+            JSON.stringify(
+              operation.definition.left === undefined
+                ? null
+                : typeValue(operation.definition.left.type as never, []),
+            ),
+            JSON.stringify(typeValue(operation.definition.right!.type as never, [])),
+          ),
+        );
+        break;
       case "CreateTransform":
         // `CREATE OR REPLACE TRANSFORM` keeps the comment of the transform it replaces.
         if (operation.definition.orReplace !== true) {

@@ -330,6 +330,23 @@ const queries = {
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind = 'm' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // User operators (ADR 0073 Decision 2.1), shells included (oprcode = 0), outside pg_catalog and
+  // not extension members: operands, function, links, estimators, flags, owner and comment.
+  operators: `
+    SELECT n.nspname AS schema, o.oprname AS name,
+      CASE WHEN o.oprleft = 0 THEN NULL ELSE format_type(o.oprleft, NULL) END AS "left",
+      format_type(o.oprright, NULL) AS "right", o.oprcode::oid::regproc::text AS function,
+      o.oprcom::regoperator::text AS commutator, o.oprnegate::regoperator::text AS negator,
+      o.oprrest::oid::regproc::text AS restrict, o.oprjoin::oid::regproc::text AS "join",
+      o.oprcanmerge AS merges, o.oprcanhash AS hashes,
+      NULLIF(pg_get_userbyid(o.oprowner), current_user) AS owner,
+      obj_description(o.oid, 'pg_operator') AS comment
+    FROM pg_operator o
+    JOIN pg_namespace n ON n.oid = o.oprnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e')
+    ORDER BY 1, 2, 3, 4`,
   // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
   // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
   // collation and operator class of each element.

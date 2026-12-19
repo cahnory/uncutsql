@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
+  operatorKey,
   policyKey,
   ruleKey,
   schemaValueEqual,
@@ -19,6 +20,7 @@ import type {
   DatabaseIndex,
   DatabaseMigration,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -61,7 +63,13 @@ import {
   orderExtensions,
 } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
-import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
+import {
+  calledFunctionKeys,
+  calledOperatorKeys,
+  functionDependents,
+  operatorDependents,
+} from "../model/function-calls.ts";
+import type { FunctionDependent } from "../model/function-calls.ts";
 import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
@@ -90,6 +98,7 @@ import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
 import { languageFunctionNames } from "../model/languages.ts";
 import { materializedPropertyStatements } from "../model/materialized-views.ts";
+import { isOperatorFunction, operatorFunctions } from "../model/operators.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
@@ -206,6 +215,7 @@ import {
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
+import { operatorName, operatorOperations } from "./operators.ts";
 import { attachOperation } from "./partition-indexes.ts";
 import type { AttachedCreate } from "./partition-indexes.ts";
 import {
@@ -1850,7 +1860,17 @@ export const lowerMigration = (
         )
         .map(([key]) => key),
     );
-    const dependents = functionDependents(before);
+    // ADR 0073 Decision 2.5: the operators dropped or recreated are "gone" like functions, with the
+    // stored expressions that use them as dependents, keyed by operator key.
+    const operators = operatorOperations({
+      after: after.operators ?? [],
+      before: before.operators ?? [],
+    });
+    const beforeOperators = before.operators ?? [];
+    const dependents = new Map<string, readonly FunctionDependent[]>([
+      ...functionDependents(before),
+      ...operatorDependents(before),
+    ]);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
         (dependent.kind === "function argument default" ||
@@ -1881,6 +1901,8 @@ export const lowerMigration = (
     const lateFunctionDrops = [...removedFunctions.keys()].filter(
       (key) => !earlyFunctionDrops.has(key),
     );
+    // Operators go before every function (phase 6a), once their dependents are released.
+    operators.gone.forEach((key) => earlyFunctionDrops.add(key));
     /**
      * Functions changed in place; `true` when the change can change results. Those in
      * `alteredFunctions` are written with `ALTER` (their actions, and whether the owner changes),
@@ -1923,7 +1945,10 @@ export const lowerMigration = (
     const callsTo = (node: unknown, keys: ReadonlySet<string>): readonly string[] =>
       keys.size === 0
         ? []
-        : [...calledFunctionKeys(node, beforeFunctions)].filter((key) => keys.has(key));
+        : [
+            ...calledFunctionKeys(node, beforeFunctions),
+            ...calledOperatorKeys(node, beforeOperators),
+          ].filter((key) => keys.has(key));
     /** Function key → the dependents rebuilt for it, named for `FunctionDependentsRebuilt`. */
     const rebuiltDependents = new Map<string, string[]>();
     /** Function keys whose rebuilt dependents include a recomputed generated column. */
@@ -4365,6 +4390,53 @@ export const lowerMigration = (
       statements: afterStatements,
     });
 
+    {
+      // ADR 0073 Decision 2.5: what this migration cannot place around an operator it changes.
+      const refused: MigrationDiagnostic[] = [];
+      const operatorId = (item: DatabaseOperator) => resolvedIdentity(item.identity);
+      for (const item of operators.standaloneShells) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator ${operatorName(item)} is a shell no operator written in this migration creates: PostgreSQL has no statement that creates a shell alone, only the COMMUTATOR or NEGATOR clause of a full operator`,
+          table: operatorId(item),
+        });
+      }
+      for (const item of operators.kept) {
+        const named = operatorFunctions(item)
+          .flatMap(({ ref, types }) =>
+            beforeFunctions.filter((fn) => isOperatorFunction(fn, ref, types)),
+          )
+          .find((fn) => earlyFunctionDrops.has(functionKey(fn)));
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Operator ${operatorName(item)} runs function ${functionText(named)}, which this migration recreates before it can change the operator; change them in separate migrations`,
+            table: operatorId(item),
+          });
+        }
+      }
+      const beforeByKey = new Map(beforeOperators.map((item) => [operatorKey(item), item]));
+      for (const key of operators.gone) {
+        for (const dependent of dependents.get(key) ?? []) {
+          if (
+            dependent.kind === "domain constraint" ||
+            dependent.kind === "domain default" ||
+            dependent.kind === "function argument default" ||
+            dependent.kind === "function body" ||
+            dependent.kind === "partition key"
+          ) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Operator ${operatorName(beforeByKey.get(key)!)} is used by a ${dependent.kind} of ${label(dependent.identity)}, which this migration cannot rebuild around the operator; change them in separate migrations`,
+              table: resolvedIdentity(dependent.identity),
+            });
+          }
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // Languages (ADR 0073 Decision 2.5): written with the functions, dropped with them.
     const languages = languageOperations({ procedures, statements: afterStatements });
     {
@@ -4935,6 +5007,8 @@ export const lowerMigration = (
     drop([...identityDrops, ...earlyColumnDrops]);
     // A conversion goes before its function and its schema.
     operations.push(...conversions.drops);
+    // An operator goes after its dependents and before its functions and types.
+    operations.push(...operators.drops);
     // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
     // created after phase 12 creates them (`lateFunctionKeys`).
     const lateFunctions = lateFunctionKeys(beforeFunctions);
@@ -5315,6 +5389,33 @@ export const lowerMigration = (
     // A conversion is created after the conversion drops and any recreated function, so a
     // conversion the planner recreates under the same name is not created before its drop.
     operations.push(...conversions.creates);
+    // An operator follows the functions and types it names (a function that reads relations
+    // is created last, so its operator is).
+    {
+      const runsLate = [...afterFunctions.values()].some(
+        (fn) =>
+          lateAfter.has(functionKey(fn)) &&
+          [...operators.created].some((key) => {
+            const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
+            return (
+              item !== undefined &&
+              operatorFunctions(item).some(({ ref, types }) => isOperatorFunction(fn, ref, types))
+            );
+          }),
+      );
+      (runsLate ? lateCreates : operations).push(...operators.creates);
+      for (const key of operators.gone) {
+        const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
+        const rebuilt = rebuiltDependents.get(key);
+        if (item !== undefined && rebuilt !== undefined) {
+          warnings.push({
+            code: "FunctionDependentsRebuilt",
+            message: `Operator ${operatorName(item)} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
+            table: resolvedIdentity(item.identity),
+          });
+        }
+      }
+    }
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
@@ -5661,6 +5762,7 @@ export const lowerMigration = (
             ...[...transforms.writes.values()].map(({ operation }) => operation),
             ...methods.creates,
             ...conversions.creates,
+            ...operators.creates,
             ...[...methods.recreates.values()].map((item) => item.create),
           ],
           writtenTriggers: triggerCreates,

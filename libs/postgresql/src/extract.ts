@@ -991,6 +991,26 @@ const assignment = (
         : [],
     ),
   );
+  // An operator is written with the function it runs, after it (Decision 3 of ADR 0073); an `ALTER` or
+  // `DROP` finds it by the signature it is written with.
+  const operatorId = (
+    name: string,
+    schemaName: string | undefined,
+    left: { readonly type: unknown } | undefined,
+    right: { readonly type: unknown } | undefined,
+  ) => JSON.stringify([key(name, schemaName), left?.type ?? null, right?.type ?? null]);
+  const operators = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateOperator" && item.function !== undefined
+        ? [
+            [
+              operatorId(item.name, item.schema, item.left, item.right),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
   // A transform is written with the function it runs; the position keeps the last one a clause names.
   const transforms = new Map(
     statements.flatMap((item, at) => {
@@ -1145,8 +1165,20 @@ const assignment = (
       case "AlterOperatorSet":
       case "AlterOperatorSetSchema":
       case "CreateOperator":
-      case "DropOperator":
-        return category("5-functions");
+        return (
+          operators.get(
+            operatorId(statement.name, statement.schema, statement.left, statement.right),
+          ) ?? category("5-functions")
+        );
+      case "DropOperator": {
+        const [first] = statement.operators;
+        return (
+          (first === undefined
+            ? undefined
+            : operators.get(operatorId(first.name, first.schema, first.left, first.right))) ??
+          category("5-functions")
+        );
+      }
       // A cast follows its function and its types.
       case "CreateCast":
       case "DropCast":

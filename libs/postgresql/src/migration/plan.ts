@@ -70,6 +70,12 @@ import type {
 } from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { AlterLanguageOwner, CreateLanguage } from "../codecs/language.ts";
+import type {
+  AlterOperatorOwner,
+  AlterOperatorSet,
+  CreateOperator,
+  OperatorSignature,
+} from "../codecs/operator.ts";
 import type { AlterPolicyChange, CreatePolicy } from "../codecs/policy.ts";
 import type { CreateRule } from "../codecs/rule.ts";
 import type {
@@ -247,6 +253,12 @@ export type MigrationOperation =
   | { readonly _tag: "AlterConversion"; readonly statement: AlterConversionOwner }
   /** Never `IF EXISTS` or `CASCADE`; before its function and schema are dropped. */
   | { readonly _tag: "DropConversion"; readonly name: string; readonly schema: string }
+  /** `CREATE OPERATOR`, after the functions and types it names (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateOperator"; readonly definition: CreateOperator }
+  /** `ALTER OPERATOR … SET (…)` or `… OWNER TO`, as PostgreSQL changes an operator in place. */
+  | { readonly _tag: "AlterOperator"; readonly statement: AlterOperatorOwner | AlterOperatorSet }
+  /** Never `IF EXISTS` or `CASCADE`; after its dependents, before its functions and types. */
+  | { readonly _tag: "DropOperator"; readonly operator: OperatorSignature }
   /** `CREATE LANGUAGE`, or `CREATE OR REPLACE LANGUAGE` when `definition.orReplace` (ADR 0073 Decision 6.1). */
   | { readonly _tag: "CreateLanguage"; readonly definition: CreateLanguage }
   /** `ALTER LANGUAGE … OWNER TO`. */
