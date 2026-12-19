@@ -1,5 +1,18 @@
 # @uncutsql/sqlite
 
+## 0.13.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that SQLite does not model, rules, policies, event triggers and statistics, with `UnsupportedRule`, `UnsupportedPolicy`, `UnsupportedEventTrigger` and `UnsupportedStatistics`.
+
+  Breaking: `MigrationDiagnostic.code` gains those four codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.12.1
 
 ### Patch Changes
