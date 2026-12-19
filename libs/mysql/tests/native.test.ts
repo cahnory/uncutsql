@@ -67,6 +67,7 @@ import {
   yearFits,
   yearRefusals,
   zeroDateTypes,
+  zeroLengthTypes,
 } from "./native/semantic.ts";
 import {
   externalCluster,
@@ -1026,7 +1027,7 @@ native(
 );
 
 native(
-  "semantic probe 4: decimal(5, 2) bounds, and float and double refuse beyond their range",
+  "semantic probe 4: decimal(5, 2) bounds, and float and double refuse overflow and non-finite text",
   async () => {
     await server.withDatabase(async (client) => {
       for (const [literal, expected] of decimalFits) {
@@ -1041,6 +1042,17 @@ native(
     });
   },
 );
+
+native("semantic probe 4b: CHAR(0) and VARCHAR(0) store only the empty text", async () => {
+  await server.withDatabase(async (client) => {
+    for (const type of zeroLengthTypes) {
+      assert.equal(await store(client, type, ""), "", type);
+      for (const value of ["x", "😀"]) {
+        await assert.rejects(store(client, type, value), Error, `${type} ${value}`);
+      }
+    }
+  });
+});
 
 native("enum and set labels in the model are the labels MySQL returns", async () => {
   const columns = [

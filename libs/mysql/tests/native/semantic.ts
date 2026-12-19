@@ -75,11 +75,20 @@ export const decimalFits: readonly (readonly [string, string])[] = [
 ];
 export const decimalRefusals: readonly string[] = ["1000", "999.995"];
 
-/** Probe 4: values beyond the range of `float` and `double`. */
+/** Probe 4: overflow and non-finite text that `float` and `double` refuse. */
 export const realRefusals: readonly (readonly [string, string])[] = [
   ["float", "1e39"],
   ["double", "1e309"],
+  ["float", "NaN"],
+  ["float", "Infinity"],
+  ["float", "-Infinity"],
+  ["double", "NaN"],
+  ["double", "Infinity"],
+  ["double", "-Infinity"],
 ];
+
+/** Probe 4b: MySQL accepts these declarations, but they store only the empty text. */
+export const zeroLengthTypes = ["char(0)", "varchar(0)"] as const;
 
 /** Probe 5: the temporal values the server accepts and refuses. */
 export const timeFits: readonly (readonly [string, string])[] = [

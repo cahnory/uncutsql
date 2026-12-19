@@ -103,8 +103,10 @@ const cases: readonly (readonly [string, SemanticValueDomain])[] = [
   ["date", date],
   ["datetime", timestamp],
   ["timestamp", timestamp],
-  ["char(10)", text],
-  ["varchar(20)", text],
+  ["char(0)", { kind: "text", values: [""] }],
+  ["char(10)", { kind: "text", maxLength: 10 }],
+  ["varchar(0)", { kind: "text", values: [""] }],
+  ["varchar(20)", { kind: "text", maxLength: 20 }],
   ["tinytext", text],
   ["text", text],
   ["mediumtext", text],
@@ -125,6 +127,30 @@ test("every TypeNameKey resolves to its ADR 0011 domain, with and without unsign
     const type = model(source);
     assert.deepEqual(resolveColumnType(restored(type)), strict(domain), source);
     assert.deepEqual(resolveColumnType(type), strict(domain), source);
+  }
+});
+
+test("ADR 0065 limits: sized text uses code points, byte text has no limit, reals are finite", () => {
+  for (const source of ["char(0)", "varchar(0)"]) {
+    assert.deepEqual(
+      resolveColumnType(model(source)),
+      strict({ kind: "text", values: [""] }),
+      source,
+    );
+  }
+  assert.deepEqual(resolveColumnType(model("char(255)")), strict({ kind: "text", maxLength: 255 }));
+  assert.deepEqual(
+    resolveColumnType(model("varchar(65535)")),
+    strict({ kind: "text", maxLength: 65_535 }),
+  );
+  for (const source of ["tinytext", "text", "mediumtext", "longtext"]) {
+    assert.deepEqual(resolveColumnType(model(source)), strict(text), source);
+  }
+  for (const source of ["float", "float(25)", "double", "double precision"]) {
+    const declared = resolveColumnType(model(source)).type.declared;
+    assert.ok(declared.status === "known" && declared.value !== null, source);
+    assert.equal(declared.value.kind, "real", source);
+    assert.equal("nonFinite" in declared.value, false, source);
   }
 });
 

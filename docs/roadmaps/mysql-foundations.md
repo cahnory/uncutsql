@@ -52,7 +52,7 @@ Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                  |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                  |
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                  |
-| MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ⬜ Todo                  |
+| MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                  |
 | MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ⬜ Todo                  |
 | MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ⬜ Todo                  |
 | MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ⬜ Todo                  |
@@ -73,7 +73,7 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1 done
+    class F1,F10 done
     class F2 active
 ```
 
@@ -193,8 +193,10 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 
 ### MYF-10 — Type limits
 
-- [ ] `maxLength` for `CHAR(n)` and `VARCHAR(n)`; none for the byte-limited text types; no non-finite numbers for `FLOAT` and `DOUBLE` (ADR 0065 Decision 9).
-- [ ] Check integer and `DECIMAL` limits through the contract, the Zod and Effect output, in `apps/demo/tests/codegen-mysql.test.ts`.
+- [x] `maxLength` for `CHAR(n)` and `VARCHAR(n)`; none for the byte-limited text types; no non-finite numbers for `FLOAT` and `DOUBLE` (ADR 0065 Decision 9).
+- [x] Check integer and `DECIMAL` limits through the contract, the Zod and Effect output, in `apps/demo/tests/codegen-mysql.test.ts`.
+
+**Status (2026-12-19): done.** `CHAR` and `VARCHAR` now carry their code-point `maxLength`; zero lengths use the exact empty-text value domain, byte-limited text keeps no limit, and `FLOAT`/`DOUBLE` keep `nonFinite` absent. The demo generates Zod as well as Effect and checks the contract, integer and `DECIMAL` limits, code-point and zero-length boundaries, and refusal of `NaN` and both infinities. Native probes 4 and 4b pass for non-finite refusal and zero-length storage. `@uncutsql/mysql` passed 577 tests with 192 native tests explicitly skipped (`UNCUTSQL_MYSQL=off`); `apps/demo/tests/codegen-mysql.test.ts` passed all 3 tests, and typecheck, lint and format are green.
 
 **Acceptance:** the MySQL demo's generated Zod and Effect schemas reject a too-long `VARCHAR` value and a non-finite double.
 **Depends on:** MYF-01
