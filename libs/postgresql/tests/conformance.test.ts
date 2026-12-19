@@ -194,6 +194,66 @@ const alterCollation = {
   ],
   rejected: ["ALTER COLLATION c", "ALTER COLLATION c RENAME d", "ALTER TYPE c REFRESH VERSION"],
 };
+const alterSchema = {
+  accepted: [
+    "ALTER SCHEMA a RENAME TO b",
+    `alter schema "A" rename to "B"`,
+    "ALTER SCHEMA a OWNER TO alice",
+    "ALTER SCHEMA a OWNER TO SESSION_USER",
+  ],
+  rejected: [
+    "ALTER SCHEMA",
+    "ALTER SCHEMA a",
+    "ALTER SCHEMA a RENAME b",
+    "ALTER SCHEMA a SET SCHEMA b",
+    "ALTER SCHEMA s.a RENAME TO b",
+  ],
+};
+const alterView = {
+  accepted: [
+    "ALTER VIEW v ALTER COLUMN a SET DEFAULT 0",
+    "alter view if exists s.v alter a drop default",
+    "ALTER VIEW v OWNER TO CURRENT_USER",
+    "ALTER VIEW v RENAME a TO b",
+    "ALTER VIEW v RENAME TO w",
+    "ALTER VIEW v SET SCHEMA s",
+    "ALTER VIEW v SET (security_barrier = true, check_option = local)",
+    "ALTER VIEW v RESET (check_option)",
+  ],
+  rejected: [
+    "ALTER VIEW v",
+    "ALTER VIEW v RENAME w",
+    "ALTER VIEW v ALTER a SET DEFAULT",
+    "ALTER VIEW v SET SCHEMA",
+    "ALTER VIEW v OWNER TO a, SET (security_barrier)",
+    "ALTER TABLE v RENAME TO w",
+  ],
+};
+const alterMaterializedView = {
+  accepted: [
+    "ALTER MATERIALIZED VIEW v SET (fillfactor = 70), CLUSTER ON i",
+    "alter materialized view if exists s.v set without cluster",
+    "ALTER MATERIALIZED VIEW v ALTER COLUMN a SET STATISTICS 100, ALTER b SET STORAGE EXTERNAL, ALTER b SET COMPRESSION pglz",
+    "ALTER MATERIALIZED VIEW v ALTER a SET (n_distinct = 10), ALTER a RESET (n_distinct)",
+    "ALTER MATERIALIZED VIEW v SET ACCESS METHOD DEFAULT, SET TABLESPACE t, RESET (fillfactor), OWNER TO CURRENT_USER",
+    "ALTER MATERIALIZED VIEW v RENAME a TO b",
+    "ALTER MATERIALIZED VIEW v RENAME TO w",
+    "ALTER MATERIALIZED VIEW v SET SCHEMA s",
+    "ALTER MATERIALIZED VIEW v DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW s.v NO DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW ALL IN TABLESPACE a OWNED BY u, CURRENT_USER SET TABLESPACE b NOWAIT",
+  ],
+  rejected: [
+    "ALTER MATERIALIZED VIEW v",
+    "ALTER MATERIALIZED VIEW v RENAME w",
+    "ALTER MATERIALIZED VIEW v RENAME TO w, SET SCHEMA s",
+    "ALTER MATERIALIZED VIEW v SET (fillfactor = 70), RENAME TO w",
+    "ALTER MATERIALIZED VIEW IF EXISTS v DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW v DEPENDS ON EXTENSION e, CLUSTER ON i",
+    "ALTER MATERIALIZED VIEW v ADD COLUMN a integer",
+    "ALTER VIEW v RENAME TO w",
+  ],
+};
 const dropCollation = {
   accepted: [
     "DROP COLLATION c",
@@ -274,41 +334,80 @@ const dropType = {
   rejected: ["DROP TYPE", "DROP TYPE a,", "DROP TYPE IF t", "DROP VIEW v"],
 };
 const dropSchema = {
-  accepted: ["DROP SCHEMA s", `drop schema "S"`],
-  rejected: ["DROP SCHEMA", "DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP TYPE s"],
+  accepted: [
+    "DROP SCHEMA s",
+    `drop schema "S"`,
+    "DROP SCHEMA IF EXISTS a, s CASCADE",
+    "DROP SCHEMA a RESTRICT",
+  ],
+  rejected: [
+    "DROP SCHEMA",
+    "DROP SCHEMA a,",
+    "DROP SCHEMA IF s",
+    "DROP SCHEMA s CASCADE RESTRICT",
+    "DROP TYPE s",
+  ],
 };
 const dropExtension = {
-  accepted: ["DROP EXTENSION citext", `drop extension "uuid-ossp"`],
-  rejected: ["DROP EXTENSION", "DROP EXTENSION IF EXISTS e", "DROP EXTENSION a, b", "DROP TYPE e"],
+  accepted: [
+    "DROP EXTENSION citext",
+    `drop extension "uuid-ossp"`,
+    "DROP EXTENSION IF EXISTS a, b CASCADE",
+    "DROP EXTENSION a RESTRICT",
+  ],
+  rejected: ["DROP EXTENSION", "DROP EXTENSION a,", "DROP TYPE e"],
 };
 const alterExtension = {
-  accepted: ["ALTER EXTENSION citext UPDATE TO '1.8'", `alter extension "uuid-ossp" update to v2`],
-  rejected: ["ALTER EXTENSION e UPDATE", "ALTER EXTENSION e SET SCHEMA s", "ALTER TABLE e"],
+  accepted: [
+    "ALTER EXTENSION citext UPDATE TO '1.8'",
+    `alter extension "uuid-ossp" update to v2`,
+    "ALTER EXTENSION e UPDATE",
+    "ALTER EXTENSION e SET SCHEMA s",
+    "ALTER EXTENSION e ADD TABLE t",
+    "ALTER EXTENSION e DROP FUNCTION s.f(int, VARIADIC text[])",
+    "ALTER EXTENSION e ADD AGGREGATE a(*)",
+    "ALTER EXTENSION e ADD CAST (int AS text)",
+    "ALTER EXTENSION e DROP OPERATOR s.=== (NONE, int)",
+    "ALTER EXTENSION e ADD OPERATOR CLASS c USING btree",
+    "ALTER EXTENSION e ADD PROCEDURAL LANGUAGE l",
+    "ALTER EXTENSION e ADD TRANSFORM FOR int LANGUAGE plpgsql",
+    "ALTER EXTENSION e ADD TEXT SEARCH CONFIGURATION s.c",
+  ],
+  rejected: [
+    "ALTER EXTENSION e ADD",
+    "ALTER EXTENSION e ADD INDEX i",
+    "ALTER EXTENSION e ADD AGGREGATE a",
+    "ALTER EXTENSION e UPDATE TO",
+    "ALTER TABLE e",
+  ],
 };
 const dropSequence = {
-  accepted: ["DROP SEQUENCE s RESTRICT", `drop sequence a."S", t restrict`],
-  rejected: [
+  accepted: [
+    "DROP SEQUENCE s RESTRICT",
+    `drop sequence a."S", t restrict`,
     "DROP SEQUENCE s",
     "DROP SEQUENCE s CASCADE",
     "DROP SEQUENCE IF EXISTS s RESTRICT",
-    "DROP VIEW v",
   ],
+  rejected: ["DROP SEQUENCE", "DROP SEQUENCE s CASCADE RESTRICT", "DROP VIEW v"],
 };
-const dropFunction = {
+const dropRoutine = (word: string) => ({
   accepted: [
-    "DROP FUNCTION f() RESTRICT",
-    "drop function s.f(int, character varying), g(public.e[]) restrict",
+    `DROP ${word} f() RESTRICT`,
+    `drop ${word.toLowerCase()} s.f(int, character varying), g(public.e[]) restrict`,
+    `DROP ${word} f`,
+    `DROP ${word} f() CASCADE`,
+    `DROP ${word} IF EXISTS f(IN a int, OUT b text), g`,
   ],
   rejected: [
-    "DROP FUNCTION f()",
-    "DROP FUNCTION f RESTRICT",
-    "DROP FUNCTION f(a int) RESTRICT",
-    "DROP FUNCTION f(IN int) RESTRICT",
-    "DROP FUNCTION IF EXISTS f() RESTRICT",
-    "DROP FUNCTION f() CASCADE",
+    `DROP ${word}`,
+    `DROP ${word} f() CASCADE RESTRICT`,
+    `DROP ${word} IF f`,
+    `DROP ${word} f(`,
     "DROP VIEW v",
   ],
-};
+});
+const dropFunction = dropRoutine("FUNCTION");
 const dropIndex = {
   accepted: [
     "DROP INDEX i",
@@ -322,12 +421,231 @@ const dropIndex = {
   rejected: ["DROP INDEX", "DROP INDEX i CASCADE RESTRICT", "DROP INDEX IF i", "DROP VIEW v"],
 };
 const dropTrigger = {
-  accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
-  rejected: ["DROP TRIGGER x", "DROP TRIGGER IF EXISTS x ON t", "DROP TRIGGER x ON t CASCADE"],
+  accepted: [
+    "DROP TRIGGER x ON t",
+    `drop trigger "X" on s.t`,
+    "DROP TRIGGER IF EXISTS x ON t",
+    "DROP TRIGGER x ON t CASCADE",
+    "DROP TRIGGER IF EXISTS x ON s.t RESTRICT",
+  ],
+  rejected: [
+    "DROP TRIGGER x",
+    "DROP TRIGGER IF x ON t",
+    "DROP TRIGGER x ON t CASCADE RESTRICT",
+    "DROP TRIGGER x, y ON t",
+    "DROP TRIGGER ON t",
+  ],
+};
+const alterEventTrigger = {
+  accepted: [
+    "ALTER EVENT TRIGGER x DISABLE",
+    "alter event trigger x enable",
+    "ALTER EVENT TRIGGER x ENABLE REPLICA",
+    "ALTER EVENT TRIGGER x ENABLE ALWAYS",
+    "ALTER EVENT TRIGGER x OWNER TO u",
+    "ALTER EVENT TRIGGER x OWNER TO CURRENT_USER",
+    `ALTER EVENT TRIGGER "X" RENAME TO "Y"`,
+  ],
+  rejected: [
+    "ALTER EVENT TRIGGER x",
+    "ALTER EVENT TRIGGER x ENABLE REPLICA ALWAYS",
+    "ALTER EVENT TRIGGER x RENAME y",
+    "ALTER EVENT TRIGGER x OWNER TO",
+    "ALTER EVENT TRIGGER IF EXISTS x DISABLE",
+    "ALTER EVENT TRIGGER s.x DISABLE",
+  ],
+};
+const createPolicy = {
+  accepted: [
+    "CREATE POLICY p ON t",
+    "create policy p on s.t as restrictive for update to a, public using (a > 1) with check (b)",
+    "CREATE POLICY p ON t AS PERMISSIVE FOR ALL TO current_role, session_user USING (true)",
+    "CREATE POLICY p ON t FOR INSERT WITH CHECK (true)",
+  ],
+  rejected: [
+    "CREATE POLICY p",
+    "CREATE POLICY p ON t AS",
+    "CREATE POLICY p ON t FOR TRUNCATE",
+    "CREATE POLICY p ON t TO",
+    "CREATE POLICY p ON t USING true",
+    "CREATE POLICY p ON t WITH CHECK",
+    "CREATE POLICY p ON t USING (a) TO r",
+    "CREATE POLICY p ON t FOR INSERT USING (true)",
+    "CREATE POLICY p ON t FOR SELECT WITH CHECK (true)",
+    "CREATE POLICY p ON t FOR DELETE WITH CHECK (true)",
+  ],
+};
+const alterPolicy = {
+  accepted: [
+    "ALTER POLICY p ON t RENAME TO q",
+    'alter policy "P" on s.t rename to "Q"',
+    "ALTER POLICY p ON t",
+    "ALTER POLICY p ON t TO PUBLIC USING (a > 1) WITH CHECK (a > 2)",
+  ],
+  rejected: [
+    "ALTER POLICY p RENAME TO q",
+    "ALTER POLICY p ON t RENAME q",
+    "ALTER POLICY p ON t USING true",
+    "ALTER POLICY p ON t RENAME TO q USING (true)",
+  ],
+};
+const dropPolicy = {
+  accepted: [
+    "DROP POLICY p ON t",
+    "DROP POLICY IF EXISTS p ON s.t CASCADE",
+    "DROP POLICY p ON t RESTRICT",
+  ],
+  rejected: [
+    "DROP POLICY p",
+    "DROP POLICY IF p ON t",
+    "DROP POLICY p ON t CASCADE RESTRICT",
+    "DROP POLICY p, q ON t",
+  ],
+};
+const createStatistics = {
+  accepted: [
+    "CREATE STATISTICS st ON a, b FROM t",
+    "create statistics if not exists s.st (ndistinct, mcv) on a, (b + 1) from only s.t",
+    "CREATE STATISTICS ON (a + b) FROM t",
+    "CREATE STATISTICS (dependencies) ON lower(a), b FROM t",
+  ],
+  rejected: [
+    "CREATE STATISTICS",
+    "CREATE STATISTICS st ON FROM t",
+    "CREATE STATISTICS st ON a, b",
+    "CREATE STATISTICS st (foo) ON a, b FROM t",
+    "CREATE STATISTICS st () ON a, b FROM t",
+    "CREATE STATISTICS st ON a, b + 1 FROM t",
+    "CREATE STATISTICS st ON t.a, b FROM t",
+    "CREATE STATISTICS st ON a, b FROM t, u",
+  ],
+};
+const alterStatistics = {
+  accepted: [
+    "ALTER STATISTICS st RENAME TO q",
+    "alter statistics s.st owner to current_user",
+    "ALTER STATISTICS st SET SCHEMA s",
+    "ALTER STATISTICS st SET STATISTICS 100",
+    "ALTER STATISTICS IF EXISTS st SET STATISTICS DEFAULT",
+  ],
+  rejected: [
+    "ALTER STATISTICS",
+    "ALTER STATISTICS st",
+    "ALTER STATISTICS st RENAME q",
+    "ALTER STATISTICS IF EXISTS st RENAME TO q",
+    "ALTER STATISTICS st SET STATISTICS",
+    "ALTER STATISTICS st SET STATISTICS 3000000000",
+  ],
+};
+const dropStatistics = {
+  accepted: [
+    "DROP STATISTICS st",
+    "DROP STATISTICS IF EXISTS st, s.q CASCADE",
+    "DROP STATISTICS st RESTRICT",
+  ],
+  rejected: ["DROP STATISTICS", "DROP STATISTICS IF st", "DROP STATISTICS st CASCADE RESTRICT"],
+};
+const createRule = {
+  accepted: [
+    "CREATE RULE r AS ON INSERT TO t DO NOTHING",
+    "create or replace rule r as on update to s.t where new.a > old.a do instead nothing",
+    "CREATE RULE r AS ON DELETE TO t DO ALSO INSERT INTO l VALUES (old.a)",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO (NOTIFY c, 'p'; SELECT 1;)",
+    "CREATE RULE r AS ON INSERT TO t DO (;)",
+  ],
+  rejected: [
+    "CREATE RULE r ON INSERT TO t DO NOTHING",
+    "CREATE RULE r AS ON TRUNCATE TO t DO NOTHING",
+    "CREATE RULE r AS ON INSERT TO t DO",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO MERGE INTO l USING u ON true WHEN MATCHED THEN DELETE",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO CREATE TABLE z (a int)",
+    "CREATE RULE r AS ON INSERT TO t DO NOTIFY",
+    "NOTIFY c",
+  ],
+};
+const alterRule = {
+  accepted: ["ALTER RULE r ON t RENAME TO q", 'alter rule "R" on s.t rename to "Q"'],
+  rejected: ["ALTER RULE r ON t", "ALTER RULE r RENAME TO q", "ALTER RULE r ON t RENAME q"],
+};
+const dropRule = {
+  accepted: [
+    "DROP RULE r ON t",
+    "DROP RULE IF EXISTS r ON s.t CASCADE",
+    "DROP RULE r ON t RESTRICT",
+  ],
+  rejected: [
+    "DROP RULE r",
+    "DROP RULE IF r ON t",
+    "DROP RULE r ON t CASCADE RESTRICT",
+    "DROP RULE r, q ON t",
+  ],
+};
+const dropEventTrigger = {
+  accepted: [
+    "DROP EVENT TRIGGER x",
+    "drop event trigger if exists x cascade",
+    "DROP EVENT TRIGGER x RESTRICT",
+  ],
+  rejected: [
+    "DROP EVENT TRIGGER",
+    "DROP EVENT TRIGGER x CASCADE RESTRICT",
+    "DROP EVENT TRIGGER x, y",
+    "DROP EVENT TRIGGER s.x",
+    "DROP TRIGGER x",
+  ],
+};
+const createEventTrigger = {
+  accepted: [
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
+    "create event trigger t on login execute procedure s.f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_end WHEN TAG IN ('CREATE TABLE', 'DROP TABLE') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON sql_drop WHEN tag IN ('x') EXECUTE FUNCTION f()",
+  ],
+  rejected: [
+    "CREATE EVENT TRIGGER t ON ddl_command_start",
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f(1)",
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN () EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN (x) EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN ('x') AND EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t EXECUTE FUNCTION f()",
+    "CREATE OR REPLACE EVENT TRIGGER t ON login EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON nope EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON login WHEN other IN ('a') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON login WHEN tag IN ('a') AND tag IN ('b') EXECUTE FUNCTION f()",
+  ],
+};
+const alterTrigger = {
+  accepted: [
+    "ALTER TRIGGER x ON t RENAME TO y",
+    `alter trigger "X" on s."T" rename to "Y"`,
+    "ALTER TRIGGER x ON s.t DEPENDS ON EXTENSION e",
+    "ALTER TRIGGER x ON t NO DEPENDS ON EXTENSION e",
+  ],
+  rejected: [
+    "ALTER TRIGGER x",
+    "ALTER TRIGGER x ON t",
+    "ALTER TRIGGER x ON t RENAME y",
+    "ALTER TRIGGER x ON t RENAME TO",
+    "ALTER TRIGGER x ON t DEPENDS ON EXTENSION",
+    "ALTER TRIGGER IF EXISTS x ON t RENAME TO y",
+    "ALTER TRIGGER x ON t OWNER TO u",
+  ],
 };
 const dropView = {
-  accepted: ["DROP VIEW v", "drop materialized view s.m"],
-  rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP INDEX i"],
+  accepted: [
+    "DROP VIEW v",
+    "drop materialized view s.m",
+    "DROP VIEW IF EXISTS v, s.w CASCADE",
+    "DROP VIEW v RESTRICT",
+  ],
+  rejected: [
+    "DROP VIEW",
+    "DROP VIEW IF v",
+    "DROP VIEW v,",
+    "DROP VIEW v CASCADE RESTRICT",
+    "DROP INDEX i",
+  ],
 };
 const dropTable = {
   accepted: [
@@ -407,6 +725,20 @@ const deleteStatement = {
     "DELETE FROM t RETURNING WITH (NEW AS n, OLD AS o) o.*, n.a",
   ],
   rejected: ["DELETE t", "DELETE FROM t RETURNING", "DELETE FROM t USING a,", "DELETE FROM"],
+};
+const refreshMaterializedView = {
+  accepted: [
+    "REFRESH MATERIALIZED VIEW v",
+    "REFRESH MATERIALIZED VIEW s.v WITH NO DATA",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY v WITH DATA",
+  ],
+  rejected: [
+    "REFRESH MATERIALIZED VIEW",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY v WITH NO DATA",
+    "REFRESH VIEW v",
+    "REFRESH MATERIALIZED VIEW v WITH",
+    "REFRESH MATERIALIZED VIEW a, b",
+  ],
 };
 const truncate = {
   accepted: [
@@ -505,7 +837,7 @@ const commentOn = {
     "COMMENT ON TABLE s.t IS NULL",
     "comment on function f(in a int) is $$x$$",
   ],
-  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
+  rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON THING t IS 'x'", "CREATE TABLE t ()"],
 };
 const createType = {
   accepted: [
@@ -527,10 +859,34 @@ const declareExternalType = {
   rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
 };
 
+/** The fixture of `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`, one codec under three words. */
+const alterRoutine = (word: string) => ({
+  accepted: [
+    `ALTER ${word} f(INTEGER) SECURITY DEFINER RESTRICT`,
+    `ALTER ${word} s.f(IN a TEXT, OUT b INTEGER) SET work_mem TO DEFAULT RESET ALL`,
+    `ALTER ${word} f RENAME TO g`,
+    `ALTER ${word} f(INTEGER) OWNER TO CURRENT_USER`,
+    `ALTER ${word} f() SET SCHEMA s`,
+    `ALTER ${word} f NO DEPENDS ON EXTENSION e`,
+  ],
+  rejected: [
+    "CREATE FUNCTION f()",
+    `ALTER ${word} f`,
+    `ALTER ${word} f SECURITY DEFINER EXTERNAL SECURITY INVOKER`,
+    `ALTER ${word} IF EXISTS f SECURITY DEFINER`,
+    `ALTER ${word} f RENAME TO g RESTRICT`,
+  ],
+});
+
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterDomain,
+  alterEventTrigger,
   alterExtension,
+  alterMaterializedView,
+  alterPolicy,
+  alterRule,
+  alterSchema,
   alterSequence: {
     accepted: [
       "ALTER SEQUENCE s OWNED BY t.c",
@@ -539,18 +895,25 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER SEQUENCE s OWNED BY NONE",
       'alter sequence a.s rename to "R"',
       "ALTER SEQUENCE s AS smallint INCREMENT -2 NO MINVALUE MAXVALUE 5 start 1 CACHE 3 NO CYCLE",
+      "ALTER SEQUENCE s RESTART",
+      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
+      "ALTER SEQUENCE s OWNED BY t.c RESTART WITH 3 cache 2",
+      "ALTER SEQUENCE IF EXISTS s OWNER TO CURRENT_USER",
+      "ALTER SEQUENCE s OWNER TO app",
+      "ALTER SEQUENCE IF EXISTS s RENAME TO r",
     ],
     rejected: [
       "ALTER SEQUENCE s",
       "ALTER SEQUENCE s OWNED BY t",
       "ALTER SEQUENCE s RENAME TO r CYCLE",
+      "ALTER SEQUENCE s OWNER TO app CYCLE",
       "ALTER SEQUENCE s CYCLE NO CYCLE",
-      "ALTER SEQUENCE s RESTART",
-      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
-      "ALTER SEQUENCE s OWNED BY t.c RESTART",
+      "ALTER SEQUENCE s RESTART RESTART 3",
+      "ALTER SEQUENCE s RESTART WITH",
       "ALTER TABLE t ADD CHECK (a > 0)",
     ],
   },
+  alterStatistics,
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -626,7 +989,9 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterTrigger,
   alterType,
+  alterView,
   begin,
   columnConstraint: {
     accepted: [
@@ -757,14 +1122,37 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
+  createAggregate: {
+    accepted: [
+      "CREATE AGGREGATE a(int) (SFUNC = int4pl, STYPE = int)",
+      "create or replace aggregate s.a(x int, in y int) (stype = int, sfunc = s.f, initcond = '0', sortop = OPERATOR(pg_catalog.>), parallel = safe)",
+      "CREATE AGGREGATE a(*) (SFUNC = int8inc, STYPE = int8, FINALFUNC_EXTRA = false, SSPACE = -1)",
+      "CREATE AGGREGATE a(float8 ORDER BY anyelement) (SFUNC = f, STYPE = internal, FINALFUNC_MODIFY = SHAREABLE, HYPOTHETICAL)",
+      "CREATE AGGREGATE a (BASETYPE = ANY, SFUNC = f, STYPE = int, INITCOND = 5)",
+    ],
+    rejected: [
+      "CREATE AGGREGATE a(int)",
+      "CREATE AGGREGATE a(int) ()",
+      "CREATE AGGREGATE a(int DEFAULT 1) (SFUNC = f, STYPE = int)",
+      "CREATE AGGREGATE a(* ORDER BY int) (SFUNC = f, STYPE = int)",
+      "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int, BOGUS = 1)",
+      "CREATE AGGREGATE a (SFUNC = f, STYPE = int)",
+    ],
+  },
   createCollation,
   createDomain,
+  createEventTrigger,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
       'create extension if not exists "uuid-ossp" with version "1.1" schema s',
+      "CREATE EXTENSION citext CASCADE",
     ],
-    rejected: ["CREATE EXTENSION citext CASCADE", "CREATE EXTENSION s.citext", "CREATE TABLE t ()"],
+    rejected: [
+      "CREATE EXTENSION citext FROM unpackaged",
+      "CREATE EXTENSION s.citext",
+      "CREATE TABLE t ()",
+    ],
   },
   createFunction: {
     accepted: [
@@ -773,8 +1161,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
       "CREATE FUNCTION f(a int) RETURNS integer LANGUAGE sql RETURN a + 1",
       "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE PROCEDURE p() LANGUAGE sql AS 'x'",
+      "create or replace procedure s.p(a int, out b text, c text = 'x') language plpgsql security definer set work_mem to '4MB' as $f$ begin end $f$",
     ],
     rejected: [
+      "CREATE PROCEDURE p() RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE PROCEDURE p() LANGUAGE sql STRICT AS 'x'",
+      "CREATE PROCEDURE p() AS 'x'",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
       "CREATE FUNCTION f() RETURNS integer AS 'x'",
       "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
@@ -821,13 +1214,21 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createPolicy,
+  createRule,
   createSchema: {
-    accepted: ["CREATE SCHEMA s", 'create schema if not exists "S"'],
+    accepted: [
+      "CREATE SCHEMA s",
+      'create schema if not exists "S"',
+      "CREATE SCHEMA s AUTHORIZATION r",
+      "CREATE SCHEMA AUTHORIZATION CURRENT_USER",
+      "CREATE SCHEMA s CREATE TABLE t () CREATE SEQUENCE q GRANT SELECT ON t TO PUBLIC",
+    ],
     rejected: [
       "CREATE SCHEMA",
-      "CREATE SCHEMA s AUTHORIZATION r",
-      "CREATE SCHEMA AUTHORIZATION r",
-      "CREATE SCHEMA s CREATE TABLE t ()",
+      "CREATE SCHEMA AUTHORIZATION",
+      "CREATE SCHEMA IF NOT EXISTS s CREATE TABLE t ()",
+      "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r",
       "CREATE SCHEMA a.b",
     ],
   },
@@ -838,11 +1239,14 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SEQUENCE s NO MINVALUE NO MAXVALUE CACHE 1 NO CYCLE OWNED BY app.t.id",
       "CREATE SEQUENCE s OWNED BY NONE",
       "CREATE SEQUENCE s AS numeric",
+      "CREATE TEMP SEQUENCE s",
+      "create local temporary sequence if not exists pg_temp.s cache 2",
+      "CREATE UNLOGGED SEQUENCE s",
     ],
     rejected: [
       "CREATE SEQUENCE",
-      "CREATE TEMP SEQUENCE s",
-      "CREATE UNLOGGED SEQUENCE s",
+      "CREATE TEMP UNLOGGED SEQUENCE s",
+      "CREATE LOCAL SEQUENCE s",
       "CREATE SEQUENCE s SEQUENCE NAME x",
       "CREATE SEQUENCE s RESTART",
       "CREATE SEQUENCE s LOGGED",
@@ -854,6 +1258,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SEQUENCE s (INCREMENT 1)",
     ],
   },
+  createStatistics,
   createTable: {
     accepted: [
       table,
@@ -912,18 +1317,24 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v (a) AS SELECT * FROM t UNION SELECT 1 EXCEPT ALL SELECT 2",
       "CREATE MATERIALIZED VIEW v AS SELECT 1",
       "create materialized view if not exists s.v (a) as select 1 with no data",
+      "CREATE MATERIALIZED VIEW v USING heap WITH (fillfactor = 70, autovacuum_enabled) TABLESPACE t AS SELECT 1 WITH NO DATA",
+      "CREATE OR REPLACE TEMP RECURSIVE VIEW v (n) AS SELECT 1",
+      "CREATE GLOBAL TEMPORARY VIEW v WITH (security_barrier, security_invoker = false) AS SELECT 1",
+      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
     ],
     rejected: [
       "CREATE VIEW v",
       "CREATE VIEW v () AS SELECT 1",
       "CREATE VIEW v (a, b) AS SELECT 1",
-      "CREATE OR REPLACE VIEW v AS SELECT 1",
-      "CREATE TEMP VIEW v AS SELECT 1",
-      "CREATE RECURSIVE VIEW v (n) AS SELECT 1",
-      "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+      "CREATE RECURSIVE VIEW v AS SELECT 1",
+      "CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v WITH (a) USING heap AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v TABLESPACE t WITH (a) AS SELECT 1",
+      "CREATE VIEW v USING heap AS SELECT 1",
+      "CREATE VIEW v TABLESPACE t AS SELECT 1",
       "CREATE VIEW v AS SELECT 1 WITH NO DATA",
-      "CREATE VIEW v WITH (security_barrier) AS SELECT 1",
-      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
+      "CREATE LOCAL VIEW v AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
       "CREATE TABLE t ()",
     ],
   },
@@ -966,11 +1377,15 @@ const postgresqlCorpus: RuleCorpus = {
   deleteStatement,
   dropCollation,
   dropDomain,
+  dropEventTrigger,
   dropExtension,
   dropFunction,
   dropIndex,
+  dropPolicy,
+  dropRule,
   dropSchema,
   dropSequence,
+  dropStatistics,
   dropTable,
   dropTrigger,
   dropType,
@@ -1028,6 +1443,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM LATERAL t",
     ],
   },
+  refreshMaterializedView,
   schema: {
     accepted: [
       "",
@@ -1055,22 +1471,48 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
       "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
       "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "CREATE OR REPLACE PROCEDURE p (a int, OUT b int) LANGUAGE sql AS 'SELECT 1'",
+      "CREATE PROCEDURE p () LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+      "CREATE FUNCTION f () RETURNS integer BEGIN ATOMIC END",
+      "CREATE FUNCTION f () RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; RETURN 2; INSERT INTO t VALUES (1); END",
       "DECLARE EXTERNAL TABLE s.t (a integer)",
       "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
-      "CREATE OR REPLACE VIEW v AS SELECT 1",
-      "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
-      "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
-      "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
+      "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
+      "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
       "DROP ROLE s",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.AGGREGATE.codec": {
+    accepted: [
+      "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)",
+      "CREATE OR REPLACE AGGREGATE s.a(*) (SFUNC = f, STYPE = int)",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE AGGREGATE a(int)"],
+  },
+  "statements.ALTER_AGGREGATE.codec": {
+    accepted: [
+      "ALTER AGGREGATE a(INTEGER) RENAME TO b",
+      "ALTER AGGREGATE s.a(*) OWNER TO CURRENT_USER",
+      "ALTER AGGREGATE a(IN x INTEGER, VARIADIC y TEXT[] ORDER BY z DOUBLE PRECISION) SET SCHEMA s",
+      "ALTER AGGREGATE a(ORDER BY DOUBLE PRECISION) RENAME TO b",
+    ],
+    rejected: [
+      "ALTER AGGREGATE a RENAME TO b",
+      "ALTER AGGREGATE a() RENAME TO b",
+      "ALTER AGGREGATE a(INTEGER) SECURITY DEFINER",
+      "ALTER AGGREGATE a(INTEGER) NO DEPENDS ON EXTENSION e",
+      "ALTER AGGREGATE a(*, INTEGER) RENAME TO b",
+    ],
+  },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_DOMAIN.codec": alterDomain,
+  "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
+  "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
   "statements.ALTER_INDEX.codec": {
     accepted: [
       "ALTER INDEX i RENAME TO j",
@@ -1085,10 +1527,17 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
     ],
   },
+  "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
+  "statements.ALTER_POLICY.codec": alterPolicy,
+  "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
+  "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
+  "statements.ALTER_RULE.codec": alterRule,
+  "statements.ALTER_SCHEMA.codec": alterSchema,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
-    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
+    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART RESTART"],
   },
+  "statements.ALTER_STATISTICS.codec": alterStatistics,
   "statements.ALTER_TABLE.codec": {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
@@ -1099,7 +1548,9 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
+  "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.ALTER_VIEW.codec": alterView,
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.DECLARE_EXTENSION.codec": {
@@ -1116,27 +1567,48 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.DOMAIN.codec": createDomain,
+  "statements.DROP_AGGREGATE.codec": {
+    accepted: [
+      "DROP AGGREGATE a(INTEGER)",
+      "DROP AGGREGATE IF EXISTS s.a(*), b(x INTEGER ORDER BY y TEXT) CASCADE",
+      "drop aggregate a(ORDER BY INTEGER) restrict",
+    ],
+    rejected: [
+      "DROP AGGREGATE a",
+      "DROP AGGREGATE a()",
+      "DROP AGGREGATE a(INTEGER) CASCADE RESTRICT",
+      "DROP AGGREGATE",
+    ],
+  },
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_DOMAIN.codec": dropDomain,
+  "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_POLICY.codec": dropPolicy,
+  "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
+  "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
+  "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
+  "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
   "statements.DROP_VIEW.codec": dropView,
+  "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
-    accepted: ["CREATE EXTENSION citext"],
-    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],
+    accepted: ["CREATE EXTENSION citext", "CREATE EXTENSION citext CASCADE"],
+    rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext FROM unpackaged"],
   },
   "statements.FUNCTION.codec": {
     accepted: [
       "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS ''",
       "CREATE OR REPLACE FUNCTION s.f(int) RETURNS int LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x', 'y'",
     ],
-    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x'"],
+    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int AS 'x'"],
   },
   "statements.INDEX.codec": {
     accepted: [
@@ -1146,6 +1618,15 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
   },
+  "statements.POLICY.codec": createPolicy,
+  "statements.PROCEDURE.codec": {
+    accepted: [
+      "CREATE PROCEDURE p() LANGUAGE sql AS 'x'",
+      "CREATE OR REPLACE PROCEDURE s.p(INOUT a int) LANGUAGE sql AS 'x'",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
+  },
+  "statements.RULE.codec": createRule,
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
     rejected: ["CREATE TABLE t ()", "CREATE SCHEMA"],
@@ -1161,6 +1642,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
+  "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,
@@ -1176,6 +1658,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
+  "statements.STATISTICS.codec": createStatistics,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
@@ -1187,7 +1670,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.TYPE.codec": createType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
-    rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
+    rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH NO CHECK OPTION"],
   },
   tableConstraint: {
     accepted: [

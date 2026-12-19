@@ -87,7 +87,9 @@ const checkEmpty = (session: HistorySession) =>
       }
       const held = [
         ...namespaces.filter((name) => name !== "public").map((name) => `schema ${name}`),
-        ...(model.extensions ?? []).map(({ name }) => `extension ${name}`),
+        ...(model.extensions ?? [])
+          .filter(({ name }) => name !== "plpgsql")
+          .map(({ name }) => `extension ${name}`),
         ...(model.enums ?? []).map(({ name }) => `type public.${name}`),
         ...model.tables.map(({ name }) => `table public.${name}`),
         ...(model.views ?? []).map(({ name }) => `view public.${name}`),
@@ -309,7 +311,7 @@ const functionStandIn = ({ definition, identity, name, signature }: DatabaseFunc
 /** The declared extensions, each after the declared ones it requires. */
 const orderedExtensions = (session: HistorySession, extensions: readonly DatabaseExtension[]) =>
   Effect.gen(function* () {
-    // `plpgsql` is installed in every database.
+    // An external `plpgsql` needs no stand-in: the database holds it, or a migration dropped it.
     let pending = extensions.filter(({ name }) => name !== "plpgsql");
     if (pending.length < 2) {
       return pending;

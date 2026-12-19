@@ -20,11 +20,20 @@ import type {
   AllColumns,
   AlterCollation,
   AlterDomain,
-  AlterExtensionUpdate,
+  AlterEventTrigger,
+  AlterExtension,
+  AlterFunctionStatement,
   AlterIndexStatement,
+  AlterMaterializedViewStatement,
+  AlterPolicyChange,
+  AlterPolicyRename,
+  AlterRuleRename,
+  AlterSchema,
   AlterSequence,
+  AlterStatistics,
   AlterTable,
   AlterTableMoveAll,
+  AlterTrigger,
   AlterTypeAddValue,
   AlterTypeAttributes,
   AlterTypeOwner,
@@ -33,6 +42,7 @@ import type {
   AlterTypeRenameValue,
   AlterTypeSet,
   AlterTypeSetSchema,
+  AlterView,
   Begin,
   ColumnConstraint,
   ColumnDefinition,
@@ -40,18 +50,23 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateAggregate,
   CreateBaseType,
   CreateCollationStatement,
   CreateCompositeType,
   CreateDomain,
   CreateEnumType,
+  CreateEventTrigger,
   CreateExtension,
   CreateFunction,
   CreateIndex,
+  CreatePolicy,
   CreateRangeType,
+  CreateRule,
   CreateSchema,
   CreateSequence,
   CreateShellType,
+  CreateStatistics,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
@@ -65,11 +80,15 @@ import type {
   DerivedTable,
   DropCollation,
   DropDomain,
+  DropEventTrigger,
   DropExtension,
   DropFunction,
   DropIndex,
+  DropPolicy,
+  DropRule,
   DropSchema,
   DropSequence,
+  DropStatistics,
   DropTable,
   DropTrigger,
   DropType,
@@ -90,6 +109,7 @@ import type {
   Query,
   QueryBody,
   QueryStatement,
+  RefreshMaterializedView,
   ResultColumn,
   SelectCore,
   SequencePositionCopy,
@@ -138,10 +158,20 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
+    | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterMaterializedViewStatement
+    | AlterSchema
     | AlterSequence
+    | AlterView
     | AlterTable
     | AlterTableMoveAll
+    | AlterEventTrigger
+    | AlterPolicyChange
+    | AlterPolicyRename
+    | AlterStatistics
+    | AlterRuleRename
+    | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
     | AlterTypeOwner
@@ -165,21 +195,30 @@ assertType<
     | CreateRangeType
     | CreateShellType
     | CreateExtension
+    | CreateAggregate
     | CreateFunction
     | CreateIndex
     | CreateSchema
     | CreateSequence
     | CreateTable
+    | CreateEventTrigger
+    | CreatePolicy
+    | CreateStatistics
+    | CreateRule
     | CreateTrigger
     | CreateView
     | DeclareExternalExtension
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
-    | AlterExtensionUpdate
+    | AlterExtension
+    | DropEventTrigger
     | DropExtension
     | DropFunction
     | DropIndex
+    | DropPolicy
+    | DropStatistics
+    | DropRule
     | DropSchema
     | DropSequence
     | DropTable
@@ -195,6 +234,7 @@ assertType<
     | LockTable
     | Prepare
     | QueryStatement
+    | RefreshMaterializedView
     | Truncate
     | Update
   >

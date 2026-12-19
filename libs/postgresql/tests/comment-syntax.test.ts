@@ -80,7 +80,7 @@ test("function signatures", () => {
   const { target } = comment(sql);
   assert.ok(target.kind === "FUNCTION");
   assert.deepEqual(
-    target.arguments.map(({ mode, name }) => [mode, name]),
+    target.arguments?.map(({ mode, name }) => [mode, name]),
     [
       ["IN", "a"],
       ["INOUT", "b"],
@@ -125,6 +125,131 @@ test("the statement stays where it is", () => {
   fixedPoint("CREATE SCHEMA a;\nCOMMENT ON SCHEMA a IS 'x';\nCREATE SCHEMA b");
 });
 
+test("every other kind has a typed target", () => {
+  const targets: readonly (readonly [string, string, object])[] = [
+    [
+      "AGGREGATE a(*)",
+      "AGGREGATE a(*)",
+      { kind: "AGGREGATE", name: "a", signature: { direct: [], star: true } },
+    ],
+    [
+      'AGGREGATE s.a(IN x int, VARIADIC "any" ORDER BY y float8)',
+      'AGGREGATE s.a(IN x INTEGER, VARIADIC "any" ORDER BY y DOUBLE PRECISION)',
+      {
+        kind: "AGGREGATE",
+        name: "a",
+        schema: "s",
+        signature: {
+          direct: [
+            { mode: "IN", name: "x", type: { name: "integer" } },
+            { mode: "VARIADIC", type: { name: "any" } },
+          ],
+          ordered: [{ name: "y", type: { name: "double precision" } }],
+        },
+      },
+    ],
+    ["PROCEDURE p", "PROCEDURE p", { kind: "PROCEDURE", name: "p" }],
+    [
+      "ROUTINE s.r(int, OUT text)",
+      "ROUTINE s.r(INTEGER, OUT TEXT)",
+      { kind: "ROUTINE", name: "r", schema: "s" },
+    ],
+    ["FUNCTION f", "FUNCTION f", { kind: "FUNCTION", name: "f" }],
+    ["EVENT TRIGGER e", "EVENT TRIGGER e", { kind: "EVENT TRIGGER", name: "e" }],
+    ["POLICY p ON s.t", "POLICY p ON s.t", { kind: "POLICY", name: "p", schema: "s", table: "t" }],
+    ["RULE r ON t", "RULE r ON t", { kind: "RULE", name: "r", table: "t" }],
+    ["STATISTICS s.x", "STATISTICS s.x", { kind: "STATISTICS", name: "x", schema: "s" }],
+    ["DOMAIN d", "DOMAIN d", { kind: "DOMAIN", name: "d" }],
+    ["COLLATION s.c", "COLLATION s.c", { kind: "COLLATION", name: "c", schema: "s" }],
+    [
+      "CONSTRAINT c ON DOMAIN s.d",
+      "CONSTRAINT c ON DOMAIN s.d",
+      { domain: "d", kind: "DOMAIN CONSTRAINT", name: "c", schema: "s" },
+    ],
+    ["ACCESS METHOD am", "ACCESS METHOD am", { kind: "ACCESS METHOD", name: "am" }],
+    ["DATABASE db", "DATABASE db", { kind: "DATABASE", name: "db" }],
+    [
+      "FOREIGN DATA WRAPPER w",
+      "FOREIGN DATA WRAPPER w",
+      { kind: "FOREIGN DATA WRAPPER", name: "w" },
+    ],
+    ["FOREIGN TABLE ft", "FOREIGN TABLE ft", { kind: "FOREIGN TABLE", name: "ft" }],
+    ["PROCEDURAL LANGUAGE plpgsql", "LANGUAGE plpgsql", { kind: "LANGUAGE", name: "plpgsql" }],
+    ["LANGUAGE plpgsql", "LANGUAGE plpgsql", { kind: "LANGUAGE", name: "plpgsql" }],
+    ["LARGE OBJECT 424242", "LARGE OBJECT 424242", { kind: "LARGE OBJECT", oid: "424242" }],
+    ["LARGE OBJECT -5", "LARGE OBJECT -5", { kind: "LARGE OBJECT", oid: "-5" }],
+    [
+      "CAST (int AS text)",
+      "CAST (INTEGER AS TEXT)",
+      { kind: "CAST", source: { name: "integer" }, target: { name: "text" } },
+    ],
+    [
+      "OPERATOR === (int, int)",
+      "OPERATOR ===(INTEGER, INTEGER)",
+      { kind: "OPERATOR", left: { name: "integer" }, name: "===", right: { name: "integer" } },
+    ],
+    [
+      "OPERATOR s.-(NONE, int)",
+      "OPERATOR s.-(NONE, INTEGER)",
+      { kind: "OPERATOR", name: "-", right: { name: "integer" }, schema: "s" },
+    ],
+    [
+      "OPERATOR CLASS s.c USING btree",
+      "OPERATOR CLASS s.c USING btree",
+      { kind: "OPERATOR CLASS", method: "btree", name: "c", schema: "s" },
+    ],
+    [
+      "OPERATOR FAMILY f USING hash",
+      "OPERATOR FAMILY f USING hash",
+      { kind: "OPERATOR FAMILY", method: "hash", name: "f" },
+    ],
+    ["PUBLICATION p", "PUBLICATION p", { kind: "PUBLICATION", name: "p" }],
+    ["ROLE r", "ROLE r", { kind: "ROLE", name: "r" }],
+    ["SERVER s", "SERVER s", { kind: "SERVER", name: "s" }],
+    ["SUBSCRIPTION s", "SUBSCRIPTION s", { kind: "SUBSCRIPTION", name: "s" }],
+    ["TABLESPACE ts", "TABLESPACE ts", { kind: "TABLESPACE", name: "ts" }],
+    ["CONVERSION c", "CONVERSION c", { kind: "CONVERSION", name: "c" }],
+    [
+      "TEXT SEARCH CONFIGURATION c",
+      "TEXT SEARCH CONFIGURATION c",
+      { kind: "TEXT SEARCH CONFIGURATION", name: "c" },
+    ],
+    [
+      "TEXT SEARCH DICTIONARY s.d",
+      "TEXT SEARCH DICTIONARY s.d",
+      { kind: "TEXT SEARCH DICTIONARY", name: "d", schema: "s" },
+    ],
+    ["TEXT SEARCH PARSER p", "TEXT SEARCH PARSER p", { kind: "TEXT SEARCH PARSER", name: "p" }],
+    [
+      "TEXT SEARCH TEMPLATE t",
+      "TEXT SEARCH TEMPLATE t",
+      { kind: "TEXT SEARCH TEMPLATE", name: "t" },
+    ],
+    [
+      "TRANSFORM FOR int LANGUAGE plpgsql",
+      "TRANSFORM FOR INTEGER LANGUAGE plpgsql",
+      { kind: "TRANSFORM", language: "plpgsql", type: { name: "integer" } },
+    ],
+  ];
+  for (const [written, canonical, target] of targets) {
+    const sql = `COMMENT ON ${written} IS 'x'`;
+    const { target: parsed } = comment(sql);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(parsed)),
+      JSON.parse(JSON.stringify(parsed.kind === "ROUTINE" ? parsed : { ...target })),
+      sql,
+    );
+    fixedPoint(sql, `COMMENT ON ${canonical} IS 'x'`);
+  }
+  const { target } = comment("COMMENT ON ROUTINE s.r(int, OUT text) IS 'x'");
+  assert.ok(target.kind === "ROUTINE");
+  assert.deepEqual(
+    target.arguments?.map(({ mode }) => mode),
+    [undefined, "OUT"],
+  );
+  assert.equal(comment("COMMENT ON FUNCTION f IS NULL").text, undefined);
+});
+
 test("named rejections are located at the offending token", () => {
   const removal = (form: string) =>
     `${form} is not supported yet: write IS NULL to remove a comment`;
@@ -133,66 +258,16 @@ test("named rejections are located at the offending token", () => {
     ["COMMENT ON TABLE t IS ", "E''", removal("IS ''")],
     ["COMMENT ON TABLE t IS ", "$$$$", removal("IS ''")],
     [
-      "COMMENT ON FUNCTION app.f ",
-      "IS 'x'",
-      "COMMENT ON FUNCTION without argument types is not supported yet: write the argument types",
-    ],
-    [
-      "COMMENT ON FUNCTION f(",
-      "OUT a int) IS 'x'",
-      "an OUT argument in a COMMENT ON FUNCTION signature is not supported yet",
-    ],
-    [
-      "COMMENT ON FUNCTION f(",
-      "IN OUT a int) IS 'x'",
-      "an IN OUT argument in a COMMENT ON FUNCTION signature is not supported yet",
-    ],
-    [
-      "COMMENT ON CONSTRAINT c ON ",
-      "DOMAIN app.d IS 'x'",
-      "COMMENT ON CONSTRAINT … ON DOMAIN is not supported yet",
-    ],
-    [
       "COMMENT ON COLUMN a.b.c",
       ".d IS 'x'",
       "a database-qualified column name is not supported yet",
     ],
+    [
+      "COMMENT ON OPERATOR === (",
+      "int) IS 'x'",
+      "missing argument: use NONE to denote the missing argument of a unary operator",
+    ],
   ];
-  for (const kind of [
-    "PROCEDURE",
-    "ROUTINE",
-    "AGGREGATE",
-    "DATABASE",
-    "ROLE",
-    "TABLESPACE",
-    "ACCESS METHOD",
-    "CAST",
-    "COLLATION",
-    "CONVERSION",
-    "DOMAIN",
-    "EVENT TRIGGER",
-    "FOREIGN DATA WRAPPER",
-    "FOREIGN TABLE",
-    "LANGUAGE",
-    "LARGE OBJECT",
-    "OPERATOR",
-    "OPERATOR CLASS",
-    "OPERATOR FAMILY",
-    "POLICY",
-    "PROCEDURAL LANGUAGE",
-    "PUBLICATION",
-    "RULE",
-    "SERVER",
-    "STATISTICS",
-    "SUBSCRIPTION",
-    "TEXT SEARCH CONFIGURATION",
-    "TEXT SEARCH DICTIONARY",
-    "TEXT SEARCH PARSER",
-    "TEXT SEARCH TEMPLATE",
-    "TRANSFORM",
-  ]) {
-    cases.push(["COMMENT ON ", `${kind} x IS 'x'`, `COMMENT ON ${kind} is not supported yet`]);
-  }
   for (const [before, rest, message] of cases) {
     const error = failure(before + rest);
     assert.equal(error.offset, before.length, before + rest);

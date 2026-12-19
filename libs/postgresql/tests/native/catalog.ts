@@ -8,6 +8,27 @@ const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
 const queries = {
+  // Aggregates (ADR 0061 Decision 9): the signature, kind, support functions, state type and
+  // initial values of `pg_aggregate`, whatever the syntax that created them.
+  aggregates: `
+    SELECT n.nspname AS schema, p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS signature,
+      pg_get_function_result(p.oid) AS result, a.aggkind AS kind, a.aggnumdirectargs AS direct,
+      a.aggtransfn::regproc::text AS sfunc, a.aggfinalfn::regproc::text AS finalfunc,
+      a.aggcombinefn::regproc::text AS combinefunc, a.aggserialfn::regproc::text AS serialfunc,
+      a.aggdeserialfn::regproc::text AS deserialfunc, a.aggmtransfn::regproc::text AS msfunc,
+      a.aggminvtransfn::regproc::text AS minvfunc, a.aggmfinalfn::regproc::text AS mfinalfunc,
+      a.aggfinalextra AS "finalExtra", a.aggfinalmodify AS "finalModify",
+      a.aggmfinalextra AS "mfinalExtra", a.aggmfinalmodify AS "mfinalModify",
+      a.aggsortop::regoperator::text AS sortop, a.aggtranstype::regtype::text AS stype,
+      a.aggtransspace AS sspace, a.aggmtranstype::regtype::text AS mstype,
+      a.aggmtransspace AS msspace, a.agginitval AS initcond, a.aggminitval AS minitcond,
+      p.proparallel AS parallel
+    FROM pg_aggregate a
+    JOIN pg_proc p ON p.oid = a.aggfnoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   // Collations (ADR 0057 Decision 8): provider, locale and the options, not the version, which is
   // the server's.
   collations: `
@@ -48,6 +69,18 @@ const queries = {
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The comment of every object that initdb did not create (an oid from FirstNormalObjectId) (ADR 0061 Decision 14.1), by the object as
+  // PostgreSQL describes it. Extensions and their members are left out: their comments come from the
+  // extension script, and a recreated extension (plpgsql) gets a new oid.
+  comments: `
+    SELECT pg_describe_object(d.classoid, d.objoid, d.objsubid) AS object, d.description AS comment
+    FROM pg_description d
+    WHERE d.objoid >= 16384
+      AND d.classoid <> 'pg_extension'::regclass
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_depend m
+        WHERE m.classid = d.classoid AND m.objid = d.objoid AND m.deptype = 'e')
+    ORDER BY 1`,
   constraints: `
     -- Validity, enforcement and inheritability (ADR 0056 Decisions 2.4 and 8): NOT NULL constraints
     -- (type n) are rows too, with their names.
@@ -97,6 +130,22 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.typnamespace
     WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Event triggers (ADR 0061 Decision 10.3): event, tags, function, state and owner.
+  eventTriggers: `
+    SELECT e.evtname AS name, e.evtevent AS event, e.evttags AS tags, e.evtenabled AS enabled,
+      n.nspname || '.' || p.proname AS function, pg_get_userbyid(e.evtowner) AS owner
+    FROM pg_event_trigger e
+    JOIN pg_proc p ON p.oid = e.evtfoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    ORDER BY 1`,
+  // The members of every extension (ADR 0061 Decision 13.3): `pg_depend` rows of type e, as
+  // `ALTER EXTENSION … ADD | DROP` and `SET SCHEMA` change them.
+  extensionMembers: `
+    SELECT e.extname AS extension, pg_describe_object(d.classid, d.objid, d.objsubid) AS object
+    FROM pg_depend d
+    JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+    WHERE d.deptype = 'e'
+    ORDER BY 1, 2`,
   // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
   // marks and the parent constraint (`conparentid`), on the table that holds it.
   foreignKeyClones: `
@@ -119,11 +168,13 @@ const queries = {
       pg_get_function_arguments(p.oid) AS arguments, pg_get_function_result(p.oid) AS result,
       l.lanname AS language, p.provolatile AS volatility, p.proisstrict AS strict,
       p.prosecdef AS definer, p.proparallel AS parallel, p.procost AS cost, p.prorows AS rows,
-      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body
+      p.proretset AS "returnsSet", p.proconfig AS configuration, p.prosrc AS body,
+      p.prokind AS kind, p.proleakproof AS leakproof, p.prosupport::regproc::text AS support,
+      pg_get_function_sqlbody(p.oid) AS "sqlBody"
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
-    WHERE p.prokind = 'f' AND ${userSchema("n.nspname")}
+    WHERE p.prokind IN ('f', 'p', 'w') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
@@ -211,6 +262,28 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE con.contype IN ('p', 'u', 'x') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The properties of a materialized view (ADR 0061 Decision 5.1): owner (null for the role that
+  // runs the statements), access method, storage parameters, tablespace and clustered index, as for
+  // a table. Its column properties are rows of `columns` and its indexes rows of `indexes`.
+  materializedViews: `
+    SELECT n.nspname AS schema, c.relname AS name,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS owner,
+      (SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) AS "clusterOn",
+      am.amname AS "accessMethod",
+      ARRAY(SELECT o FROM unnest(coalesce(c.reloptions, '{}')) AS o ORDER BY o COLLATE "C")
+        AS parameters,
+      ts.spcname AS tablespace,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'x') AS "dependsOn"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_am am ON am.oid = c.relam
+    LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
+    WHERE c.relkind = 'm' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
   // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
   // collation and operator class of each element.
@@ -240,6 +313,13 @@ const queries = {
     JOIN pg_namespace pn ON pn.oid = p.relnamespace
     WHERE c.relispartition AND c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The policies, as PostgreSQL deparses their expressions (ADR 0061 Decision 12).
+  policies: `
+    SELECT schemaname AS schema, tablename AS relation, policyname AS name, permissive,
+      roles::text AS roles, cmd, qual, with_check
+    FROM pg_policies
+    WHERE ${userSchema("schemaname")}
+    ORDER BY 1, 2, 3`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence
@@ -247,8 +327,21 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The rules of relations but the `"_RETURN"` rule of a view (which is its query), as PostgreSQL
+  // deparses them, with their event, `INSTEAD` flag and `ev_enabled` state (ADR 0061 Decision 11).
+  rules: `
+    SELECT n.nspname AS schema, c.relname AS relation, r.rulename AS name, r.ev_type AS event,
+      r.is_instead AS instead, r.ev_enabled AS enabled, pg_get_ruledef(r.oid) AS definition
+    FROM pg_rewrite r
+    JOIN pg_class c ON c.oid = r.ev_class
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE r.rulename <> '_RETURN' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   schemas: `
-    SELECT nspname AS name
+    -- The owner is null for the role that runs the statements.
+    SELECT nspname AS name,
+      CASE WHEN nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(nspowner) END AS owner
     FROM pg_namespace
     WHERE ${userSchema("nspname")}
     ORDER BY nspname`,
@@ -257,7 +350,9 @@ const queries = {
   sequences: `
     SELECT n.nspname AS schema, c.relname AS name, s.seqtypid::regtype::text AS type,
       s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
-      s.seqcache AS cache, s.seqcycle AS cycle,
+      s.seqcache AS cache, s.seqcycle AS cycle, c.relpersistence AS persistence,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS "role",
       oc.relname AS "ownerTable", oa.attname AS "ownerColumn"
     FROM pg_sequence s
     JOIN pg_class c ON c.oid = s.seqrelid
@@ -269,6 +364,17 @@ const queries = {
     WHERE NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid = 'pg_class'::regclass
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  // Extended statistics: the definition as PostgreSQL prints it (names, kinds and expressions),
+  // the statistics target and the owner (null for the role that runs the statements).
+  statistics: `
+    SELECT n.nspname AS schema, e.stxname AS name, pg_get_statisticsobjdef(e.oid) AS definition,
+      e.stxstattarget AS target,
+      CASE WHEN e.stxowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(e.stxowner) END AS owner
+    FROM pg_statistic_ext e
+    JOIN pg_namespace n ON n.oid = e.stxnamespace
+    WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
   // The structural properties of a table: persistence, access method, storage parameters (those of
   // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
@@ -324,10 +430,14 @@ const queries = {
     WHERE x.label IS NOT NULL AND ${userSchema("n.nspname")}
     GROUP BY 1, 2, 3
     ORDER BY 1, 2, 3`,
-  // Every trigger but those of constraints, as PostgreSQL deparses it, with its `tgenabled` state.
+  // Every trigger but those of constraints, as PostgreSQL deparses it (`FROM` and the deferral
+  // included), with its `tgenabled` state and the extensions it depends on (type x).
   triggers: `
     SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name, t.tgenabled AS enabled,
-      pg_get_triggerdef(t.oid) AS definition
+      pg_get_triggerdef(t.oid) AS definition,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid AND d.deptype = 'x') AS "dependsOn"
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -376,7 +486,9 @@ const queries = {
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
   views: `
-    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,
+      -- ADR 0061 Decision 3.1: check_option, security_barrier and security_invoker.
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(c.reloptions) o) AS options
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${userSchema("n.nspname")}

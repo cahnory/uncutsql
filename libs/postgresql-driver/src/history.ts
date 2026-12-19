@@ -44,8 +44,9 @@ const columns: readonly (readonly [string, string])[] = [
   ["applied_at", "timestamp with time zone"],
 ];
 
-/** The canonical model of an empty database: `public` only. */
+/** The canonical model of an empty database: `public` and the default `plpgsql` (ADR 0061 Decision 13.4). */
 export const emptySchema: DatabaseSchema = {
+  extensions: [{ name: "plpgsql" }],
   namespaces: [
     { identity: { name: "public" }, name: "public", options: { "postgresql:predefined": true } },
   ],
@@ -58,13 +59,15 @@ export const emptyFingerprint: CatalogFingerprint = {
   comments: [],
   constraints: [],
   enums: [],
-  extensions: [],
+  // `plpgsql` is installed in every database, at version 1.0 on every supported server.
+  extensions: [{ name: "plpgsql", schema: "pg_catalog", version: "1.0" }],
   functions: [],
   identitySequences: [],
   indexes: [],
   relations: [],
-  schemas: [{ name: "public" }],
+  schemas: [{ name: "public", role: null }],
   sequences: [],
+  statistics: [],
   triggers: [],
   views: [],
 };
@@ -76,6 +79,7 @@ const laterEntries: ReadonlySet<string> = new Set([
   "extensions",
   "functions",
   "sequences",
+  "statistics",
   "triggers",
 ]);
 
@@ -209,6 +213,7 @@ const decodeState = (row: Record<string, unknown>) =>
         comments: [],
         enums: [],
         extensions: [],
+        statistics: [],
         triggers: [],
         ...fingerprint,
       } as unknown as CatalogFingerprint,

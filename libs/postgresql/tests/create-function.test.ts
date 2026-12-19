@@ -228,7 +228,6 @@ test("a repeated option is ConflictingFunctionOptions", () => {
     "LANGUAGE sql SECURITY DEFINER EXTERNAL SECURITY INVOKER AS $$x$$",
     "LANGUAGE sql PARALLEL SAFE PARALLEL UNSAFE AS $$x$$",
     "LANGUAGE sql COST 1 COST 2 AS $$x$$",
-    "LANGUAGE sql SET search_path TO a SET search_path TO b AS $$x$$",
     "LANGUAGE sql AS $$x$$ AS $$y$$",
   ]) {
     assert.match(failure(`${head} ${tail}`), /ConflictingFunctionOptions/, tail);
@@ -261,57 +260,38 @@ test("excluded forms are rejected by name as not supported yet", () => {
   const sql = (middle: string) => `CREATE FUNCTION f(${middle}`;
   const tail = "LANGUAGE sql AS $$x$$";
   const cases: readonly (readonly [string, RegExp])[] = [
-    [`${sql(") RETURNS int LANGUAGE c AS $$x$$")}`, /LANGUAGE c is not supported yet/],
-    [`${sql(") RETURNS int LANGUAGE plpython3u AS $$x$$")}`, /plpython3u/],
     [sql(`IN VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC/],
-    [sql(`a anyelement) RETURNS int ${tail}`), /pseudo-type anyelement is not supported yet/],
-    [sql(`a anyarray) RETURNS int ${tail}`), /anyarray/],
-    [sql(`) RETURNS anyelement ${tail}`), /anyelement/],
-    [sql(`) RETURNS event_trigger ${tail}`), /event_trigger/],
-    [sql(`a record) RETURNS int ${tail}`), /record as an argument type is not supported yet/],
     [sql(`a t%ROWTYPE) RETURNS int ${tail}`), /table.column before %TYPE/],
     [sql(`) RETURNS c%TYPE ${tail}`), /table.column before %TYPE/],
     [sql(`) RETURNS d.s.t.c%TYPE ${tail}`), /cross-database references are not implemented/],
     [sql(`) RETURNS e.d.s.t.c%TYPE ${tail}`), /too many dotted names/],
     [sql(`a t.c%TYPE[]) RETURNS int ${tail}`), /Expected , or \)|Expected/],
     [sql(`) RETURNS select ${tail}`), /Expected type name/],
-    [sql(`) RETURNS int WINDOW ${tail}`), /WINDOW is not supported yet/],
-    [sql(`) RETURNS int LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
-    [sql(`) RETURNS int NOT LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
-    [sql(`) RETURNS int SUPPORT g ${tail}`), /SUPPORT is not supported yet/],
-    [sql(`) RETURNS int TRANSFORM FOR TYPE int ${tail}`), /TRANSFORM is not supported yet/],
-    [
-      sql(`) RETURNS int SET work_mem = 1 ${tail}`),
-      /parameter other than search_path is not supported yet/,
-    ],
-    [
-      sql(`) RETURNS int SET search_path FROM CURRENT ${tail}`),
-      /FROM CURRENT is not supported yet/,
-    ],
     [
       sql(`) RETURNS int SET search_path = DEFAULT ${tail}`),
-      /search_path = DEFAULT is not supported yet/,
+      /SET search_path = DEFAULT is not supported yet/,
     ],
     [
-      sql(`) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`),
-      /BEGIN ATOMIC bodies is not supported yet/,
+      sql(`) RETURNS int LANGUAGE plpgsql BEGIN ATOMIC SELECT 1; END`),
+      /inline SQL function body only valid for language SQL/,
     ],
+    [
+      sql(`) RETURNS int LANGUAGE sql AS 'x' BEGIN ATOMIC SELECT 1; END`),
+      /duplicate function body specified/,
+    ],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1 END`), /Expected ";"/],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1; END LANGUAGE sql`), /Expected/],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1;`), /Expected/],
     [
       sql(`) RETURNS int LANGUAGE plpgsql RETURN 1`),
       /inline SQL function body only valid for language SQL/,
     ],
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
-    [sql(`) RETURNS int LANGUAGE c AS 'obj', 'sym'`), /LANGUAGE c/],
-    [sql(`) RETURNS int LANGUAGE sql AS 'obj', 'sym'`), /link_symbol' is not supported yet/],
-    ["CREATE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE is not supported yet/],
-    ["CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE/],
-    ["CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)", /CREATE AGGREGATE is not supported yet/],
+    ["CREATE PROCEDURE p() BEGIN ATOMIC CALL q(); END", /CALL statement/],
     [
-      "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
-      /CREATE EVENT TRIGGER is not supported yet/,
+      "ALTER LANGUAGE l RENAME TO b",
+      /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, POLICY, PROCEDURE, ROUTINE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
     ],
-    ["DROP FUNCTION f()", /DROP FUNCTION without RESTRICT is not supported yet/],
-    ["ALTER FUNCTION f() OWNER TO me", /SEQUENCE, TABLE or TYPE/],
   ];
   for (const [source, pattern] of cases) {
     assert.match(failure(source), pattern, source);
@@ -321,7 +301,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
 test("the statement alternatives list FUNCTION", () => {
   assert.match(
     failure("CREATE FOO x"),
-    /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
+    /AGGREGATE, .*FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW/,
   );
 });
 

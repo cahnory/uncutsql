@@ -15,6 +15,16 @@ export const defaultNamespace = "public";
 /** The option that marks a namespace every database already has: no `CREATE SCHEMA` is written. */
 export const predefinedOption = "postgresql:predefined";
 
+/** The option of the role a schema is created `AUTHORIZATION`, written as a role name. */
+export const ownerOption = "postgresql:owner";
+
+/**
+ * The key of an object that is a member of an extension, holding the extension's name: in the
+ * `options` of schemas, tables, views and enums, and in the `definition` of the other kinds
+ * (ADR 0061 Decision 13, planner item 1).
+ */
+export const memberOfKey = "postgresql:memberOf";
+
 /** The namespaces that exist in a fresh database and that a schema document cannot create. */
 export const predefinedNamespaces: readonly string[] = Object.freeze([defaultNamespace]);
 
@@ -24,13 +34,16 @@ export const relationIdentity = (schema: string | undefined, name: string): Tabl
   schema: schema ?? defaultNamespace,
 });
 
-const namespaceIdentity = (name: string): NamespaceIdentity => ({ name });
+export const namespaceIdentity = (name: string): NamespaceIdentity => ({ name });
 
 /** The model of a namespace, predefined or declared by `CREATE SCHEMA`. */
-export const namespaceModel = (name: string): DatabaseNamespace => ({
+export const namespaceModel = (name: string, owner?: string): DatabaseNamespace => ({
   identity: namespaceIdentity(name),
   name,
-  options: predefinedNamespaces.includes(name) ? { [predefinedOption]: true } : {},
+  options: {
+    ...(predefinedNamespaces.includes(name) ? { [predefinedOption]: true } : {}),
+    ...(owner === undefined ? {} : { [ownerOption]: owner }),
+  },
 });
 
 /** `NAMEDATALEN - 1`: PostgreSQL truncates longer names with only a notice. */
@@ -44,3 +57,7 @@ export const nameTooLong = (name: string): boolean => utf8.encode(name).length >
 /** Schema names PostgreSQL reserves for system schemas (`pg_…`) and `information_schema`. */
 export const reservedNamespaceName = (name: string): boolean =>
   name.startsWith("pg_") || name === "information_schema";
+
+/** Whether a namespace exists in every database (`public`): no `CREATE SCHEMA` is written. */
+export const isPredefined = (namespace: DatabaseNamespace): boolean =>
+  predefinedNamespaces.includes(namespace.name) || namespace.options?.[predefinedOption] === true;

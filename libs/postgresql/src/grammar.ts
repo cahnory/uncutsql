@@ -1,13 +1,24 @@
 import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
+import { alterMaterializedViewRule } from "./codecs/alter-materialized-view.ts";
+import type { AlterMaterializedViewStatement } from "./codecs/alter-materialized-view.ts";
+import { alterSchemaRule } from "./codecs/alter-schema.ts";
+import type { AlterSchema } from "./codecs/alter-schema.ts";
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { alterTriggerRule } from "./codecs/alter-trigger.ts";
+import type { AlterTrigger } from "./codecs/alter-trigger.ts";
+import { alterViewRule } from "./codecs/alter-view.ts";
+import type { AlterView } from "./codecs/alter-view.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import { createAggregateRule } from "./codecs/create-aggregate.ts";
+import type { CreateAggregate } from "./codecs/create-aggregate.ts";
 import {
   alterCollationRule,
   createCollationRule,
@@ -21,7 +32,7 @@ import type {
 import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/create-domain.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
-import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
+import type { AlterExtension, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
@@ -97,6 +108,16 @@ import type {
 } from "./codecs/drop-objects.ts";
 import { dropTableRule } from "./codecs/drop-table.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
+import {
+  alterEventTriggerRule,
+  createEventTriggerRule,
+  dropEventTriggerRule,
+} from "./codecs/event-trigger.ts";
+import type {
+  AlterEventTrigger,
+  CreateEventTrigger,
+  DropEventTrigger,
+} from "./codecs/event-trigger.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -109,12 +130,18 @@ import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
+import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
 import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
 import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
+import { refreshMaterializedViewRule } from "./codecs/refresh-materialized-view.ts";
+import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import { alterRuleRule, createRuleRule, dropRuleRule } from "./codecs/rule.ts";
+import type { AlterRuleRename, CreateRule, DropRule } from "./codecs/rule.ts";
 import {
   postgresqlStatementMembers,
   preparableRule,
@@ -139,6 +166,12 @@ import type {
   Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import {
+  alterStatisticsRule,
+  createStatisticsRule,
+  dropStatisticsRule,
+} from "./codecs/statistics.ts";
+import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -151,12 +184,27 @@ export interface PostgresqlGrammar {
   readonly alterCollation: Codec<AlterCollation>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
-  readonly alterExtension: Codec<AlterExtensionUpdate>;
+  /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
+  readonly alterEventTrigger: Codec<AlterEventTrigger>;
+  readonly alterExtension: Codec<AlterExtension>;
+  /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
+  readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
+  readonly alterPolicy: Codec<AlterPolicy>;
+  /** `ALTER RULE name ON table RENAME TO new`. */
+  readonly alterRule: Codec<AlterRuleRename>;
+  /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
+  readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
+  /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
+  readonly alterStatistics: Codec<AlterStatistics>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
+  readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
+  /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
+  readonly alterView: Codec<AlterView>;
   /** `BEGIN`. */
   readonly begin: Codec<Begin>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
@@ -169,33 +217,41 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
-  /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
-  readonly createCollation: Codec<CreateCollationStatement>;
-  /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
-  readonly createDomain: Codec<CreateDomain>;
-  /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
-  readonly createExtension: Codec<CreateExtension>;
   /**
    * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
    * of ADR 0023 Decision 3, with the body kept raw.
    */
+  readonly createAggregate: Codec<CreateAggregate>;
+  /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
+  readonly createCollation: Codec<CreateCollationStatement>;
+  /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
+  readonly createDomain: Codec<CreateDomain>;
+  /** `CREATE EVENT TRIGGER name ON event [WHEN …] EXECUTE FUNCTION f()`. */
+  readonly createEventTrigger: Codec<CreateEventTrigger>;
+  /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
+  readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
    * [WHERE predicate]`.
    */
   readonly createIndex: Codec<CreateIndex>;
+  /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
+  readonly createPolicy: Codec<CreatePolicy>;
+  /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
+  readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
   readonly createSequence: Codec<CreateSequence>;
+  /** `CREATE STATISTICS [IF NOT EXISTS] [name] [(kinds)] ON terms FROM table`. */
+  readonly createStatistics: Codec<CreateStatistics>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
   readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
-  /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
@@ -222,19 +278,26 @@ export interface PostgresqlGrammar {
   readonly dropCollation: Codec<DropCollation>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropDomain: Codec<DropDomain>;
+  /** `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]`. */
+  readonly dropEventTrigger: Codec<DropEventTrigger>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
+  readonly dropPolicy: Codec<DropPolicy>;
+  /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
+  readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
   readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
+  /** `DROP STATISTICS [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropStatistics: Codec<DropStatistics>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
-  /** `DROP TRIGGER name ON [schema.]relation`. */
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
@@ -257,6 +320,8 @@ export interface PostgresqlGrammar {
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
+  /** `REFRESH MATERIALIZED VIEW [CONCURRENTLY] [schema.]name [WITH [NO] DATA]`. */
+  readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
@@ -343,7 +408,6 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const tableConstraints = Object.freeze(postgresqlTableConstraintMembers(constraintLexical));
   const tableConstraint = tableConstraintRule(tableConstraints, names);
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
-  const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const partitionBound = partitionBoundRule(withoutSubqueries(expression, "partition bounds"));
   const createTable = createTableRule({
@@ -437,6 +501,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const updateStatement = placed(plainUpdate);
   const deleteStatement = placed(plainDelete);
   const truncate = truncateRule(names);
+  const refreshMaterializedView = refreshMaterializedViewRule(names);
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const queryStatement = placed(queryStatementRule(query));
@@ -452,8 +517,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     }),
     typeName: type,
   });
+  // A `BEGIN ATOMIC` body reads the dialect's full statement rule, tied here once.
+  const bodyStatement: Codec<Statement> = lazy(() => statement);
+  const createAggregate = createAggregateRule({ names, typeName: type });
   const createFunction = createFunctionRule({
     bodyExpression: expression,
+    bodyStatement,
     defaultExpression,
     names,
     typeName: type,
@@ -468,9 +537,36 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = placed(createViewRule({ names, query }));
+  const createSchema = createSchemaRule({
+    createIndex,
+    createSequence,
+    createTable,
+    createTrigger,
+    createView,
+    names,
+  });
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
+  const dropRule = dropRuleRule(names);
+  const alterPolicy = alterPolicyRule(names, expression);
+  const createPolicy = createPolicyRule(names, expression);
+  const dropPolicy = dropPolicyRule(names);
+  const alterStatistics = alterStatisticsRule(names);
+  const createStatistics = createStatisticsRule(names, expression);
+  const dropStatistics = dropStatisticsRule(names);
+  const alterRule = alterRuleRule(names);
+  const createRule = createRuleRule({
+    delete: deleteStatement,
+    expression,
+    insert,
+    names,
+    queryStatement,
+    update: updateStatement,
+  });
+  const alterEventTrigger = alterEventTriggerRule(names);
+  const createEventTrigger = createEventTriggerRule(names);
+  const dropEventTrigger = dropEventTriggerRule(names);
   const dropType = dropTypeRule(names);
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
@@ -480,25 +576,31 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createDomain = createDomainRule(domainRules);
   const dropDomain = dropDomainRule(names);
   const dropSchema = dropSchemaRule(names);
+  const alterSchema = alterSchemaRule(names);
   const dropExtension = dropExtensionRule(names);
-  const alterExtension = alterExtensionRule(names);
+  const alterExtension = alterExtensionRule({ names, typeName: type });
   const dropSequence = dropSequenceRule(names);
   const dropFunction = dropFunctionRule(names, type);
   const dropView = dropViewRule(names);
+  const setDefaultExpression = withoutSubqueries(expression, "DEFAULT expressions");
+  const alterView = alterViewRule({ names, setDefaultExpression });
   const alterTable = alterTableRule({
     columnDefinition,
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
     names,
     partitionBound,
-    setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
+    setDefaultExpression,
     tableConstraint,
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
   const alterTableMoveAll = alterTableMoveAllRule(names);
+  const alterFunction = alterFunctionRule({ names, typeName: type });
   const alterIndex = alterIndexRule(names);
+  const alterMaterializedView = alterMaterializedViewRule(names);
   const alterSequence = alterSequenceRule(names, type);
+  const alterTrigger = alterTriggerRule(names);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
@@ -511,22 +613,36 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     postgresqlStatementMembers({
       alterCollation,
       alterDomain,
+      alterEventTrigger,
       alterExtension,
+      alterFunction,
       alterIndex,
+      alterMaterializedView,
+      alterPolicy,
+      alterRule,
+      alterSchema,
       alterSequence,
+      alterStatistics,
       alterTable,
       alterTableMoveAll,
+      alterTrigger,
       alterType,
+      alterView,
       begin,
       commentOn,
       commit,
+      createAggregate,
       createCollation,
       createDomain,
+      createEventTrigger,
       createExtension,
       createFunction,
       createIndex,
+      createPolicy,
+      createRule,
       createSchema,
       createSequence,
+      createStatistics,
       createTable,
       createTableAs,
       createTemporaryTable,
@@ -540,11 +656,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       deleteStatement,
       dropCollation,
       dropDomain,
+      dropEventTrigger,
       dropExtension,
       dropFunction,
       dropIndex,
+      dropPolicy,
+      dropRule,
       dropSchema,
       dropSequence,
+      dropStatistics,
       dropTable,
       dropTrigger,
       dropType,
@@ -554,6 +674,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       merge,
       prepare,
       queryStatement,
+      refreshMaterializedView,
       sequencePositionCopy,
       truncate,
       update: updateStatement,
@@ -564,23 +685,36 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   return Object.freeze({
     alterCollation,
     alterDomain,
+    alterEventTrigger,
     alterExtension,
+    alterMaterializedView,
+    alterPolicy,
+    alterRule,
+    alterSchema,
     alterSequence,
+    alterStatistics,
     alterTable,
+    alterTrigger,
     alterType,
+    alterView,
     begin,
     columnConstraint,
     columnConstraints,
     columnDefinition,
     commentOn,
     commit,
+    createAggregate,
     createCollation,
     createDomain,
+    createEventTrigger,
     createExtension,
     createFunction,
     createIndex,
+    createPolicy,
+    createRule,
     createSchema,
     createSequence,
+    createStatistics,
     createTable,
     createTableAs,
     createTemporaryTable,
@@ -595,11 +729,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     deleteStatement,
     dropCollation,
     dropDomain,
+    dropEventTrigger,
     dropExtension,
     dropFunction,
     dropIndex,
+    dropPolicy,
+    dropRule,
     dropSchema,
     dropSequence,
+    dropStatistics,
     dropTable,
     dropTrigger,
     dropType,
@@ -612,6 +750,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     prepare,
     query,
+    refreshMaterializedView,
     schema: schemaRule(statement),
     sequencePositionCopy,
     statement,
@@ -665,6 +804,9 @@ export const prepare: Codec<Prepare> = grammar.prepare;
 /** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
 
+/** `ALTER VIEW` of the default grammar. */
+export const alterView: Codec<AlterView> = grammar.alterView;
+
 /** `ALTER TABLE` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;
 
@@ -680,8 +822,11 @@ export const dropSchema: Codec<DropSchema> = grammar.dropSchema;
 /** `DROP EXTENSION` of the default grammar. */
 export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
 
-/** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
-export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
+/** `ALTER EXTENSION … UPDATE | SET SCHEMA` of the default grammar. */
+export const alterExtension: Codec<AlterExtension> = grammar.alterExtension;
+
+/** `ALTER SCHEMA` of the default grammar. */
+export const alterSchema: Codec<AlterSchema> = grammar.alterSchema;
 
 /** `ALTER COLLATION` of the default grammar. */
 export const alterCollation: Codec<AlterCollation> = grammar.alterCollation;

@@ -331,16 +331,7 @@ test("a schema without base types is written as before", () => {
   assert.equal(written, "CREATE TYPE public.c AS (a INTEGER);\nCREATE TYPE public.s;");
 });
 
-test("a pseudo-type is a signature type of an external function only", () => {
-  assert.ok(
-    Result.isFailure(
-      Effect.runSync(
-        Effect.result(
-          schemaDocument.decode("CREATE FUNCTION f(cstring) RETURNS integer AS 'x' LANGUAGE sql;"),
-        ),
-      ),
-    ),
-  );
+test("a pseudo-type is a signature type of an external function", () => {
   const database = model(
     "DECLARE EXTERNAL FUNCTION ext.f(cstring, internal, cstring[]) RETURNS internal;",
   );

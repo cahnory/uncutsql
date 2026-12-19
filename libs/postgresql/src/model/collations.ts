@@ -27,7 +27,8 @@ import {
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { relationIdentity } from "./identity.ts";
+import { memberOfKey, relationIdentity } from "./identity.ts";
+import { mapChildren } from "./query-nodes.ts";
 import { collatable } from "./type-resolution.ts";
 
 /** A problem of a collation statement; `code` is the diagnostic code. */
@@ -369,6 +370,43 @@ export const collationUsers = (
   return [...new Set(users)];
 };
 
+/**
+ * `node` with every unqualified use of a collation of `public` named in `names` qualified by
+ * `schema`, in each form that `collationUsers` reads, for `ALTER SCHEMA public RENAME TO`: an
+ * unqualified name that is not predefined is one of `public`. The same object where nothing changes.
+ */
+export const qualifyPublicCollations = (
+  node: unknown,
+  names: ReadonlySet<string>,
+  schema: string,
+): unknown => {
+  const unqualified = (name: unknown, written: unknown) =>
+    written === undefined &&
+    typeof name === "string" &&
+    names.has(name) &&
+    !predefinedCollations.has(name);
+  const walk = (value: unknown): unknown => {
+    const next = mapChildren(value, walk);
+    if (!isRecord(next)) {
+      return next;
+    }
+    if (next["_tag"] === "CollateExpression") {
+      return unqualified(next["collation"], next["schema"]) ? { ...next, schema } : next;
+    }
+    if (next["_tag"] === undefined && unqualified(next["collation"], next["collationSchema"])) {
+      return { ...next, collationSchema: schema };
+    }
+    if (unqualified(next[domainCollationKey], next[domainCollationSchemaKey])) {
+      return { ...next, [domainCollationSchemaKey]: schema };
+    }
+    const range = next[rangeCollationKey];
+    return isRecord(range) && unqualified(range["name"], range["schema"])
+      ? { ...next, [rangeCollationKey]: { ...range, schema } }
+      : next;
+  };
+  return walk(node);
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const known = [
@@ -378,6 +416,7 @@ const known = [
   "lcCollate",
   "lcCtype",
   "locale",
+  memberOfKey,
   "owner",
   "provider",
   "rules",

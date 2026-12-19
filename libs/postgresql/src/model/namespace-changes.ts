@@ -1,4 +1,5 @@
-// `DROP SCHEMA` (ADR 0036 slice S5-5).
+// `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
+import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
@@ -6,16 +7,35 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
+import {
+  bodyReadersOf,
+  dropFunctions,
+  dropTables,
+  moveComments,
+  moveTable,
+  releaseSequence,
+  relocateSequence,
+  removeViews,
+  saved,
+  slot,
+} from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
+import { domainCollationSchemaKey } from "./collation-keys.ts";
+import { qualifyPublicCollations } from "./collations.ts";
+import { dropExtension } from "./extension-changes.ts";
+import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
-import { predefinedNamespaces } from "./identity.ts";
+import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { mapChildren } from "./query-nodes.ts";
+import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
 /** `TypeStructure` with what else a schema can hold. Externals are those declared so far. */
 export interface NamespaceStructure extends TypeStructure {
-  readonly collations: ReadonlyMap<string, DatabaseCollation>;
-  readonly extensions: readonly DatabaseExtension[];
+  readonly collations: Map<string, DatabaseCollation>;
+  readonly extensions: DatabaseExtension[];
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly namespaces: Map<string, DatabaseNamespace>;
 }
@@ -45,6 +65,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   for (const item of state.collations.values()) {
     yield named("collation", item.identity);
   }
+  for (const item of state.statistics?.values() ?? []) {
+    yield named("statistics object", item.identity);
+  }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
   }
@@ -63,27 +86,349 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
 }
 
-/** `DROP SCHEMA`: the schema exists and holds nothing. */
-export const dropNamespace = (state: NamespaceStructure, name: string): Refusal | undefined => {
-  if (!state.namespaces.has(name)) {
-    return {
-      code: "UndeclaredNamespace",
-      missing: JSON.stringify(["namespace", name]),
-      reason: `schema ${name} is not declared by an earlier statement`,
-    };
+/** What a schema holds, as the keys of `map` whose object is in one of `schemas`. */
+const keysIn = <T extends { readonly identity: TableIdentity }>(
+  map: ReadonlyMap<string, T>,
+  schemas: ReadonlySet<string>,
+): string[] =>
+  [...map].filter(([, item]) => schemas.has(item.identity.schema!)).map(([key]) => key);
+
+const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+
+/** The collations, then the extensions of `schemas`, once everything that depends on them is gone. */
+const dropHeld = (
+  state: NamespaceStructure,
+  schemas: ReadonlySet<string>,
+  collationUsers: (identity: TableIdentity) => readonly string[],
+): Refusal | undefined => {
+  for (const key of keysIn(state.collations, schemas)) {
+    const identity = state.collations.get(key)!.identity;
+    const users = collationUsers(identity);
+    if (users.length > 0) {
+      return {
+        code: "DependentObject",
+        reason: `collation ${label(identity)} is used by ${users.join(", ")}; CASCADE would drop them, which is not modelled`,
+      };
+    }
+    state.collations.delete(key);
   }
-  if (predefinedNamespaces.includes(name)) {
-    return {
-      code: "IncompatibleChange",
-      reason: `schema ${name} exists in every database, and dropping it is not supported yet`,
-    };
-  }
-  for (const [resident, schema] of residents(state)) {
-    if (schema === name) {
-      return { code: "DependentObject", reason: `${resident} depends on schema ${name}` };
+  for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
+    const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
+    if (refusal !== undefined) {
+      return refusal;
     }
   }
-  state.namespaces.delete(name);
-  state.comments.delete(JSON.stringify(["namespace", name]));
   return undefined;
 };
+
+/**
+ * `DROP SCHEMA … CASCADE`: every object of the schemas goes, with what depends on it elsewhere.
+ * Each kind goes through the helper of its own `DROP … CASCADE`, tables first.
+ */
+const cascadeResidents = (
+  state: NamespaceStructure,
+  schemas: ReadonlySet<string>,
+  collationUsers: (identity: TableIdentity) => readonly string[],
+): Refusal | undefined => {
+  const tables = keysIn(state.relations, schemas);
+  const droppedTables = tables.length > 0 ? dropTables(state, tables, true) : undefined;
+  if (droppedTables !== undefined) {
+    return droppedTables;
+  }
+  // The functions that read a view go with it.
+  const functions = new Map<string, string>();
+  const views = keysIn(state.views, schemas);
+  for (const key of views) {
+    bodyReadersOf(state, key).forEach((written, name) => functions.set(name, written));
+  }
+  removeViews(state, views);
+  const sequences = new Set(keysIn(state.sequences, schemas));
+  for (const key of sequences) {
+    releaseSequence(state, key);
+    state.sequences.delete(key);
+  }
+  moveComments(state, (kind, owner, name) =>
+    kind === "sequence" && sequences.has(owner) ? undefined : slot(kind, owner, name),
+  );
+  keysIn(state.functions, schemas).forEach((key) =>
+    functions.set(key, label(state.functions.get(key)!.identity)),
+  );
+  const droppedFunctions = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
+  if (droppedFunctions !== undefined) {
+    return droppedFunctions;
+  }
+  // The statistics of the schemas, whatever their table: tables and views took their own already.
+  if (state.statistics !== undefined) {
+    keysIn(state.statistics, schemas).forEach((key) => state.statistics!.delete(key));
+  }
+  const domains = keysIn(state.domains, schemas);
+  const types = [
+    ...keysIn(state.enums, schemas).map((key) => state.enums.get(key)!.identity),
+    ...keysIn(state.types, schemas).map((key) => state.types.get(key)!.identity),
+    ...domains.map((key) => state.domains.get(key)!.identity),
+  ];
+  const droppedTypes = types.length > 0 ? dropTypes(state, types, true) : undefined;
+  if (droppedTypes !== undefined) {
+    return droppedTypes;
+  }
+  for (const key of domains) {
+    state.domains.delete(key);
+    state.comments.delete(JSON.stringify(["domain", key]));
+  }
+  return dropHeld(state, schemas, collationUsers);
+};
+
+/** What `DROP SCHEMA` takes: the names, `IF EXISTS`, `CASCADE`, and where a collation is used. */
+export interface SchemaDrop {
+  readonly cascade: boolean;
+  readonly collationUsers: (identity: TableIdentity) => readonly string[];
+  readonly ifExists: boolean;
+  readonly names: readonly string[];
+}
+
+/**
+ * `DROP SCHEMA` of a list, all or none. With `ifExists`, a missing name is skipped. Without
+ * `cascade`, a schema that holds anything refuses; with it, everything it holds goes, and what
+ * depends on it elsewhere. An external object holds its schema either way. `public` is no
+ * different (ADR 0061 Decisions 2.6 and 6.2).
+ */
+export const dropNamespaces = (
+  state: NamespaceStructure,
+  { cascade, collationUsers, ifExists, names }: SchemaDrop,
+): Refusal | undefined => {
+  const missing = names.find((name) => !state.namespaces.has(name));
+  if (missing !== undefined && !ifExists) {
+    return {
+      code: "UndeclaredNamespace",
+      missing: JSON.stringify(["namespace", missing]),
+      reason: `schema ${missing} is not declared by an earlier statement`,
+    };
+  }
+  const schemas = new Set(names.filter((name) => state.namespaces.has(name)));
+  for (const [resident, schema] of residents(state)) {
+    if (schemas.has(schema!) && (!cascade || resident.startsWith("external "))) {
+      return { code: "DependentObject", reason: `${resident} depends on schema ${schema}` };
+    }
+  }
+  const restore = saved(state);
+  const refusal = cascade ? cascadeResidents(state, schemas, collationUsers) : undefined;
+  if (refusal !== undefined) {
+    restore();
+    return refusal;
+  }
+  for (const name of schemas) {
+    state.namespaces.delete(name);
+    state.comments.delete(JSON.stringify(["namespace", name]));
+  }
+  return undefined;
+};
+
+/**
+ * The key an object of `from` has once the schema is `to`: keys that name an object by
+ * `[catalog, schema, …]` (`tableKey`, `functionKey`, whose signature is requalified too).
+ */
+export const qualifiedKeyMover =
+  (from: string, to: string) =>
+  (key: string): string => {
+    const parts: unknown = JSON.parse(key);
+    if (!Array.isArray(parts) || parts[1] !== from) {
+      return key;
+    }
+    return JSON.stringify(requalified([parts[0], to, ...parts.slice(2)], from, to));
+  };
+
+/** The fields that hold the schema of a qualified name in the model. */
+const qualifierFields = new Set(["schema", "collationSchema", domainCollationSchemaKey]);
+
+/**
+ * `value` with every name qualified by the schema `from` qualified by `to`, and the same object
+ * where nothing changes. A schema rename keeps every object's name, so the qualifier is all that
+ * changes: PostgreSQL holds references by OID.
+ */
+const requalified = (value: unknown, from: string, to: string): unknown =>
+  mapChildren(value, (item, key) =>
+    key !== undefined && qualifierFields.has(key) && item === from
+      ? to
+      : requalified(item, from, to),
+  );
+
+/** `map` with `move` applied to its keys and values. */
+const rekey = <T>(map: Map<string, T>, move: (key: string, item: T) => readonly [string, T]) => {
+  const entries = [...map].map(([key, item]) => move(key, item));
+  map.clear();
+  entries.forEach(([key, item]) => map.set(key, item));
+};
+
+/**
+ * Every object of `from` into `to` and every reference to it. Tables, sequences and types move
+ * with the helpers of `ALTER TABLE`, `ALTER SEQUENCE` and `ALTER TYPE … SET SCHEMA`, which carry
+ * their dependents; what has no move of its own (views, routines, collations, extensions, the
+ * objects of an extension) is requalified, with the keys and comments that name it.
+ */
+const moveResidents = (
+  state: NamespaceStructure,
+  from: string,
+  to: string,
+): Refusal | undefined => {
+  const schemas = new Set([from]);
+  for (const key of keysIn(state.relations, schemas)) {
+    const refusal = moveTable(state, key, to);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  for (const key of keysIn(state.sequences, schemas)) {
+    const identity = state.sequences.get(key)!.identity;
+    const refusal = relocateSequence(
+      state,
+      key,
+      { ...identity, schema: to },
+      { relation: key, schema: to },
+    );
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  const types = [
+    ...state.enums.values(),
+    ...state.types.values(),
+    ...state.domains.values(),
+  ].flatMap(({ identity }) => (identity.schema === from ? [identity] : []));
+  for (const identity of types) {
+    const refusal = relocateType(state, identity, { ...identity, schema: to });
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  const publicCollations = new Set(
+    from === defaultNamespace
+      ? keysIn(state.collations, schemas).map((key) => state.collations.get(key)!.name)
+      : [],
+  );
+  const value = <T>(item: T): T =>
+    requalified(
+      publicCollations.size === 0 ? item : qualifyPublicCollations(item, publicCollations, to),
+      from,
+      to,
+    ) as T;
+  const key = qualifiedKeyMover(from, to);
+  const identified =
+    <T extends { readonly identity: TableIdentity }>() =>
+    (_key: string, item: T): readonly [string, T] => {
+      const next = value(item);
+      return [tableKey(next.identity), next];
+    };
+  rekey(state.relations, identified());
+  rekey(state.views, identified());
+  rekey(state.sequences, identified());
+  rekey(state.enums, identified());
+  rekey(state.types, identified());
+  rekey(state.domains, identified());
+  rekey(state.collations, identified());
+  rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
+  // Event trigger names are not schema-qualified: the key stays, the executed function follows.
+  if (state.eventTriggers !== undefined) {
+    rekey(state.eventTriggers, (name, item) => [name, value(item)]);
+  }
+  rekey(state.triggers, (_key, item) => {
+    const next = value(item);
+    return [JSON.stringify([tableKey(next.target), next.name]), next];
+  });
+  if (state.rules !== undefined) {
+    rekey(state.rules, (_key, item) => {
+      const next = value(item);
+      return [ruleKey(next), next];
+    });
+  }
+  if (state.policies !== undefined) {
+    rekey(state.policies, (_key, item) => {
+      const next = value(item);
+      return [policyKey(next), next];
+    });
+  }
+  if (state.statistics !== undefined) {
+    rekey(state.statistics, (_key, item) => {
+      const next = value(item);
+      return [statisticsKey(next), next];
+    });
+  }
+  rekey(state.tableIndexes, (table, list) => [key(table), value(list)]);
+  rekey(state.indexes, (index, entry) => [
+    key(index),
+    { index: value(entry.index), table: key(entry.table) },
+  ]);
+  state.extensions.splice(0, Infinity, ...state.extensions.map(value));
+  moveComments(state, (kind, owner, name) => {
+    if (kind === "namespace") {
+      return slot(kind, owner === from ? to : owner, name);
+    }
+    return slot(kind, kind === "extension" ? owner : key(owner), name);
+  });
+  return undefined;
+};
+
+/**
+ * `ALTER SCHEMA from RENAME TO to` (ADR 0061 Decision 6.2): every object of `from`, and every name
+ * qualified by it, follows. The schema keeps its options except `postgresql:predefined`: a renamed
+ * `public` is an ordinary schema, and `public` is absent. Checked in PostgreSQL's order
+ * (`RenameSchema`, `schemacmds.c`): the schema exists, then the new name is free.
+ */
+export const renameNamespace = (
+  state: NamespaceStructure,
+  from: string,
+  to: string,
+): Refusal | undefined => {
+  const namespace = state.namespaces.get(from);
+  if (namespace === undefined) {
+    return {
+      code: "UndeclaredNamespace",
+      missing: JSON.stringify(["namespace", from]),
+      reason: `schema "${from}" does not exist, or no earlier statement declares it`,
+    };
+  }
+  if (state.namespaces.has(to)) {
+    return { code: "DuplicateNamespace", reason: `schema "${to}" already exists` };
+  }
+  const restore = saved(state);
+  const refusal = moveResidents(state, from, to);
+  if (refusal !== undefined) {
+    restore();
+    return refusal;
+  }
+  const { [predefinedOption]: _predefined, ...options } = namespace.options ?? {};
+  state.namespaces.delete(from);
+  state.namespaces.set(to, { ...namespace, identity: namespaceIdentity(to), name: to, options });
+  return undefined;
+};
+
+/** `ALTER SCHEMA … OWNER TO role`: a role word leaves the owner out (ADR 0061 Decision 2.3). */
+export const ownedNamespace = (namespace: DatabaseNamespace, role: string): DatabaseNamespace => {
+  const { [ownerOption]: _owner, ...options } = namespace.options ?? {};
+  return {
+    ...namespace,
+    options: isOwnerWord(role) ? options : { ...options, [ownerOption]: role },
+  };
+};
+
+/** The tables that `DROP SCHEMA` of `names` drops from `state`, which is left as it was. */
+export const schemaDropTables = (
+  state: NamespaceStructure,
+  drop: SchemaDrop,
+): readonly TableIdentity[] => {
+  const before = [...state.relations];
+  const restore = saved(state);
+  const refusal = dropNamespaces(state, drop);
+  const gone = refusal === undefined ? before.filter(([key]) => !state.relations.has(key)) : [];
+  restore();
+  return gone.map(([, table]) => table.identity);
+};
+
+/** What `DROP EXTENSION` asks of its caller for `state`: who uses a collation, and `DROP SCHEMA`. */
+export const schemaDropper = (
+  state: NamespaceStructure,
+  collationUsers: (identity: TableIdentity) => readonly string[],
+): MemberDrops => ({
+  collationUsers,
+  dropSchemas: (names, cascade) =>
+    dropNamespaces(state, { cascade, collationUsers, ifExists: false, names }),
+});

@@ -77,12 +77,12 @@ test("attributes are kept unless they equal PostgreSQL's defaults", () => {
   assert.deepEqual(fn.definition, {
     arguments: [],
     body: "SELECT 1",
-    configuration: { search_path: ["a"] },
     cost: "0.5",
     language: "sql",
     parallel: "restricted",
     returns: { type: { name: "integer" } },
     security: "definer",
+    set: { search_path: "a" },
     strict: true,
     volatility: "stable",
   });
@@ -238,7 +238,7 @@ test("a function and a relation can share a name", () => {
   assert.equal(model.functions!.length, 1);
 });
 
-test("an identical OR REPLACE declaration is accepted, a different one is a duplicate", () => {
+test("OR REPLACE replaces a function in a schema file, a plain CREATE is a duplicate", () => {
   const first = `CREATE FUNCTION f(a integer) RETURNS integer ${sql1}`;
   assert.equal(
     functionsOf(`${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer ${sql1}`).length,
@@ -250,15 +250,19 @@ test("an identical OR REPLACE declaration is accepted, a different one is a dupl
     ).length,
     1,
   );
-  assert.deepEqual(
-    codes(
-      `${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'`,
-    ),
-    ["DuplicateFunction"],
+  const replaced = only(
+    `${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'`,
   );
+  assert.equal(replaced.definition["body"], "SELECT 2");
+  assert.equal(
+    only(`${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer ${sql1} STABLE`)
+      .definition["volatility"],
+    "stable",
+  );
+  // PostgreSQL still refuses what it cannot replace in place.
   assert.deepEqual(
-    codes(`${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer ${sql1} STABLE`),
-    ["DuplicateFunction"],
+    codes(`${first}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS text ${sql1}`),
+    ["InvalidFunctionReplacement"],
   );
   // Without OR REPLACE on the second declaration an identical copy is still a duplicate.
   assert.deepEqual(codes(`${first}; ${first}`), ["DuplicateFunction"]);
@@ -278,19 +282,20 @@ test("the schema of a function must be declared", () => {
   );
 });
 
-test("search_path is normalized as PostgreSQL stores it", () => {
+test("search_path is stored as PostgreSQL stores it", () => {
   const path = (value: string) =>
     (
       only(`CREATE FUNCTION f() RETURNS integer ${sql1} SET search_path ${value}`).definition[
-        "configuration"
-      ] as { search_path: string[] }
+        "set"
+      ] as { search_path: string }
     ).search_path;
-  assert.deepEqual(path("TO app, public"), ["app", "public"]);
-  assert.deepEqual(path("= 'app', 'public'"), ["app", "public"]);
-  assert.deepEqual(path("TO APP"), ["app"]);
-  assert.deepEqual(path(`TO "App", 'x y', "$user"`), ["App", "x y", "$user"]);
-  assert.deepEqual(path("TO ''"), [""]);
-  assert.deepEqual(path("TO 'Mixed'"), ["Mixed"]);
+  assert.equal(path("TO app, public"), "app, public");
+  assert.equal(path("= 'app', 'public'"), "app, public");
+  assert.equal(path("TO APP"), "app");
+  assert.equal(path(`TO "App", 'x y', "$user"`), '"App", "x y", "$user"');
+  assert.equal(path("TO ''"), '""');
+  assert.equal(path("TO 'Mixed'"), '"Mixed"');
+  assert.equal(path("TO 1"), "1");
 });
 
 test("bodies decode to the value of the string constant", () => {
@@ -473,7 +478,7 @@ test("fromDatabaseSchema refuses a function it cannot write, by name", () => {
   });
   const definition = (extra: Record<string, unknown>) =>
     ({ ...base, definition: { ...base.definition, ...extra } }) as unknown as DatabaseFunction;
-  assert.match(refusal(model(definition({ language: "c" }))), /Function public\.f.*language/);
+  assert.match(refusal(model(definition({ language: 1 }))), /Function public\.f.*language/);
   assert.match(refusal(model(definition({ volatility: "volatile" }))), /volatility/);
   assert.match(refusal(model(definition({ extra: 1 }))), /unsupported by PostgreSQL: extra/);
   assert.match(refusal(model(definition({ cost: "1.50" }))), /canonical decimal/);
@@ -520,11 +525,10 @@ test("a plain CREATE of an existing key is DuplicateFunction, enveloped or not",
   assert.deepEqual(codes(`${created}; ${created}`), ["DuplicateFunction"]);
 });
 
-test("a different OR REPLACE without an envelope is DuplicateFunction", () => {
-  assert.deepEqual(
-    codes(
-      `${created}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'`,
-    ),
-    ["DuplicateFunction"],
+test("a different OR REPLACE without an envelope replaces the function", () => {
+  const found = functionsOf(
+    `${created}; CREATE OR REPLACE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 2'`,
   );
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.definition["body"], "SELECT 2");
 });

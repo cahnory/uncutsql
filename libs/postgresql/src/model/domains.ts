@@ -31,8 +31,12 @@ const notNullKey = "postgresql:notNull";
 const checksKey = "postgresql:checks";
 const domainOwnerKey = "postgresql:owner";
 
-/** One `CHECK` constraint of a domain; `notValid` is `true` or absent. */
+/**
+ * One `CHECK` constraint of a domain; `notValid` is `true` or absent. `comment` is its
+ * `COMMENT ON CONSTRAINT … ON DOMAIN`, absent when none: core never reads it (ADR 0061 Decision 14.1).
+ */
 export interface DomainConstraint {
+  readonly comment?: string;
   readonly expression: SchemaValue;
   readonly name: string;
   readonly notValid?: true;
@@ -57,9 +61,42 @@ export const domainChecks = (domain: DatabaseDomain): readonly DomainConstraint[
 };
 
 /** The `NOT NULL` constraint of a domain, if it has one. */
-export const notNullOf = (domain: DatabaseDomain): { readonly name: string } | undefined => {
+export const notNullOf = (
+  domain: DatabaseDomain,
+): { readonly comment?: string; readonly name: string } | undefined => {
   const found: unknown = domain.definition[notNullKey];
-  return isRecord(found) ? (found as { readonly name: string }) : undefined;
+  return isRecord(found)
+    ? (found as { readonly comment?: string; readonly name: string })
+    : undefined;
+};
+
+/** The names of the constraints of a domain a comment can name: its checks and its `NOT NULL`. */
+export const domainConstraintNames = (domain: DatabaseDomain): readonly string[] => [
+  ...domainChecks(domain).map((item) => item.name),
+  ...(notNullOf(domain) === undefined ? [] : [notNullOf(domain)!.name]),
+];
+
+/** The domain with the comment of its constraint `name` set, or removed for `undefined`. */
+export const withConstraintComment = (
+  domain: DatabaseDomain,
+  name: string,
+  comment: string | undefined,
+): DatabaseDomain => {
+  const commented = <T extends { readonly comment?: string }>(entry: T): T => {
+    const { comment: _, ...rest } = entry;
+    return (comment === undefined ? rest : { ...rest, comment }) as unknown as T;
+  };
+  const notNull = notNullOf(domain);
+  return changed(
+    domain,
+    notNull?.name === name
+      ? { [notNullKey]: commented(notNull) as unknown as SchemaValue }
+      : {
+          [checksKey]: domainChecks(domain).map((item) =>
+            item.name === name ? commented(item) : item,
+          ) as unknown as SchemaValue,
+        },
+  );
 };
 
 /** The role recorded as the owner of a domain, if any. */
@@ -154,10 +191,7 @@ const chooseName = (
   return name;
 };
 
-const names = (domain: DatabaseDomain): readonly string[] => [
-  ...domainChecks(domain).map((item) => item.name),
-  ...(notNullOf(domain) === undefined ? [] : [notNullOf(domain)!.name]),
-];
+const names = domainConstraintNames;
 
 /** Whether the domain has a constraint of that name, a `NOT NULL` one included. */
 const holds = (domain: DatabaseDomain, name: string): boolean =>
@@ -389,7 +423,7 @@ export const alteredDomain = (
         domain: changed(
           domain,
           own
-            ? { [notNullKey]: { name: statement.target } }
+            ? { [notNullKey]: { ...notNullOf(domain), name: statement.target } }
             : {
                 [checksKey]: checks.map((item) =>
                   item.name === statement.constraint ? { ...item, name: statement.target } : item,

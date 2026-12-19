@@ -1,4 +1,11 @@
 // Writes to views, run by `view-writes.test.ts` and, on PostgreSQL, by `native/view-writes.ts`.
+import { Effect } from "effect";
+
+import { tableKey } from "@uncutsql/core";
+
+import { dialect } from "../../src/index.ts";
+import { resolveDataStatement } from "../../src/model/data-resolution.ts";
+import type { DataStatement, ViewWrite } from "../../src/model/data-resolution.ts";
 
 export const viewStructure = `CREATE TABLE t (id integer PRIMARY KEY, a integer, b text DEFAULT 'x');
 CREATE TABLE u (k integer);
@@ -28,7 +35,10 @@ CREATE VIEW over_joined AS SELECT id FROM joined;
 CREATE VIEW partial AS SELECT id, a FROM t;
 CREATE TRIGGER insert_partial INSTEAD OF INSERT ON partial FOR EACH ROW EXECUTE FUNCTION skip();
 CREATE VIEW lowered AS SELECT id, lower(b) FROM t;
-CREATE VIEW over_lowered AS SELECT id FROM lowered;`;
+CREATE VIEW over_lowered AS SELECT id FROM lowered;
+CREATE VIEW defaulted AS SELECT id, a + 1 AS next, a FROM t;
+ALTER VIEW defaulted ALTER COLUMN next SET DEFAULT 5;
+CREATE VIEW over_defaulted AS SELECT id, a FROM defaulted;`;
 
 const updatable = "IncompatibleChange";
 
@@ -128,6 +138,25 @@ export const refusedViewWrites: readonly {
     sqlstate: "42P10",
     verb: "INSERT INTO public.joined",
   },
+  // An omitted column takes its view default, which writes it (ADR 0061 Decision 4.3).
+  ...[
+    "INSERT INTO defaulted (id) VALUES (10)",
+    "INSERT INTO defaulted DEFAULT VALUES",
+    "INSERT INTO defaulted VALUES (10)",
+  ].map((sql) => ({
+    code: updatable,
+    sql,
+    sqlstate: "0A000",
+    verb: "INSERT INTO public.defaulted",
+  })),
+  {
+    code: updatable,
+    sql: "INSERT INTO over_defaulted (id) VALUES (10)",
+    sqlstate: "0A000",
+    verb: "INSERT INTO public.over_defaulted",
+  },
+  merged("defaulted", "WHEN NOT MATCHED THEN INSERT (id) VALUES (u.k)", "0A000"),
+  merged("over_defaulted", "WHEN NOT MATCHED THEN INSERT DEFAULT VALUES", "0A000"),
   {
     code: "WrongObjectKind",
     sql: "TRUNCATE simple",
@@ -163,7 +192,79 @@ export const acceptedViewWrites: readonly string[] = [
   "MERGE INTO joined USING u ON joined.id = u.k WHEN MATCHED THEN UPDATE SET id = u.k WHEN NOT MATCHED THEN INSERT VALUES (u.k)",
   "MERGE INTO partial USING u ON partial.id = u.k WHEN MATCHED THEN DELETE",
   "MERGE INTO grouped USING u ON grouped.a = u.k WHEN MATCHED THEN DO NOTHING",
+  // A view default is written only by the inserts that omit its column.
+  "UPDATE defaulted SET a = 1 WHERE next > 0",
+  "MERGE INTO over_defaulted USING u ON over_defaulted.id = u.k WHEN MATCHED THEN UPDATE SET a = u.k",
   // Last: the earlier writes leave rows, and these keep the primary key free of conflicts.
   "UPDATE over_lowered SET id = id + 1000",
   "INSERT INTO over_lowered VALUES (900)",
 ];
+
+/** Views with column defaults and check options, for the rows PostgreSQL stores (ADR 0061 Decision 4). */
+export const viewRowStructure = `CREATE TABLE t (id integer, a integer DEFAULT 1, b text DEFAULT 'base', c integer DEFAULT 7);
+CREATE VIEW v AS SELECT id, a, b, c FROM t;
+ALTER VIEW v ALTER COLUMN b SET DEFAULT 'view';
+CREATE VIEW w AS SELECT id, a FROM v;
+ALTER VIEW w ALTER COLUMN a SET DEFAULT 42;
+CREATE VIEW x (key, label) AS SELECT id, b FROM v;
+ALTER VIEW x ALTER COLUMN label SET DEFAULT 'renamed';
+CREATE TABLE s (id integer, a integer);
+CREATE VIEW s1 AS SELECT * FROM s WHERE a > 0;
+CREATE VIEW s2 AS SELECT * FROM s1 WHERE a < 10 WITH LOCAL CHECK OPTION;
+CREATE VIEW s3 AS SELECT * FROM s1 WHERE a < 10 WITH CASCADED CHECK OPTION;
+CREATE VIEW s4 AS SELECT * FROM s3 WHERE a <> 5;`;
+
+/** Inserts through views with column defaults, and the `id` of the row each stores in `t`. */
+export const defaultedInserts: readonly (readonly [sql: string, id: number])[] = [
+  ["INSERT INTO v (id) VALUES (1)", 1],
+  ["INSERT INTO v (id, b) VALUES (2, DEFAULT)", 2],
+  ["INSERT INTO v VALUES (3)", 3],
+  ["INSERT INTO w (id) VALUES (4)", 4],
+  ["INSERT INTO x (key) VALUES (5)", 5],
+  ["INSERT INTO x VALUES (6, DEFAULT)", 6],
+  ["INSERT INTO w (id, a) VALUES (7, DEFAULT)", 7],
+  ["INSERT INTO v (id) SELECT 8", 8],
+  [
+    "MERGE INTO w USING (VALUES (9)) AS n (k) ON w.id = n.k WHEN NOT MATCHED THEN INSERT (id) VALUES (n.k)",
+    9,
+  ],
+];
+
+/**
+ * Rows `(id, a)` inserted into `s` through a view: `LOCAL` checks the view's own `WHERE`,
+ * `CASCADED` those of the views under it too, and a view under no check option checks nothing.
+ */
+export const checkedInserts: readonly (readonly [view: string, id: number, a: number])[] = [
+  ["s2", 1, -5],
+  ["s2", 2, 20],
+  ["s3", 3, -5],
+  ["s3", 4, 5],
+  ["s4", 5, -5],
+  ["s4", 6, 5],
+  ["s1", 7, -1],
+];
+
+/** How a write `sql` through a view of `structure` is done, as the data-flow lowering resolves it. */
+export const viewWriteOf = (structure: string, sql: string): ViewWrite | undefined => {
+  const model = Effect.runSync(
+    Effect.flatMap(dialect.parse(structure), (ast) => dialect.toDatabaseSchema(ast)),
+  );
+  const statement = Effect.runSync(dialect.parse(`${sql};`)).at(-1) as DataStatement;
+  return resolveDataStatement(
+    {
+      comments: new Map(),
+      declaredExternalFunctions: [],
+      enums: new Map(),
+      externalTables: [],
+      functions: new Map(),
+      indexes: new Map(),
+      relations: new Map(model.tables.map((table) => [tableKey(table.identity), table])),
+      sequences: new Map(),
+      tableIndexes: new Map(),
+      triggers: new Map(),
+      views: new Map((model.views ?? []).map((view) => [tableKey(view.identity), view])),
+    },
+    new Map(),
+    statement,
+  ).view;
+};

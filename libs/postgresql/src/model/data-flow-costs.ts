@@ -27,6 +27,7 @@ import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { domainChecks, notNullOf } from "./domains.ts";
+import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys, partitionLinkOf } from "./partitions.ts";
@@ -35,11 +36,13 @@ import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./tabl
 import { temporaryOf } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { isMaterialized } from "./views.ts";
 
-type LockMode = "ACCESS EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
+type LockMode = "ACCESS EXCLUSIVE" | "EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
 
 const strength: Readonly<Record<LockMode, number>> = {
-  "ACCESS EXCLUSIVE": 2,
+  "ACCESS EXCLUSIVE": 3,
+  EXCLUSIVE: 2,
   SHARE: 0,
   "SHARE ROW EXCLUSIVE": 1,
 };
@@ -63,6 +66,13 @@ const locks = (wanted: readonly (readonly [TableIdentity, LockMode])[]): readonl
 
 export const tableLock = (table: TableIdentity): readonly CostItem[] =>
   locks([[table, "ACCESS EXCLUSIVE"]]);
+
+/**
+ * The lock of `REFRESH MATERIALIZED VIEW`: `EXCLUSIVE` with `CONCURRENTLY`, which lets reads
+ * through, `ACCESS EXCLUSIVE` without (ADR 0061 Decision 5.5).
+ */
+export const refreshLock = (view: TableIdentity, concurrently: boolean): readonly CostItem[] =>
+  locks([[view, concurrently ? "EXCLUSIVE" : "ACCESS EXCLUSIVE"]]);
 
 /** The tables that the foreign keys of `table` reference and those of `other` do not. */
 const referencedOnlyBy = (
@@ -95,7 +105,10 @@ const stableBuiltins: ReadonlySet<string> = new Set([
 ]);
 
 const volatileDefault = (expression: unknown, structure: TypeStructure) => {
-  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  const declared = [
+    ...callableFunctions(structure.functions.values()),
+    ...structure.declaredExternalFunctions,
+  ];
   // A `nextval` default, as of a serial column, is modeled as `NextValue`.
   if (taggedNodes(expression, "NextValue").length) {
     return true;
@@ -542,6 +555,69 @@ export const structureCosts = (
         ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
       ];
     }
+    case "AlterMaterializedView": {
+      // The actions of a materialized view as `AlterTableGetLockLevel` and `ATRewriteTables` take
+      // them (PostgreSQL 18.7): a tablespace or access method change copies the view, a renamed or
+      // moved view, its owner and the storage and compression of a column take ACCESS EXCLUSIVE,
+      // and the statistics, attribute options and clustering take less than a cost reports.
+      const found = structure.views.get(keyOf(statement.schema, statement.name));
+      if (found === undefined) {
+        return () => [];
+      }
+      let method = accessMethodOf(found.options);
+      let space = tablespaceOf(found.options);
+      const items: CostItem[] = [];
+      for (const action of statement.actions) {
+        switch (action._tag) {
+          case "SetAccessMethod": {
+            const next = action.method ?? "heap";
+            items.push(...tableLock(found.identity));
+            if (next !== method) {
+              items.push({ _tag: "Rewrite", table: found.identity });
+            }
+            method = next;
+            break;
+          }
+          case "SetTablespace": {
+            items.push(...tableLock(found.identity));
+            if (action.tablespace !== space) {
+              items.push({ _tag: "Rewrite", table: found.identity });
+            }
+            space = action.tablespace;
+            break;
+          }
+          case "SetParameters":
+          case "ResetParameters":
+            items.push(
+              ...(parametersLockExclusively(action.parameters) ? tableLock(found.identity) : []),
+            );
+            break;
+          case "ClusterOn":
+          case "SetWithoutCluster":
+          case "SetStatistics":
+          case "SetColumnOptions":
+          case "ResetColumnOptions":
+            break;
+          default:
+            items.push(...tableLock(found.identity));
+        }
+      }
+      return () => unionCosts(items);
+    }
+    case "AlterMaterializedViewDependsOn": {
+      const found = structure.views.get(keyOf(statement.schema, statement.name));
+      return () => (found === undefined ? [] : tableLock(found.identity));
+    }
+    case "AlterMaterializedViewMoveAll": {
+      // Each materialized view of the tablespace is rewritten into the new one, under ACCESS EXCLUSIVE.
+      const moved = [...structure.views.values()]
+        .filter((view) => isMaterialized(view) && movedByAll(view.options, statement))
+        .map((view) => view.identity);
+      return () => [
+        ...locks(moved.map((view) => [view, "ACCESS EXCLUSIVE"] as const)),
+        ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
+      ];
+    }
     // Each domain action that adds a constraint to rows scans the columns of its type under SHARE
     // (PostgreSQL 18.7 `domaincmds.c`). `NOT VALID` scans nothing; a constraint that is valid, or
     // a `NOT NULL` already there, returns before the scan.
@@ -688,9 +764,12 @@ export const structureCosts = (
       ].map((table) => [table, "ACCESS EXCLUSIVE"] as const);
       return () => locks(wanted);
     }
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
     case "CreateTrigger":
     case "DropTrigger": {
       const table = structure.relations.get(keyOf(statement.schema, statement.table))?.identity;
+      // ALTER TRIGGER takes the table's ACCESS EXCLUSIVE lock (renametrig, ExecAlterObjectDependsStmt).
       const mode = statement._tag === "CreateTrigger" ? "SHARE ROW EXCLUSIVE" : "ACCESS EXCLUSIVE";
       return () => (table ? locks([[table, mode]]) : []);
     }

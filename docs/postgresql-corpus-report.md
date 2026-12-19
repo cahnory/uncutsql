@@ -8,9 +8,9 @@ A schema is accepted unchanged when its whole document parses and models. The ex
 
 | Kind    | Schemas | Accepted unchanged | Share | Extract round-trips | Extract omissions |
 | ------- | ------- | ------------------ | ----- | ------------------- | ----------------- |
-| ddl     | 10      | 3                  | 30.0% | 6                   | 3                 |
+| ddl     | 10      | 5                  | 50.0% | 6                   | 3                 |
 | pg_dump | 5       | 0                  | 0.0%  | 0                   | 3                 |
-| overall | 15      | 3                  | 20.0% | 6                   | 6                 |
+| overall | 15      | 5                  | 33.3% | 6                   | 6                 |
 
 ## Blocking forms: DDL
 
@@ -20,97 +20,73 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `DO`                              | 4       | 115         |
 | 2    | `model: UndeclaredType`           | 2       | 17          |
-| 3    | `DROP TRIGGER`                    | 2       | 3           |
-| 4    | `model: DuplicateFunction`        | 2       | 3           |
-| 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
-| 6    | `CREATE FUNCTION`                 | 1       | 2           |
-| 7    | `model: UndeclaredIndex`          | 1       | 2           |
-| 8    | `DROP FUNCTION`                   | 1       | 1           |
-| 9    | `model: DuplicateTrigger`         | 1       | 1           |
-| 10   | `model: NameTooLong`              | 1       | 1           |
-| 11   | `model: UnboundSequenceReference` | 1       | 1           |
-| 12   | `model: UndeclaredTable`          | 1       | 1           |
+| 3    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 4    | `model: UndeclaredIndex`          | 1       | 2           |
+| 5    | `model: NameTooLong`              | 1       | 1           |
+| 6    | `model: UnboundSequenceReference` | 1       | 1           |
+| 7    | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-| Rank | Form                                      | Schemas | Occurrences |
-| ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `model: UndeclaredType`                   | 2       | 14          |
-| 3    | `model: UndeclaredFunction`               | 2       | 6           |
-| 4    | `model: AlterTableTargetNotTable`         | 1       | 21          |
-| 5    | `CREATE POLICY`                           | 1       | 12          |
-| 6    | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 7    | `CREATE FUNCTION`                         | 1       | 6           |
-| 8    | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 9    | `CREATE AGGREGATE`                        | 1       | 1           |
-| 10   | `CREATE OPERATOR`                         | 1       | 1           |
-| 11   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 12   | `model: UnknownExtension`                 | 1       | 1           |
-| 13   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| Rank | Form                              | Schemas | Occurrences |
+| ---- | --------------------------------- | ------- | ----------- |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
+| 2    | `model: UndeclaredType`           | 2       | 14          |
+| 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 4    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 5    | `model: SetReturningFunctionCall` | 1       | 4           |
+| 6    | `CREATE OPERATOR`                 | 1       | 1           |
+| 7    | `CREATE PUBLICATION`              | 1       | 1           |
 
 ## Blocking forms: Overall
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-| Rank | Form                                      | Schemas | Occurrences |
-| ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `DO`                                      | 4       | 115         |
-| 3    | `model: UndeclaredType`                   | 4       | 31          |
-| 4    | `CREATE FUNCTION`                         | 2       | 8           |
-| 5    | `model: UndeclaredFunction`               | 2       | 6           |
-| 6    | `DROP TRIGGER`                            | 2       | 3           |
-| 7    | `model: DuplicateFunction`                | 2       | 3           |
-| 8    | `model: AlterTableTargetNotTable`         | 1       | 21          |
-| 9    | `model: UndeclaredOperatorClass`          | 1       | 14          |
-| 10   | `CREATE POLICY`                           | 1       | 12          |
-| 11   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 12   | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 13   | `model: UndeclaredIndex`                  | 1       | 2           |
-| 14   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 15   | `CREATE OPERATOR`                         | 1       | 1           |
-| 16   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 17   | `DROP FUNCTION`                           | 1       | 1           |
-| 18   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 19   | `model: NameTooLong`                      | 1       | 1           |
-| 20   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 21   | `model: UndeclaredTable`                  | 1       | 1           |
-| 22   | `model: UnknownExtension`                 | 1       | 1           |
-| 23   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| Rank | Form                              | Schemas | Occurrences |
+| ---- | --------------------------------- | ------- | ----------- |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
+| 2    | `DO`                              | 4       | 115         |
+| 3    | `model: UndeclaredType`           | 4       | 31          |
+| 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 6    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 7    | `model: SetReturningFunctionCall` | 1       | 4           |
+| 8    | `model: UndeclaredIndex`          | 1       | 2           |
+| 9    | `CREATE OPERATOR`                 | 1       | 1           |
+| 10   | `CREATE PUBLICATION`              | 1       | 1           |
+| 11   | `model: NameTooLong`              | 1       | 1           |
+| 12   | `model: UnboundSequenceReference` | 1       | 1           |
+| 13   | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Environment forms
 
 Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`, psql meta-commands), all kinds.
 
-| Rank | Form                         | Schemas | Occurrences |
-| ---- | ---------------------------- | ------- | ----------- |
-| 1    | `SET`                        | 5       | 57          |
-| 2    | `GRANT`                      | 2       | 45          |
-| 3    | `REVOKE`                     | 2       | 43          |
-| 4    | `ALTER DEFAULT PRIVILEGES`   | 1       | 16          |
-| 5    | `ALTER FUNCTION … OWNER TO`  | 1       | 9           |
-| 6    | `psql meta-command`          | 1       | 2           |
-| 7    | `ALTER AGGREGATE … OWNER TO` | 1       | 1           |
-| 8    | `ALTER SCHEMA … OWNER TO`    | 1       | 1           |
+| Rank | Form                       | Schemas | Occurrences |
+| ---- | -------------------------- | ------- | ----------- |
+| 1    | `SET`                      | 5       | 57          |
+| 2    | `GRANT`                    | 2       | 45          |
+| 3    | `REVOKE`                   | 2       | 43          |
+| 4    | `ALTER DEFAULT PRIVILEGES` | 1       | 16          |
+| 5    | `psql meta-command`        | 1       | 2           |
 
 ## Schemas
 
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             | Extract                                                       |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| atuin-server        | ddl     | application | MIT          | 14          | 35         | 2        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
+| atuin-server        | ddl     | application | MIT          | 14          | 35         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 13       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
-| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 125      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
-| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 30       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
-| hatchet             | ddl     | application | MIT          | 15          | 637        | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
-| hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 113      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
+| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 28       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
+| hatchet             | ddl     | application | MIT          | 15          | 637        | 0        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
+| hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 25       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
-| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 27       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 13       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
+| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 15       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
 | umami               | ddl     | prisma      | MIT          | 15          | 216        | 0        | yes      | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |

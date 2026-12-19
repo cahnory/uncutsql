@@ -4,11 +4,11 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import type { StorageParameter } from "../codecs/create-table/types.ts";
+import { ownerOption } from "../model/identity.ts";
 import {
   accessMethodOption,
   clusterOnOption,
   forceRowSecurityOption,
-  ownerOption,
   parametersOption,
   replicaIdentityOption,
   rowSecurityOption,

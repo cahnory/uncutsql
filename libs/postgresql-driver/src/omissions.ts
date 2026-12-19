@@ -83,6 +83,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     functions,
     namespaces,
     sequences,
+    statistics,
     tables,
     triggers,
     types,
@@ -114,6 +115,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     }),
     ...optional("views", views),
     ...optional("triggers", triggers),
+    ...optional("statistics", statistics),
   };
 };
 
@@ -154,6 +156,7 @@ export const unitAddresses = (): string => {
     own("pg_trigger"),
     own("pg_proc"),
     own("pg_collation"),
+    own("pg_statistic_ext"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];
   return addresses.join("\n    UNION ALL ");

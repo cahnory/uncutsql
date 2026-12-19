@@ -12,6 +12,7 @@ import type {
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -21,18 +22,26 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
+import { eventTriggerStatements } from "../model/event-triggers.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
-import { functionSyntax } from "../model/functions.ts";
-import { defaultNamespace } from "../model/identity.ts";
-import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
+import { defaultNamespace, ownerOption } from "../model/identity.ts";
+import {
+  attachedToOption,
+  concurrentlyOption,
+  dependsOnOption,
+  includeOption,
+} from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { byPolicy, policyStatements } from "../model/policies.ts";
+import { byRule, ruleStatements } from "../model/rules.ts";
 import {
   alterSequenceSyntax,
   integerOf as bigint,
@@ -40,6 +49,7 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
+import { byStatistics, statisticsStatements } from "../model/statistics.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
 import {
@@ -50,7 +60,15 @@ import {
 } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { createTypeStatements, orderTypes } from "../model/types.ts";
-import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
+import { viewIndexes } from "../model/view-indexes.ts";
+import {
+  columnDefaultsKey,
+  columnPropertiesOption,
+  isMaterialized,
+  materializedOption,
+  viewIndexesOption,
+  viewSyntax,
+} from "../model/views.ts";
 import {
   checkName,
   excludeElements,
@@ -470,16 +488,75 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
     return Object.fromEntries(Object.entries(record).map(([field, item]) => [field, visit(item)]));
   };
   const definition = trigger.definition as Properties;
+  // The relation of `FROM` follows the renames of its table.
+  const constraint = definition["constraint"];
+  const from = isRecord(constraint) ? constraint["from"] : undefined;
+  const fromMoved = isRecord(from)
+    ? renames.tables?.get(resolvedTableKey(from as unknown as TableIdentity))
+    : undefined;
   return {
     ...trigger,
     definition: {
       ...definition,
+      ...(fromMoved === undefined
+        ? {}
+        : {
+            constraint: {
+              ...(constraint as { readonly [key: string]: SchemaValue }),
+              from: retarget(from as unknown as TableIdentity, fromMoved) as unknown as SchemaValue,
+            },
+          }),
       ...(definition["columns"] === undefined
         ? {}
         : { columns: renameColumns(definition["columns"], columns) }),
       ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
     },
     target: moved === undefined ? trigger.target : retarget(trigger.target, moved),
+  };
+};
+
+/** A rule or policy with its target, and the schema of its identity, renamed with its relation. */
+const renameOnTable = <
+  T extends { readonly identity: TableIdentity; readonly target: TableIdentity },
+>(
+  item: T,
+  renames: Renames,
+): T => {
+  const moved = renames.tables?.get(resolvedTableKey(item.target));
+  return moved === undefined
+    ? item
+    : {
+        ...item,
+        identity: { ...item.identity, schema: moved.schema ?? defaultNamespace },
+        target: retarget(item.target, moved),
+      };
+};
+
+/**
+ * Statistics follow their table's renames as PostgreSQL makes them follow (ADR 0061 Decision
+ * 14.2): the target and the column names of the terms. Their own name and schema stay, also when
+ * the table moves schema.
+ */
+const renameStatistics = (item: DatabaseStatistics, renames: Renames): DatabaseStatistics => {
+  const key = resolvedTableKey(item.target);
+  const moved = renames.tables?.get(key);
+  const columns = renames.columns?.get(key) ?? noColumns;
+  if (moved === undefined && columns.size === 0) {
+    return item;
+  }
+  const definition = item.definition as { readonly [key: string]: SchemaValue };
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(definition["columns"] === undefined
+        ? {}
+        : { columns: renameColumns(definition["columns"], columns) }),
+      ...(definition["expressions"] === undefined
+        ? {}
+        : { expressions: renameExpression(definition["expressions"], item.target, renames) }),
+    },
+    target: moved === undefined ? item.target : retarget(item.target, moved),
   };
 };
 
@@ -490,8 +567,9 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
  * names are kept, so the physical set of the result holds the derived names after the renames.
  * Sequences take their new names, `nextval` defaults follow them, and sequence owners follow the
  * table and column renames, as are trigger targets, `UPDATE OF` columns and `OLD.`/`NEW.` column
- * references. Table and column renames leave view queries unchanged. Enum type and value renames
- * apply everywhere, view queries and function signatures included.
+ * references. Rule and policy targets follow table renames and schema moves. Table and column
+ * renames leave view queries unchanged. Enum type and value renames apply everywhere, view queries
+ * and function signatures included.
  */
 export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
   const model = renameEnums(database, renames);
@@ -518,6 +596,15 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   ...(model.triggers === undefined
     ? {}
     : { triggers: model.triggers.map((trigger) => renameTrigger(trigger, renames)) }),
+  ...(model.rules === undefined
+    ? {}
+    : { rules: model.rules.map((rule) => renameOnTable(rule, renames)) }),
+  ...(model.policies === undefined
+    ? {}
+    : { policies: model.policies.map((policy) => renameOnTable(policy, renames)) }),
+  ...(model.statistics === undefined
+    ? {}
+    : { statistics: model.statistics.map((item) => renameStatistics(item, renames)) }),
   ...(model.sequences === undefined
     ? {}
     : {
@@ -849,7 +936,55 @@ const canonicalTable = (
   };
 };
 
-// The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
+/**
+ * The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6). The
+ * view options stay as they are; a column default is reduced to its presence, as a table's is.
+ */
+const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options"> => {
+  const {
+    [columnDefaultsKey]: defaults,
+    [ownerOption]: _owner,
+    ...options
+  } = isRecord(view.options) ? view.options : {};
+  const present = Object.fromEntries(
+    Object.keys(isRecord(defaults) ? defaults : {}).map((column) => [
+      column,
+      { kind: "Default", properties: {} },
+    ]),
+  );
+  const kept = {
+    ...options,
+    ...(Object.keys(present).length ? { [columnDefaultsKey]: present } : {}),
+  };
+  return Object.keys(kept).length ? { options: kept } : {};
+};
+
+/**
+ * The properties of a materialized view (Decision 5.1): the table properties and the column
+ * properties stay, the owner is left out as for the other kinds.
+ */
+const canonicalViewProperties = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const options = isRecord(view.options) ? view.options : {};
+  const { [ownerOption]: _owner, ...tableProperties } = canonicalTableOptions(options);
+  return {
+    ...tableProperties,
+    ...(options[columnPropertiesOption] === undefined
+      ? {}
+      : { [columnPropertiesOption]: options[columnPropertiesOption] }),
+    ...(options[dependsOnOption] === undefined
+      ? {}
+      : { [dependsOnOption]: options[dependsOnOption] }),
+  };
+};
+
+/** The indexes of a materialized view, as the indexes of a table are canonical (Decision 5.2). */
+const canonicalViewIndexes = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const indexes = viewIndexes(view)
+    .map(canonicalIndex)
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
+  return indexes.length === 0 ? {} : { [viewIndexesOption]: indexes as unknown as SchemaValue };
+};
+
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   ...commentOf(view),
   ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
@@ -857,15 +992,33 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
     : { columnComments: view.columnComments }),
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
-  ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
+  ...(isMaterialized(view)
+    ? {
+        options: {
+          [materializedOption]: true,
+          ...canonicalViewProperties(view),
+          ...canonicalViewIndexes(view),
+        },
+      }
+    : canonicalViewOptions(view)),
   query: null,
 });
 
 /**
- * A function with each argument default reduced to its presence (`default: true`): the catalog
- * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
+ * A function without its owner role, which ownership leaves outside verification, with each
+ * argument default reduced to its presence (`default: true`): the catalog deparses defaults in its
+ * own spelling (ADR 0023 Decision 6). The body is kept exactly.
  */
-const canonicalFunction = (fn: DatabaseFunction): DatabaseFunction => {
+const canonicalFunction = (routine: DatabaseFunction): DatabaseFunction => {
+  const { [ownerOption]: _owner, returnBodyType: _bodyType, ...withBodies } = routine.definition;
+  // A SQL-standard body is reduced to its presence, as a view query is: the catalog deparses it
+  // in its own spelling (ADR 0061 Decision 7.6).
+  const rest: DatabaseFunction["definition"] = {
+    ...withBodies,
+    ...(withBodies["returnBody"] === undefined ? {} : { returnBody: null }),
+    ...(withBodies["atomicBody"] === undefined ? {} : { atomicBody: null }),
+  };
+  const fn = { ...routine, definition: rest };
   const args = fn.definition["arguments"];
   return Array.isArray(args)
     ? {
@@ -908,6 +1061,14 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
  * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
  * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
  */
+/** The definition of a sequence without its owner role, which ownership leaves outside verification. */
+const withoutRole = (
+  definition: DatabaseSequence["definition"],
+): DatabaseSequence["definition"] => {
+  const { [ownerOption]: _owner, ...rest } = definition;
+  return rest;
+};
+
 /** `definition` without the owner of a type, which ownership leaves outside verification. */
 const withoutOwner = (definition: DatabaseType["definition"]): DatabaseType["definition"] => {
   const { "postgresql:owner": _owner, ...rest } = definition;
@@ -940,6 +1101,22 @@ const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
   };
 };
 
+/**
+ * Statistics without their owner, which ownership leaves outside verification, with each
+ * expression reduced to its presence (`null`): the catalog deparses them in its own spelling, as
+ * it does a check constraint (ADR 0061 Decision 14.2).
+ */
+const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
+  const { expressions, [ownerOption]: _owner, ...definition } = item.definition;
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(Array.isArray(expressions) ? { expressions: expressions.map(() => null) } : {}),
+    },
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -964,10 +1141,15 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept, without
  *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
- *   `postgresql:materialized` option of a materialized view kept;
- * - functions sorted by key, with each argument default reduced to `default: true` and the body
- *   kept exactly (ADR 0023 Decision 6);
+ *   `postgresql:materialized` option of a materialized view kept; a plain view keeps its check
+ *   option, `security_barrier` and `security_invoker` (not its owner), and its column defaults reduced to presence;
+ * - functions sorted by key, with each argument default reduced to `default: true`, a string body
+ *   kept exactly (ADR 0023 Decision 6) and a SQL-standard body reduced to `returnBody: null` or
+ *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
+ * - event triggers sorted by name, without their owner (ADR 0061 Decision 10.3);
+ * - rules sorted by target and name, as given (ADR 0061 Decision 11);
+ * - policies sorted by table and name, as given (ADR 0061 Decision 12);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
@@ -1040,16 +1222,20 @@ export const canonicalDatabaseSchema = (
     const views = (model.views ?? [])
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
-    const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
-      compareCodePoints(left.name, right.name),
-    );
+    // The owner of a schema is not live state the driver reads (Decision 2.3), as for types.
+    const namespaces: DatabaseNamespace[] = model.namespaces
+      .map((namespace) => {
+        const { [ownerOption]: _owner, ...options } = namespace.options;
+        return { ...namespace, options };
+      })
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
         yield* sequenceSyntax(sequence, declared, true);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),
-          definition: sequence.definition,
+          definition: withoutRole(sequence.definition),
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
           ...(owner === undefined
@@ -1066,7 +1252,7 @@ export const canonicalDatabaseSchema = (
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
     }
-    yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
+    yield* Effect.forEach(model.functions ?? [], (fn) => routineSyntax(fn, declared));
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => compareCodePoints(functionKey(left), functionKey(right)));
@@ -1075,6 +1261,26 @@ export const canonicalDatabaseSchema = (
     const triggers = (model.triggers ?? [])
       .map(canonicalTrigger)
       .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
+    if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
+      return yield* refuse("Database model contains malformed event triggers");
+    }
+    // Checks the shape of every event trigger before it is read.
+    const written = eventTriggerStatements(model.eventTriggers ?? []);
+    if ("error" in written) {
+      return yield* refuse(written.error);
+    }
+    const eventTriggers = (model.eventTriggers ?? [])
+      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    // Checks the shape of every rule before it is read.
+    yield* ruleStatements(model);
+    const rules = [...(model.rules ?? [])].toSorted(byRule);
+    // Checks the shape of every policy before it is read.
+    yield* policyStatements(model);
+    const policies = [...(model.policies ?? [])].toSorted(byPolicy);
+    // Checks the shape of every statistics object before it is read.
+    yield* statisticsStatements(model);
+    const statistics = (model.statistics ?? []).map(canonicalStatistics).toSorted(byStatistics);
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -1088,5 +1294,9 @@ export const canonicalDatabaseSchema = (
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
+      ...(eventTriggers.length ? { eventTriggers } : {}),
+      ...(rules.length ? { rules } : {}),
+      ...(policies.length ? { policies } : {}),
+      ...(statistics.length ? { statistics } : {}),
     };
   });

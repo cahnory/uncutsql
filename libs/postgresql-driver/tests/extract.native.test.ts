@@ -86,30 +86,21 @@ native("test 3: refused units and their dependents are omitted", () =>
 native("a dropped sequence, enum or function makes its users dependents", () =>
   server.withDatabase(async (client) => {
     await client.query(`
-      CREATE UNLOGGED SEQUENCE public.ids;
-      CREATE TABLE public.numbered (id bigint DEFAULT nextval('public.ids'));
-      CREATE FUNCTION public.leak() RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1';
-      CREATE TABLE public.checked (n integer CHECK (n > public.leak()));
+      CREATE FUNCTION public.leak(anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+      CREATE TABLE public.checked (n integer CHECK (n > public.leak(1)));
       CREATE TABLE public.plain (n integer);
-      CREATE FUNCTION public.body() RETURNS integer LANGUAGE sql AS 'SELECT public.leak()';
-      CREATE FUNCTION public.noop() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
-      ALTER FUNCTION public.noop() SET work_mem = '1MB';
-      CREATE TRIGGER touch BEFORE INSERT ON public.plain
-        FOR EACH ROW EXECUTE FUNCTION public.noop()`);
+      CREATE FUNCTION public.body() RETURNS integer LANGUAGE sql AS 'SELECT public.leak(1)';
+      CREATE AGGREGATE public.total(integer) (sfunc = int4pl, stype = integer)`);
     const { lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported unlogged sequence public.ids",
-      "unsupported leakproof function public.leak",
-      "unsupported function public.noop (with configuration work_mem)",
-      "dependent table public.checked (depends on leakproof function public.leak)",
-      "dependent table public.numbered (depends on unlogged sequence public.ids)",
-      "dependent trigger public.plain.touch (depends on function public.noop)",
+      "unsupported function public.leak (with polymorphic type anyelement)",
+      "unsupported aggregate public.total",
+      "dependent table public.checked (depends on function public.leak)",
     ]);
     assert.deepEqual(names(model.tables), ["plain"]);
     // A function body records no dependency.
     assert.deepEqual(names(model.functions), ["body"]);
     assert.equal(model.sequences, undefined);
-    assert.equal(model.triggers, undefined);
   }),
 );
 
@@ -319,6 +310,9 @@ const everything = `
   CREATE VIEW public.titles AS
     SELECT a.handle, b.title FROM public.authors a JOIN app.books b ON b.author = a.id;
   CREATE VIEW public.recent AS SELECT title FROM public.titles;
+  CREATE VIEW public.cheap WITH (security_invoker = true) AS
+    SELECT id, price FROM app.books WHERE price < 5 WITH LOCAL CHECK OPTION;
+  ALTER VIEW public.cheap ALTER COLUMN price SET DEFAULT 1;
   CREATE MATERIALIZED VIEW public.totals AS SELECT count(*) AS n FROM app.books;
   COMMENT ON VIEW public.titles IS 'titles';
   COMMENT ON COLUMN public.titles.title IS 'title';
@@ -465,7 +459,15 @@ test("the self-check names the entries that do not read back", async () => {
   const missing = { columns: [], constraints: [], identity: { name: "b", schema: "public" } };
   const failure = await Effect.runPromise(
     Effect.flip(
-      checkReadBack([part], { namespaces, tables: [{ ...missing, name: "b", options: {} }] }, {}),
+      checkReadBack(
+        [part],
+        {
+          extensions: [{ name: "plpgsql" }],
+          namespaces,
+          tables: [{ ...missing, name: "b", options: {} }],
+        },
+        {},
+      ),
     ),
   );
   assert.equal(

@@ -196,7 +196,7 @@ test("rule 5: a view that phase 3 drops recreates its triggers", () => {
   const trigger = on("i", "INSTEAD OF INSERT ON v FOR EACH ROW");
   const lines = statementsOf(
     `${base} CREATE VIEW v AS SELECT a FROM t; ${trigger}`,
-    `${base} CREATE VIEW v AS SELECT b AS a FROM t; ${trigger}`,
+    `${base} CREATE VIEW v AS SELECT b AS c FROM t; ${trigger}`,
   );
   assertOrder(lines, ["DROP TRIGGER i", "DROP VIEW", "CREATE VIEW", "CREATE TRIGGER i"]);
 });
@@ -481,6 +481,44 @@ test("internal states that static SQL cannot write are UnreproducibleTriggerStat
   assert.deepEqual(statementsOf(keys, keys), []);
   assert.deepEqual(
     Effect.runSync(lowerMigration(upMigration(mixed, mixed), mixed, mixed)).operations,
+    [],
+  );
+});
+
+test("a constraint trigger changes with its FROM, and DEPENDS ON EXTENSION follows the create", () => {
+  const constraintOf = (from: string) =>
+    `CREATE CONSTRAINT TRIGGER k AFTER INSERT ON t ${from} FOR EACH ROW EXECUTE FUNCTION touch();`;
+  const tables = `${base} CREATE TABLE u (a integer); CREATE TABLE v (a integer);`;
+  assert.deepEqual(
+    triggersOf(
+      statementsOf(`${tables} ${constraintOf("FROM u")}`, `${tables} ${constraintOf("FROM v")}`),
+    ),
+    [
+      "DROP TRIGGER k ON public.t;",
+      "CREATE CONSTRAINT TRIGGER k AFTER INSERT ON public.t FROM public.v NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION public.touch();",
+    ],
+  );
+  // The table of FROM is dropped: the trigger goes first, as the engine would take it silently.
+  const dropped = statementsOf(
+    `${tables} ${constraintOf("FROM u")}`,
+    `${base} CREATE TABLE v (a integer);`,
+    {
+      "public.u": drop,
+    },
+  );
+  assertOrder(dropped, ["DROP TRIGGER k", "DROP TABLE"]);
+  const depends = `ALTER TRIGGER a ON t DEPENDS ON EXTENSION plpgsql;`;
+  const lines = statementsOf(`${base} ${on("a")}`, `${base} ${on("a")} ${depends}`);
+  assert.deepEqual(
+    lines.filter((line) => /TRIGGER/.test(line)),
+    [
+      "DROP TRIGGER a ON public.t;",
+      "CREATE TRIGGER a BEFORE UPDATE ON public.t FOR EACH ROW EXECUTE FUNCTION public.touch();",
+      "ALTER TRIGGER a ON public.t DEPENDS ON EXTENSION plpgsql;",
+    ],
+  );
+  assert.deepEqual(
+    triggersOf(statementsOf(`${base} ${on("a")} ${depends}`, `${base} ${on("a")} ${depends}`)),
     [],
   );
 });

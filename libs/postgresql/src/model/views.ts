@@ -1,12 +1,28 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
-import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+import type { Constraint, DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
+import type { AlterView } from "../codecs/alter-view.ts";
+import type { StorageParameter } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
-import { defaultNamespace } from "./identity.ts";
+import { dataTypeLabel } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
+import { defaultNamespace, memberOfKey, ownerOption } from "./identity.ts";
+import { defaultSyntax } from "./sequences.ts";
+import { textParameters, viewParameters } from "./storage-parameters.ts";
+import type { ViewParameters } from "./storage-parameters.ts";
+import {
+  accessMethodOption,
+  clusterOnOption,
+  defaultTablespace,
+  parametersOption,
+  storageParameterOf,
+  tableClauses,
+  tablespaceOption,
+} from "./table-options.ts";
 
 /*
  * Views of ADR 0003 Decision 5. `query` is the semantic value of the query AST, which holds no
@@ -86,9 +102,33 @@ export const resolveQuery = <Node>(query: Node, ctes?: ReadonlySet<string>): Nod
     ctes,
   ) as Node;
 
+/** The statements that write a relation, which a `BEGIN ATOMIC` body may hold. */
+export const writingTags = ["Delete", "Insert", "Merge", "Update"] as const;
+
 /**
- * The relations a resolved query reads in FROM, at any depth, each once in order of appearance.
- * CTE names are not relations.
+ * `node` with the target of every data statement in it qualified, at any depth: the statements of
+ * a `BEGIN ATOMIC` body and their data-modifying CTEs. The FROM items are {@link resolveQuery}'s.
+ */
+export const resolveWrites = <Node>(node: Node): Node => {
+  if (Array.isArray(node)) {
+    return node.map(resolveWrites) as Node;
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+  const written = (writingTags as readonly unknown[]).includes(node["_tag"]);
+  const children = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, resolveWrites(value)]),
+  );
+  return (
+    written && node["schema"] === undefined ? { ...children, schema: defaultNamespace } : children
+  ) as Node;
+};
+
+/**
+ * The relations a resolved query reads in FROM, at any depth, and those a data statement of a
+ * `BEGIN ATOMIC` body writes (the target is qualified), each once, the read ones in order of
+ * appearance. CTE names are not relations.
  */
 export const queryRelations = (
   query: unknown,
@@ -101,6 +141,12 @@ export const queryRelations = (
     }
     return reference;
   });
+  for (const tag of writingTags) {
+    for (const written of taggedNodes(query, tag)) {
+      const relation = { name: String(written["name"]), schema: String(written["schema"]) };
+      found.set(JSON.stringify(relation), relation);
+    }
+  }
   return [...found.values()];
 };
 
@@ -110,20 +156,273 @@ export const queryRelations = (
  */
 export const materializedOption = "postgresql:materialized";
 
-/** The model of a `CREATE VIEW` statement with its resolved identity. */
-export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({
-  ...(statement.columns === undefined ? {} : { columns: statement.columns }),
-  identity,
-  name: identity.name,
-  ...(statement.materialized === true ? { options: { [materializedOption]: true } } : {}),
-  query: resolveQuery(statement.query) as unknown as SchemaValue,
+/** The view options of ADR 0061 Decision 3.1; a default is absent. */
+export const checkOptionKey = "postgresql:checkOption";
+const securityBarrierKey = "postgresql:securityBarrier";
+const securityInvokerKey = "postgresql:securityInvoker";
+
+/**
+ * The statement as PostgreSQL stores it: `CREATE RECURSIVE VIEW v (columns) AS q` is
+ * `CREATE VIEW v AS WITH RECURSIVE v (columns) AS (q) SELECT columns FROM v` (Decision 3.4).
+ */
+export const storedView = (statement: CreateView): CreateView => {
+  if (statement.recursive !== true) {
+    return statement;
+  }
+  const { columns = [], recursive: _recursive, ...rest } = statement;
+  return {
+    ...rest,
+    query: {
+      _tag: "Query",
+      body: {
+        _tag: "SelectCore",
+        columns: columns.map((column) => ({
+          _tag: "ExpressionColumn" as const,
+          expression: { _tag: "ColumnReference" as const, column },
+        })),
+        distinct: false,
+        from: { _tag: "TableReference", table: statement.name },
+      },
+      recursive: true,
+      with: [
+        {
+          _tag: "CommonTableExpression",
+          columns,
+          name: statement.name,
+          query: statement.query,
+        },
+      ],
+    },
+  } as CreateView;
+};
+
+/**
+ * The options of a plain view: the `WITH (…)` list, then a `WITH … CHECK OPTION` as PostgreSQL
+ * appends it, checked as PostgreSQL checks them; the refusal when one is wrong.
+ */
+export const viewOptionsOf = (
+  statement: CreateView,
+): ViewParameters | { readonly refusal: string } => {
+  const check: readonly StorageParameter[] =
+    statement.checkOption === undefined
+      ? []
+      : [
+          {
+            name: "check_option",
+            value: { _tag: "Word", value: statement.checkOption.toLowerCase() },
+          },
+        ];
+  return viewParameters([...(statement.options ?? []), ...check]);
+};
+
+/** The option of the view column defaults (Decision 3.5): output column name to its default. */
+export const columnDefaultsKey = "postgresql:columnDefaults";
+
+/**
+ * The option of the indexes of a materialized view (ADR 0061 Decision 5.2): the view's indexes in
+ * the `DatabaseIndex` shape, in the order a table keeps its own; absent when there is none.
+ */
+export const viewIndexesOption = "postgresql:indexes";
+
+/**
+ * The column properties of a materialized view (ADR 0061 Decision 5, Keys (b)): output column name
+ * to the property entries (`Storage`, `Compression`, `Statistics`, `Options`) of that column, in
+ * the order a table column keeps them; absent when no column has one.
+ */
+export const columnPropertiesOption = "postgresql:columnProperties";
+
+/** The extensions a view depends on (`indexes.ts` holds the same key for indexes and routines). */
+const viewDependsOnKey = "postgresql:dependsOn";
+
+/** The keys a materialized view has besides `postgresql:materialized` and `postgresql:indexes`. */
+export const materializedPropertyKeys: ReadonlySet<string> = new Set([
+  accessMethodOption,
+  clusterOnOption,
+  columnPropertiesOption,
+  viewDependsOnKey,
+  ownerOption,
+  parametersOption,
+  tablespaceOption,
+]);
+
+/** Whether `value` has the shape of the materialized view property `key`. */
+const isMaterializedProperty = (key: string, value: unknown): boolean => {
+  switch (key) {
+    case parametersOption:
+    case viewDependsOnKey:
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            typeof item === "string" &&
+            item !== "" &&
+            (key !== parametersOption || item.includes("=")),
+        )
+      );
+    case columnPropertiesOption:
+      return isRecord(value) && Object.keys(value).length > 0;
+    case tablespaceOption:
+      return typeof value === "string" && value !== "" && value !== defaultTablespace;
+    case accessMethodOption:
+      return typeof value === "string" && value !== "" && value !== "heap";
+    default:
+      return typeof value === "string" && value !== "";
+  }
+};
+
+/** The `USING`, `WITH (…)` and `TABLESPACE` of a materialized view's options, for its `CREATE`. */
+const materializedClauses = (
+  view: DatabaseView,
+): Pick<CreateView, "options" | "tablespace" | "using"> => {
+  const { parameters, tablespace, using } = tableClauses(
+    isRecord(view.options) ? view.options : {},
+  );
+  return {
+    ...(parameters === undefined ? {} : { options: parameters.map(storageParameterOf) }),
+    ...(tablespace === undefined ? {} : { tablespace }),
+    ...(using === undefined ? {} : { using }),
+  };
+};
+
+/** The options of a plain view that `parameters` give; a default is absent. */
+const parameterOptions = (parameters: ViewParameters) => ({
+  ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
+  ...(parameters.securityBarrier === undefined ? {} : { [securityBarrierKey]: true }),
+  ...(parameters.securityInvoker === undefined ? {} : { [securityInvokerKey]: true }),
 });
+
+/**
+ * The view options that stored `reloptions` texts (`name=value`) give, as the model keeps them: a
+ * stored `false` reads as absent (Decision 3.1). The driver reads a view this way.
+ */
+export const viewReloptions = (texts: readonly string[]): Record<string, SchemaValue> => {
+  const parameters = textParameters(texts);
+  const found = parameters === undefined ? undefined : viewParameters(parameters);
+  return found === undefined || "refusal" in found ? {} : parameterOptions(found);
+};
+
+/**
+ * The options of `view` after `ALTER VIEW … SET (…)`, or with `reset` `RESET (…)`, as
+ * `transformRelOptions` and `view_reloptions` do: a `SET` replaces by name and checks the whole
+ * list; a `RESET` takes no value, removes by name and checks no name. The options that are not the
+ * three view options stay. `checkOption` is the check option the view has afterwards.
+ */
+export const alteredViewOptions = (
+  view: DatabaseView,
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+):
+  | {
+      readonly checkOption: "cascaded" | "local" | undefined;
+      readonly options: Record<string, SchemaValue>;
+    }
+  | { readonly refusal: string } => {
+  const options: Record<string, SchemaValue> = isRecord(view.options)
+    ? (view.options as Record<string, SchemaValue>)
+    : {};
+  const word = (name: string, value: string): StorageParameter => ({
+    name,
+    value: { _tag: "Word", value },
+  });
+  const current: readonly StorageParameter[] = [
+    ...(options[checkOptionKey] === undefined
+      ? []
+      : [word("check_option", String(options[checkOptionKey]))]),
+    ...(options[securityBarrierKey] === true ? [word("security_barrier", "true")] : []),
+    ...(options[securityInvokerKey] === true ? [word("security_invoker", "true")] : []),
+  ];
+  const named = new Set(
+    parameters.flatMap((item) => (item.namespace === undefined ? [item.name] : [])),
+  );
+  if (reset && parameters.some((item) => item.value !== undefined)) {
+    return { refusal: "RESET must not include values for parameters" };
+  }
+  const found = viewParameters([
+    ...current.filter((item) => !named.has(item.name)),
+    ...(reset ? [] : parameters),
+  ]);
+  if ("refusal" in found) {
+    return found;
+  }
+  const kept = Object.fromEntries(
+    Object.entries(options).filter(([key]) => !viewOptionKeys.has(key)),
+  );
+  return { checkOption: found.checkOption, options: { ...kept, ...parameterOptions(found) } };
+};
+
+/** The model of a `CREATE VIEW` statement with its resolved identity. */
+export const viewModel = (
+  statement: CreateView,
+  identity: TableIdentity,
+  parameters: ViewParameters = {},
+): DatabaseView => {
+  const options = {
+    ...parameterOptions(parameters),
+    ...(statement.materialized === true ? { [materializedOption]: true } : {}),
+  };
+  return {
+    ...(statement.columns === undefined ? {} : { columns: statement.columns }),
+    identity,
+    name: identity.name,
+    ...(Object.keys(options).length === 0 ? {} : { options }),
+    query: resolveQuery(statement.query) as unknown as SchemaValue,
+  };
+};
+
+/** The options that `CREATE OR REPLACE VIEW` replaces; the others, such as the owner, stay. */
+export const viewOptionKeys: ReadonlySet<string> = new Set([
+  checkOptionKey,
+  securityBarrierKey,
+  securityInvokerKey,
+]);
+
+/** One output column of a view, with its type when typed. */
+export interface ViewColumn {
+  readonly name: string;
+  readonly type: DataType | "untyped";
+}
+
+/**
+ * Why `CREATE OR REPLACE VIEW` cannot replace a view with columns `previous` by one with `next`
+ * (`checkViewColumns`, 42P16): the new query keeps the old columns, in order, with the same names
+ * and types, and may add columns at the end.
+ */
+export const replaceViewRefusal = (
+  previous: readonly ViewColumn[],
+  next: readonly ViewColumn[],
+): string | undefined => {
+  if (previous.length > next.length) {
+    return "cannot drop columns from view";
+  }
+  for (const [at, old] of previous.entries()) {
+    const now = next[at]!;
+    if (old.name !== now.name) {
+      return `cannot change name of view column "${old.name}" to "${now.name}"`;
+    }
+    if (
+      old.type !== "untyped" &&
+      now.type !== "untyped" &&
+      dataTypeLabel(old.type) !== dataTypeLabel(now.type)
+    ) {
+      return `cannot change data type of view column "${old.name}" from ${dataTypeLabel(old.type)} to ${dataTypeLabel(now.type)}`;
+    }
+  }
+  return undefined;
+};
 
 /** Whether a view of a model is materialized. */
 export const isMaterialized = (view: DatabaseView): boolean =>
   isRecord(view.options) && view.options[materializedOption] === true;
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/** Whether a value is the model of a view column default: a `Default` constraint with an expression. */
+const isDefault = (value: unknown): boolean =>
+  isRecord(value) &&
+  value["kind"] === "Default" &&
+  isRecord(value["properties"]) &&
+  value["properties"]["expression"] !== undefined;
 
 const viewKeys = new Set([
   "columnComments",
@@ -160,22 +459,89 @@ export const viewSyntax = (
     }
     const label = `View ${identity.schema}.${view.name}`;
     const options: unknown = view.options;
-    let materialized = false;
+    let materialized = isRecord(options) && options[materializedOption] === true;
+    const written: StorageParameter[] = [];
+    let checkOption: "CASCADED" | "LOCAL" | undefined;
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
       for (const option of Object.keys(options).sort(compareCodePoints)) {
-        if (option !== materializedOption) {
+        const value = options[option];
+        if (option === checkOptionKey) {
+          if (value !== "local" && value !== "cascaded") {
+            return yield* refuse(
+              `${label} has option ${option} set to ${JSON.stringify(value)}; it is "local" or "cascaded", and absent without a check option`,
+            );
+          }
+          checkOption = value === "local" ? "LOCAL" : "CASCADED";
+        } else if (option === ownerOption) {
+          // Written by `ALTER VIEW … OWNER TO` after a plain view (`viewDefaultStatements`), by
+          // `ALTER MATERIALIZED VIEW … OWNER TO` after a materialized one.
+          if (typeof value !== "string" || value === "") {
+            return yield* refuse(`${label} has option ${option} that is not a role`);
+          }
+        } else if (materializedPropertyKeys.has(option)) {
+          // Written by `CREATE MATERIALIZED VIEW` and `ALTER MATERIALIZED VIEW`, with the indexes
+          // before them; only a materialized view has them (ADR 0061 Decision 5.1).
+          if (!materialized || !isMaterializedProperty(option, value)) {
+            return yield* refuse(
+              `${label} has option ${option} that is not a property of a materialized view`,
+            );
+          }
+        } else if (option === viewIndexesOption) {
+          // Written after the view by `viewIndexStatements`; only a materialized view has them.
+          if (!Array.isArray(value) || value.length === 0 || !value.every(isRecord)) {
+            return yield* refuse(
+              `${label} has option ${option} that is not a non-empty list of indexes`,
+            );
+          }
+        } else if (option === columnDefaultsKey) {
+          // Written by `ALTER VIEW … ALTER COLUMN … SET DEFAULT`, after the view (`viewDefaults`).
+          if (!isRecord(value) || !Object.values(value).every(isDefault)) {
+            return yield* refuse(
+              `${label} has option ${option} that is not a column default of a plain view`,
+            );
+          }
+        } else if (option === securityBarrierKey || option === securityInvokerKey) {
+          if (value !== true) {
+            return yield* refuse(
+              `${label} has option ${option} set to ${JSON.stringify(value)}; it is true, and absent when off`,
+            );
+          }
+          written.push({
+            name: option === securityBarrierKey ? "security_barrier" : "security_invoker",
+            value: { _tag: "Word", value: "true" },
+          });
+        } else if (option === memberOfKey) {
+          if (typeof value !== "string" || value === "") {
+            return yield* refuse(`${label} has option ${option} that is not an extension name`);
+          }
+        } else if (option !== materializedOption) {
           // Invariant 2: an option PostgreSQL cannot write is refused, never dropped.
           return yield* refuse(`${label} has option ${option}, which PostgreSQL cannot write`);
-        }
-        if (options[option] !== true) {
+        } else if (value !== true) {
           return yield* refuse(
-            `${label} has option ${option} set to ${JSON.stringify(options[option])}; a materialized view has true, and a plain view omits it`,
+            `${label} has option ${option} set to ${JSON.stringify(value)}; a materialized view has true, and a plain view omits it`,
           );
+        } else {
+          materialized = true;
         }
-        materialized = true;
+      }
+      if (!materialized && options[viewIndexesOption] !== undefined) {
+        return yield* refuse(
+          `${label} is a plain view and has option ${viewIndexesOption}; only a materialized view has indexes`,
+        );
+      }
+      if (
+        materialized &&
+        (written.length > 0 ||
+          checkOption !== undefined ||
+          options[columnDefaultsKey] !== undefined)
+      ) {
+        return yield* refuse(
+          `${label} is materialized and has view options PostgreSQL cannot write`,
+        );
       }
     }
     if (!declared.has(identity.schema)) {
@@ -202,9 +568,72 @@ export const viewSyntax = (
     return {
       _tag: "CreateView" as const,
       ...(view.columns === undefined ? {} : { columns: view.columns }),
+      ...(checkOption === undefined ? {} : { checkOption }),
       ...(materialized ? { materialized: true as const } : {}),
       name: view.name,
+      ...(materialized
+        ? materializedClauses(view)
+        : written.length === 0
+          ? {}
+          : { options: written }),
       query: view.query as unknown as Query,
       schema: identity.schema,
     };
   });
+
+/** The column defaults of a view, by output column name, as the model keeps them. */
+export const viewDefaults = (view: DatabaseView): Readonly<Record<string, Constraint>> => {
+  const found = isRecord(view.options) ? view.options[columnDefaultsKey] : undefined;
+  return isRecord(found) ? (found as unknown as Readonly<Record<string, Constraint>>) : {};
+};
+
+/** `ALTER VIEW … ALTER COLUMN … SET DEFAULT` for one column of a view. */
+export const setViewDefault = (
+  identity: TableIdentity,
+  column: string,
+  constraint: Constraint,
+): AlterView => ({
+  _tag: "AlterView",
+  action: {
+    _tag: "SetDefault",
+    column,
+    expression: defaultSyntax(constraint.properties["expression"]),
+  },
+  name: identity.name,
+  schema: identity.schema ?? defaultNamespace,
+});
+
+/** `ALTER VIEW … ALTER COLUMN … DROP DEFAULT` for one column of a view. */
+export const dropViewDefault = (identity: TableIdentity, column: string): AlterView => ({
+  _tag: "AlterView",
+  action: { _tag: "DropDefault", column },
+  name: identity.name,
+  schema: identity.schema ?? defaultNamespace,
+});
+
+/** `ALTER VIEW … OWNER TO` the role of a view; `CURRENT_USER` returns to the running role. */
+export const setViewOwner = (identity: TableIdentity, role: string): AlterView => ({
+  _tag: "AlterView",
+  action: { _tag: "OwnerTo", role },
+  name: identity.name,
+  schema: identity.schema ?? defaultNamespace,
+});
+
+/** The role a view records as its owner, or `undefined` for the running role. */
+export const viewOwner = (view: DatabaseView): string | undefined => {
+  const role = isRecord(view.options) ? view.options[ownerOption] : undefined;
+  return typeof role === "string" ? role : undefined;
+};
+
+/** The statements that follow the `CREATE VIEW` of a view: its owner, then its column defaults. */
+export const viewDefaultStatements = (view: DatabaseView): readonly AlterView[] => [
+  ...(viewOwner(view) === undefined || isMaterialized(view)
+    ? []
+    : [setViewOwner(view.identity, viewOwner(view)!)]),
+  ...viewColumnStatements(view),
+];
+
+const viewColumnStatements = (view: DatabaseView): readonly AlterView[] =>
+  Object.entries(viewDefaults(view))
+    .sort(([left], [right]) => compareCodePoints(left, right))
+    .map(([column, constraint]) => setViewDefault(view.identity, column, constraint));

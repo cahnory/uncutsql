@@ -31,7 +31,7 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Managed schemas only.** The driver reads `public` and the schemas your migrations create.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
   reported as drift. In a managed schema, an object UncutSQL does not support (such as an
-  operator, a text search configuration or extended statistics) is refused by name.
+  operator or a text search configuration) is refused by name.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.
@@ -39,10 +39,6 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   named.
 - **Types, domains and collations.** Composite, range and shell types, domains and collations of
   managed schemas are migrated and checked for drift like enum types. Base types are still refused.
-- **Functions with a SQL-standard body or a `VARIADIC` argument.** A live function written with
-  `RETURN …` or `BEGIN ATOMIC` is refused with `Unsupported live schema object function <schema.name>
-  with SQL-standard body`, and one with a `VARIADIC` argument with `… with a VARIADIC argument`. So a
-  migration that creates such a function cannot be applied yet (see [PostgreSQL](../postgresql/README.md)).
 - **Comments.** Comments on the objects of managed schemas are read and checked for drift: one
   added, changed or removed outside UncutSQL is reported, including one set before your driver
   read comments. Declare it with `COMMENT ON` in your schema files or remove it. The default
@@ -103,15 +99,27 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
   after `COMMIT` are the exception (see below). Earlier migrations of the
   same run stay applied.
-- **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
-  with an aggregate, a procedure, a window function or a function outside the supported subset is
-  refused, and the error names it.
+- **Functions and procedures.** Functions, procedures and window functions of managed schemas are
+  migrated and checked for drift, with their options (`LEAKPROOF`, `SUPPORT`, every `SET`), the
+  languages `internal` and `c`, `VARIADIC` arguments and `RETURN` or `BEGIN ATOMIC` bodies; a
+  different owner is drift too. A live database with an aggregate, a function with `TRANSFORM` or
+  a function outside the supported subset is refused, and the error names it. `CALL`, `DO`,
+  `EXECUTE`, `PREPARE` and `DEALLOCATE` are not allowed in a migration.
+- **Aggregates, event triggers, rules and policies.** A migration may create, alter and drop them
+  (and `CREATE OR REPLACE TRIGGER`, and temporary sequences, which must be dropped in the same
+  migration). A migration that leaves a rule, a policy, an aggregate or an event-trigger function in
+  the database is refused at inspection, after its statements, and rolled back.
+- **Extended statistics.** `CREATE`, `ALTER` and `DROP STATISTICS` of managed schemas are migrated
+  and checked for drift: columns, expressions, kinds, statistics target, comment and owner. Rules,
+  policies, row-level security, aggregates and event-trigger functions are refused when the database
+  has them, as listed under Aggregates, event triggers, rules and policies.
 - **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
   `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
   is not touched. A live database is refused, with the trigger named, when a trigger is disabled
   (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS` (a clone on a partition
-  included), is a constraint trigger with `FROM`, or calls a function owned by an extension (such as
-  `moddatetime`).
+  included), or calls a function owned by an extension (such as `moddatetime`). The `FROM` table
+  of a constraint trigger and the extensions a trigger depends on (`ALTER TRIGGER … DEPENDS ON
+  EXTENSION`) are read and checked for drift.
 - **Partitions.** Partitioned tables, their partitions and partitioned indexes are migrated and
   checked for drift, with the keys, foreign keys and row triggers that partitions get from their
   parent. A migration with `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is
@@ -204,8 +212,9 @@ layout. To keep using the source database, generate the first migration from the
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
   parameters, replica identity, tablespaces and clustering are listed, and their object is written
   without them. Table columns' `STORAGE`, `COMPRESSION` and statistics targets are extracted;
-  statistics targets of index and materialized-view columns, and `STORAGE` of materialized-view
-  columns, are listed the same way. Row-level
+  statistics targets of index columns are listed the same way. A materialized view keeps its
+  indexes, storage parameters, access method, tablespace, clustering and column properties, which
+  `apply` and drift checks compare. Row-level
   security, policies and rules are `unmanaged`: the table is written, but `apply` refuses a database
   that has them. Nothing is written unless you pass `--allow-omissions`.
 - **Limits.**

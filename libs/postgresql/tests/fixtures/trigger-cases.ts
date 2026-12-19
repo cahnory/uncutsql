@@ -195,7 +195,7 @@ export const rejectedTriggers: readonly RejectedTrigger[] = [
   },
   {
     code: "DuplicateTrigger",
-    message: "Trigger x on public.t is declared twice",
+    message: 'trigger "x" for relation "t" already exists',
     sql: `${plainTrigger("BEFORE INSERT ON t")} ${plainTrigger("BEFORE INSERT ON t")}`,
   },
   {

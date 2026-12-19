@@ -5,10 +5,14 @@ import {
   commentObjects,
   tableKey as databaseTableKey,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
   pairedColumns,
+  policyObjects,
+  ruleObjects,
+  statisticsObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -102,6 +106,10 @@ export interface MigrationDiagnostic {
     | "UnsupportedFunction"
     | "UnsupportedComment"
     | "UnsupportedEnum"
+    | "UnsupportedEventTrigger"
+    | "UnsupportedRule"
+    | "UnsupportedPolicy"
+    | "UnsupportedStatistics"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
@@ -514,6 +522,34 @@ const lowerMigrationOf = (
         code: "UnsupportedComment" as const,
         message: `${item.label}: comments are not supported in SQLite yet; remove the comment`,
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...eventTriggerObjects(previous, next).map((item) => ({
+        code: "UnsupportedEventTrigger" as const,
+        message: `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name, schema: "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...ruleObjects(previous, next).map((item) => ({
+        code: "UnsupportedRule" as const,
+        message: `Rule ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no rules yet; remove the rule`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...policyObjects(previous, next).map((item) => ({
+        code: "UnsupportedPolicy" as const,
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies yet; remove the policy`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...statisticsObjects(previous, next).map((item) => ({
+        code: "UnsupportedStatistics" as const,
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no extended statistics; remove the statistics`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
       })),
     );
     // ADR 0026: external extensions never produce procedures, so the models are checked.
@@ -1002,6 +1038,14 @@ const lowerMigrationOf = (
         "domain" in procedure ||
         "collation" in procedure ||
         "extension" in procedure ||
+        "eventTrigger" in procedure ||
+        procedure._tag === "AlterEventTrigger" ||
+        "rule" in procedure ||
+        procedure._tag === "ReplaceRule" ||
+        "policy" in procedure ||
+        procedure._tag === "AlterPolicy" ||
+        "statistics" in procedure ||
+        procedure._tag === "AlterStatistics" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

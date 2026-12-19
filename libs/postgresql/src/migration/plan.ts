@@ -3,7 +3,12 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
+import type {
+  AlterMaterializedView,
+  AlterMaterializedViewDependsOn,
+} from "../codecs/alter-materialized-view.ts";
 import type {
   AlterTableAlterConstraint,
   AlterTableAttachPartition,
@@ -16,12 +21,16 @@ import type {
   AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetCompression,
+  AlterTableSetRule,
   AlterTableSetStatistics,
   AlterTableSetStorage,
   AlterTableSetTriggerState,
   AlterTableValidateConstraint,
 } from "../codecs/alter-table.ts";
+import type { AlterTriggerDependsOn } from "../codecs/alter-trigger.ts";
+import type { AlterView } from "../codecs/alter-view.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
+import type { AggregateSignature, CreateAggregate } from "../codecs/create-aggregate.ts";
 import type {
   AlterCollationOwner,
   AlterCollationRename,
@@ -29,7 +38,7 @@ import type {
   CreateCollationStatement,
 } from "../codecs/create-collation.ts";
 import type { AlterDomain, CreateDomain } from "../codecs/create-domain.ts";
-import type { CreateExtension } from "../codecs/create-extension.ts";
+import type { AlterExtensionMember, CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
@@ -52,7 +61,19 @@ import type {
   CreateType,
 } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type {
+  AlterEventTriggerOwner,
+  AlterEventTriggerState,
+  CreateEventTrigger,
+} from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { AlterPolicyChange, CreatePolicy } from "../codecs/policy.ts";
+import type { CreateRule } from "../codecs/rule.ts";
+import type {
+  AlterStatisticsOwner,
+  AlterStatisticsSetTarget,
+  CreateStatistics,
+} from "../codecs/statistics.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
 
@@ -105,10 +126,18 @@ export type MigrationOperation =
   | { readonly _tag: "LockTable"; readonly table: TableIdentity } // drop guards only
   | { readonly _tag: "CheckEmpty"; readonly column?: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateSchema" | "DropSchema"; readonly name: string }
+  /** `ALTER SCHEMA name OWNER TO role`; `role` may be `CURRENT_USER` (Decision 2.3). */
+  | { readonly _tag: "OwnSchema"; readonly name: string; readonly role: string }
+  /** `ALTER SCHEMA name RENAME TO target`: every object of the schema follows (Decision 6.2). */
+  | { readonly _tag: "RenameSchema"; readonly name: string; readonly target: string }
   /** With an explicit `SCHEMA`, never `IF NOT EXISTS` or `CASCADE` (ADR 0026 Decision 5). */
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
+  /** `ALTER EXTENSION … SET SCHEMA`: its members and what its catalog provides follow (Decision 13.4). */
+  | { readonly _tag: "SetExtensionSchema"; readonly name: string; readonly schema: string }
+  /** `ALTER EXTENSION … ADD | DROP member`: membership alone never rebuilds the object (Decision 13.3). */
+  | { readonly _tag: "AlterExtensionMember"; readonly statement: AlterExtensionMember }
   /**
    * Collations (ADR 0057 Decision 8.5): created first, dropped last; owner, name and schema changes
    * are `ALTER COLLATION`. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.
@@ -170,11 +199,49 @@ export type MigrationOperation =
       readonly _tag: "AlterIndex";
       readonly statement: AlterIndex | AlterIndexAttach | AlterIndexDependsOn;
     }
+  /** `ALTER TRIGGER … DEPENDS ON EXTENSION`, after the `CREATE TRIGGER` it names. */
+  | { readonly _tag: "AlterTrigger"; readonly statement: AlterTriggerDependsOn }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
   | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE [OR REPLACE] RULE`, after the triggers (ADR 0061 Decision 2.5). */
+  | { readonly _tag: "CreateRule"; readonly definition: CreateRule }
+  /** Never `IF EXISTS` or `CASCADE`; dropped with the triggers, before what the rule reads. */
+  | { readonly _tag: "DropRule"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE POLICY`, after the rules (ADR 0061 Decision 2.5). */
+  | { readonly _tag: "CreatePolicy"; readonly definition: CreatePolicy }
+  /** `ALTER POLICY` for what it changes in place, after the rules. */
+  | { readonly _tag: "AlterPolicy"; readonly statement: AlterPolicyChange }
+  /** Never `IF EXISTS` or `CASCADE`; dropped with the rules, before what the policy reads. */
+  | { readonly _tag: "DropPolicy"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE STATISTICS`, after the policies (ADR 0061 Decision 14.2). */
+  | { readonly _tag: "CreateStatistics"; readonly definition: CreateStatistics }
+  /** `ALTER STATISTICS` for its statistics target or its owner. */
+  | {
+      readonly _tag: "AlterStatistics";
+      readonly statement: AlterStatisticsOwner | AlterStatisticsSetTarget;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; dropped with the rules, before what the statistics read. */
+  | { readonly _tag: "DropStatistics"; readonly name: string; readonly schema: string }
+  /** `CREATE EVENT TRIGGER`, after the structure work (ADR 0061 Decision 10.3). */
+  | { readonly _tag: "CreateEventTrigger"; readonly definition: CreateEventTrigger }
+  /** `ALTER EVENT TRIGGER` for its state or its owner. */
+  | {
+      readonly _tag: "AlterEventTrigger";
+      readonly statement: AlterEventTriggerOwner | AlterEventTriggerState;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; the first statement of the migration. */
+  | { readonly _tag: "DropEventTrigger"; readonly name: string }
+  /** `CREATE VIEW`, or `CREATE OR REPLACE VIEW` when `definition.orReplace` (ADR 0061 Decision 3.2). */
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
+  /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */
+  | { readonly _tag: "AlterView"; readonly statement: AlterView }
+  /** `ALTER MATERIALIZED VIEW`: properties, column properties and extension dependencies (Decision 5.1). */
+  | {
+      readonly _tag: "AlterMaterializedView";
+      readonly statement: AlterMaterializedView | AlterMaterializedViewDependsOn;
+    }
   | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
   | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
   | { readonly _tag: "DropSequences"; readonly sequences: readonly TableIdentity[] } // RESTRICT
@@ -190,15 +257,31 @@ export type MigrationOperation =
       readonly target: TableIdentity;
     }
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
-  | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
-  /** One `DROP FUNCTION … RESTRICT`, dependents first. */
+  | { readonly _tag: "CreateFunction"; readonly definition: CreateAggregate | CreateFunction }
+  /** `ALTER FUNCTION | PROCEDURE name(types) action …`: changes PostgreSQL makes in place. */
+  | {
+      readonly _tag: "AlterFunction";
+      readonly options: readonly AlterFunctionOption[];
+      readonly signature: FunctionSignature;
+    }
+  /** `ALTER FUNCTION | PROCEDURE name(types) OWNER TO role`: a role or `CURRENT_USER`. */
+  | {
+      readonly _tag: "AlterFunctionOwner";
+      readonly role: string;
+      readonly signature: FunctionSignature;
+    }
+  /** One `DROP FUNCTION | PROCEDURE … RESTRICT`, or `DROP ROUTINE` for both kinds, dependents first. */
   | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
   /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
   | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string };
 
-/** A function by its qualified name and input argument types, as `DROP FUNCTION` names it. */
+/** A routine by its qualified name and argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
+  /** The signature of an aggregate, which `DROP` and `ALTER AGGREGATE` name it by; `types` is empty. */
+  readonly aggregate?: AggregateSignature;
   readonly identity: TableIdentity;
+  /** `true` for a procedure. */
+  readonly procedure?: true;
   readonly types: readonly TypeName[];
 }
 
@@ -217,7 +300,9 @@ export type AlterSequenceAction =
     }
   | { readonly _tag: "Rename"; readonly target: string }
   /** `SET LOGGED | UNLOGGED` (ADR 0056 Decision 2.9): not an option of `SetOptions`. */
-  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean };
+  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean }
+  /** `OWNER TO role`; `role` may be `CURRENT_USER` (Decision 2.5). */
+  | { readonly _tag: "OwnerTo"; readonly role: string };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =
@@ -272,7 +357,9 @@ export type AlterTableAction =
   | AlterTableAttachPartition
   | AlterTableDetachPartition
   /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
-  | AlterTableSetTriggerState;
+  | AlterTableSetTriggerState
+  /** `ENABLE | DISABLE RULE` (ADR 0061 Decision 2.5), written by the codec of `ALTER TABLE`. */
+  | AlterTableSetRule;
 
 /** The in-place changes of a constraint (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
 export type AlterTableConstraintPropertyAction =

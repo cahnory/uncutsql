@@ -26,6 +26,7 @@ import {
 import type { CollationRef, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type { StorageParameter } from "./create-table/types.ts";
+import { bareTerm } from "./expression/bare-term.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
@@ -160,21 +161,6 @@ const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
   extensionOperatorClassNames.has(name) ||
   (operatorClassNames.has(name) && (schema === undefined || schema === "pg_catalog"));
 
-/** Whether `expression` is written without parentheses as a term: a column or a function call. */
-const bare = (expression: Expression): boolean => {
-  switch (expression._tag) {
-    case "ColumnReference":
-      return expression.table === undefined && expression.schema === undefined;
-    case "FunctionCall":
-    case "ConditionalExpression":
-      return true;
-    case "CastExpression":
-      return expression.syntax === "CAST";
-    default:
-      return false;
-  }
-};
-
 const termShape = "a column, a function call or a parenthesized expression";
 
 /** Builds one index term, also an `ON CONFLICT` target. */
@@ -232,14 +218,14 @@ export const indexTermRule = ({
             }
           }
           // The expression reads a trailing COLLATE; it belongs to the term.
-          if (value._tag === "CollateExpression" && bare(value.expression)) {
+          if (value._tag === "CollateExpression" && bareTerm(value.expression)) {
             collation = {
               collation: value.collation,
               ...(value.schema === undefined ? {} : { collationSchema: value.schema }),
             };
             value = value.expression;
           }
-          if (!bare(value)) {
+          if (!bareTerm(value)) {
             return yield* rejectAt(start, termShape);
           }
         }
@@ -279,9 +265,9 @@ export const indexTermRule = ({
         }
         const value = term.expression;
         const parts = [
-          value._tag === "ColumnReference" && bare(value)
+          value._tag === "ColumnReference" && bareTerm(value)
             ? yield* names.columnId.encode(value.column)
-            : bare(value)
+            : bareTerm(value)
               ? yield* expression.encode(value)
               : `(${yield* expression.encode(value)})`,
         ];

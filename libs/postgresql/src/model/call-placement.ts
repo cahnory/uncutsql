@@ -2,17 +2,20 @@
 // clause that has no groups or windows, inside another aggregate or window call, and the forms of
 // a call that do not fit its function. The messages are PostgreSQL's (parse_agg.c, parse_func.c),
 // SQLSTATE 42803, 42P20, 42809 or 42704; the model reports each as `IncompatibleChange`.
+import type { DatabaseFunction } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { NamedWindow, WindowDefinition } from "../codecs/query/types.ts";
 import { windowError } from "../codecs/query/window.ts";
 import {
   builtinAggregateNames,
+  builtinFunctionNames,
   builtinFunctions,
   builtinPlainNames,
   builtinWindowNames,
   orderedSetAggregates,
 } from "./builtin-catalog.ts";
+import { defaultNamespace } from "./identity.ts";
 
 /** What the node being walked may hold: the refusals of its place, and the windows in scope. */
 interface Place {
@@ -48,7 +51,11 @@ const groupStructure: Readonly<Record<string, true>> = {
  * the expressions of constraints, defaults, generated columns, indexes, partitions, triggers,
  * `USING`, and the `SET`, `WHERE`, `VALUES`, `RETURNING`, `LIMIT` and `OFFSET` of a statement.
  */
-export const callPlacementProblem = (node: unknown): string | undefined => {
+export const callPlacementProblem = (
+  node: unknown,
+  /** The aggregates declared before the statement (`CREATE AGGREGATE`). */
+  declared: readonly DatabaseFunction[] = [],
+): string | undefined => {
   let first: string | undefined;
   const refuse = (message: string) => {
     first ??= message;
@@ -78,7 +85,27 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
     const over = value["over"] as WindowDefinition | undefined;
     const named = value["window"] as string | undefined;
     const windowed = over !== undefined || named !== undefined;
-    const aggregate = aggregateNode || (catalog && builtinAggregateNames().has(name));
+    const written = value["arguments"];
+    const count = Array.isArray(written) ? written.length : 0;
+    const sorted = Array.isArray(value["withinGroup"]) ? value["withinGroup"].length : 0;
+    // The declared aggregates a call may reach: the sorted arguments of `WITHIN GROUP` join its own.
+    const mine =
+      schema === "pg_catalog" || (schema === undefined && builtinFunctionNames().has(name))
+        ? []
+        : declared.filter(
+            (fn) => fn.name === name && fn.identity.schema === (schema ?? defaultNamespace),
+          );
+    const reaches = (fn: DatabaseFunction, given: number) => {
+      const inputs = (fn.definition["arguments"] as readonly Record<string, unknown>[]).filter(
+        (argument) => argument["mode"] !== "out",
+      );
+      return inputs.some((argument) => argument["mode"] === "variadic")
+        ? given >= inputs.length - 1
+        : given === inputs.length;
+    };
+    const declaredAggregate = mine.some((fn) => reaches(fn, count + sorted));
+    const aggregate =
+      aggregateNode || declaredAggregate || (catalog && builtinAggregateNames().has(name));
     const window = catalog && builtinWindowNames().has(name);
     const plain = catalog && builtinPlainNames().has(name);
     const ordered = catalog && orderedSetAggregates.has(name);
@@ -90,8 +117,6 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
           (fn.argumentTypes.length === arguments_ ||
             (fn.variadic !== undefined && arguments_ >= fn.argumentTypes.length)),
       );
-    const written = value["arguments"];
-    const count = Array.isArray(written) ? written.length : 0;
     const withinGroup = value["withinGroup"] !== undefined;
     // `rank()` is the window function; `rank(1)` is the hypothetical-set aggregate.
     const windowOnly = window && (!aggregate || (ordered && count === 0)) && !plain;
@@ -104,8 +129,19 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
         refuse("cannot use DISTINCT with WITHIN GROUP");
       } else if (windowed) {
         refuse(`OVER is not supported for ordered-set aggregate ${name}`);
+      } else if (
+        declaredAggregate &&
+        !mine.some(
+          (fn) => fn.definition["directArguments"] !== undefined && reaches(fn, count + sorted),
+        )
+      ) {
+        refuse(`${name} is not an ordered-set aggregate, so it cannot have WITHIN GROUP`);
       }
-    } else if (ordered && !windowed && takes(name, count)) {
+    } else if (
+      !windowed &&
+      ((ordered && takes(name, count)) ||
+        mine.some((fn) => fn.definition["directArguments"] !== undefined && reaches(fn, count)))
+    ) {
       refuse(`WITHIN GROUP is required for ordered-set aggregate ${name}`);
     }
     if (value["filter"] !== undefined && catalog && !aggregate) {
@@ -266,6 +302,15 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
       }
       case "CreateIndex": {
         labelled(value, { terms: "index expressions", where: "index predicates" }, place);
+        return;
+      }
+      case "AlterPolicyChange":
+      case "CreatePolicy": {
+        labelled(value, { check: "policy expressions", using: "policy expressions" }, place);
+        return;
+      }
+      case "CreateStatistics": {
+        labelled(value, { terms: "statistics expressions" }, place);
         return;
       }
       case "CreateTrigger": {

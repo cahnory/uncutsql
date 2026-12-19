@@ -4,6 +4,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { AlterTableMoveAll, AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
+import { memberOfKey, ownerOption } from "./identity.ts";
 import { tableStorageParameters } from "./storage-parameters.ts";
 
 /*
@@ -15,7 +16,6 @@ export const unloggedOption = "postgresql:unlogged";
 export const accessMethodOption = "postgresql:accessMethod";
 export const parametersOption = "postgresql:parameters";
 export const tablespaceOption = "postgresql:tablespace";
-export const ownerOption = "postgresql:owner";
 export const replicaIdentityOption = "postgresql:replicaIdentity";
 export const clusterOnOption = "postgresql:clusterOn";
 export const rowSecurityOption = "postgresql:rowSecurity";
@@ -76,6 +76,7 @@ export const knownKeys = [
   parametersOption,
   tablespaceOption,
   ownerOption,
+  memberOfKey,
   replicaIdentityOption,
   clusterOnOption,
   rowSecurityOption,

@@ -97,6 +97,7 @@ export const renameEnums = (
       ? {}
       : {
           enums: relabeled.enums.map((item) => ({
+            ...item,
             ...identityOf(item),
             values: item.values.map(
               (label) => values.get(tableKey(item.identity))?.get(label) ?? label,

@@ -1,0 +1,128 @@
+// The forms the allowlist takes since PGO-13-3: a migration with aggregates, event triggers, rules,
+// policies, `CREATE OR REPLACE TRIGGER` and temporary sequences applies with history and verifies
+// against replay; one that leaves a rule behind is refused by inspect and rolled back. The
+// environment variables of `native.test.ts` apply.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { migrationSource } from "@uncutsql/conformance";
+import { diffDatabases } from "@uncutsql/core";
+import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
+import { dialect } from "@uncutsql/postgresql";
+import { nativeServer } from "@uncutsql/postgresql/native-testing";
+
+import { applyMigrations } from "../src/index.ts";
+
+const server = nativeServer();
+
+const native = (name: string, body: () => Promise<void>): void => {
+  test(name, { skip: server.skip }, body);
+};
+
+const replayedModel = (sql: string) =>
+  Effect.runPromise(Effect.flatMap(dialect.parse(sql), dialect.toDatabaseSchema));
+
+const source = (id: number, ...statements: readonly string[]): MigrationSource =>
+  migrationSource({
+    down: { reason: "Fixture has no rollback SQL." },
+    id,
+    up: ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""),
+  });
+
+const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
+  Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
+    diff.changes.length
+      ? Effect.fail(
+          new Error(`Database schema differs (${stage}): ${JSON.stringify(diff.changes)}`),
+        )
+      : Effect.void,
+  );
+
+const event = [
+  "CREATE FUNCTION public.ddl_note() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$",
+  "CREATE EVENT TRIGGER ddl_note ON ddl_command_end EXECUTE FUNCTION public.ddl_note()",
+  "ALTER EVENT TRIGGER ddl_note DISABLE",
+  "DROP EVENT TRIGGER ddl_note",
+  "DROP FUNCTION public.ddl_note()",
+];
+
+native("apply runs the PGO-13-3 forms and verifies the schema with history", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // An event trigger needs superuser; the other forms do not.
+    const superuser =
+      (await client.query("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")).rows[0]
+        ?.rolsuper === true;
+    const statements = [
+      "CREATE TABLE public.account (id integer, name text)",
+      "CREATE TABLE public.account_log (id integer)",
+      "CREATE FUNCTION public.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+      "CREATE TRIGGER account_note BEFORE INSERT ON public.account FOR EACH ROW EXECUTE FUNCTION public.note()",
+      "CREATE OR REPLACE TRIGGER account_note AFTER INSERT ON public.account FOR EACH ROW EXECUTE FUNCTION public.note()",
+      // A temporary object must not outlive the migration (`execution.ts`), so it is dropped here.
+      "CREATE TEMPORARY SEQUENCE scratch",
+      "DROP SEQUENCE pg_temp.scratch",
+      "CREATE RULE account_ins AS ON INSERT TO public.account DO ALSO NOTHING",
+      "ALTER RULE account_ins ON public.account RENAME TO account_ins2",
+      "DROP RULE account_ins2 ON public.account",
+      // A multi-action rule is dropped in the migration: inspect refuses a remaining rule.
+      "CREATE RULE account_upd AS ON UPDATE TO public.account DO ALSO (INSERT INTO public.account_log VALUES (old.id); NOTIFY account_changed)",
+      "DROP RULE account_upd ON public.account",
+      "ALTER TABLE public.account ENABLE ROW LEVEL SECURITY",
+      "CREATE POLICY account_read ON public.account FOR SELECT USING (true)",
+      "ALTER POLICY account_read ON public.account RENAME TO account_read2",
+      "DROP POLICY account_read2 ON public.account",
+      "ALTER TABLE public.account DISABLE ROW LEVEL SECURITY",
+      "CREATE AGGREGATE public.total(integer) (SFUNC = int4pl, STYPE = integer)",
+      "ALTER AGGREGATE public.total(integer) RENAME TO total2",
+      "DROP AGGREGATE public.total2(integer)",
+      ...(superuser ? event : []),
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const triggers = await client.query(
+      "SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.account'::regclass AND NOT tgisinternal",
+    );
+    assert.deepEqual(
+      triggers.rows.map((row: { tgname: string }) => row.tgname),
+      ["account_note"],
+    );
+    const applied = await client.query("SELECT id FROM public.__uncutsql_migrations ORDER BY id");
+    assert.deepEqual(
+      applied.rows.map((row: { id: number }) => row.id),
+      [1],
+    );
+  }),
+);
+
+native("apply refuses a migration that leaves a rule, and rolls it back", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    const statements = [
+      "CREATE TABLE public.account (id integer)",
+      "CREATE RULE account_ins AS ON INSERT TO public.account DO ALSO NOTHING",
+    ];
+    await assert.rejects(
+      Effect.runPromise(
+        applyMigrations(
+          url,
+          [source(1, ...statements)],
+          await replayedModel(statements.join(";\n")),
+          verify,
+        ),
+      ),
+      /Unsupported live schema object rule public\.account\.account_ins/,
+    );
+    const table = await client.query("SELECT to_regclass('public.account') AS name");
+    assert.equal(table.rows[0].name, null);
+    const history = await client.query(
+      "SELECT to_regclass('public.__uncutsql_migrations') AS name",
+    );
+    if (history.rows[0].name !== null) {
+      const rows = await client.query("SELECT 1 FROM public.__uncutsql_migrations");
+      assert.equal(rows.rows.length, 0);
+    }
+  }),
+);

@@ -1,0 +1,4 @@
+BEGIN;
+CREATE FUNCTION public.int_plus(INTEGER, INTEGER) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1, 0) + coalesce($2, 0) $$;
+CREATE AGGREGATE public.total(INTEGER) (SFUNC = public.int_plus, STYPE = INTEGER, INITCOND = '0');
+COMMIT;

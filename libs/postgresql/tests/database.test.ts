@@ -61,7 +61,11 @@ test("identities omit the catalog, use the namespace as schema and keep semantic
 });
 
 test("public is always a predefined namespace; IF NOT EXISTS on an existing object adds nothing", () => {
-  assert.deepEqual(convert(""), { namespaces: [publicNamespace], tables: [] });
+  assert.deepEqual(convert(""), {
+    extensions: [{ name: "plpgsql" }],
+    namespaces: [publicNamespace],
+    tables: [],
+  });
   assert.deepEqual(convert("CREATE SCHEMA IF NOT EXISTS public"), convert(""));
   assert.deepEqual(
     convert("CREATE SCHEMA app; CREATE SCHEMA IF NOT EXISTS app"),
@@ -479,19 +483,13 @@ test("materialized view diagnostics: IF NOT EXISTS, collisions and indexes", () 
   ]) {
     assert.deepEqual(codes(`${base}; ${sql}`), ["RelationNameCollision"], sql);
   }
-  // ADR 0020: indexes on materialized views are a named diagnostic, not UndeclaredTable.
-  const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(parse(`${base}; CREATE UNIQUE INDEX i ON m (a)`))),
-  );
-  assert.ok(Result.isFailure(result));
-  assert.deepEqual(
-    result.failure.diagnostics.map((item) => [item.code, item.message]),
-    [
-      [
-        "UnsupportedMaterializedViewIndex",
-        "Index public.i is on materialized view public.m: indexes on materialized views are not supported yet",
-      ],
-    ],
+  // An index on a materialized view is modelled (ADR 0061 Decision 5.2): tests/materialized-view-indexes.test.ts.
+  assert.ok(
+    Result.isSuccess(
+      Effect.runSync(
+        Effect.result(toDatabaseSchema(parse(`${base}; CREATE UNIQUE INDEX i ON m (a)`))),
+      ),
+    ),
   );
 });
 

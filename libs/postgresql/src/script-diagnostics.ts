@@ -8,6 +8,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { defaultNamespace } from "./model/identity.ts";
+import { schemaName } from "./model/schema-elements.ts";
 
 /**
  * The codes of failed preconditions (ADR 0036 Decision 3). Other diagnostics are limits of the
@@ -34,6 +35,9 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const extensions = new Set<string>();
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
+  const eventTriggers = new Set<string>();
+  const rules = new Set<string>();
+  const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
     qualified.add(`${schema ?? defaultNamespace}.${name}`);
   };
@@ -43,8 +47,15 @@ export const declaredNames = (statements: readonly Statement[]) => {
   };
   for (const statement of statements) {
     switch (statement._tag) {
+      case "CreateSequence": {
+        if (statement.persistence === "TEMPORARY") {
+          add("pg_temp", statement.name);
+        } else {
+          relation(statement.schema, statement.name);
+        }
+        break;
+      }
       case "CreateIndex":
-      case "CreateSequence":
       case "CreateTable":
       case "CreateView":
       case "DeclareExternalTable": {
@@ -76,6 +87,24 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "AlterMaterializedView": {
+        for (const action of statement.actions) {
+          if (action._tag === "RenameTable") {
+            relation(statement.schema, action.target);
+          } else if (action._tag === "SetSchema") {
+            relation(action.schema, statement.name);
+          }
+        }
+        break;
+      }
+      case "AlterView": {
+        if (statement.action._tag === "RenameTable") {
+          relation(statement.schema, statement.action.target);
+        } else if (statement.action._tag === "SetSchema") {
+          relation(statement.action.schema, statement.name);
+        }
+        break;
+      }
       case "AlterSequenceRename": {
         relation(statement.schema, statement.target);
         break;
@@ -92,6 +121,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       case "CreateEnumType":
       case "CreateRangeType":
       case "CreateShellType":
+      case "CreateAggregate":
       case "CreateFunction":
       case "DeclareExternalFunction":
       case "DeclareExternalType": {
@@ -99,11 +129,13 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "AlterDomainRename":
+      case "AlterFunctionRename":
       case "AlterTypeRename": {
         add(statement.schema, statement.target);
         break;
       }
       case "AlterDomainSetSchema":
+      case "AlterFunctionSetSchema":
       case "AlterTypeSetSchema": {
         add(statement.target, statement.name);
         break;
@@ -114,11 +146,46 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "CreateSchema": {
-        namespaces.add(statement.name);
+        const name = schemaName(statement);
+        if (name !== undefined) {
+          namespaces.add(name);
+        }
+        break;
+      }
+      case "AlterSchemaRename": {
+        namespaces.add(statement.target);
         break;
       }
       case "CreateTrigger": {
         triggers.add(statement.name);
+        break;
+      }
+      case "AlterTriggerRename": {
+        triggers.add(statement.to);
+        break;
+      }
+      case "CreateRule": {
+        rules.add(statement.name);
+        break;
+      }
+      case "AlterRuleRename": {
+        rules.add(statement.to);
+        break;
+      }
+      case "CreatePolicy": {
+        policies.add(statement.name);
+        break;
+      }
+      case "AlterPolicyRename": {
+        policies.add(statement.to);
+        break;
+      }
+      case "CreateEventTrigger": {
+        eventTriggers.add(statement.name);
+        break;
+      }
+      case "AlterEventTriggerRename": {
+        eventTriggers.add(statement.to);
         break;
       }
       default: {
@@ -126,7 +193,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       }
     }
   }
-  return { extensions, namespaces, qualified, relations, triggers };
+  return { eventTriggers, extensions, namespaces, policies, qualified, relations, rules, triggers };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -150,10 +217,45 @@ const external = (statements: readonly Statement[]) => {
       // A requirement of a declared extension names the one that is missing.
       return statement._tag === "CreateExtension" || !names.extensions.has(table.name);
     }
+    if (code === "UndeclaredEventTrigger") {
+      // The event trigger may be declared by another document.
+      return (
+        "name" in statement &&
+        typeof statement.name === "string" &&
+        !names.eventTriggers.has(statement.name)
+      );
+    }
+    if (code === "UndeclaredPolicy") {
+      // The policy may be declared by another document.
+      if (
+        (statement._tag === "DropPolicy" ||
+          statement._tag === "AlterPolicyChange" ||
+          statement._tag === "AlterPolicyRename") &&
+        !names.policies.has(statement.name)
+      ) {
+        return true;
+      }
+    }
+    if (code === "UndeclaredRule") {
+      // The rule may be declared by another document.
+      const named =
+        statement._tag === "DropRule" || statement._tag === "AlterRuleRename"
+          ? [statement.name]
+          : statement._tag === "AlterTable"
+            ? statement.actions.flatMap((action) =>
+                action._tag === "SetRule" ? [action.name] : [],
+              )
+            : [];
+      if (named.some((name) => !names.rules.has(name))) {
+        return true;
+      }
+    }
     if (code === "UndeclaredTrigger") {
       // The trigger may be declared by another document.
       const named =
-        statement._tag === "DropTrigger"
+        statement._tag === "DropTrigger" ||
+        statement._tag === "AlterTriggerDependsOn" ||
+        statement._tag === "AlterTriggerRename"
           ? [statement.name]
           : statement._tag === "AlterTable"
             ? statement.actions.flatMap((action) =>

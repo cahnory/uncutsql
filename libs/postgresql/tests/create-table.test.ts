@@ -56,7 +56,7 @@ const unsupported = <A>(codec: Codec<A>, source: string, what: string) => {
   assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
 };
 
-test("CREATE SCHEMA parses, formats and rejects AUTHORIZATION and schema elements", () => {
+test("CREATE SCHEMA parses and formats a name", () => {
   assert.deepEqual(roundTrip(createSchema, "create schema app", "CREATE SCHEMA app"), {
     _tag: "CreateSchema",
     ifNotExists: false,
@@ -70,10 +70,6 @@ test("CREATE SCHEMA parses, formats and rejects AUTHORIZATION and schema element
   // public and pg_ names are the model's concern: the parser accepts them.
   roundTrip(createSchema, "CREATE SCHEMA public", "CREATE SCHEMA public");
   roundTrip(createSchema, "CREATE SCHEMA pg_mine", "CREATE SCHEMA pg_mine");
-  unsupported(createSchema, "CREATE SCHEMA s AUTHORIZATION r", "AUTHORIZATION");
-  unsupported(createSchema, "CREATE SCHEMA AUTHORIZATION r", "AUTHORIZATION");
-  unsupported(createSchema, "CREATE SCHEMA s CREATE TABLE t ()", "a schema element");
-  unsupported(createSchema, "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r", "a schema element");
   failure(createSchema, "CREATE SCHEMA");
   failure(createSchema, "CREATE SCHEMA a.b");
 });
@@ -371,12 +367,12 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
   }
   // Other statements are rejected too.
   const statements = document(schema, trivia);
-  for (const source of ["CREATE ROLE x", "CREATE OR REPLACE RULE f"]) {
+  for (const source of ["CREATE ROLE x", "CREATE OR REPLACE OPERATOR f"]) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(
       String(result.failure),
-      /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+      /INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
     );
   }
 });
@@ -403,10 +399,10 @@ test("the schema document splits statements on semicolons and dispatches by keyw
   failure(schema, "DROP ROLE s");
   // No fallback: a node no statement member claims fails to encode.
   const unknown = run(
-    Effect.result(statements.encode([{ _tag: "CreateRule" } as unknown as Statement])),
+    Effect.result(statements.encode([{ _tag: "CreateRole" } as unknown as Statement])),
   );
   assert.ok(Result.isFailure(unknown));
-  assert.match(String(unknown.failure.message), /No statement member writes CreateRule/);
+  assert.match(String(unknown.failure.message), /No statement member writes CreateRole/);
   // Source nodes span each statement.
   const parsed = run(statements.decodeWithSourceMap("CREATE SCHEMA s; CREATE TABLE t ()"));
   assert.deepEqual(

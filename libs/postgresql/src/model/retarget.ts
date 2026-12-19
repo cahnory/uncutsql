@@ -314,6 +314,14 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
             ? { ...event, columns: columnNames(own, event.columns) }
             : event,
         ),
+        ...(statement.from === undefined
+          ? {}
+          : {
+              from: {
+                ...statement.from,
+                name: relationName(statement.from.schema, statement.from.name),
+              },
+            }),
         table: relationName(schema, table),
         ...(when === undefined ? {} : { when: rewrite(when, of(schema, table, "old", "new")) }),
       });
@@ -333,16 +341,27 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
           name: relationName(item.schema, item.name),
         })),
       });
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
     case "DropTrigger":
     case "LockTable":
       return result({
-        [statement._tag === "DropTrigger" ? "table" : "name"]: relationName(
+        [statement._tag === "LockTable" ? "name" : "table"]: relationName(
           statement.schema,
-          statement._tag === "DropTrigger" ? statement.table : statement.name,
+          statement._tag === "LockTable" ? statement.name : statement.table,
         ),
       });
-    case "DropView":
+    case "AlterMaterializedView":
+    case "AlterMaterializedViewDependsOn":
+    case "AlterView":
       return result({ name: relationName(statement.schema, statement.name) });
+    case "DropView":
+      return result({
+        views: statement.views.map((item) => ({
+          ...item,
+          name: relationName(item.schema, item.name),
+        })),
+      });
     case "Insert": {
       const own = denotes(rename, statement.schema, statement.name);
       // The CTEs of the statement's `WITH` hide the relations of their names.
@@ -401,7 +420,11 @@ export const retargetStatement = (
         : statement;
     case "UndeclaredTrigger":
       // The diagnostic is on the table; `DROP TRIGGER` names one trigger.
-      return statement._tag === "DropTrigger" ? { ...statement, name: to } : statement;
+      return statement._tag === "DropTrigger" ||
+        statement._tag === "AlterTriggerDependsOn" ||
+        statement._tag === "AlterTriggerRename"
+        ? { ...statement, name: to }
+        : statement;
     case "UndeclaredTable":
     case "UndeclaredView":
       return retargetRelation(statement, { relation, table, to });

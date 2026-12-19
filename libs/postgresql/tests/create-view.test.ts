@@ -32,14 +32,6 @@ const failure = (source: string, codec = views): string => {
   return String(result.failure);
 };
 
-/** `source` is rejected with a committed error naming `what` as not supported. */
-const unsupported = (source: string, what: string) => {
-  for (const codec of [views, schemaDocument] as const) {
-    const message = failure(source, codec as typeof views);
-    assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
-  }
-};
-
 const one = {
   _tag: "Query",
   body: {
@@ -279,35 +271,75 @@ test("malformed statements are rejected", () => {
   }
 });
 
-test("every Out form is a committed error naming it", () => {
-  unsupported("CREATE OR REPLACE VIEW v AS SELECT 1", "OR REPLACE");
-  unsupported("CREATE TEMPORARY VIEW v AS SELECT 1", "TEMPORARY");
-  unsupported("CREATE TEMP VIEW v AS SELECT 1", "TEMPORARY");
-  unsupported("CREATE LOCAL TEMP VIEW v AS SELECT 1", "TEMPORARY");
-  unsupported("CREATE RECURSIVE VIEW v (n) AS SELECT 1", "RECURSIVE");
-  unsupported(
-    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
-    "USING access method of a materialized view",
+test("OR REPLACE, TEMP, RECURSIVE, WITH (…) and the check option round-trip canonically", () => {
+  assert.deepEqual(
+    roundTrip(
+      "create or replace global temp recursive view v (a) with (security_barrier, check_option = LOCAL) as select 1 with cascaded check option",
+      "CREATE OR REPLACE TEMPORARY RECURSIVE VIEW v (a) WITH (security_barrier, check_option = local) AS SELECT 1 WITH CASCADED CHECK OPTION",
+    ),
+    {
+      _tag: "CreateView",
+      checkOption: "CASCADED",
+      columns: ["a"],
+      name: "v",
+      options: [
+        { name: "security_barrier" },
+        { name: "check_option", value: { _tag: "Word", value: "local" } },
+      ],
+      orReplace: true,
+      query: one,
+      recursive: true,
+      temporary: true,
+    },
   );
-  unsupported(
-    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
-    "WITH (…) storage parameters of a materialized view",
+  roundTrip("CREATE LOCAL TEMP VIEW v AS SELECT 1", "CREATE TEMPORARY VIEW v AS SELECT 1");
+  roundTrip(
+    "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION",
+    "CREATE VIEW v AS SELECT a FROM t WITH CASCADED CHECK OPTION",
   );
-  unsupported("CREATE MATERIALIZED VIEW v TABLESPACE t AS SELECT 1", "TABLESPACE");
-  unsupported("CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1", "OR REPLACE");
-  unsupported(
-    "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
-    "WITH [CASCADED | LOCAL] CHECK OPTION",
+  roundTrip(
+    "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
+    "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
   );
-  unsupported("CREATE VIEW v WITH (security_barrier) AS SELECT 1", "WITH (…) view options");
-  unsupported("CREATE VIEW v (a) WITH (check_option = local) AS SELECT 1", "WITH (…) view options");
-  for (const tail of [
-    "WITH CHECK OPTION",
-    "WITH CASCADED CHECK OPTION",
-    "WITH LOCAL CHECK OPTION",
+  roundTrip(
+    "CREATE VIEW v WITH (toast.x = 1, security_invoker = on) AS SELECT 1",
+    "CREATE VIEW v WITH (toast.x = 1, security_invoker = on) AS SELECT 1",
+  );
+});
+
+test("a recursive view needs a column list, and the forms of a materialized view stay refused", () => {
+  failure("CREATE RECURSIVE VIEW v AS SELECT 1");
+  failure("CREATE LOCAL VIEW v AS SELECT 1");
+  failure("CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1");
+  failure("CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION");
+  for (const value of [
+    { _tag: "CreateView", name: "v", query: one, recursive: true },
+    { _tag: "CreateView", materialized: true, name: "v", orReplace: true, query: one },
+    { _tag: "CreateView", name: "v", query: one, tablespace: "t" },
+    { _tag: "CreateView", name: "v", query: one, using: "heap" },
+    { _tag: "CreateView", checkOption: "NONE", name: "v", query: one },
+    { _tag: "CreateView", name: "v", query: one, temporary: false },
   ]) {
-    unsupported(`CREATE VIEW v AS SELECT a FROM t ${tail}`, "WITH [CASCADED | LOCAL] CHECK OPTION");
+    assert.ok(Result.isFailure(run(Effect.result(views.encode(value as never)))));
   }
+});
+
+test("the USING, WITH and TABLESPACE of a materialized view are read in PostgreSQL's order", () => {
+  roundTrip(
+    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+  );
+  roundTrip(
+    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
+    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
+  );
+  roundTrip(
+    "create materialized view if not exists v using heap with (fillfactor = 70) tablespace t as select 1 with no data",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS v USING heap WITH (fillfactor = 70) TABLESPACE t AS SELECT 1 WITH NO DATA",
+  );
+  failure("CREATE MATERIALIZED VIEW v TABLESPACE t USING heap AS SELECT 1");
+  failure("CREATE VIEW v USING heap AS SELECT 1");
+  failure("CREATE VIEW v TABLESPACE t AS SELECT 1");
   roundTrip(
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",

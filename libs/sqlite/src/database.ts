@@ -2338,6 +2338,58 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (database.eventTriggers?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.eventTriggers
+            .map(
+              (item) =>
+                `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
+    if (database.rules?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.rules
+            .map(
+              (item) =>
+                `Rule ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no rules`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 2.1: policies are refused by name, never written without them.
+    if (database.policies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.policies
+            .map(
+              (item) =>
+                `Policy ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no policies`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0061 Decision 14: extended statistics are refused by name, never written without them.
+    if (database.statistics?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.statistics
+            .map(
+              (item) =>
+                `Statistics ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no extended statistics`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(database);
     if (extensions.length) {

@@ -182,7 +182,7 @@ const partitionKeyTypes = (
 };
 
 /** A value PostgreSQL stores as the printed text `text`, with what the model can compare of it. */
-interface Printed {
+export interface Printed {
   readonly datum: Datum;
   readonly text: string;
 }
@@ -282,7 +282,7 @@ const typeLabel = (type: DataType): string => dataTypeLabel(type);
  * refusal of PostgreSQL; `undefined` when the model cannot evaluate it (a call, a cast, a type it does
  * not coerce): PostgreSQL then stores the constant it computes.
  */
-const coerced = (
+export const coerced = (
   expression: Expression,
   type: DataType | undefined,
   column: string | undefined,

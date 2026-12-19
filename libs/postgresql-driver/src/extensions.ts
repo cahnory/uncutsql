@@ -91,8 +91,10 @@ const checkExtension = (session: PostgresSession, { name, schema, version }: Dat
     const installed = yield* installedExtension(session, name);
     if (installed !== undefined) {
       const problems: string[] = [];
-      if (installed.schema !== schema) {
-        problems.push(`${name} is installed in schema ${installed.schema}, declared ${schema}`);
+      // The default entry, `plpgsql`, has no schema: it is always in `pg_catalog`.
+      const declared = schema ?? (name === "plpgsql" ? "pg_catalog" : undefined);
+      if (installed.schema !== declared) {
+        problems.push(`${name} is installed in schema ${installed.schema}, declared ${declared}`);
       }
       if (version !== undefined && installed.version !== version) {
         // `pg_extension_update_paths` fails for an extension whose files are gone.

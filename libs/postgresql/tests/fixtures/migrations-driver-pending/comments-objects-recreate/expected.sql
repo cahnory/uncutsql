@@ -1,0 +1,15 @@
+BEGIN;
+DROP EVENT TRIGGER on_end;
+DROP COLLATION public.libc_c;
+CREATE COLLATION public.libc_c (LC_COLLATE = 'POSIX', LC_CTYPE = 'C');
+DROP STATISTICS public.st_ab;
+ALTER DOMAIN public.positive DROP CONSTRAINT above_zero;
+ALTER DOMAIN public.positive ADD CONSTRAINT above_zero CHECK (value > 1);
+CREATE OR REPLACE RULE t_log AS ON INSERT TO public.t DO ALSO INSERT INTO public.log (id, a) VALUES (new.id, new.a + 1);
+CREATE STATISTICS public.st_ab (mcv) ON a, b FROM public.t;
+CREATE EVENT TRIGGER on_end ON ddl_command_start EXECUTE FUNCTION public.audit();
+COMMENT ON COLLATION public.libc_c IS 'bytewise';
+COMMENT ON CONSTRAINT above_zero ON DOMAIN public.positive IS 'strict';
+COMMENT ON STATISTICS public.st_ab IS 'a with b';
+COMMENT ON EVENT TRIGGER on_end IS 'audits';
+COMMIT;

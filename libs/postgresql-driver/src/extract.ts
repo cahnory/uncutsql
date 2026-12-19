@@ -95,6 +95,10 @@ const definitionQueries = (scope: readonly string[]) => {
         t.typname AS name, pg_get_expr(t.typdefaultbin, 0) AS text
       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       WHERE t.typtype = 'd' AND ${managed}`,
+    functionBodies: `SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
+        pg_get_function_sqlbody(p.oid) AS text
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.prosqlbody IS NOT NULL AND ${managed}`,
     functions: `SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
         pg_get_expr(p.proargdefaults, 0) AS text
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -107,6 +111,10 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS name, pg_get_partkeydef(c.oid) AS text
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind = 'p' AND ${managed}`,
+    statistics: `SELECT ${unitAddress("pg_statistic_ext", "s.oid")} AS unit, n.nspname AS schema,
+        s.stxname AS name, pg_get_statisticsobjdef(s.oid) AS text
+      FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace
+      WHERE ${managed} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}`,
     triggers: `SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit, n.nspname AS schema,
         c.relname AS "table", t.tgname AS name, pg_get_triggerdef(t.oid) AS text
       FROM pg_trigger t ${relation("t.tgrelid")}
@@ -136,21 +144,24 @@ const readDefinitions = (
         (rows) => rows.filter((row) => row["text"] !== null) as unknown as A[],
       );
     type Items<K extends keyof ExtractDefinitions> = NonNullable<ExtractDefinitions[K]>[number];
-    const functions = (yield* read<{ text: string; unit: string }>("functions")).flatMap(
-      ({ text, unit }) => {
+    const keyed = (rows: readonly { text: string; unit: string }[]) =>
+      rows.flatMap(({ text, unit }) => {
         const model = units.get(unit)?.object as DatabaseFunction | undefined;
         return model === undefined ? [] : [{ key: functionKey(model), text, unit }];
-      },
-    );
+      });
+    const functions = keyed(yield* read<{ text: string; unit: string }>("functions"));
+    const functionBodies = keyed(yield* read<{ text: string; unit: string }>("functionBodies"));
     return {
       checks: yield* read<Items<"checks">>("checks"),
       collations: yield* read<Items<"collations">>("collations"),
       columns: yield* read<Items<"columns">>("columns"),
       domainChecks: yield* read<Items<"domainChecks">>("domainChecks"),
       domainDefaults: yield* read<Items<"domainDefaults">>("domainDefaults"),
+      functionBodies,
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
       partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
+      statistics: yield* read<Items<"statistics">>("statistics"),
       triggers: yield* read<Items<"triggers">>("triggers"),
       views: yield* read<Items<"views">>("views"),
     } satisfies ExtractDefinitions;
@@ -196,6 +207,7 @@ const entriesOf = (
   add("table", model.tables, identified, qualified);
   add("view", model.views, identified, qualified);
   add("trigger", model.triggers, triggerKey, triggered);
+  add("statistics", model.statistics, identified, qualified);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

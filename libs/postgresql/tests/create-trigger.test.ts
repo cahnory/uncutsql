@@ -129,7 +129,7 @@ test("constraint triggers keep their deferral spelling", () => {
     assert.equal(value.constraint, true);
     assert.equal(value.deferral === undefined, deferral === "");
   }
-  roundTrip("CREATE CONSTRAINT TRIGGER c AFTER DELETE ON t FOR ROW EXECUTE FUNCTION f()");
+  roundTrip("CREATE CONSTRAINT TRIGGER c AFTER DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()");
 });
 
 test("forms PostgreSQL rejects are parse errors with its reason", () => {
@@ -156,6 +156,11 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
     "FOR",
   );
   rejected(
+    constraint("AFTER INSERT", "ON t FOR ROW EXECUTE FUNCTION f()"),
+    "must be FOR EACH ROW",
+    "FOR",
+  );
+  rejected(
     constraint("AFTER INSERT", "ON t EXECUTE FUNCTION f()"),
     "must be FOR EACH ROW",
     "EXECUTE",
@@ -172,9 +177,9 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
     "OR REPLACE",
   );
   rejected(
-    constraint("AFTER INSERT", "ON t INITIALLY DEFERRED NOT DEFERRABLE FOR ROW"),
+    constraint("AFTER INSERT", "ON t INITIALLY DEFERRED NOT DEFERRABLE FOR EACH ROW"),
     "INITIALLY DEFERRED requires it",
-    "FOR ROW",
+    "FOR EACH ROW",
   );
   for (const [tail, at] of [
     ["ON t DEFERRABLE FOR EACH ROW EXECUTE FUNCTION f()", "DEFERRABLE"],
@@ -190,38 +195,85 @@ test("forms PostgreSQL rejects are parse errors with its reason", () => {
   );
 });
 
-test("forms outside the subset are rejected by name", () => {
-  for (const [source, what, at] of [
-    ["ALTER TRIGGER x ON t RENAME TO y", "ALTER TRIGGER … RENAME TO", "RENAME"],
-    ['ALTER TRIGGER "X" ON s."T" DEPENDS ON EXTENSION e', "ALTER TRIGGER … DEPENDS", "DEPENDS"],
-    ["ALTER TRIGGER x ON s.t NO DEPENDS ON EXTENSION e", "ALTER TRIGGER … NO DEPENDS", "NO"],
-    ["ALTER TRIGGER x", "ALTER TRIGGER is not supported yet", "TRIGGER"],
+test("CONSTRAINT TRIGGER … FROM and every deferral spelling", () => {
+  const head = "CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t";
+  const tail = "FOR EACH ROW EXECUTE FUNCTION f()";
+  assert.deepEqual(roundTrip(`${head} FROM s.u DEFERRABLE ${tail}`).from, {
+    name: "u",
+    schema: "s",
+  });
+  assert.deepEqual(roundTrip(`${head} from "U" ${tail}`, `${head} FROM "U" ${tail}`).from, {
+    name: "U",
+  });
+  // Written in the canonical order, whatever the order of the words.
+  for (const [written, canonical, deferral] of [
     [
-      `CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM u FOR EACH ROW EXECUTE FUNCTION f()`,
-      "CREATE CONSTRAINT TRIGGER … FROM",
-      "FROM",
+      "INITIALLY DEFERRED DEFERRABLE",
+      "DEFERRABLE INITIALLY DEFERRED",
+      { deferrable: true, initially: "DEFERRED" },
     ],
     [
-      "CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t INITIALLY DEFERRED DEFERRABLE FOR ROW",
-      "INITIALLY before DEFERRABLE",
-      "INITIALLY",
+      "INITIALLY IMMEDIATE NOT DEFERRABLE",
+      "NOT DEFERRABLE INITIALLY IMMEDIATE",
+      { deferrable: false, initially: "IMMEDIATE" },
     ],
-    ["CREATE TRIGGER x AFTER INSERT ON t EXECUTE FUNCTION f(1e5)", "exponent", "1e5"],
+    [
+      "INITIALLY IMMEDIATE DEFERRABLE",
+      "DEFERRABLE INITIALLY IMMEDIATE",
+      { deferrable: true, initially: "IMMEDIATE" },
+    ],
+    ["DEFERRABLE DEFERRABLE", "DEFERRABLE", { deferrable: true }],
+    ["INITIALLY DEFERRED", "INITIALLY DEFERRED", { initially: "DEFERRED" }],
+    ["NOT DEFERRABLE", "NOT DEFERRABLE", { deferrable: false }],
   ] as const) {
-    rejected(source, what, at);
-    rejected(source, "not supported yet", at);
+    assert.deepEqual(
+      roundTrip(`${head} ${written} ${tail}`, `${head} ${canonical} ${tail}`).deferral,
+      deferral,
+      written,
+    );
   }
+  // PostgreSQL's own refusals.
+  for (const written of [
+    "INITIALLY DEFERRED NOT DEFERRABLE",
+    "DEFERRABLE NOT DEFERRABLE",
+    "INITIALLY DEFERRED INITIALLY IMMEDIATE",
+  ]) {
+    assert.ok(
+      Result.isFailure(run(Effect.result(documents.decode(`${head} ${written} ${tail};`)))) ||
+        Result.isFailure(run(Effect.result(statements.decode(`${head} ${written} ${tail}`)))),
+      written,
+    );
+  }
+  rejected("CREATE TRIGGER x AFTER INSERT ON t FROM u EXECUTE FUNCTION f()", "EXECUTE", "FROM");
+});
+
+test("whole-row OLD and NEW in WHEN", () => {
   const when = (condition: string) =>
-    `CREATE TRIGGER x BEFORE UPDATE ON t WHEN (${condition}) EXECUTE FUNCTION f()`;
-  for (const [condition, at] of [
-    ["NEW IS DISTINCT FROM OLD", "NEW"],
-    ['a > 0 AND f("old") > 0', '"old"'],
-    ["new.* IS DISTINCT FROM old.*", "new.*"],
-    ["f('old.*', (Old . *)) > 0", "Old"],
-  ] as const) {
-    rejected(when(condition), "whole-row OLD and NEW references in WHEN are not supported yet", at);
-  }
+    `CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION f()`;
+  roundTrip(when("NEW.* IS DISTINCT FROM OLD.*"), when("new.* IS DISTINCT FROM old.*"));
+  roundTrip(when("OLD IS NULL"), when("old IS NULL"));
+  roundTrip(when("f(NEW.*) AND (OLD).a = 1"), when("f(new.*) AND (old).a = 1"));
+  const value = roundTrip(when("NEW.* = OLD.*"), when("new.* = old.*"));
+  assert.deepEqual(value.when, {
+    _tag: "BinaryExpression",
+    left: { _tag: "WholeRowReference", table: "new" },
+    operator: "=",
+    right: { _tag: "WholeRowReference", table: "old" },
+  });
+  // A quoted capital is a column, and a table's row is not a trigger row.
+  rejected(when('"OLD".* IS NULL'), "", '"OLD"');
   rejected(when("EXISTS (SELECT 1)"), "trigger WHEN conditions", "SELECT");
+});
+
+test("a trigger argument with an exponent is kept as written", () => {
+  const value = roundTrip(
+    "CREATE TRIGGER x AFTER INSERT ON t EXECUTE FUNCTION f(1e3, 1.5E2, 2e-1)",
+    "CREATE TRIGGER x AFTER INSERT ON t EXECUTE FUNCTION f(1e3, 1.5E2, 2e-1)",
+  );
+  assert.deepEqual(
+    value.arguments.map((item) => item.value),
+    ["1e3", "1.5E2", "2e-1"],
+  );
 });
 
 test("an AST the decoder would reject fails to encode", () => {
@@ -234,7 +286,7 @@ test("an AST the decoder would reject fails to encode", () => {
     { constraint: true, orReplace: true },
     { arguments: [{ kind: "number", value: "-1" }] },
     { arguments: [{ kind: "identifier", value: "a b" }] },
-    { when: { _tag: "ColumnReference", column: "old" } },
+    { from: { name: "u" } },
   ]) {
     assert.ok(
       Result.isFailure(

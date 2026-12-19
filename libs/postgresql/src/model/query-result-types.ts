@@ -33,7 +33,8 @@ import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { argumentsOf, isProperties } from "./functions.ts";
+import { defaultExtension } from "./extensions/declarations.ts";
+import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { rangeConstructors } from "./range-types.ts";
 import { specialCall } from "./special-calls.ts";
@@ -45,6 +46,7 @@ import {
   catalogOutputs,
   commonType,
   functionResult,
+  isPolymorphicType,
   literal,
   nullifResult,
   operatorResult,
@@ -299,7 +301,9 @@ const declaredResult = (fn: DatabaseFunction, domains?: readonly DatabaseDomain[
   const known = isUserDataType(typed)
     ? true
     : typed.schema === undefined
-      ? (typeNames as readonly string[]).includes(typed.name)
+      ? (typeNames as readonly string[]).includes(typed.name) ||
+        // The result of a declared aggregate is polymorphic as PostgreSQL resolves it (PGO-07-2).
+        (isAggregate(fn) && isPolymorphicType(typed.name))
       : extensionType(typed.name) !== undefined;
   // A result `character` is a bare `bpchar`, which a model type cannot write.
   return known && typed.name !== "character" ? bare(typed) : undefined;
@@ -370,8 +374,11 @@ const resultRules = (
     ...(structure.functions ?? []),
     ...rangeConstructors(structure.types ?? []),
   ];
+  // `plpgsql`, present in every database, provides no type, function or operator.
   const declaredExtensions = new Map(
-    extensionObjects(structure).map((extension) => [extension.name, extension]),
+    extensionObjects(structure)
+      .filter((extension) => extension.name !== defaultExtension.name)
+      .map((extension) => [extension.name, extension]),
   );
 
   /**
@@ -406,7 +413,12 @@ const resultRules = (
     env: Environment,
   ): Typed => {
     const { name, schema } = call;
-    if (call.arguments === "*" && name !== "count") {
+    // `f(*)` is a call of `count` or of a declared aggregate declared with `(*)`.
+    if (
+      call.arguments === "*" &&
+      name !== "count" &&
+      !functions.some((fn) => isAggregate(fn) && fn.name === name)
+    ) {
       return undefined;
     }
     // The aggregated arguments of an ordered-set aggregate follow its direct ones.
@@ -1056,14 +1068,24 @@ export const queryResultTypes = (
   parameters?: readonly (DataType | undefined)[],
 ): readonly QueryResultColumn[] | undefined => analyseQuery(query, structure, parameters).columns;
 
+/** A relation that stands outside a query: the arguments of a routine, or the rows of a rule. */
+export interface OuterRelation {
+  readonly columns: Columns;
+  readonly name: string;
+}
+
 /**
  * {@link queryResultTypes} with what PostgreSQL refuses in the expressions it types: a subscript
  * of a type that has none, a field a composite type lacks. `parameters` types `$1`, `$2`, ….
+ * `outer` is a relation that stands outside the query, as the arguments of a routine stand outside
+ * the statements of its body: its columns are read by name, or qualified by `name`, after the
+ * columns of the query.
  */
 export const analyseQuery = (
   query: Query,
   structure: DatabaseSchema,
   parameters?: readonly (DataType | undefined)[],
+  outer?: OuterRelation | readonly OuterRelation[],
 ): {
   readonly columns: readonly QueryResultColumn[] | undefined;
   readonly problems: readonly ExpressionProblem[];
@@ -1072,6 +1094,7 @@ export const analyseQuery = (
   const rules = resultRules(structure, problems);
   const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
     ctes: new Map(),
+    ...(outer === undefined ? {} : { levels: [Array.isArray(outer) ? outer : [outer]] }),
     ...(parameters === undefined ? {} : { parameters }),
     relation: modelRelation(structure, rules),
     rules,

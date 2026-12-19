@@ -3,7 +3,13 @@
 // and `compact` ADR 0033. This entry point exposes no `pg` type.
 import { Effect } from "effect";
 
-import { continuesRun, formatExtractOmissions, migrationRun, nextMigration } from "@uncutsql/core";
+import {
+  continuesRun,
+  formatExtractOmissions,
+  functionKey,
+  migrationRun,
+  nextMigration,
+} from "@uncutsql/core";
 import type {
   DatabaseSchema,
   ExecutionOptions,
@@ -12,6 +18,7 @@ import type {
   MigrationExecutor,
   MigrationSource,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
@@ -113,6 +120,52 @@ const withoutUnpinnedVersions = (
     extensions: actual.extensions.map(({ version, ...extension }) =>
       version !== undefined && pinned.has(extension.name) ? { ...extension, version } : extension,
     ),
+  };
+};
+
+/**
+ * `actual` with each live `SET name` that `desired` writes `FROM CURRENT` shown as `FROM CURRENT`.
+ * PostgreSQL stores the session's value in `proconfig` when the statement
+ * runs, so the live value is a string that the desired model cannot state. Only a setting that
+ * `desired` writes exactly as `{ fromCurrent: true }` changes; every other value stays as read.
+ */
+const withFromCurrentSettings = (
+  actual: DatabaseSchema,
+  desired: DatabaseSchema,
+): DatabaseSchema => {
+  const fromCurrent = new Map<string, ReadonlySet<string>>();
+  for (const fn of desired.functions ?? []) {
+    const set = fn.definition["set"];
+    if (!isRecord(set)) {
+      continue;
+    }
+    const names = Object.entries(set).flatMap(([name, value]) =>
+      isRecord(value) && Object.keys(value).length === 1 && value["fromCurrent"] === true
+        ? [name]
+        : [],
+    );
+    if (names.length) {
+      fromCurrent.set(functionKey(fn), new Set(names));
+    }
+  }
+  if (!fromCurrent.size || actual.functions === undefined) {
+    return actual;
+  }
+  return {
+    ...actual,
+    functions: actual.functions.map((fn) => {
+      const names = fromCurrent.get(functionKey(fn));
+      const set = fn.definition["set"];
+      if (names === undefined || !isRecord(set)) {
+        return fn;
+      }
+      const overrides = Object.fromEntries(
+        Object.keys(set)
+          .filter((name) => names.has(name))
+          .map((name) => [name, { fromCurrent: true }]),
+      );
+      return { ...fn, definition: { ...fn.definition, set: { ...set, ...overrides } } };
+    }),
   };
 };
 
@@ -367,7 +420,10 @@ const runMigrations = <V extends Error, RV>(
       Effect.gen(function* () {
         canonicalDesired ??= yield* canonicalizeDesired(desired);
         yield* verifySchema(
-          withoutUnpinnedVersions(actual, canonicalDesired),
+          withFromCurrentSettings(
+            withoutUnpinnedVersions(actual, canonicalDesired),
+            canonicalDesired,
+          ),
           canonicalDesired,
           "desired",
         );
@@ -814,7 +870,10 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
         const tip = replayed.snapshots.at(-1)!;
         if (desired !== undefined) {
           const expected = yield* canonicalizeDesired(desired);
-          yield* verifySchema(withoutUnpinnedVersions(tip.model, expected), expected);
+          yield* verifySchema(
+            withFromCurrentSettings(withoutUnpinnedVersions(tip.model, expected), expected),
+            expected,
+          );
         }
         yield* inTransaction(session, (commit) =>
           Effect.gen(function* () {

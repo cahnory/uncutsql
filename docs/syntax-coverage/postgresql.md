@@ -6,11 +6,11 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **57.7%**. Of 1856 forms, 1066 are covered, 16 partial and 774 missing; 2098 of 3989 probes parse.
+Coverage: **72.5%**. Of 1856 forms, 1345 are covered, 3 partial and 508 missing; 2634 of 3989 probes parse.
 
-Modelled: **55.8%**. Of 3989 probes, 2035 are modelled, 0 refused by design, 2 not modelled yet, 61 blocked by setup and 0 defects; 1891 do not parse.
+Modelled: **68.0%**. Of 3989 probes, 2496 are modelled, 0 refused by design, 6 not modelled yet, 132 blocked by setup and 0 defects; 1355 do not parse.
 
-Rejection probes: the dialect refuses 284 of 284.
+Rejection probes: the dialect refuses 633 of 633.
 
 Model defects: none.
 
@@ -23,26 +23,26 @@ Model defects: none.
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
+| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 100.0% | 16 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 88.2% | 26 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
-| [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
-| [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
-| [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
-| [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
-| [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
-| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
+| [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
+| [Materialized views](#materialized-views) | 100.0% | 27 | 27 | 0 | 0 | 57 / 57 | 92.6% | 51 / 57 | 0 | 0 | 6 | 0 |
+| [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
+| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
+| [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
+| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 91.7% | 40 / 44 | 0 | 0 | 4 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
-| [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
-| [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
-| [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
-| [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
-| [ALTER ROUTINE](#alter-routine) | 0.0% | 6 | 0 | 0 | 6 | 0 / 29 | 0.0% | 0 / 29 | 0 | 0 | 0 | 0 |
-| [CREATE AGGREGATE](#create-aggregate) | 0.0% | 21 | 0 | 0 | 21 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
-| [ALTER AGGREGATE](#alter-aggregate) | 0.0% | 4 | 0 | 0 | 4 | 0 / 14 | 0.0% | 0 / 14 | 0 | 0 | 0 | 0 |
+| [CREATE FUNCTION](#create-function) | 100.0% | 27 | 27 | 0 | 0 | 53 / 53 | 96.3% | 51 / 53 | 0 | 0 | 2 | 0 |
+| [CREATE PROCEDURE](#create-procedure) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 90.0% | 23 / 24 | 0 | 0 | 1 | 0 |
+| [ALTER FUNCTION](#alter-function) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
+| [ALTER PROCEDURE](#alter-procedure) | 100.0% | 11 | 11 | 0 | 0 | 24 / 24 | 90.9% | 22 / 24 | 0 | 0 | 2 | 0 |
+| [ALTER ROUTINE](#alter-routine) | 100.0% | 6 | 6 | 0 | 0 | 29 / 29 | 83.3% | 27 / 29 | 0 | 0 | 2 | 0 |
+| [CREATE AGGREGATE](#create-aggregate) | 100.0% | 21 | 21 | 0 | 0 | 33 / 33 | 100.0% | 33 / 33 | 0 | 0 | 0 | 0 |
+| [ALTER AGGREGATE](#alter-aggregate) | 100.0% | 4 | 4 | 0 | 0 | 14 / 14 | 75.0% | 12 / 14 | 0 | 0 | 2 | 0 |
 | [OPERATOR](#operator) | 0.0% | 12 | 0 | 0 | 12 | 0 / 31 | 0.0% | 0 / 31 | 0 | 0 | 0 | 0 |
 | [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 0.0% | 20 | 0 | 0 | 20 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [CAST](#cast) | 0.0% | 5 | 0 | 0 | 5 | 0 / 12 | 0.0% | 0 / 12 | 0 | 0 | 0 | 0 |
@@ -52,24 +52,24 @@ Model defects: none.
 | [TRANSFORM](#transform) | 0.0% | 3 | 0 | 0 | 3 | 0 / 7 | 0.0% | 0 / 7 | 0 | 0 | 0 | 0 |
 | [ACCESS METHOD](#access-method) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
 | [TEXT SEARCH](#text-search) | 0.0% | 24 | 0 | 0 | 24 | 0 / 51 | 0.0% | 0 / 51 | 0 | 0 | 0 | 0 |
-| [TRIGGER](#trigger) | 73.7% | 15 | 10 | 2 | 3 | 30 / 39 | 73.7% | 30 / 39 | 0 | 0 | 0 | 0 |
-| [EVENT TRIGGER](#event-trigger) | 0.0% | 7 | 0 | 0 | 7 | 0 / 19 | 0.0% | 0 / 19 | 0 | 0 | 0 | 0 |
-| [RULE](#rule) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
-| [POLICY](#policy) | 0.0% | 9 | 0 | 0 | 9 | 0 / 28 | 0.0% | 0 / 28 | 0 | 0 | 0 | 0 |
-| [EXTENSION](#extension) | 7.0% | 67 | 4 | 2 | 61 | 10 / 78 | 7.0% | 10 / 78 | 0 | 0 | 0 | 0 |
+| [TRIGGER](#trigger) | 100.0% | 15 | 15 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
+| [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
+| [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
+| [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 0 | 32 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
 | [PUBLICATION](#publication) | 0.0% | 15 | 0 | 0 | 15 | 0 / 48 | 0.0% | 0 / 48 | 0 | 0 | 0 | 0 |
 | [SUBSCRIPTION](#subscription) | 0.0% | 26 | 0 | 0 | 26 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
-| [STATISTICS](#statistics) | 0.0% | 10 | 0 | 0 | 10 | 0 / 23 | 0.0% | 0 / 23 | 0 | 0 | 0 | 0 |
+| [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 90.0% | 21 / 23 | 0 | 0 | 2 | 0 |
 | [ROLE, USER, GROUP](#role-user-group) | 0.0% | 32 | 0 | 0 | 32 | 0 / 105 | 0.0% | 0 / 105 | 0 | 0 | 0 | 0 |
 | [DATABASE](#database) | 0.0% | 28 | 0 | 0 | 28 | 0 / 57 | 0.0% | 0 / 57 | 0 | 0 | 0 | 0 |
 | [TABLESPACE](#tablespace) | 0.0% | 8 | 0 | 0 | 8 | 0 / 17 | 0.0% | 0 / 17 | 0 | 0 | 0 | 0 |
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 27.7% | 47 | 13 | 0 | 34 | 15 / 53 | 27.7% | 15 / 53 | 0 | 0 | 0 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 3 | 19 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -97,7 +97,7 @@ Model defects: none.
 | [Maintenance: VACUUM and ANALYZE](#maintenance-vacuum-and-analyze) | 0.0% | 26 | 0 | 0 | 26 | 0 / 74 | 0.0% | 0 / 74 | 0 | 0 | 0 | 0 |
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
-| [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
+| [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 39.1% | 8 | 3 | 1 | 4 | 7 / 24 | 39.1% | 7 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
 | [Value expressions](#value-expressions) | 100.0% | 64 | 64 | 0 | 0 | 128 / 128 | 100.0% | 128 / 128 | 0 | 0 | 0 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 100.0% | 27 | 27 | 0 | 0 | 28 / 28 | 100.0% | 28 / 28 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 57.7% | 1856 | 1066 | 16 | 774 | 2098 / 3989 | 55.8% | 2035 / 3989 | 0 | 2 | 61 | 0 |
+| **All** | 72.5% | 1856 | 1345 | 3 | 508 | 2634 / 3989 | 68.0% | 2496 / 3989 | 0 | 6 | 132 | 0 |
 
 ## CREATE TABLE
 
@@ -323,21 +323,12 @@ Model defects: none.
 | [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-FORCE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-
-</details>
 
 ## ALTER TABLE: storage and ownership
 
@@ -363,14 +354,14 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -440,8 +431,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -450,68 +441,30 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE OR REPLACE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE { TEMP \| TEMPORARY } VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RECURSIVE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE OR REPLACE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE { TEMP \| TEMPORARY } VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RECURSIVE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW … ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE VIEW … WITH ( check_option )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH ( security_barrier )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH ( security_invoker )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER VIEW … SET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … RESET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP VIEW](https://www.postgresql.org/docs/18/sql-dropview.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [CREATE VIEW … WITH ( check_option )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH ( security_barrier )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH ( security_invoker )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER VIEW … SET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … RESET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP VIEW](https://www.postgresql.org/docs/18/sql-dropview.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE OR REPLACE VIEW: `CREATE OR REPLACE VIEW rel_v AS SELECT 2 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE TEMP VIEW rel_v AS SELECT 1 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE TEMPORARY VIEW rel_v AS SELECT 1 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE OR REPLACE TEMP VIEW rel_v AS SELECT 1 AS a`
-- CREATE RECURSIVE VIEW: `CREATE RECURSIVE VIEW rel_v (a) AS SELECT 1`
-- CREATE RECURSIVE VIEW: `CREATE OR REPLACE TEMP RECURSIVE VIEW rel_v (a) AS SELECT 1`
-- CREATE VIEW … WITH ( check_option ): `CREATE VIEW rel_v WITH (check_option = local) AS SELECT a FROM rel_t`
-- CREATE VIEW … WITH ( check_option ): `CREATE VIEW rel_v WITH (check_option = cascaded) AS SELECT a FROM rel_t`
-- CREATE VIEW … WITH ( security_barrier ): `CREATE VIEW rel_v WITH (security_barrier) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_barrier ): `CREATE VIEW rel_v WITH (security_barrier = true) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_invoker ): `CREATE VIEW rel_v WITH (security_invoker = true) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_invoker ): `CREATE VIEW rel_v WITH (security_invoker, security_barrier = false) AS SELECT 1 AS a`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH CHECK OPTION`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH CASCADED CHECK OPTION`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH LOCAL CHECK OPTION`
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER COLUMN a SET DEFAULT 0`
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER a SET DEFAULT 0`
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW IF EXISTS rel_v ALTER COLUMN a SET DEFAULT 1`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW rel_v ALTER COLUMN a DROP DEFAULT`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW rel_v ALTER a DROP DEFAULT`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW IF EXISTS rel_v ALTER a DROP DEFAULT`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER`
-- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW rel_v RENAME COLUMN a TO c`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW rel_v RENAME a TO c`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW IF EXISTS rel_v RENAME COLUMN b TO c`
-- ALTER VIEW … RENAME TO: `ALTER VIEW rel_v RENAME TO rel_v2`
-- ALTER VIEW … RENAME TO: `ALTER VIEW IF EXISTS rel_v RENAME TO rel_v3`
-- ALTER VIEW … SET SCHEMA: `ALTER VIEW rel_v SET SCHEMA rel_s`
-- ALTER VIEW … SET SCHEMA: `ALTER VIEW IF EXISTS rel_v SET SCHEMA rel_s`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW rel_v SET (check_option = local)`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW rel_v SET (security_barrier)`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW IF EXISTS rel_v SET (security_barrier = true, security_invoker = true)`
-- ALTER VIEW … RESET ( view_option_name ): `ALTER VIEW rel_v RESET (check_option)`
-- ALTER VIEW … RESET ( view_option_name ): `ALTER VIEW IF EXISTS rel_v RESET (security_barrier, security_invoker)`
-- DROP VIEW: `DROP VIEW public.rel_v, rel_v2`
-- DROP VIEW: `DROP VIEW IF EXISTS rel_v`
-- DROP VIEW: `DROP VIEW IF EXISTS rel_missing_v, rel_v`
-- DROP VIEW: `DROP VIEW rel_v CASCADE`
-- DROP VIEW: `DROP VIEW rel_v RESTRICT`
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -522,82 +475,39 @@ Model defects: none.
 | [CREATE MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE MATERIALIZED VIEW IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE MATERIALIZED VIEW … ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE MATERIALIZED VIEW … USING method](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE MATERIALIZED VIEW … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE MATERIALIZED VIEW … TABLESPACE](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE MATERIALIZED VIEW … USING method](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE MATERIALIZED VIEW … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE MATERIALIZED VIEW … TABLESPACE](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE MATERIALIZED VIEW with every option](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … action [, ...]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [CREATE MATERIALIZED VIEW with every option](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … action [, ...]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE MATERIALIZED VIEW … USING method: `CREATE MATERIALIZED VIEW rel_mv USING heap AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … WITH ( storage_parameter ): `CREATE MATERIALIZED VIEW rel_mv WITH (fillfactor = 70) AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … WITH ( storage_parameter ): `CREATE MATERIALIZED VIEW rel_mv WITH (fillfactor = 70, autovacuum_enabled) AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … TABLESPACE: `CREATE MATERIALIZED VIEW rel_mv TABLESPACE pg_default AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW with every option: `CREATE MATERIALIZED VIEW IF NOT EXISTS rel_mv (x) USING heap WITH (fillfactor = 70) TABLESPACE pg_default AS SELECT 1 AS a WITH NO DATA`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70), CLUSTER ON rel_mv_i`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW public.rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a SET STATISTICS 100`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS: `ALTER MATERIALIZED VIEW rel_mv ALTER a SET STATISTICS 50`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a SET (n_distinct = 100)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER a SET (n_distinct = 10, n_distinct_inherited = 10)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a RESET (n_distinct)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER a RESET (n_distinct, n_distinct_inherited)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE PLAIN`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE EXTERNAL`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE EXTENDED`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE MAIN`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER b SET STORAGE DEFAULT`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET COMPRESSION pglz`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER MATERIALIZED VIEW rel_mv ALTER b SET COMPRESSION default`
-- ALTER MATERIALIZED VIEW … CLUSTER ON: `ALTER MATERIALIZED VIEW rel_mv CLUSTER ON rel_mv_i`
-- ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER: `ALTER MATERIALIZED VIEW rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … SET ACCESS METHOD: `ALTER MATERIALIZED VIEW rel_mv SET ACCESS METHOD heap`
-- ALTER MATERIALIZED VIEW … SET TABLESPACE: `ALTER MATERIALIZED VIEW rel_mv SET TABLESPACE pg_default`
-- ALTER MATERIALIZED VIEW … SET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70)`
-- ALTER MATERIALIZED VIEW … SET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70, autovacuum_enabled = false)`
-- ALTER MATERIALIZED VIEW … RESET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv RESET (fillfactor)`
-- ALTER MATERIALIZED VIEW … RESET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv RESET (fillfactor, autovacuum_enabled)`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER`
-- ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION: `ALTER MATERIALIZED VIEW rel_mv DEPENDS ON EXTENSION plpgsql`
-- ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION: `ALTER MATERIALIZED VIEW rel_mv NO DEPENDS ON EXTENSION plpgsql`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW rel_mv RENAME COLUMN a TO c`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW rel_mv RENAME a TO c`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv RENAME COLUMN b TO c`
-- ALTER MATERIALIZED VIEW … RENAME TO: `ALTER MATERIALIZED VIEW rel_mv RENAME TO rel_mv2`
-- ALTER MATERIALIZED VIEW … RENAME TO: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv RENAME TO rel_mv3`
-- ALTER MATERIALIZED VIEW … SET SCHEMA: `ALTER MATERIALIZED VIEW rel_mv SET SCHEMA rel_s`
-- ALTER MATERIALIZED VIEW … SET SCHEMA: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv SET SCHEMA rel_s`
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW public.rel_mv, rel_mv2`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW IF EXISTS rel_mv`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW IF EXISTS rel_missing_mv, rel_mv`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW rel_mv CASCADE`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW rel_mv RESTRICT`
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -606,8 +516,8 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE { TEMPORARY \| TEMP } SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE UNLOGGED SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE { TEMPORARY \| TEMP } SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE UNLOGGED SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE SEQUENCE … INCREMENT [ BY ]](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -617,45 +527,29 @@ Model defects: none.
 | [CREATE SEQUENCE … START [ WITH ]](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE SEQUENCE … CACHE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE SEQUENCE with every option](https://www.postgresql.org/docs/18/sql-createsequence.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-altersequence.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [CREATE SEQUENCE with every option](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … INCREMENT [ BY ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … MINVALUE \| NO MINVALUE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … MAXVALUE \| NO MAXVALUE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … [ NO ] CYCLE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … START [ WITH ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [ALTER SEQUENCE … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER SEQUENCE … CACHE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE { TEMPORARY \| TEMP } SEQUENCE: `CREATE TEMPORARY SEQUENCE rel_seq`
-- CREATE { TEMPORARY \| TEMP } SEQUENCE: `CREATE TEMP SEQUENCE rel_seq`
-- CREATE UNLOGGED SEQUENCE: `CREATE UNLOGGED SEQUENCE rel_seq`
-- CREATE SEQUENCE with every option: `CREATE TEMP SEQUENCE IF NOT EXISTS rel_seq AS integer INCREMENT BY 1 MINVALUE 1 MAXVALUE 100 NO CYCLE START WITH 1 CACHE 1 OWNED BY NONE`
-- ALTER SEQUENCE … AS data_type: `ALTER SEQUENCE IF EXISTS rel_seq AS smallint`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART 5`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART WITH 5`
-- ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_seq AS bigint INCREMENT BY 2 NO MINVALUE MAXVALUE 1000 CYCLE START WITH 1 RESTART WITH 1 CACHE 1 OWNED BY NONE`
-- ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_missing_seq RESTART`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER`
-- ALTER SEQUENCE … RENAME TO: `ALTER SEQUENCE IF EXISTS rel_seq RENAME TO rel_seq3`
-- DROP SEQUENCE: `DROP SEQUENCE rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE public.rel_seq, rel_seq2`
-- DROP SEQUENCE: `DROP SEQUENCE IF EXISTS rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE IF EXISTS rel_missing_seq, rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE rel_seq CASCADE`
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -664,55 +558,44 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE SCHEMA](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | partial | 1 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE SCHEMA … schema_element CREATE VIEW](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [DROP SCHEMA](https://www.postgresql.org/docs/18/sql-dropschema.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE SCHEMA … schema_element CREATE VIEW](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [DROP SCHEMA](https://www.postgresql.org/docs/18/sql-dropschema.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER`
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE`
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)`
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)`
-- CREATE SCHEMA … schema_element CREATE VIEW: `CREATE SCHEMA rel_s CREATE VIEW rel_v AS SELECT 1 AS a`
-- CREATE SCHEMA … schema_element CREATE INDEX: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) CREATE INDEX rel_t_i ON rel_t (a)`
-- CREATE SCHEMA … schema_element CREATE SEQUENCE: `CREATE SCHEMA rel_s CREATE SEQUENCE rel_seq`
-- CREATE SCHEMA … schema_element CREATE TRIGGER: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) CREATE TRIGGER rel_trg BEFORE INSERT ON rel_t FOR EACH ROW EXECUTE FUNCTION public.rel_f()`
-- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC`
-- CREATE SCHEMA … schema_element [ ... ]: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER CREATE SEQUENCE rel_seq CREATE TABLE rel_t (a integer DEFAULT nextval('rel_seq')) CREATE VIEW rel_v AS SELECT a FROM rel_t`
-- ALTER SCHEMA … RENAME TO: `ALTER SCHEMA rel_s RENAME TO rel_s2`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER`
-- DROP SCHEMA: `DROP SCHEMA rel_s, rel_s2`
-- DROP SCHEMA: `DROP SCHEMA IF EXISTS rel_s`
-- DROP SCHEMA: `DROP SCHEMA IF EXISTS rel_missing_s, rel_s`
-- DROP SCHEMA: `DROP SCHEMA rel_s CASCADE`
-- DROP SCHEMA: `DROP SCHEMA rel_s RESTRICT`
+- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC` — NotModelledYet: a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet
 
 </details>
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -727,59 +610,29 @@ Model defects: none.
 | [CREATE TYPE … AS RANGE ( SUBTYPE )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( COLLATION )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE_DIFF )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( MULTIRANGE_TYPE_NAME )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( INPUT, OUTPUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … RECEIVE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … SEND ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … TYPMOD_IN ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … TYPMOD_OUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ANALYZE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … SUBSCRIPT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … INTERNALLENGTH ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … PASSEDBYVALUE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ALIGNMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … STORAGE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … LIKE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … CATEGORY ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … PREFERRED ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … DEFAULT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ELEMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … DELIMITER ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … COLLATABLE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( base type with every property )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE TYPE … AS RANGE ( CANONICAL ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, CANONICAL = rel_canon)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_ops, COLLATION = "C", MULTIRANGE_TYPE_NAME = rel_mrng)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = int4_ops, CANONICAL = rel_canon, SUBTYPE_DIFF = int4range_subdiff)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … ( INPUT, OUTPUT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … RECEIVE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … SEND ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … TYPMOD_IN ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … TYPMOD_OUT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, TYPMOD_IN = rel_base_tmin, TYPMOD_OUT = rel_base_tmout)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ANALYZE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ANALYZE = rel_base_analyze)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … SUBSCRIPT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SUBSCRIPT = rel_base_subscript)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … INTERNALLENGTH ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = VARIABLE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … INTERNALLENGTH ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = 4)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … PASSEDBYVALUE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = 4, PASSEDBYVALUE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ALIGNMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ALIGNMENT = int4)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ALIGNMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ALIGNMENT = double)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … STORAGE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, STORAGE = plain)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … STORAGE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, STORAGE = extended)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … LIKE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, LIKE = text)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … CATEGORY ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, CATEGORY = 'U')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … PREFERRED ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, PREFERRED = false)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … DEFAULT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, DEFAULT = 'x')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ELEMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SUBSCRIPT = rel_base_subscript, ELEMENT = integer)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … DELIMITER ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, DELIMITER = ',')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … COLLATABLE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, COLLATABLE = true)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( base type with every property ): `CREATE TYPE rel_base ( INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv, SEND = rel_base_send, TYPMOD_IN = rel_base_tmin, TYPMOD_OUT = rel_base_tmout, ANALYZE = rel_base_analyze, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended, CATEGORY = 'S', PREFERRED = false, DEFAULT = '', DELIMITER = ',', COLLATABLE = true )` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-
-</details>
+| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( INPUT, OUTPUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … RECEIVE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … SEND ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … TYPMOD_IN ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … TYPMOD_OUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ANALYZE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … SUBSCRIPT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … INTERNALLENGTH ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … PASSEDBYVALUE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ALIGNMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … STORAGE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … LIKE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … CATEGORY ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … PREFERRED ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … DEFAULT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ELEMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … DELIMITER ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … COLLATABLE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( base type with every property )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## ALTER TYPE and DROP TYPE
 
@@ -795,23 +648,15 @@ Model defects: none.
 | [ALTER TYPE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TYPE … ADD VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TYPE … RENAME VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | not modelled | 0 / 8 |
+| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | modelled | 8 / 8 |
 | [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_OUT = rel_base_tmout)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (ANALYZE = rel_base_analyze)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SUBSCRIPT = rel_base_subscript)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (STORAGE = extended)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = NONE, SEND = NONE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -842,10 +687,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -864,38 +709,27 @@ Model defects: none.
 | [CREATE FUNCTION … RETURNS TABLE ( column_name column_type [, ...] )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … without RETURNS (OUT parameters)](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … LANGUAGE lang_name](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE FUNCTION … WINDOW](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE FUNCTION … WINDOW](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … AS 'definition'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … options in any order](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'`
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'`
-- CREATE FUNCTION … WINDOW: `CREATE FUNCTION obj_f() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`
-- CREATE FUNCTION … [ NOT ] LEAKPROOF: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql LEAKPROOF AS 'SELECT 1'`
-- CREATE FUNCTION … [ NOT ] LEAKPROOF: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql NOT LEAKPROOF AS 'SELECT 1'`
-- CREATE FUNCTION … SUPPORT support_function: `CREATE FUNCTION obj_f(text, text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem TO '4MB' AS 'SELECT 1'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem = '4MB' AS 'SELECT 1'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem FROM CURRENT AS 'SELECT 1'`
-- CREATE FUNCTION … AS 'obj_file', 'link_symbol': `CREATE FUNCTION obj_f(text) RETURNS text LANGUAGE c STRICT AS '$libdir/dblink', 'dblink_connect'`
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END`
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS void LANGUAGE sql BEGIN ATOMIC END`
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
 
 </details>
 
@@ -903,43 +737,20 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE PROCEDURE](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE OR REPLACE PROCEDURE](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype )](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [CREATE PROCEDURE … ( argtype { DEFAULT \| = } default_expr )](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE PROCEDURE … AS 'definition'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE PROCEDURE … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE PROCEDURE … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE PROCEDURE](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE OR REPLACE PROCEDURE](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype )](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [CREATE PROCEDURE … ( argtype { DEFAULT \| = } default_expr )](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE PROCEDURE … AS 'definition'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE PROCEDURE … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE PROCEDURE … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE PROCEDURE: `CREATE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE: `CREATE PROCEDURE public.obj_p() LANGUAGE sql AS 'SELECT 1'`
-- CREATE OR REPLACE PROCEDURE: `CREATE OR REPLACE PROCEDURE obj_p() LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(int) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(a int, b text) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(IN a int) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(OUT a int) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(INOUT a int) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( [ argmode ] [ argname ] argtype ): `CREATE PROCEDURE obj_p(VARIADIC a int[]) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( argtype { DEFAULT \| = } default_expr ): `CREATE PROCEDURE obj_p(a int DEFAULT 1) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … ( argtype { DEFAULT \| = } default_expr ): `CREATE PROCEDURE obj_p(a int = 1) LANGUAGE sql AS 'SELECT 1'`
-- CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE PROCEDURE obj_p() LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN END'`
-- CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `CREATE PROCEDURE obj_p() LANGUAGE sql SECURITY INVOKER AS 'SELECT 1'`
-- CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `CREATE PROCEDURE obj_p() LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`
-- CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `CREATE PROCEDURE obj_p() LANGUAGE sql EXTERNAL SECURITY INVOKER AS 'SELECT 1'`
-- CREATE PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `CREATE PROCEDURE obj_p() LANGUAGE sql EXTERNAL SECURITY DEFINER AS 'SELECT 1'`
-- CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE PROCEDURE obj_p() LANGUAGE sql SET work_mem TO '4MB' AS 'SELECT 1'`
-- CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE PROCEDURE obj_p() LANGUAGE sql SET work_mem = '4MB' AS 'SELECT 1'`
-- CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE PROCEDURE obj_p() LANGUAGE sql SET work_mem FROM CURRENT AS 'SELECT 1'`
-- CREATE PROCEDURE … AS 'definition': `CREATE PROCEDURE obj_p() AS 'SELECT 1' LANGUAGE sql`
-- CREATE PROCEDURE … AS 'definition': `CREATE PROCEDURE obj_p() LANGUAGE plpgsql AS $$BEGIN END$$`
-- CREATE PROCEDURE … AS 'obj_file', 'link_symbol': `CREATE PROCEDURE obj_p(text) LANGUAGE c AS '$libdir/dblink', 'dblink_connect'`
-- CREATE PROCEDURE … sql_body BEGIN ATOMIC … END: `CREATE PROCEDURE obj_p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
-- CREATE PROCEDURE … sql_body BEGIN ATOMIC … END: `CREATE PROCEDURE obj_p() BEGIN ATOMIC SELECT 1; SELECT 2; END`
+- CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE PROCEDURE obj_p() LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
 
 </details>
 
@@ -947,73 +758,31 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | partial | 1 / 7 | partial | 1 / 7 |
+| [ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FUNCTION … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | covered | 7 / 7 | modelled | 7 / 7 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(a int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(IN a int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION public.obj_fn(IN int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_f0() IMMUTABLE`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) CALLED ON NULL INPUT`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) RETURNS NULL ON NULL INPUT`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) STRICT`
-- ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }: `ALTER FUNCTION obj_fn(int) STABLE`
-- ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }: `ALTER FUNCTION obj_fn(int) VOLATILE`
-- ALTER FUNCTION … [ NOT ] LEAKPROOF: `ALTER FUNCTION obj_fn(int) LEAKPROOF`
-- ALTER FUNCTION … [ NOT ] LEAKPROOF: `ALTER FUNCTION obj_fn(int) NOT LEAKPROOF`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) SECURITY INVOKER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) SECURITY DEFINER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) EXTERNAL SECURITY INVOKER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) EXTERNAL SECURITY DEFINER`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL UNSAFE`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL RESTRICTED`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL SAFE`
-- ALTER FUNCTION … COST execution_cost: `ALTER FUNCTION obj_fn(int) COST 5`
-- ALTER FUNCTION … ROWS result_rows: `ALTER FUNCTION obj_srf() ROWS 5`
-- ALTER FUNCTION … SUPPORT support_function: `ALTER FUNCTION obj_like(text, text) SUPPORT textlike_support`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem TO '4MB'`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem = '4MB'`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem TO DEFAULT`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem = DEFAULT`
-- ALTER FUNCTION … SET configuration_parameter FROM CURRENT: `ALTER FUNCTION obj_fn(int) SET work_mem FROM CURRENT`
-- ALTER FUNCTION … RESET { configuration_parameter \| ALL }: `ALTER FUNCTION obj_fn(int) RESET work_mem`
-- ALTER FUNCTION … RESET { configuration_parameter \| ALL }: `ALTER FUNCTION obj_fn(int) RESET ALL`
-- ALTER FUNCTION … action [ ... ] [ RESTRICT ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE STRICT COST 2`
-- ALTER FUNCTION … action [ ... ] [ RESTRICT ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE RESTRICT`
-- ALTER FUNCTION … RENAME TO: `ALTER FUNCTION obj_fn(int) RENAME TO obj_fn2`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER`
-- ALTER FUNCTION … SET SCHEMA: `ALTER FUNCTION obj_fn(int) SET SCHEMA obj_s`
-- ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION: `ALTER FUNCTION obj_fn(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION: `ALTER FUNCTION obj_fn(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
-- DROP FUNCTION: `DROP FUNCTION obj_fn`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int)`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(IN a int)`
-- DROP FUNCTION: `DROP FUNCTION IF EXISTS obj_fn(int)`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int), obj_f0()`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int) CASCADE`
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1021,44 +790,22 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | missing | 0 / 6 | not modelled | 0 / 6 |
+| [ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER PROCEDURE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER PROCEDURE … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr SECURITY DEFINER`
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr(int) SECURITY DEFINER`
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr(IN a int) SECURITY DEFINER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) SECURITY INVOKER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) EXTERNAL SECURITY INVOKER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) EXTERNAL SECURITY DEFINER`
-- ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER PROCEDURE obj_pr(int) SET work_mem TO '4MB'`
-- ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER PROCEDURE obj_pr(int) SET work_mem = DEFAULT`
-- ALTER PROCEDURE … SET configuration_parameter FROM CURRENT: `ALTER PROCEDURE obj_pr(int) SET work_mem FROM CURRENT`
-- ALTER PROCEDURE … RESET { configuration_parameter \| ALL }: `ALTER PROCEDURE obj_pr(int) RESET work_mem`
-- ALTER PROCEDURE … RESET { configuration_parameter \| ALL }: `ALTER PROCEDURE obj_pr(int) RESET ALL`
-- ALTER PROCEDURE … action [ ... ] [ RESTRICT ]: `ALTER PROCEDURE obj_pr(int) SECURITY DEFINER RESET ALL RESTRICT`
-- ALTER PROCEDURE … RENAME TO: `ALTER PROCEDURE obj_pr(int) RENAME TO obj_pr2`
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner`
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER`
-- ALTER PROCEDURE … SET SCHEMA: `ALTER PROCEDURE obj_pr(int) SET SCHEMA obj_s`
-- ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION: `ALTER PROCEDURE obj_pr(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION: `ALTER PROCEDURE obj_pr(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int)`
-- DROP PROCEDURE: `DROP PROCEDURE IF EXISTS obj_pr(IN a int)`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int), obj_pr0()`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int) CASCADE`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int) RESTRICT`
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1066,44 +813,17 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 16 | not modelled | 0 / 16 |
-| [ALTER ROUTINE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | missing | 0 / 6 | not modelled | 0 / 6 |
+| [ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 16 / 16 | modelled | 16 / 16 |
+| [ALTER ROUTINE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn IMMUTABLE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) STABLE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(IN a int) VOLATILE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) LEAKPROOF`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) NOT LEAKPROOF`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SECURITY DEFINER`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) EXTERNAL SECURITY INVOKER`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) PARALLEL SAFE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) COST 3`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_srf() ROWS 3`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem TO '4MB'`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem = DEFAULT`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem FROM CURRENT`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) RESET work_mem`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) RESET ALL`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) IMMUTABLE PARALLEL SAFE RESTRICT`
-- ALTER ROUTINE … RENAME TO: `ALTER ROUTINE obj_fn(int) RENAME TO obj_fn3`
-- ALTER ROUTINE … RENAME TO: `ALTER ROUTINE obj_pr(int) RENAME TO obj_pr3`
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner`
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER`
-- ALTER ROUTINE … SET SCHEMA: `ALTER ROUTINE obj_fn(int) SET SCHEMA obj_s`
-- ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION: `ALTER ROUTINE obj_fn(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION: `ALTER ROUTINE obj_fn(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
-- DROP ROUTINE: `DROP ROUTINE obj_fn`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int)`
-- DROP ROUTINE: `DROP ROUTINE IF EXISTS obj_fn(IN a int)`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int), obj_pr(int)`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int) CASCADE`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int) RESTRICT`
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1111,91 +831,41 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE )](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE OR REPLACE AGGREGATE](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … ( * )](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … SSPACE = state_data_size](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … FINALFUNC = ffunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … FINALFUNC_EXTRA](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … FINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE AGGREGATE … COMBINEFUNC = combinefunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … SERIALFUNC = serialfunc, DESERIALFUNC = deserialfunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … INITCOND = initial_condition](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … MSFUNC, MINVFUNC, MSTYPE (moving aggregate)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … MSSPACE = mstate_data_size](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … MFINALFUNC = mffunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … MFINALFUNC_EXTRA](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … MFINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE AGGREGATE … MINITCOND = minitial_condition](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … SORTOP = sort_operator](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE … PARALLEL = { SAFE \| RESTRICTED \| UNSAFE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE AGGREGATE … ( [ args ] ORDER BY args ) (ordered-set)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE AGGREGATE … HYPOTHETICAL](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE AGGREGATE name ( BASETYPE = base_type, … ) (old syntax)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE ): `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)`
-- CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE ): `CREATE AGGREGATE public.obj_agg(int) (SFUNC = int4pl, STYPE = int)`
-- CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE ): `CREATE AGGREGATE obj_agg(a int) (SFUNC = int4pl, STYPE = int)`
-- CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE ): `CREATE AGGREGATE obj_agg(IN a int) (SFUNC = int4pl, STYPE = int)`
-- CREATE OR REPLACE AGGREGATE: `CREATE OR REPLACE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int)`
-- CREATE AGGREGATE … ( * ): `CREATE AGGREGATE obj_agg(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0')`
-- CREATE AGGREGATE … SSPACE = state_data_size: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, SSPACE = 4)`
-- CREATE AGGREGATE … FINALFUNC = ffunc: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, FINALFUNC = obj_final)`
-- CREATE AGGREGATE … FINALFUNC_EXTRA: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, FINALFUNC = obj_final_x, FINALFUNC_EXTRA)`
-- CREATE AGGREGATE … FINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, FINALFUNC = obj_final, FINALFUNC_MODIFY = READ_ONLY)`
-- CREATE AGGREGATE … FINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, FINALFUNC = obj_final, FINALFUNC_MODIFY = SHAREABLE)`
-- CREATE AGGREGATE … FINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, FINALFUNC = obj_final, FINALFUNC_MODIFY = READ_WRITE)`
-- CREATE AGGREGATE … COMBINEFUNC = combinefunc: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, COMBINEFUNC = int4pl)`
-- CREATE AGGREGATE … SERIALFUNC = serialfunc, DESERIALFUNC = deserialfunc: `CREATE AGGREGATE obj_agg(int8) (SFUNC = int8_avg_accum, STYPE = internal, FINALFUNC = numeric_poly_avg, COMBINEFUNC = int8_avg_combine, SERIALFUNC = int8_avg_serialize, DESERIALFUNC = int8_avg_deserialize)`
-- CREATE AGGREGATE … INITCOND = initial_condition: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0')`
-- CREATE AGGREGATE … MSFUNC, MINVFUNC, MSTYPE (moving aggregate): `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int)`
-- CREATE AGGREGATE … MSSPACE = mstate_data_size: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MSSPACE = 4)`
-- CREATE AGGREGATE … MFINALFUNC = mffunc: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC = obj_final)`
-- CREATE AGGREGATE … MFINALFUNC_EXTRA: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC = obj_final_x, MFINALFUNC_EXTRA)`
-- CREATE AGGREGATE … MFINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC = obj_final, MFINALFUNC_MODIFY = READ_ONLY)`
-- CREATE AGGREGATE … MFINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC = obj_final, MFINALFUNC_MODIFY = SHAREABLE)`
-- CREATE AGGREGATE … MFINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC = obj_final, MFINALFUNC_MODIFY = READ_WRITE)`
-- CREATE AGGREGATE … MINITCOND = minitial_condition: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MINITCOND = '0')`
-- CREATE AGGREGATE … SORTOP = sort_operator: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4larger, STYPE = int, SORTOP = >)`
-- CREATE AGGREGATE … PARALLEL = { SAFE \| RESTRICTED \| UNSAFE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, PARALLEL = SAFE)`
-- CREATE AGGREGATE … PARALLEL = { SAFE \| RESTRICTED \| UNSAFE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, PARALLEL = RESTRICTED)`
-- CREATE AGGREGATE … PARALLEL = { SAFE \| RESTRICTED \| UNSAFE }: `CREATE AGGREGATE obj_agg(int) (SFUNC = int4pl, STYPE = int, PARALLEL = UNSAFE)`
-- CREATE AGGREGATE … ( [ args ] ORDER BY args ) (ordered-set): `CREATE AGGREGATE obj_agg(float8 ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = percentile_disc_final, FINALFUNC_EXTRA)`
-- CREATE AGGREGATE … ( [ args ] ORDER BY args ) (ordered-set): `CREATE AGGREGATE obj_agg(ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = mode_final, FINALFUNC_EXTRA)`
-- CREATE AGGREGATE … ( [ args ] ORDER BY args ) (ordered-set): `CREATE AGGREGATE obj_agg(IN f float8 ORDER BY IN v anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = percentile_disc_final, FINALFUNC_EXTRA, FINALFUNC_MODIFY = SHAREABLE, PARALLEL = SAFE)`
-- CREATE AGGREGATE … HYPOTHETICAL: `CREATE AGGREGATE obj_agg(VARIADIC "any" ORDER BY VARIADIC "any") (SFUNC = ordered_set_transition_multi, STYPE = internal, FINALFUNC = rank_final, FINALFUNC_EXTRA, HYPOTHETICAL)`
-- CREATE AGGREGATE name ( BASETYPE = base_type, … ) (old syntax): `CREATE AGGREGATE obj_agg (BASETYPE = int, SFUNC = int4pl, STYPE = int)`
-- CREATE AGGREGATE name ( BASETYPE = base_type, … ) (old syntax): `CREATE AGGREGATE obj_agg (BASETYPE = int, SFUNC = int4pl, STYPE = int, INITCOND = '0', SORTOP = >)`
-
-</details>
+| [CREATE AGGREGATE name ( arg_data_type ) ( SFUNC, STYPE )](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE OR REPLACE AGGREGATE](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … ( * )](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … SSPACE = state_data_size](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … FINALFUNC = ffunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … FINALFUNC_EXTRA](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … FINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE AGGREGATE … COMBINEFUNC = combinefunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … SERIALFUNC = serialfunc, DESERIALFUNC = deserialfunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … INITCOND = initial_condition](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … MSFUNC, MINVFUNC, MSTYPE (moving aggregate)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … MSSPACE = mstate_data_size](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … MFINALFUNC = mffunc](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … MFINALFUNC_EXTRA](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … MFINALFUNC_MODIFY = { READ_ONLY \| SHAREABLE \| READ_WRITE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE AGGREGATE … MINITCOND = minitial_condition](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … SORTOP = sort_operator](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE … PARALLEL = { SAFE \| RESTRICTED \| UNSAFE }](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE AGGREGATE … ( [ args ] ORDER BY args ) (ordered-set)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE AGGREGATE … HYPOTHETICAL](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE AGGREGATE name ( BASETYPE = base_type, … ) (old syntax)](https://www.postgresql.org/docs/18/sql-createaggregate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## ALTER AGGREGATE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER AGGREGATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-dropaggregate.html) | missing | 0 / 7 | not modelled | 0 / 7 |
+| [ALTER AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER AGGREGATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-dropaggregate.html) | covered | 7 / 7 | modelled | 7 / 7 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag(int) RENAME TO obj_ag2`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag(IN a int) RENAME TO obj_ag3`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag_star(*) RENAME TO obj_ag_star2`
-- ALTER AGGREGATE … ( aggregate_signature ): `ALTER AGGREGATE obj_ag_os(float8 ORDER BY anyelement) RENAME TO obj_ag_os2`
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner`
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE`
-- ALTER AGGREGATE … SET SCHEMA: `ALTER AGGREGATE obj_ag(int) SET SCHEMA obj_s`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int)`
-- DROP AGGREGATE: `DROP AGGREGATE IF EXISTS obj_ag(int)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag_star(*)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag_os(float8 ORDER BY anyelement)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int), obj_ag_star(*)`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int) CASCADE`
-- DROP AGGREGATE: `DROP AGGREGATE obj_ag(int) RESTRICT`
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1369,8 +1039,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1572,63 +1242,32 @@ Model defects: none.
 | [CREATE TRIGGER … event [ OR ... ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE OR REPLACE TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE CONSTRAINT TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE CONSTRAINT TRIGGER … FROM referenced_table_name](https://www.postgresql.org/docs/18/sql-createtrigger.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | partial | 4 / 5 | partial | 4 / 5 |
+| [CREATE CONSTRAINT TRIGGER … FROM referenced_table_name](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE TRIGGER … REFERENCING { { OLD \| NEW } TABLE [ AS ] transition_relation_name } [ ... ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TRIGGER … FOR [ EACH ] { ROW \| STATEMENT }](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TRIGGER … WHEN ( condition )](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TRIGGER … EXECUTE { FUNCTION \| PROCEDURE } function_name ( arguments )](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER TRIGGER … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-altertrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altertrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP TRIGGER](https://www.postgresql.org/docs/18/sql-droptrigger.html) | partial | 1 / 4 | partial | 1 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE CONSTRAINT TRIGGER … FROM referenced_table_name: `CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FROM obj_ref FOR EACH ROW EXECUTE FUNCTION obj_trg()`
-- CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]: `CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FROM obj_ref DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION obj_trg()`
-- ALTER TRIGGER … ON table_name RENAME TO: `ALTER TRIGGER obj_trig ON obj_tab RENAME TO obj_trig2`
-- ALTER TRIGGER … ON table_name RENAME TO: `ALTER TRIGGER obj_trig ON public.obj_tab RENAME TO obj_trig3`
-- ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION: `ALTER TRIGGER obj_trig ON obj_tab DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION: `ALTER TRIGGER obj_trig ON obj_tab NO DEPENDS ON EXTENSION fuzzystrmatch`
-- DROP TRIGGER: `DROP TRIGGER IF EXISTS obj_trig ON obj_tab`
-- DROP TRIGGER: `DROP TRIGGER obj_trig ON public.obj_tab CASCADE`
-- DROP TRIGGER: `DROP TRIGGER obj_trig ON obj_tab RESTRICT`
-
-</details>
+| [ALTER TRIGGER … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-altertrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altertrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TRIGGER](https://www.postgresql.org/docs/18/sql-droptrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## EVENT TRIGGER
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE EVENT TRIGGER … ON event](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] )](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE EVENT TRIGGER … EXECUTE PROCEDURE](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER EVENT TRIGGER … OWNER TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER EVENT TRIGGER … RENAME TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-dropeventtrigger.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE EVENT TRIGGER … ON event](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] )](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE EVENT TRIGGER … EXECUTE PROCEDURE](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER EVENT TRIGGER … OWNER TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER EVENT TRIGGER … RENAME TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-dropeventtrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE EVENT TRIGGER … ON event: `CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … ON event: `CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_end EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … ON event: `CREATE EVENT TRIGGER obj_evt_trg ON sql_drop EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … ON event: `CREATE EVENT TRIGGER obj_evt_trg ON table_rewrite EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … ON event: `CREATE EVENT TRIGGER obj_evt_trg ON login EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] ): `CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] ): `CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_end WHEN tag IN ('CREATE TABLE', 'DROP TABLE') EXECUTE FUNCTION obj_evt()`
-- CREATE EVENT TRIGGER … EXECUTE PROCEDURE: `CREATE EVENT TRIGGER obj_evt_trg ON ddl_command_start EXECUTE PROCEDURE obj_evt()`
-- ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]: `ALTER EVENT TRIGGER obj_evt_trg DISABLE`
-- ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]: `ALTER EVENT TRIGGER obj_evt_trg ENABLE`
-- ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]: `ALTER EVENT TRIGGER obj_evt_trg ENABLE REPLICA`
-- ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]: `ALTER EVENT TRIGGER obj_evt_trg ENABLE ALWAYS`
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO cov_obj_super`
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO CURRENT_USER`
-- ALTER EVENT TRIGGER … RENAME TO: `ALTER EVENT TRIGGER obj_evt_trg RENAME TO obj_evt_trg2`
-- DROP EVENT TRIGGER: `DROP EVENT TRIGGER obj_evt_trg`
-- DROP EVENT TRIGGER: `DROP EVENT TRIGGER IF EXISTS obj_evt_trg`
-- DROP EVENT TRIGGER: `DROP EVENT TRIGGER obj_evt_trg CASCADE`
-- DROP EVENT TRIGGER: `DROP EVENT TRIGGER obj_evt_trg RESTRICT`
+- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO cov_obj_super` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
+- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
 
 </details>
 
@@ -1636,90 +1275,44 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE RULE … AS ON event TO table_name DO command](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE OR REPLACE RULE](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RULE … WHERE condition](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE RULE … DO [ ALSO \| INSTEAD ]](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE RULE … DO … NOTHING](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY)](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE RULE … DO ( command ; command ... )](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER RULE … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-alterrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP RULE](https://www.postgresql.org/docs/18/sql-droprule.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE RULE … AS ON event TO table_name DO command: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … AS ON event TO table_name DO command: `CREATE RULE obj_rule AS ON INSERT TO public.obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE OR REPLACE RULE: `CREATE OR REPLACE RULE obj_rule AS ON INSERT TO obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO obj_view DO INSTEAD SELECT 2 AS a`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO ALSO INSERT INTO obj_log VALUES (OLD.a)`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE RULE obj_rule AS ON DELETE TO obj_tab DO ALSO INSERT INTO obj_log VALUES (OLD.a)`
-- CREATE RULE … WHERE condition: `CREATE RULE obj_rule AS ON INSERT TO obj_tab WHERE NEW.a > 0 DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO [ ALSO \| INSTEAD ]: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO [ ALSO \| INSTEAD ]: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD NOTHING`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO NOTHING`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO NOTHING`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO INSTEAD SELECT NEW.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO ALSO UPDATE obj_log SET a = NEW.a WHERE a = OLD.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON DELETE TO obj_tab DO ALSO DELETE FROM obj_log WHERE a = OLD.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO NOTIFY obj_chan`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO (INSERT INTO obj_log VALUES (NEW.a); NOTIFY obj_chan)`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD (INSERT INTO obj_log VALUES (NEW.a); INSERT INTO obj_log VALUES (0);)`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO (NOTIFY obj_chan)`
-- ALTER RULE … ON table_name RENAME TO: `ALTER RULE obj_rule ON obj_tab RENAME TO obj_rule2`
-- DROP RULE: `DROP RULE obj_rule ON obj_tab`
-- DROP RULE: `DROP RULE IF EXISTS obj_rule ON obj_tab`
-- DROP RULE: `DROP RULE obj_rule ON public.obj_tab CASCADE`
-- DROP RULE: `DROP RULE obj_rule ON obj_tab RESTRICT`
-
-</details>
+| [CREATE RULE … AS ON event TO table_name DO command](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE OR REPLACE RULE](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RULE … WHERE condition](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE RULE … DO [ ALSO \| INSTEAD ]](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE RULE … DO … NOTHING](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY)](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE RULE … DO ( command ; command ... )](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER RULE … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-alterrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP RULE](https://www.postgresql.org/docs/18/sql-droprule.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## POLICY
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE POLICY … ON table_name](https://www.postgresql.org/docs/18/sql-createpolicy.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE POLICY … AS { PERMISSIVE \| RESTRICTIVE }](https://www.postgresql.org/docs/18/sql-createpolicy.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createpolicy.html#SQL-CREATEPOLICY-SUMMARY) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]](https://www.postgresql.org/docs/18/sql-createpolicy.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [CREATE POLICY … USING ( using_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE POLICY … WITH CHECK ( check_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER POLICY … RENAME TO](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [DROP POLICY](https://www.postgresql.org/docs/18/sql-droppolicy.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE POLICY … ON table_name](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE POLICY … AS { PERMISSIVE \| RESTRICTIVE }](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createpolicy.html#SQL-CREATEPOLICY-SUMMARY) | covered | 5 / 5 | modelled | 5 / 5 |
+| [CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [CREATE POLICY … USING ( using_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE POLICY … WITH CHECK ( check_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER POLICY … RENAME TO](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | covered | 5 / 5 | not modelled | 0 / 5 |
+| [DROP POLICY](https://www.postgresql.org/docs/18/sql-droppolicy.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE POLICY … ON table_name: `CREATE POLICY obj_pol ON obj_tab`
-- CREATE POLICY … ON table_name: `CREATE POLICY obj_pol ON public.obj_tab`
-- CREATE POLICY … AS { PERMISSIVE \| RESTRICTIVE }: `CREATE POLICY obj_pol ON obj_tab AS PERMISSIVE`
-- CREATE POLICY … AS { PERMISSIVE \| RESTRICTIVE }: `CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE`
-- CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE POLICY obj_pol ON obj_tab FOR ALL`
-- CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE POLICY obj_pol ON obj_tab FOR SELECT`
-- CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE POLICY obj_pol ON obj_tab FOR INSERT`
-- CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE POLICY obj_pol ON obj_tab FOR UPDATE`
-- CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE POLICY obj_pol ON obj_tab FOR DELETE`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO PUBLIC`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_ROLE`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_USER`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO SESSION_USER`
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol, CURRENT_USER`
-- CREATE POLICY … USING ( using_expression ): `CREATE POLICY obj_pol ON obj_tab USING (a > 0)`
-- CREATE POLICY … WITH CHECK ( check_expression ): `CREATE POLICY obj_pol ON obj_tab FOR INSERT WITH CHECK (a > 0)`
-- CREATE POLICY … WITH CHECK ( check_expression ): `CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE FOR UPDATE TO PUBLIC USING (a > 0) WITH CHECK (a > 1)`
-- ALTER POLICY … RENAME TO: `ALTER POLICY obj_pol ON obj_tab RENAME TO obj_pol2`
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO cov_obj_pol`
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO PUBLIC, SESSION_USER`
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab USING (a > 2)`
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab WITH CHECK (a > 2)`
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON public.obj_tab TO CURRENT_ROLE USING (a > 2) WITH CHECK (a > 3)`
-- DROP POLICY: `DROP POLICY obj_pol ON obj_tab`
-- DROP POLICY: `DROP POLICY IF EXISTS obj_pol ON obj_tab`
-- DROP POLICY: `DROP POLICY obj_pol ON obj_tab CASCADE`
-- DROP POLICY: `DROP POLICY obj_pol ON obj_tab RESTRICT`
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO PUBLIC` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol, CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO cov_obj_pol` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO PUBLIC, SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab USING (a > 2)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab WITH CHECK (a > 2)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
+- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON public.obj_tab TO CURRENT_ROLE USING (a > 2) WITH CHECK (a > 3)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
 
 </details>
 
@@ -1731,140 +1324,104 @@ Model defects: none.
 | [CREATE EXTENSION IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE EXTENSION … [ WITH ] SCHEMA schema_name](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE EXTENSION … [ WITH ] VERSION version](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | partial | 1 / 5 | partial | 1 / 5 |
+| [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE EXTENSION … CASCADE: `CREATE EXTENSION earthdistance CASCADE`
-- CREATE EXTENSION … CASCADE: `CREATE EXTENSION IF NOT EXISTS earthdistance WITH SCHEMA public VERSION '1.2' CASCADE`
-- ALTER EXTENSION … UPDATE [ TO new_version ]: `ALTER EXTENSION fuzzystrmatch UPDATE`
-- ALTER EXTENSION … SET SCHEMA: `ALTER EXTENSION fuzzystrmatch SET SCHEMA obj_s`
-- ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am`
-- ALTER EXTENSION … ADD AGGREGATE: `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag(int)`
-- ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)`
-- ALTER EXTENSION … ADD COLLATION: `ALTER EXTENSION fuzzystrmatch ADD COLLATION obj_coll`
-- ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv`
-- ALTER EXTENSION … ADD DOMAIN: `ALTER EXTENSION fuzzystrmatch ADD DOMAIN obj_dom`
-- ALTER EXTENSION … ADD EVENT TRIGGER: `ALTER EXTENSION fuzzystrmatch ADD EVENT TRIGGER obj_evt_trg`
-- ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw`
-- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft`
-- ALTER EXTENSION … ADD FUNCTION: `ALTER EXTENSION fuzzystrmatch ADD FUNCTION obj_fn(int)`
-- ALTER EXTENSION … ADD MATERIALIZED VIEW: `ALTER EXTENSION fuzzystrmatch ADD MATERIALIZED VIEW obj_mv`
-- ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)`
-- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree`
-- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree`
-- ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang`
-- ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang`
-- ALTER EXTENSION … ADD PROCEDURE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURE obj_pr(int)`
-- ALTER EXTENSION … ADD ROUTINE: `ALTER EXTENSION fuzzystrmatch ADD ROUTINE obj_fn(int)`
-- ALTER EXTENSION … ADD SCHEMA: `ALTER EXTENSION fuzzystrmatch ADD SCHEMA obj_s`
-- ALTER EXTENSION … ADD SEQUENCE: `ALTER EXTENSION fuzzystrmatch ADD SEQUENCE obj_seq`
-- ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv`
-- ALTER EXTENSION … ADD TABLE: `ALTER EXTENSION fuzzystrmatch ADD TABLE obj_tab`
-- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg`
-- ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict`
-- ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs`
-- ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl`
-- ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql`
-- ALTER EXTENSION … ADD TYPE: `ALTER EXTENSION fuzzystrmatch ADD TYPE obj_typ`
-- ALTER EXTENSION … ADD VIEW: `ALTER EXTENSION fuzzystrmatch ADD VIEW obj_view`
-- ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am`
-- ALTER EXTENSION … DROP AGGREGATE: `ALTER EXTENSION fuzzystrmatch DROP AGGREGATE obj_ag(int)`
-- ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)`
-- ALTER EXTENSION … DROP COLLATION: `ALTER EXTENSION fuzzystrmatch DROP COLLATION obj_coll`
-- ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv`
-- ALTER EXTENSION … DROP DOMAIN: `ALTER EXTENSION fuzzystrmatch DROP DOMAIN obj_dom`
-- ALTER EXTENSION … DROP EVENT TRIGGER: `ALTER EXTENSION fuzzystrmatch DROP EVENT TRIGGER obj_evt_trg`
-- ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw`
-- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft`
-- ALTER EXTENSION … DROP FUNCTION: `ALTER EXTENSION fuzzystrmatch DROP FUNCTION obj_fn(int)`
-- ALTER EXTENSION … DROP MATERIALIZED VIEW: `ALTER EXTENSION fuzzystrmatch DROP MATERIALIZED VIEW obj_mv`
-- ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)`
-- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree`
-- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree`
-- ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang`
-- ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang`
-- ALTER EXTENSION … DROP PROCEDURE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURE obj_pr(int)`
-- ALTER EXTENSION … DROP ROUTINE: `ALTER EXTENSION fuzzystrmatch DROP ROUTINE obj_fn(int)`
-- ALTER EXTENSION … DROP SCHEMA: `ALTER EXTENSION fuzzystrmatch DROP SCHEMA obj_s`
-- ALTER EXTENSION … DROP SEQUENCE: `ALTER EXTENSION fuzzystrmatch DROP SEQUENCE obj_seq`
-- ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv`
-- ALTER EXTENSION … DROP TABLE: `ALTER EXTENSION fuzzystrmatch DROP TABLE obj_tab`
-- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg`
-- ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict`
-- ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs`
-- ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl`
-- ALTER EXTENSION … DROP TRANSFORM: `ALTER EXTENSION fuzzystrmatch DROP TRANSFORM FOR int LANGUAGE plpgsql`
-- ALTER EXTENSION … DROP TYPE: `ALTER EXTENSION fuzzystrmatch DROP TYPE obj_typ`
-- ALTER EXTENSION … DROP VIEW: `ALTER EXTENSION fuzzystrmatch DROP VIEW obj_view`
-- ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_star(*)`
-- ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature ): `ALTER EXTENSION fuzzystrmatch ADD AGGREGATE obj_ag_os(float8 ORDER BY anyelement)`
-- DROP EXTENSION: `DROP EXTENSION IF EXISTS fuzzystrmatch`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch, pg_trgm`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch CASCADE`
-- DROP EXTENSION: `DROP EXTENSION fuzzystrmatch RESTRICT`
+- ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ACCESS METHOD ob"
+- ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "CAST (obj_enum A"
+- ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CONVERSION obj_c"
+- ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR === (FU"
+- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR CLASS o"
+- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR FAMILY "
+- ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH CONF"
+- ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH DICT"
+- ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH PARS"
+- ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH TEMP"
+- ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "TRANSFORM FOR in"
+- ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ACCESS METHOD ob"
+- ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "CAST (obj_enum A"
+- ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CONVERSION obj_c"
+- ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR === (FU"
+- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR CLASS o"
+- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "OPERATOR FAMILY "
+- ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "LANGUAGE obj_lan"
+- ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
+- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH CONF"
+- ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH DICT"
+- ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH PARS"
+- ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH TEMP"
+- ALTER EXTENSION … DROP TRANSFORM: `ALTER EXTENSION fuzzystrmatch DROP TRANSFORM FOR int LANGUAGE plpgsql` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "TRANSFORM FOR in"
 
 </details>
 
@@ -2307,42 +1864,21 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE STATISTICS … ON column_name, column_name [, ...] FROM table_name](https://www.postgresql.org/docs/18/sql-createstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE STATISTICS [ IF NOT EXISTS ] [ statistics_name ]](https://www.postgresql.org/docs/18/sql-createstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE STATISTICS … ( statistics_kind [, ...] )](https://www.postgresql.org/docs/18/sql-createstatistics.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE STATISTICS … ON { column_name \| ( expression ) }, …](https://www.postgresql.org/docs/18/sql-createstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE STATISTICS … ON ( expression ) FROM table_name](https://www.postgresql.org/docs/18/sql-createstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER STATISTICS … OWNER TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER STATISTICS … RENAME TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER STATISTICS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER STATISTICS … SET STATISTICS { new_target \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP STATISTICS](https://www.postgresql.org/docs/18/sql-dropstatistics.html) | missing | 0 / 5 | not modelled | 0 / 5 |
+| [CREATE STATISTICS … ON column_name, column_name [, ...] FROM table_name](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE STATISTICS [ IF NOT EXISTS ] [ statistics_name ]](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE STATISTICS … ( statistics_kind [, ...] )](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE STATISTICS … ON { column_name \| ( expression ) }, …](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE STATISTICS … ON ( expression ) FROM table_name](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER STATISTICS … OWNER TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER STATISTICS … RENAME TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER STATISTICS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER STATISTICS … SET STATISTICS { new_target \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP STATISTICS](https://www.postgresql.org/docs/18/sql-dropstatistics.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE STATISTICS … ON column_name, column_name [, ...] FROM table_name: `CREATE STATISTICS obj_stat ON a, b FROM obj_tab`
-- CREATE STATISTICS … ON column_name, column_name [, ...] FROM table_name: `CREATE STATISTICS public.obj_stat ON a, b, c FROM public.obj_tab`
-- CREATE STATISTICS [ IF NOT EXISTS ] [ statistics_name ]: `CREATE STATISTICS IF NOT EXISTS obj_stat ON a, b FROM obj_tab`
-- CREATE STATISTICS [ IF NOT EXISTS ] [ statistics_name ]: `CREATE STATISTICS ON a, b FROM obj_tab`
-- CREATE STATISTICS … ( statistics_kind [, ...] ): `CREATE STATISTICS obj_stat (ndistinct) ON a, b FROM obj_tab`
-- CREATE STATISTICS … ( statistics_kind [, ...] ): `CREATE STATISTICS obj_stat (dependencies) ON a, b FROM obj_tab`
-- CREATE STATISTICS … ( statistics_kind [, ...] ): `CREATE STATISTICS obj_stat (mcv) ON a, b FROM obj_tab`
-- CREATE STATISTICS … ( statistics_kind [, ...] ): `CREATE STATISTICS obj_stat (ndistinct, dependencies, mcv) ON a, b FROM obj_tab`
-- CREATE STATISTICS … ON { column_name \| ( expression ) }, …: `CREATE STATISTICS obj_stat ON (a + b), c FROM obj_tab`
-- CREATE STATISTICS … ON { column_name \| ( expression ) }, …: `CREATE STATISTICS obj_stat (mcv) ON (a + b), (b * c) FROM obj_tab`
-- CREATE STATISTICS … ON ( expression ) FROM table_name: `CREATE STATISTICS obj_stat ON (a + b) FROM obj_tab`
-- CREATE STATISTICS … ON ( expression ) FROM table_name: `CREATE STATISTICS ON (lower(a::text)) FROM obj_tab`
-- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO cov_obj_owner`
-- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO CURRENT_USER`
-- ALTER STATISTICS … RENAME TO: `ALTER STATISTICS obj_stat RENAME TO obj_stat2`
-- ALTER STATISTICS … SET SCHEMA: `ALTER STATISTICS obj_stat SET SCHEMA obj_s`
-- ALTER STATISTICS … SET STATISTICS { new_target \| DEFAULT }: `ALTER STATISTICS obj_stat SET STATISTICS 500`
-- ALTER STATISTICS … SET STATISTICS { new_target \| DEFAULT }: `ALTER STATISTICS obj_stat SET STATISTICS DEFAULT`
-- DROP STATISTICS: `DROP STATISTICS obj_stat`
-- DROP STATISTICS: `DROP STATISTICS IF EXISTS obj_stat`
-- DROP STATISTICS: `DROP STATISTICS obj_stat, obj_stat2`
-- DROP STATISTICS: `DROP STATISTICS obj_stat CASCADE`
-- DROP STATISTICS: `DROP STATISTICS obj_stat RESTRICT`
+- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_own"
+- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -2910,94 +2446,83 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON AGGREGATE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON COLLATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON DOMAIN](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON AGGREGATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON COLLATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON DOMAIN](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON FUNCTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PROCEDURE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON ROUTINE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON PROCEDURE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON ROUTINE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SCHEMA](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SEQUENCE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TYPE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list)](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [COMMENT ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list)](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [COMMENT ON COLUMN relation_name.column_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COMMENT ON CONSTRAINT constraint_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON EXTENSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON INDEX](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON TRIGGER trigger_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON … IS NULL](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- COMMENT ON ACCESS METHOD: `COMMENT ON ACCESS METHOD obj_am IS 'obj comment'`
-- COMMENT ON AGGREGATE: `COMMENT ON AGGREGATE obj_ag(int) IS 'obj comment'`
-- COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'`
-- COMMENT ON COLLATION: `COMMENT ON COLLATION obj_coll IS 'obj comment'`
-- COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'`
-- COMMENT ON DOMAIN: `COMMENT ON DOMAIN obj_dom IS 'obj comment'`
-- COMMENT ON EVENT TRIGGER: `COMMENT ON EVENT TRIGGER obj_evt_trg IS 'obj comment'`
-- COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'`
-- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'`
-- COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'`
-- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'`
-- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'`
-- COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'`
-- COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'`
-- COMMENT ON PROCEDURE: `COMMENT ON PROCEDURE obj_pr(int) IS 'obj comment'`
-- COMMENT ON ROUTINE: `COMMENT ON ROUTINE obj_fn(int) IS 'obj comment'`
-- COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'`
-- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'`
-- COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'`
-- COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'`
-- COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'`
-- COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag_star(*) IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag(IN a int) IS 'obj comment'`
-- COMMENT ON AGGREGATE … ( aggregate_signature ): `COMMENT ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON FUNCTION obj_fn IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON PROCEDURE obj_pr IS 'obj comment'`
-- COMMENT ON { FUNCTION \| PROCEDURE \| ROUTINE } name (without argument list): `COMMENT ON ROUTINE public.obj_fn IS 'obj comment'`
-- COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name: `COMMENT ON CONSTRAINT obj_dchk ON DOMAIN obj_dom IS 'obj comment'`
-- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'`
-- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'`
-- COMMENT ON POLICY policy_name ON table_name: `COMMENT ON POLICY obj_pol ON obj_tab IS 'obj comment'`
-- COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'`
-- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'`
-- COMMENT ON RULE rule_name ON table_name: `COMMENT ON RULE obj_rule ON obj_tab IS 'obj comment'`
-- COMMENT ON STATISTICS: `COMMENT ON STATISTICS obj_stat IS 'obj comment'`
-- COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'`
-- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'`
+- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
+- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
+- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- COMMENT ON ACCESS METHOD: `COMMENT ON ACCESS METHOD obj_am IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ACCESS METHOD ob"
+- COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "CAST (obj_enum A"
+- COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "CONVERSION obj_c"
+- COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR === (FU"
+- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR CLASS o"
+- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "OPERATOR FAMILY "
+- COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "LANGUAGE obj_lan"
+- COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "LANGUAGE obj_lan"
+- COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
+- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH CONF"
+- COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH DICT"
+- COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH PARS"
+- COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH TEMP"
+- COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "PUBLICATION obj_"
+- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
+- COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "SUBSCRIPTION obj"
 
 </details>
 
@@ -4117,9 +3642,9 @@ Model defects: none.
 | [LOCK name [, ...]](https://www.postgresql.org/docs/18/sql-lock.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [LOCK … IN lockmode MODE](https://www.postgresql.org/docs/18/sql-lock.html) | partial | 1 / 8 | partial | 1 / 8 |
 | [LOCK … NOWAIT](https://www.postgresql.org/docs/18/sql-lock.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW CONCURRENTLY name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [REFRESH MATERIALIZED VIEW name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REFRESH MATERIALIZED VIEW CONCURRENTLY name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -4140,12 +3665,6 @@ Model defects: none.
 - LOCK … IN lockmode MODE: `LOCK TABLE st_t IN EXCLUSIVE MODE;`
 - LOCK … NOWAIT: `LOCK TABLE st_t NOWAIT;`
 - LOCK … NOWAIT: `LOCK TABLE st_t IN SHARE MODE NOWAIT;`
-- REFRESH MATERIALIZED VIEW name: `REFRESH MATERIALIZED VIEW st_mv;`
-- REFRESH MATERIALIZED VIEW name: `REFRESH MATERIALIZED VIEW public.st_mv;`
-- REFRESH MATERIALIZED VIEW CONCURRENTLY name: `REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv;`
-- REFRESH MATERIALIZED VIEW CONCURRENTLY name: `REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv WITH DATA;`
-- REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA: `REFRESH MATERIALIZED VIEW st_mv WITH DATA;`
-- REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA: `REFRESH MATERIALIZED VIEW st_mv WITH NO DATA;`
 
 </details>
 

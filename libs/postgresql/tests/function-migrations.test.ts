@@ -174,13 +174,13 @@ test("a body change replaces in place and rebuilds indexes, CHECKs and stored ge
   );
 });
 
-test("a cost, rows or parallel change alone replaces in place and rebuilds nothing", () => {
+test("a cost, rows or parallel change alone is altered in place and rebuilds nothing", () => {
   const plan = planOf(
     dependents(k("integer", "SELECT $1 * 2")),
     dependents(k("integer", "SELECT $1 * 2", " PARALLEL SAFE COST 5")),
   );
   assert.deepEqual(statements(Effect.runSync(encodeMigration(plan))), [
-    "CREATE OR REPLACE FUNCTION public.k(INTEGER) RETURNS INTEGER LANGUAGE sql IMMUTABLE PARALLEL SAFE COST 5 AS $$ SELECT $1 * 2 $$;",
+    "ALTER FUNCTION public.k(INTEGER) PARALLEL SAFE COST 5;",
   ]);
   assert.deepEqual(plan.warnings, []);
 });
@@ -188,10 +188,10 @@ test("a cost, rows or parallel change alone replaces in place and rebuilds nothi
 test("CREATE OR REPLACE writes the full definition, since it resets what it omits (P14)", () => {
   const sql = sqlOf(
     "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql STABLE STRICT AS $$ SELECT a $$",
-    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path = public AS $$ SELECT a $$",
+    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path = public AS $$ SELECT a + 1 $$",
   );
   assert.deepEqual(statements(sql), [
-    "CREATE OR REPLACE FUNCTION public.f(a INTEGER) RETURNS INTEGER LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path TO public AS $$ SELECT a $$;",
+    "CREATE OR REPLACE FUNCTION public.f(a INTEGER) RETURNS INTEGER LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path TO public AS $$ SELECT a + 1 $$;",
   ]);
 });
 

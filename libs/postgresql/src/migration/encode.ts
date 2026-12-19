@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import { alterFunctionRule } from "../codecs/alter-function.ts";
 import { alterIndexRule } from "../codecs/alter-index.ts";
 import type {
   AlterTableAttachPartition,
@@ -12,8 +13,11 @@ import type {
   AlterTableNotOf,
   AlterTableOf,
   AlterTablePropertyAction,
+  AlterTableSetRule,
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
+import { encodeRole } from "../codecs/alter-table.ts";
+import { aggregateSignatureCodec } from "../codecs/create-aggregate.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -41,11 +45,14 @@ import type { TypeChangeAction } from "./type-change.ts";
 
 const { columnId } = grammar.names;
 const alterIndexCodec = alterIndexRule(grammar.names);
+const aggregateSignature = aggregateSignatureCodec(grammar.names, grammar.typeName);
+const alterFunctionCodec = alterFunctionRule({ names: grammar.names, typeName: grammar.typeName });
 
 const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableColumnPropertyAction["_tag"]
   | AlterTablePropertyAction["_tag"]
   | AlterTableSetTriggerState["_tag"]
+  | AlterTableSetRule["_tag"]
   | AlterTableConstraintPropertyAction["_tag"]
   | AlterTableInherit["_tag"]
   | AlterTableNoInherit["_tag"]
@@ -80,6 +87,7 @@ const propertyTags: ReadonlySet<string> = new Set<
   "SetCompression",
   "SetStatistics",
   "SetStorage",
+  "SetRule",
   "SetTriggerState",
 ]);
 
@@ -149,6 +157,8 @@ const encodeSequenceAction = (
         return `RENAME TO ${yield* name(action.target)}`;
       case "SetPersistence":
         return action.unlogged ? "SET UNLOGGED" : "SET LOGGED";
+      case "OwnerTo":
+        return `OWNER TO ${yield* encodeRole(grammar.names, action.role)}`;
       case "OwnedBy":
         return action.owner === undefined
           ? "OWNED BY NONE"
@@ -183,6 +193,7 @@ const isPropertyAction = (
   | AlterTableOf
   | AlterTableAttachPartition
   | AlterTableDetachPartition
+  | AlterTableSetRule
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
@@ -200,6 +211,7 @@ const encodeAction = (
     | AlterTableOf
     | AlterTableAttachPartition
     | AlterTableDetachPartition
+    | AlterTableSetRule
     | AlterTableSetTriggerState
   >,
 ): Effect.Effect<string, EncodeError> =>
@@ -285,6 +297,18 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       case "DropSchema":
         return `DROP SCHEMA ${yield* name(operation.name)}`;
+      case "OwnSchema":
+        return yield* grammar.alterSchema.encode({
+          _tag: "AlterSchemaOwner",
+          name: operation.name,
+          role: operation.role,
+        });
+      case "RenameSchema":
+        return yield* grammar.alterSchema.encode({
+          _tag: "AlterSchemaRename",
+          name: operation.name,
+          target: operation.target,
+        });
       case "CreateExtension":
         return yield* grammar.createExtension.encode({
           ...operation.definition,
@@ -299,6 +323,10 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "DropExtension":
         return `DROP EXTENSION ${yield* name(operation.name)}`;
+      case "SetExtensionSchema":
+        return `ALTER EXTENSION ${yield* name(operation.name)} SET SCHEMA ${yield* name(operation.schema)}`;
+      case "AlterExtensionMember":
+        return yield* grammar.alterExtension.encode(operation.statement);
       case "CreateCollation":
         return yield* grammar.createCollation.encode(operation.definition);
       case "DropCollation":
@@ -353,12 +381,56 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* alterIndexCodec.encode(operation.statement);
       case "DropIndex":
         return `DROP INDEX ${operation.concurrently === true ? "CONCURRENTLY " : ""}${yield* qualified(operation.index)}`;
+      case "AlterTrigger":
+        return yield* grammar.alterTrigger.encode(operation.statement);
       case "CreateTrigger":
         return yield* grammar.createTrigger.encode(operation.definition);
       case "DropTrigger":
         return `DROP TRIGGER ${yield* name(operation.name)} ON ${yield* qualified(operation.table)}`;
+      case "CreateRule":
+        return yield* grammar.createRule.encode(operation.definition);
+      case "DropRule":
+        return yield* grammar.dropRule.encode({
+          _tag: "DropRule",
+          name: operation.name,
+          schema: operation.table.schema ?? defaultNamespace,
+          table: operation.table.name,
+        });
+      case "CreatePolicy":
+        return yield* grammar.createPolicy.encode(operation.definition);
+      case "AlterPolicy":
+        return yield* grammar.alterPolicy.encode(operation.statement);
+      case "DropPolicy":
+        return yield* grammar.dropPolicy.encode({
+          _tag: "DropPolicy",
+          name: operation.name,
+          schema: operation.table.schema ?? defaultNamespace,
+          table: operation.table.name,
+        });
+      case "CreateStatistics":
+        return yield* grammar.createStatistics.encode(operation.definition);
+      case "AlterStatistics":
+        return yield* grammar.alterStatistics.encode(operation.statement);
+      case "DropStatistics":
+        return yield* grammar.dropStatistics.encode({
+          _tag: "DropStatistics",
+          names: [{ name: operation.name, schema: operation.schema }],
+        });
+      case "CreateEventTrigger":
+        return yield* grammar.createEventTrigger.encode(operation.definition);
+      case "AlterEventTrigger":
+        return yield* grammar.alterEventTrigger.encode(operation.statement);
+      case "DropEventTrigger":
+        return yield* grammar.dropEventTrigger.encode({
+          _tag: "DropEventTrigger",
+          name: operation.name,
+        });
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
+      case "AlterView":
+        return yield* grammar.alterView.encode(operation.statement);
+      case "AlterMaterializedView":
+        return yield* grammar.alterMaterializedView.encode(operation.statement);
       case "DropView":
         return `DROP ${operation.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${yield* qualified(operation.view)}`;
       case "CreateSequence":
@@ -387,15 +459,55 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       }
       case "CreateFunction":
-        return yield* grammar.createFunction.encode(operation.definition);
+        return operation.definition._tag === "CreateAggregate"
+          ? yield* grammar.createAggregate.encode(operation.definition)
+          : yield* grammar.createFunction.encode(operation.definition);
+      case "AlterFunction":
+      case "AlterFunctionOwner": {
+        const { aggregate, identity, procedure, types } = operation.signature;
+        const target = {
+          ...(aggregate === undefined
+            ? { arguments: types.map((type) => ({ type })) }
+            : { signature: aggregate }),
+          name: identity.name,
+          routine:
+            aggregate !== undefined
+              ? ("AGGREGATE" as const)
+              : procedure === true
+                ? ("PROCEDURE" as const)
+                : ("FUNCTION" as const),
+          ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+        };
+        return yield* alterFunctionCodec.encode(
+          operation._tag === "AlterFunction"
+            ? { _tag: "AlterFunction", ...target, options: [...operation.options] }
+            : { _tag: "AlterFunctionOwner", ...target, role: operation.role },
+        );
+      }
       case "DropFunctions": {
         const functions = yield* Effect.forEach(operation.functions, (fn) =>
           Effect.gen(function* () {
-            const types = yield* Effect.forEach(fn.types, (type) => grammar.typeName.encode(type));
-            return `${yield* qualified(fn.identity)}(${types.join(", ")})`;
+            const types =
+              fn.aggregate === undefined
+                ? (yield* Effect.forEach(fn.types, (type) => grammar.typeName.encode(type))).join(
+                    ", ",
+                  )
+                : yield* aggregateSignature.encode(fn.aggregate);
+            return `${yield* qualified(fn.identity)}(${types})`;
           }),
         );
-        return `DROP FUNCTION ${functions.join(", ")} RESTRICT`;
+        const procedures = operation.functions.filter((fn) => fn.procedure === true).length;
+        const aggregates = operation.functions.filter((fn) => fn.aggregate !== undefined).length;
+        // The lowering writes the aggregates in statements of their own.
+        const word =
+          aggregates === operation.functions.length
+            ? "AGGREGATE"
+            : procedures === 0
+              ? "FUNCTION"
+              : procedures === operation.functions.length
+                ? "PROCEDURE"
+                : "ROUTINE";
+        return `DROP ${word} ${functions.join(", ")} RESTRICT`;
       }
       case "CommentOn": {
         const { target, text } = operation;

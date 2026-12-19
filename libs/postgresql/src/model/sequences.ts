@@ -17,7 +17,7 @@ import type {
 import type { IdentityOption, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
-import { defaultNamespace } from "./identity.ts";
+import { defaultNamespace, memberOfKey, ownerOption } from "./identity.ts";
 
 /*
  * Sequences of ADR 0022 Decisions 2 and 4: the model of `CREATE SEQUENCE`, the `nextval` default
@@ -199,7 +199,12 @@ export const sequenceModel = (statement: CreateSequence): SequenceModel => {
     }
   }
   return {
-    definition: { dataType: typeName, ...canonicalSequenceValues(values, typeName) } as {
+    definition: {
+      dataType: typeName,
+      ...canonicalSequenceValues(values, typeName),
+      // The persistence key `ALTER SEQUENCE … SET UNLOGGED` sets (ADR 0056 Decision 2.9).
+      ...(statement.persistence === "UNLOGGED" ? { unlogged: true } : {}),
+    } as {
       [key: string]: SchemaValue;
     },
     problems,
@@ -218,7 +223,11 @@ export const alteredSequenceModel = (
   statement: AlterSequenceOptions,
 ): SequenceModel => {
   const as = statement.options.find((option) => option._tag === "As");
-  const changes = statement.options.filter((option): option is SequenceOption => option !== as);
+  const restart = statement.options.find((option) => option._tag === "Restart");
+  const changes = statement.options.filter(
+    (option): option is SequenceOption =>
+      option._tag !== "As" && option._tag !== "OwnedBy" && option._tag !== "Restart",
+  );
   const oldType = String(definition["dataType"]);
   const newType = as === undefined ? oldType : as.type.name;
   const given = sequenceProperties(changes);
@@ -265,10 +274,25 @@ export const alteredSequenceModel = (
     name: statement.name,
     options: [as ?? { _tag: "As", type: { name: oldType as "bigint" } }, ...options],
   });
-  // The persistence is no option of `ALTER SEQUENCE … option`: it stays.
-  return definition["unlogged"] === true
-    ? { ...altered, definition: { ...altered.definition, unlogged: true } }
-    : altered;
+  // `RESTART WITH n` is checked against the new bounds, as `init_params` does (sequence.c).
+  const restarted = integerOf(restart?.value);
+  const problems = [...altered.problems];
+  if (restarted !== undefined && !problems.length) {
+    const lowest = integerOf(altered.definition["minValue"]) ?? min;
+    const highest = integerOf(altered.definition["maxValue"]) ?? max;
+    if (restarted < lowest) {
+      problems.push(`RESTART value (${restarted}) cannot be less than MINVALUE (${lowest})`);
+    } else if (restarted > highest) {
+      problems.push(`RESTART value (${restarted}) cannot be greater than MAXVALUE (${highest})`);
+    }
+  }
+  // The persistence and the owner are no option of `ALTER SEQUENCE … option`: they stay.
+  const kept = Object.fromEntries(
+    [unloggedKey, ownerOption]
+      .filter((key) => definition[key] !== undefined)
+      .map((key) => [key, definition[key]!]),
+  );
+  return { ...altered, definition: { ...altered.definition, ...kept }, problems };
 };
 
 /** The `OWNED BY` target of a `CREATE SEQUENCE`, or `undefined` when absent or `NONE`. */
@@ -509,8 +533,18 @@ export const sequenceSyntax = (
       return yield* refuse(`Sequence ${label} has a malformed definition`);
     }
     const unknown = Object.keys(definition).filter(
-      (key) => !sequenceKeys.includes(key) && !(persistence && key === unloggedKey),
+      (key) =>
+        !sequenceKeys.includes(key) &&
+        key !== memberOfKey &&
+        !(persistence && (key === unloggedKey || key === ownerOption)),
     );
+    if (
+      persistence &&
+      definition[ownerOption] !== undefined &&
+      typeof definition[ownerOption] !== "string"
+    ) {
+      return yield* refuse(`Sequence ${label} has an owner role that is not a name`);
+    }
     if (persistence && definition[unloggedKey] !== undefined && definition[unloggedKey] !== true) {
       return yield* refuse(`Sequence ${label} has an unlogged value other than true`);
     }
@@ -555,6 +589,20 @@ export const sequenceSyntax = (
     };
   });
 
+/** The `ALTER SEQUENCE … OWNER TO` of a sequence model that records an owner role, or `undefined`. */
+export const sequenceRoleSyntax = (sequence: DatabaseSequence): AlterSequenceOwner | undefined => {
+  const role = (sequence.definition as { readonly [key: string]: unknown })[ownerOption];
+  return typeof role === "string"
+    ? {
+        _tag: "AlterSequenceOwner",
+        ifExists: false,
+        name: sequence.name,
+        role,
+        schema: sequence.identity.schema!,
+      }
+    : undefined;
+};
+
 /**
  * The `ALTER SEQUENCE … SET UNLOGGED` of an unlogged sequence model, written after its
  * `CREATE SEQUENCE`; `undefined` for a logged one.
@@ -579,7 +627,7 @@ export const sequencePersistenceSyntax = (
 export const alterSequenceSyntax = (
   sequence: DatabaseSequence,
 ): Effect.Effect<
-  (AlterSequenceOwner & { readonly owner: SequenceOwnerName }) | undefined,
+  { readonly owner: SequenceOwnerName; readonly statement: AlterSequenceOptions } | undefined,
   EncodeError
 > =>
   Effect.gen(function* () {
@@ -600,10 +648,15 @@ export const alterSequenceSyntax = (
         `Sequence ${sequence.identity.schema}.${sequence.name} has an owner unsupported by PostgreSQL: a table with a schema and a name, and a column`,
       );
     }
+    const written = { column: owner["column"], schema: table["schema"], table: table["name"] };
     return {
-      _tag: "AlterSequence",
-      name: sequence.name,
-      owner: { column: owner["column"], schema: table["schema"], table: table["name"] },
-      schema: sequence.identity.schema!,
+      owner: written,
+      statement: {
+        _tag: "AlterSequenceOptions",
+        ifExists: false,
+        name: sequence.name,
+        options: [{ _tag: "OwnedBy", owner: written }],
+        schema: sequence.identity.schema!,
+      },
     };
   });

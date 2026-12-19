@@ -38,8 +38,9 @@ const fails = (sql: string, code: string, message: RegExp) => {
 
 test("the sequence and function forms round-trip", () => {
   const source = [
-    "DROP SEQUENCE s RESTRICT",
-    'DROP SEQUENCE a.s, "T" RESTRICT',
+    "DROP SEQUENCE s",
+    'DROP SEQUENCE a.s, "T"',
+    "DROP SEQUENCE IF EXISTS s, a.r CASCADE",
     "ALTER SEQUENCE s RENAME TO r",
     'ALTER SEQUENCE a.s RENAME TO "R"',
     "ALTER SEQUENCE s OWNED BY NONE",
@@ -47,8 +48,14 @@ test("the sequence and function forms round-trip", () => {
     "ALTER SEQUENCE s AS SMALLINT",
     "ALTER SEQUENCE s AS INTEGER START WITH 2 INCREMENT BY -1 MINVALUE -9 MAXVALUE 9 CACHE 2 CYCLE",
     "ALTER SEQUENCE s NO MINVALUE NO MAXVALUE NO CYCLE",
-    "DROP FUNCTION f() RESTRICT",
-    "DROP FUNCTION a.f(INTEGER, CHARACTER VARYING), g(public.state[]) RESTRICT",
+    "DROP FUNCTION f()",
+    "DROP FUNCTION a.f(INTEGER, CHARACTER VARYING), g(public.state[])",
+    "DROP FUNCTION f",
+    "DROP FUNCTION IF EXISTS f(IN a INTEGER, OUT b TEXT, VARIADIC INTEGER[]), g CASCADE",
+    "DROP PROCEDURE p(INOUT INTEGER)",
+    "DROP PROCEDURE IF EXISTS p, a.q()",
+    "DROP ROUTINE r(INTEGER) CASCADE",
+    "DROP ROUTINE IF EXISTS r",
   ]
     .map((statement) => `${statement};`)
     .join("\n");
@@ -59,21 +66,33 @@ test("the sequence and function forms round-trip", () => {
   assert.deepEqual(parse(JSON.parse(JSON.stringify(written)) as string), ast);
 });
 
-test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of [
-    "DROP SEQUENCE s",
-    "DROP SEQUENCE s CASCADE",
-    "DROP SEQUENCE IF EXISTS s RESTRICT",
-    "DROP FUNCTION f()",
-    "DROP FUNCTION f RESTRICT",
-    "DROP FUNCTION f(a integer) RESTRICT",
-    "DROP FUNCTION f(VARIADIC integer[]) RESTRICT",
-    "DROP FUNCTION f() CASCADE",
-    "DROP FUNCTION IF EXISTS f() RESTRICT",
-  ]) {
-    const result = Effect.runSync(Effect.result(dialect.parse(source)));
-    assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), /is not supported yet/, source);
+test("DROP FUNCTION, PROCEDURE and ROUTINE keep the keyword, the flags and the argument list", () => {
+  assert.deepEqual(
+    parse("DROP FUNCTION IF EXISTS f, a.g(IN x integer) RESTRICT; DROP ROUTINE h() CASCADE"),
+    [
+      {
+        _tag: "DropFunction",
+        functions: [
+          { name: "f" },
+          {
+            arguments: [{ mode: "IN", name: "x", type: { name: "integer" } }],
+            name: "g",
+            schema: "a",
+          },
+        ],
+        ifExists: true,
+        kind: "FUNCTION",
+      },
+      {
+        _tag: "DropFunction",
+        cascade: true,
+        functions: [{ arguments: [], name: "h" }],
+        kind: "ROUTINE",
+      },
+    ],
+  );
+  for (const source of ["DROP FUNCTION", "DROP FUNCTION f(", "DROP PROCEDURE f CASCADE RESTRICT"]) {
+    assert.ok(Result.isFailure(Effect.runSync(Effect.result(dialect.parse(source)))), source);
   }
 });
 
@@ -224,8 +243,12 @@ test("a drop of several sequences or functions applies all or none", () => {
 test("DROP FUNCTION is refused by a missing signature and by each dependent", () => {
   const f = "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql IMMUTABLE AS '1';";
   const drop = "DROP FUNCTION f(integer) RESTRICT";
-  fails(drop, "UndeclaredFunction", /^DROP FUNCTION public\.f\(.*is not declared/i);
-  fails(`${f} DROP FUNCTION f(text) RESTRICT`, "UndeclaredFunction", /is not declared/);
+  fails(
+    drop,
+    "UndeclaredFunction",
+    /^DROP FUNCTION public\.f\(integer\): function public\.f\(.*does not exist/i,
+  );
+  fails(`${f} DROP FUNCTION f(text) RESTRICT`, "UndeclaredFunction", /does not exist/);
   fails(`DROP FUNCTION f(missing) RESTRICT`, "UndeclaredType", /missing/);
   fails(
     `${f} CREATE TABLE t (a integer DEFAULT f(1)); ${drop}`,
@@ -254,4 +277,133 @@ test("DROP FUNCTION is refused by a missing signature and by each dependent", ()
     "DependentObject",
     /index i of table public\.t/,
   );
+});
+
+test("DROP SEQUENCE takes lists, IF EXISTS and CASCADE", () => {
+  const ast = parse("DROP SEQUENCE IF EXISTS a.s, t CASCADE; DROP SEQUENCE u RESTRICT");
+  assert.deepEqual(ast[0], {
+    _tag: "DropSequence",
+    cascade: true,
+    ifExists: true,
+    sequences: [{ name: "s", schema: "a" }, { name: "t" }],
+  });
+  assert.deepEqual(ast[1], { _tag: "DropSequence", sequences: [{ name: "u" }] });
+  equal("CREATE SEQUENCE s; CREATE SEQUENCE r; DROP SEQUENCE s, r", "");
+  // IF EXISTS skips what nothing has, and drops the rest.
+  equal("CREATE SEQUENCE r; DROP SEQUENCE IF EXISTS missing, r", "");
+  equal("CREATE SEQUENCE r; DROP SEQUENCE IF EXISTS missing", "CREATE SEQUENCE r");
+  // It does not skip another kind of relation, or an identity's sequence.
+  fails(
+    "CREATE TABLE t (a integer); DROP SEQUENCE IF EXISTS t",
+    "WrongObjectKind",
+    /public\.t is a table/,
+  );
+  fails(
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); DROP SEQUENCE IF EXISTS t_a_seq",
+    "UndeclaredSequence",
+    /sequence public\.t_a_seq/,
+  );
+  // A name the statement drops twice is dropped once.
+  equal("CREATE SEQUENCE s; DROP SEQUENCE s, s", "");
+});
+
+test("DROP SEQUENCE CASCADE drops the defaults and the views that use the sequence", () => {
+  const dependents = `CREATE SEQUENCE s;
+    CREATE TABLE t (id bigint NOT NULL DEFAULT nextval('s'), n integer);
+    CREATE VIEW v AS SELECT last_value FROM s;
+    CREATE VIEW w AS SELECT last_value FROM v;`;
+  fails(`${dependents} DROP SEQUENCE s`, "DependentObject", /depends on sequence public\.s/);
+  fails(`${dependents} DROP SEQUENCE s RESTRICT`, "DependentObject", /depends on sequence/);
+  equal(`${dependents} DROP SEQUENCE s CASCADE`, "CREATE TABLE t (id bigint NOT NULL, n integer)");
+  // A comment of a dropped view goes with it; an unrelated default stays.
+  equal(
+    `${dependents} CREATE SEQUENCE r; ALTER TABLE t ALTER COLUMN n SET DEFAULT nextval('r'); DROP SEQUENCE s CASCADE`,
+    `CREATE SEQUENCE r; CREATE TABLE t (id bigint NOT NULL, n integer DEFAULT nextval('r'))`,
+  );
+  // An owned sequence is dropped directly; the column keeps no default.
+  equal(
+    "CREATE TABLE t (id integer); CREATE SEQUENCE s OWNED BY t.id; DROP SEQUENCE s",
+    "CREATE TABLE t (id integer)",
+  );
+  // A sequence of an identity column keeps its refusal, even with CASCADE.
+  fails(
+    "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY); DROP SEQUENCE t_id_seq CASCADE",
+    "UndeclaredSequence",
+    /sequence public\.t_id_seq/,
+  );
+});
+
+test("a failing DROP SEQUENCE of a list drops none, temporary ones included", () => {
+  for (const sql of [
+    "CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval('s')); CREATE SEQUENCE r; DROP SEQUENCE r, s; DROP SEQUENCE r",
+    "CREATE SEQUENCE s; CREATE TEMP SEQUENCE q; DROP SEQUENCE q, missing; DROP SEQUENCE q",
+  ]) {
+    assert.deepEqual(
+      diagnosticsOf(sql).map((item) => item.statement),
+      [sql.includes("TEMP") ? 2 : 3],
+      sql,
+    );
+  }
+});
+
+const proc = "CREATE PROCEDURE p(a integer) LANGUAGE sql AS 'SELECT 1';";
+const fn = "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';";
+
+test("DROP FUNCTION, PROCEDURE and ROUTINE resolve names and kinds as PostgreSQL does", () => {
+  equal(`${fn} DROP FUNCTION f`, "");
+  equal(`${proc} DROP PROCEDURE p; ${fn} DROP ROUTINE f(integer)`, "");
+  equal(`${proc} DROP ROUTINE p(int)`, "");
+  fails(`${proc} DROP FUNCTION p(integer)`, "WrongObjectKind", /is not a function/);
+  fails(`${fn} DROP PROCEDURE f(integer)`, "WrongObjectKind", /is not a procedure/);
+  fails(`${fn} DROP PROCEDURE f`, "UndeclaredFunction", /could not find a procedure/);
+  fails(
+    `${fn} CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS '1'; DROP FUNCTION f`,
+    "AmbiguousFunctionCall",
+    /is not unique/,
+  );
+  equal(
+    `${fn} CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS '1'; DROP FUNCTION f(), f(integer)`,
+    "",
+  );
+  // IF EXISTS skips what is missing; a list is all or none otherwise.
+  equal("DROP FUNCTION IF EXISTS nothing, a.f(integer)", "");
+  equal(`${fn} DROP FUNCTION IF EXISTS z(), f(integer)`, "");
+  fails(`${fn} DROP FUNCTION f(integer), z()`, "UndeclaredFunction", /does not exist/);
+  fails(`${proc} DROP FUNCTION IF EXISTS p(integer)`, "WrongObjectKind", /is not a function/);
+});
+
+test("DROP ROUTINE ... CASCADE drops the dependents; without it they refuse", () => {
+  const table = "CREATE TABLE t (a integer DEFAULT f(1), b integer CHECK (f(b) > 0));";
+  const view = "CREATE VIEW v AS SELECT f(a) AS x FROM t;";
+  equal(
+    `${fn} ${table} ${view} DROP FUNCTION f(integer) CASCADE`,
+    "CREATE TABLE t (a integer, b integer)",
+  );
+  equal(
+    `${fn} CREATE FUNCTION g() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT f(1); END; DROP ROUTINE f CASCADE`,
+    "",
+  );
+  fails(`${fn} ${table} DROP ROUTINE f(integer)`, "DependentObject", /depends on/);
+  fails(
+    `${fn} ${view.replace("FROM t", "")} DROP FUNCTION f RESTRICT`,
+    "DependentObject",
+    /view public\.v/,
+  );
+});
+
+test("a SUPPORT function is a dependency: DROP refuses, CASCADE drops the routine", () => {
+  const support = `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  fails(`${support} DROP FUNCTION gs_support(internal)`, "DependentObject", /function .*gs/);
+  fails(`${support} DROP FUNCTION gs_support(internal) RESTRICT`, "DependentObject", /depends on/);
+  equal(`${support} DROP FUNCTION gs_support(internal) CASCADE`, "");
+});
+
+test("an overload of the SUPPORT function without the internal argument is no dependency", () => {
+  const support = `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs_support(integer) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  const kept = support.replace(/\n\s*CREATE FUNCTION gs_support\(integer\)[^;]*;/, "");
+  equal(`${support} DROP FUNCTION gs_support(integer)`, kept);
+  equal(`${support} DROP FUNCTION gs_support(integer) CASCADE`, kept);
 });

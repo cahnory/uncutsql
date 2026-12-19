@@ -88,17 +88,19 @@ export const withConstraintState = (
   return { ...item, properties: state === undefined ? rest : { ...rest, [key]: state } };
 };
 
-/** The trigger with its `enabled` key set to `state`, or without it. */
-export const withTriggerState = (
-  trigger: DatabaseTrigger,
+/** The trigger (or rule) with its `enabled` key set to `state`, or without it. */
+export const withTriggerState = <T extends Pick<DatabaseTrigger, "definition">>(
+  trigger: T,
   state: TriggerState | undefined,
-): DatabaseTrigger => {
+): T => {
   const { [enabledKey]: _removed, ...rest } = trigger.definition as Readonly<Record<string, never>>;
   return { ...trigger, definition: state === undefined ? rest : { ...rest, [enabledKey]: state } };
 };
 
 /** The state of a user trigger. */
-export const triggerStateOf = (trigger: DatabaseTrigger): TriggerState | undefined => {
+export const triggerStateOf = (
+  trigger: Pick<DatabaseTrigger, "definition">,
+): TriggerState | undefined => {
   const state = (trigger.definition as { readonly enabled?: unknown })[enabledKey];
   return isTriggerState(state) ? state : undefined;
 };

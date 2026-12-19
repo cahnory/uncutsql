@@ -13,6 +13,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseSchema,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseView,
@@ -44,8 +45,16 @@ import { partitionKeyModel } from "./model/partitioning.ts";
 import { partitionLinkOf } from "./model/partitions.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import { withoutQualifiers } from "./model/statistics.ts";
 import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
-import { isMaterialized, resolveQuery } from "./model/views.ts";
+import { viewIndexes } from "./model/view-indexes.ts";
+import {
+  columnDefaultsKey,
+  isMaterialized,
+  resolveQuery,
+  viewDefaults,
+  viewIndexesOption,
+} from "./model/views.ts";
 import { schemaDependencies } from "./schema-dependencies.ts";
 
 // ---------------------------------------------------------------------------
@@ -85,6 +94,11 @@ export interface ExtractDefinitions {
   /** `pg_get_expr(typdefaultbin, 0)` of each domain with a default; `name` is the domain. */
   readonly domainDefaults?: readonly (DeparsedDefinition & RelationName)[];
   /**
+   * `pg_get_function_sqlbody` of each routine with a SQL-standard body (`RETURN expression` or
+   * `BEGIN ATOMIC … END`), by the `functionKey` of the routine in the model.
+   */
+  readonly functionBodies?: readonly (DeparsedDefinition & { readonly key: string })[];
+  /**
    * `pg_get_expr(proargdefaults, 0)` of each function with argument defaults, by the `functionKey`
    * of the function in the model.
    */
@@ -93,6 +107,8 @@ export interface ExtractDefinitions {
   readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_partkeydef` of each partitioned table, such as `RANGE (a, (b + 1))`; `name` is the table. */
   readonly partitionKeys?: readonly (DeparsedDefinition & RelationName)[];
+  /** `pg_get_statisticsobjdef` of each statistics object, a whole statement; `name` is the object. */
+  readonly statistics?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
   readonly triggers?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_viewdef` of each view and materialized view. */
@@ -247,22 +263,24 @@ export const restoreDefinitions = (
     );
     const viewTexts = byName(definitions.views, (item) => relationKey(item.schema, item.name));
     const functionTexts = byName(definitions.functions, (item) => item.key);
+    const functionBodyTexts = byName(definitions.functionBodies, (item) => item.key);
+    const statisticsTexts = byName(definitions.statistics, (item) =>
+      relationKey(item.schema, item.name),
+    );
     const triggerTexts = byName(definitions.triggers, (item) =>
       memberKey(item.schema, item.table, item.name),
     );
 
     /** A column default or generated expression as a constraint, or `undefined` once refused. */
     const columnExpression = (
-      table: DatabaseTable,
-      column: DatabaseColumn,
+      [schemaName, tableName, columnName]: readonly [string, string, string],
       constraint: Constraint,
     ): Effect.Effect<Constraint | undefined> =>
       Effect.gen(function* () {
-        const schemaName = table.identity.schema!;
         const generated = constraint.kind === "Generated";
         const kind = generated ? "generated column expression" : "column default";
-        const names = [schemaName, table.name, column.name];
-        const definition = columnTexts.get(memberKey(schemaName, table.name, column.name));
+        const names = [schemaName, tableName, columnName];
+        const definition = columnTexts.get(memberKey(schemaName, tableName, columnName));
         if (definition === undefined) {
           return refuse(kind, names, missing, definition);
         }
@@ -327,24 +345,18 @@ export const restoreDefinitions = (
       });
 
     const restoreIndex = (
-      table: DatabaseTable,
+      schemaName: string,
+      typeOf: (name: string) => DataType | undefined,
       index: DatabaseIndex,
     ): Effect.Effect<DatabaseIndex | undefined> =>
       Effect.gen(function* () {
-        const schemaName = table.identity.schema!;
         const names = [schemaName, index.name];
         const definition = indexTexts.get(relationKey(schemaName, index.name));
         const statement = yield* read("index definition", names, definition, grammar.createIndex);
         if (statement === undefined) {
           return undefined;
         }
-        const parsed = indexModel(
-          { ...statement, name: index.name },
-          (name) =>
-            table.columns.find((column) => column.name === name)?.dataType as unknown as
-              | DataType
-              | undefined,
-        );
+        const parsed = indexModel({ ...statement, name: index.name }, typeOf);
         // The definition also holds the storage parameters and the tablespace (ADR 0056 Decision 2).
         const stored = Object.fromEntries(
           Object.entries(parsed.options ?? {}).filter(
@@ -407,8 +419,9 @@ export const restoreDefinitions = (
           Effect.map(
             Effect.forEach(column.constraints, (constraint) =>
               constraint.kind === "Default" || constraint.kind === "Generated"
-                ? Effect.map(columnExpression(table, column, constraint), (restored) =>
-                    keep(constraint, restored),
+                ? Effect.map(
+                    columnExpression([table.identity.schema!, table.name, column.name], constraint),
+                    (restored) => keep(constraint, restored),
                   )
                 : Effect.succeed(constraint),
             ),
@@ -429,7 +442,16 @@ export const restoreDefinitions = (
           return { ...table, columns, constraints };
         }
         const indexes = present(
-          yield* Effect.forEach(table.indexes, (index) => restoreIndex(table, index)),
+          yield* Effect.forEach(table.indexes, (index) =>
+            restoreIndex(
+              table.identity.schema!,
+              (name) =>
+                table.columns.find((column) => column.name === name)?.dataType as unknown as
+                  | DataType
+                  | undefined,
+              index,
+            ),
+          ),
         );
         const { indexes: _indexes, ...rest } = table;
         return { ...rest, columns, constraints, ...(indexes.length ? { indexes } : {}) };
@@ -438,7 +460,7 @@ export const restoreDefinitions = (
     const restoreView = (view: DatabaseView): Effect.Effect<DatabaseView | undefined> => {
       const schemaName = view.identity.schema!;
       const definition = viewTexts.get(relationKey(schemaName, view.name));
-      return Effect.map(
+      return Effect.flatMap(
         read(
           `${isMaterialized(view) ? "materialized view" : "view"} definition`,
           [schemaName, view.name],
@@ -447,12 +469,120 @@ export const restoreDefinitions = (
           grammar.query,
         ),
         (query) =>
-          query === undefined ? undefined : { ...view, query: value(resolveQuery(query)) },
+          Effect.gen(function* () {
+            if (query === undefined) {
+              return undefined;
+            }
+            // The defaults of a view column (ADR 0061 Decision 3.5), restored as a table's are.
+            const defaults = viewDefaults(view);
+            const restored: Record<string, SchemaValue> = {};
+            for (const [column, constraint] of Object.entries(defaults)) {
+              const found = yield* columnExpression([schemaName, view.name, column], constraint);
+              if (found === undefined) {
+                return undefined;
+              }
+              restored[column] = found as unknown as SchemaValue;
+            }
+            // The indexes of a materialized view (ADR 0061 Decision 5.2), restored as a table's are; the
+            // types of its columns are not known here, so a class is kept as the catalog wrote it.
+            const indexes = present(
+              yield* Effect.forEach(viewIndexes(view), (index) =>
+                restoreIndex(schemaName, () => undefined, index),
+              ),
+            );
+            const { [viewIndexesOption]: _indexes, ...kept } = view.options ?? {};
+            const options =
+              Object.keys(restored).length === 0 && indexes.length === 0
+                ? view.options
+                : {
+                    ...kept,
+                    ...(Object.keys(restored).length === 0
+                      ? {}
+                      : { [columnDefaultsKey]: restored }),
+                    ...(indexes.length === 0
+                      ? {}
+                      : { [viewIndexesOption]: indexes as unknown as SchemaValue }),
+                  };
+            return {
+              ...view,
+              ...(options === undefined ? {} : { options }),
+              query: value(resolveQuery(query)),
+            };
+          }),
       );
     };
 
+    /**
+     * `node` with each user type read as an enum given the kind the model declares for it
+     * (composite or domain): a text names a type, not its kind.
+     */
+    const declaredKinds = (node: unknown): unknown => {
+      if (Array.isArray(node)) {
+        return node.map(declaredKinds);
+      }
+      if (!isRecord(node)) {
+        return node;
+      }
+      if (node["kind"] === "enum" && typeof node["name"] === "string") {
+        const same = (item: {
+          readonly identity: { readonly schema?: string };
+          readonly name: string;
+        }) => item.name === node["name"] && item.identity.schema === node["schema"];
+        const kind = (model.domains ?? []).some(same)
+          ? "domain"
+          : (model.types ?? []).some((item) => same(item) && item.kind === "composite")
+            ? "composite"
+            : "enum";
+        return { ...node, kind };
+      }
+      return Object.fromEntries(
+        Object.entries(node).map(([key, item]) => [key, declaredKinds(item)]),
+      );
+    };
+
+    /** The routine with the SQL-standard body the catalog holds, or `undefined` once refused. */
+    const restoreSqlBody = (fn: DatabaseFunction): Effect.Effect<DatabaseFunction | undefined> =>
+      Effect.gen(function* () {
+        const key = fn.definition["returnBody"] === null ? "returnBody" : "atomicBody";
+        if (fn.definition[key] !== null) {
+          return fn;
+        }
+        const names = [fn.identity.schema!, fn.name];
+        const definition = functionBodyTexts.get(functionKey(fn));
+        const procedure = fn.definition["kind"] === "procedure";
+        const statement = yield* read(
+          "function body",
+          names,
+          definition && {
+            ...definition,
+            text: `CREATE ${procedure ? "PROCEDURE f()" : "FUNCTION f() RETURNS void"} LANGUAGE sql ${definition.text}`,
+          },
+          grammar.createFunction,
+        );
+        if (statement === undefined) {
+          return undefined;
+        }
+        let node: unknown;
+        for (const option of statement.options) {
+          if (option._tag === "Return") {
+            node = option.expression;
+          } else if (option._tag === "AtomicBody") {
+            node = option.statements;
+          }
+        }
+        if (node === undefined) {
+          return refuse("function body", names, "it is not a SQL-standard body", definition);
+        }
+        return { ...fn, definition: { ...fn.definition, [key]: value(declaredKinds(node)) } };
+      });
+
     const restoreFunction = (fn: DatabaseFunction): Effect.Effect<DatabaseFunction | undefined> =>
       Effect.gen(function* () {
+        const withBody = yield* restoreSqlBody(fn);
+        if (withBody === undefined) {
+          return undefined;
+        }
+        fn = withBody;
         const args = fn.definition["arguments"];
         const defaulted = (argument: unknown): argument is Properties =>
           isRecord(argument) && argument["default"] !== undefined;
@@ -506,6 +636,39 @@ export const restoreDefinitions = (
         return statement.when === undefined
           ? refuse(kind, names, "it has no WHEN condition", definition)
           : { ...trigger, definition: { ...properties, when: value(statement.when) } };
+      });
+
+    /** The statistics with the expressions the model holds as presence only, or `undefined` once refused. */
+    const restoreStatistics = (
+      item: DatabaseStatistics,
+    ): Effect.Effect<DatabaseStatistics | undefined> =>
+      Effect.gen(function* () {
+        const definition = item.definition as Properties;
+        if (!Array.isArray(definition["expressions"])) {
+          return item;
+        }
+        const names = [item.identity.schema!, item.name];
+        const text = statisticsTexts.get(relationKey(item.identity.schema!, item.name));
+        const kind = "statistics definition";
+        const statement = yield* read(kind, names, text, grammar.createStatistics);
+        if (statement === undefined) {
+          return undefined;
+        }
+        const expressions = statement.terms.flatMap((term) =>
+          term._tag === "StatisticsExpression"
+            ? [withoutQualifiers(term.expression, item.target)]
+            : [],
+        );
+        if (
+          expressions.length !== definition["expressions"].length ||
+          expressions.some((found) => found.foreign !== undefined)
+        ) {
+          return refuse(kind, names, "its expressions are not those of the catalog", text);
+        }
+        return {
+          ...item,
+          definition: { ...definition, expressions: expressions.map((found) => value(found.node)) },
+        };
       });
 
     const domainDefaultTexts = byName(definitions.domainDefaults, (item) =>
@@ -591,10 +754,12 @@ export const restoreDefinitions = (
     const views = present(yield* Effect.forEach(model.views ?? [], restoreView));
     const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
     const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
+    const statistics = present(yield* Effect.forEach(model.statistics ?? [], restoreStatistics));
     const {
       collations: _collations,
       domains: _domains,
       functions: _functions,
+      statistics: _statistics,
       triggers: _triggers,
       views: _views,
       ...rest
@@ -605,6 +770,7 @@ export const restoreDefinitions = (
         ...(collations.length ? { collations } : {}),
         ...(domains.length ? { domains } : {}),
         ...(functions.length ? { functions } : {}),
+        ...(statistics.length ? { statistics } : {}),
         tables,
         ...(views.length ? { views } : {}),
         ...(triggers.length ? { triggers } : {}),
@@ -738,7 +904,7 @@ const assignment = (
               key(item.name, item.schema),
               treeIndexes.has(key(item.name, item.schema))
                 ? root(item.table, item.schema)
-                : table(item.table, item.schema),
+                : relation(item.table, item.schema),
             ] as const,
           ]
         : [],
@@ -779,13 +945,38 @@ const assignment = (
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
       : category("5-functions");
+  // An event trigger is written with the function it runs, after it (ADR 0061 Decision 10.3).
+  const eventTriggers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateEventTrigger"
+        ? [[item.name, functionCategory(item.function.name, item.function.schema)] as const]
+        : [],
+    ),
+  );
+  // Statistics are written with their table (a comment names the statistics only).
+  const statisticsTables = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateStatistics" && item.name !== undefined
+        ? [[key(item.name, item.schema), relation(item.table, item.tableSchema)] as const]
+        : [],
+    ),
+  );
   return (statement) => {
     switch (statement._tag) {
+      case "AlterSchemaOwner":
+      case "AlterSchemaRename":
       case "CreateSchema":
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
       case "AlterIndexMoveAll":
+      case "AlterMaterializedViewMoveAll":
+      // Written by no model yet: `fromDatabaseSchema` states the end state (PGO-06-7 adds its own).
+      case "AlterFunction":
+      case "AlterFunctionDependsOn":
+      case "AlterFunctionOwner":
+      case "AlterFunctionRename":
+      case "AlterFunctionSetSchema":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
@@ -799,6 +990,7 @@ const assignment = (
       case "SequencePositionCopy":
       case "Update":
       case "Delete":
+      case "RefreshMaterializedView":
       case "Truncate":
         return category("0-schemas");
       case "CreateCollation":
@@ -810,6 +1002,8 @@ const assignment = (
       case "DropCollation":
         return category("1-collations");
       case "CreateExtension":
+      case "AlterExtensionMember":
+      case "AlterExtensionSetSchema":
       case "AlterExtensionUpdate":
       case "DropExtension":
         return category("1-extensions");
@@ -848,8 +1042,15 @@ const assignment = (
         return category("3-externals");
       case "CreateSequence":
         return category("4-sequences");
+      case "CreateAggregate":
       case "CreateFunction":
         return functionCategory(statement.name, statement.schema);
+      case "AlterEventTriggerOwner":
+      case "AlterEventTriggerRename":
+      case "AlterEventTriggerState":
+      case "CreateEventTrigger":
+      case "DropEventTrigger":
+        return eventTriggers.get(statement.name) ?? category("5-functions");
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":
@@ -857,17 +1058,19 @@ const assignment = (
           (statement.name === undefined
             ? undefined
             : indexes.get(key(statement.name, statement.schema))) ??
-          table(statement.table, statement.schema)
+          relation(statement.table, statement.schema)
         );
       case "AlterTable":
         return table(statement.table, statement.schema);
       case "DropTable":
         return table(statement.tables[0]!.name, statement.tables[0]!.schema);
-      case "AlterSequence":
-        return statement.owner === "NONE"
+      case "AlterSequenceOptions": {
+        const owned = statement.options.find((option) => option._tag === "OwnedBy");
+        return owned === undefined || owned.owner === "NONE"
           ? category("4-sequences")
-          : table(statement.owner.table, statement.owner.schema);
-      case "AlterSequenceOptions":
+          : table(owned.owner.table, owned.owner.schema);
+      }
+      case "AlterSequenceOwner":
       case "AlterSequenceRename":
       case "AlterSequenceSetPersistence":
       case "AlterSequenceSetSchema":
@@ -875,6 +1078,9 @@ const assignment = (
         return category("4-sequences");
       case "DropFunction":
         return category("5-functions");
+      case "AlterMaterializedView":
+      case "AlterMaterializedViewDependsOn":
+      case "AlterView":
       case "CreateView":
       case "DropView":
         return category("8-views");
@@ -897,9 +1103,28 @@ const assignment = (
             .map((item) => indexes.get(key(item.name, item.schema)))
             .find((item) => item !== undefined) ?? category("0-schemas")
         );
+      case "AlterPolicyChange":
+      case "AlterPolicyRename":
+      case "AlterRuleRename":
+      case "AlterTriggerDependsOn":
+      case "AlterTriggerRename":
+      case "CreatePolicy":
+      case "CreateRule":
       case "CreateTrigger":
+      case "DropPolicy":
+      case "DropRule":
       case "DropTrigger":
         return relation(statement.table, statement.schema);
+      case "CreateStatistics":
+        return relation(statement.table, statement.tableSchema);
+      // The table of a statistics object is not named: it goes with the table that creates it.
+      case "AlterStatisticsOwner":
+      case "AlterStatisticsRename":
+      case "AlterStatisticsSetSchema":
+      case "AlterStatisticsSetTarget":
+        return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
+      case "DropStatistics":
+        return category("0-schemas");
       case "CommentOn": {
         const target = statement.target;
         switch (target.kind) {
@@ -911,8 +1136,21 @@ const assignment = (
             return category("2-types");
           case "SEQUENCE":
             return serialOwners.get(key(target.name, target.schema)) ?? category("4-sequences");
+          case "AGGREGATE":
           case "FUNCTION":
+          case "PROCEDURE":
+          case "ROUTINE":
             return functionCategory(target.name, target.schema);
+          case "COLLATION":
+            return category("1-collations");
+          case "DOMAIN":
+            return category("2-types");
+          case "DOMAIN CONSTRAINT":
+            return category("2-types");
+          case "EVENT TRIGGER":
+            return eventTriggers.get(target.name) ?? category("5-functions");
+          case "STATISTICS":
+            return statisticsTables.get(key(target.name, target.schema)) ?? category("0-schemas");
           case "TABLE":
             return table(target.name, target.schema);
           case "INDEX":
@@ -922,8 +1160,13 @@ const assignment = (
             return category("8-views");
           case "COLUMN":
           case "CONSTRAINT":
+          case "POLICY":
+          case "RULE":
           case "TRIGGER":
             return relation(target.table, target.schema);
+          default:
+            // The objects of the later roadmaps are in no extracted schema.
+            return category("0-schemas");
         }
       }
     }

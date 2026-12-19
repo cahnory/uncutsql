@@ -22,12 +22,12 @@ export const fail = (message: string) => Effect.fail(new PostgresExecutionError(
 
 /**
  * Whether the model of the managed scope of an empty history (`public`) holds relations,
- * extensions or enums.
+ * extensions or enums. `plpgsql`, the default entry, does not count.
  */
 export const isNonempty = (model: DatabaseSchema): boolean =>
   model.tables.length > 0 ||
   (model.views?.length ?? 0) > 0 ||
-  (model.extensions?.length ?? 0) > 0 ||
+  (model.extensions ?? []).some(({ name }) => name !== "plpgsql") ||
   (model.enums?.length ?? 0) > 0;
 
 /** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */

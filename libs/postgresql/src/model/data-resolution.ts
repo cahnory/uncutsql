@@ -3,10 +3,12 @@
 // Queries resolve through `unresolvedNames`, the walk that `INSERT … SELECT` and views use.
 import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
+  Constraint,
   DatabaseTable,
   DataStatementPart,
   DataStatementSet,
   DataStatementUse,
+  FiringWrite,
   TableIdentity,
 } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
@@ -19,31 +21,42 @@ import type {
   SetClause,
   Truncate,
   Update,
+  Value,
 } from "../codecs/data-statements.ts";
 import type { Indirection } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
+import type { Merge, MergeAction } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/result-count.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
 import type { WithClause } from "../codecs/query/types.ts";
+import type { RefreshMaterializedView } from "../codecs/refresh-materialized-view.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
+import { aggregateSupports } from "./aggregates.ts";
 import {
   arbiterRefusal,
   columnsOf,
+  holderOfName,
   missingColumn,
   tableEntry,
   truncatedTables,
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { queryColumns, unresolvedNames } from "./column-uses.ts";
-import type { MergeSides, ReturningReads } from "./column-uses.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
+import { mergeSides, queryColumns, unresolvedNames } from "./column-uses.ts";
+import type { MergeSides, NameReads, ReturningReads } from "./column-uses.ts";
+import type { DataType } from "./data-type.ts";
 import { mapReferences } from "./derived-tables.ts";
+import { baseOf, defaultKey, domainChecks } from "./domains.ts";
+import { isAggregate } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { treeDescendantKeys } from "./inheritance.ts";
+import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
+import { hasRowSecurity, policiesFor } from "./policies.ts";
+import type { PolicyOn } from "./policies.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
@@ -58,7 +71,7 @@ import type { Temporaries } from "./temporary-tables.ts";
 import { subfieldProblem } from "./types.ts";
 import { viewPath, writtenViewColumns } from "./view-writes.ts";
 import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
-import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
+import { isMaterialized, resolveQuery, rewriteReferences, viewDefaults } from "./views.ts";
 
 export type DataStatement =
   | Delete
@@ -66,6 +79,7 @@ export type DataStatement =
   | LockTable
   | Merge
   | QueryStatement
+  | RefreshMaterializedView
   | Truncate
   | Update;
 
@@ -74,10 +88,6 @@ const mergeOperations: Partial<Record<MergeAction["_tag"], ViewOperation>> = {
   MergeInsert: "insert",
   MergeUpdate: "update",
 };
-
-/** Which side of a `MERGE` the condition and action of a `WHEN` clause see. */
-export const mergeSides = ({ kind }: MergeWhen): MergeSides =>
-  kind === "matched" ? "both" : kind === "notMatched" ? "source" : "target";
 
 /** The `SET` lists of the `UPDATE` actions of a `MERGE`, as one. */
 export const mergeAssignments = ({ whens }: Merge): readonly SetClause[] =>
@@ -118,6 +128,15 @@ export interface ViewFilter {
   readonly scope: NodeScope;
 }
 
+/**
+ * A condition that each row a write through a view inserts or updates must satisfy, or the
+ * statement aborts (44000): the `WHERE` of `view`, checked by a check option (ADR 0061 Decision
+ * 4.2). Recorded for the language service; not a fit question.
+ */
+export interface ViewCheck extends ViewFilter {
+  readonly view: TableIdentity;
+}
+
 /** How a write to a view is done (ADR 0054 Decision 5.2). */
 export type ViewWrite =
   /** The `INSTEAD OF` trigger of `on` writes. */
@@ -129,14 +148,31 @@ export type ViewWrite =
       readonly alias: string;
       /** The base column that a view column is. */
       readonly baseName: (name: string) => string;
+      /** The checked conditions, from the base table up. */
+      readonly checks: readonly ViewCheck[];
       readonly columnAliases: readonly string[];
+      /**
+       * The view column default that fills a base column an `INSERT` omits, by base column: that
+       * of the highest view that has one (ADR 0061 Decision 4.3).
+       */
+      readonly defaults: ReadonlyMap<string, Constraint>;
       readonly filters: readonly ViewFilter[];
       readonly levels: readonly ViewLevel[];
       /** The statement with its target and written columns named on the base table. */
       readonly statement: Delete | Insert | Merge | Update;
     };
 
+/** What filters the rows of a table with row security enabled (ADR 0061 Decision 12.2). */
+export interface RowSecurity {
+  /** What the `USING` of the policies of the statement's command read: the rows it matches. */
+  readonly matched: readonly { readonly column: string; readonly table: TableIdentity }[];
+  /** What the `USING` of the `SELECT` policies read: the rows a read sees. */
+  readonly select: readonly { readonly column: string; readonly table: TableIdentity }[];
+}
+
 export interface DataResolution {
+  /** Every call the statement runs (`runCalls`): what the volatile-call rule reads. */
+  readonly calls: readonly unknown[];
   readonly facts: DataFacts;
   /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
   readonly opaque: boolean;
@@ -149,6 +185,8 @@ export interface DataResolution {
     scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The tables of the statement with row security enabled, by `tableKey`. */
+  readonly rowSecurity: ReadonlyMap<string, RowSecurity>;
   /** The scope of a `FROM` item alone, for `readsOf`. */
   readonly scopeOf: (item: unknown) => NodeScope;
   /** The scope of a clause of a `MERGE` that sees `sides`, for `readsOf`. */
@@ -167,6 +205,9 @@ const kinds = {
   Insert: "insert",
   LockTable: "lock",
   QueryStatement: "query",
+  // The rows of a materialized view are no authored data: the statement is told as a query, which
+  // writes no table (ADR 0061 Decision 5.4).
+  RefreshMaterializedView: "query",
   Truncate: "truncate",
   Update: "update",
 } as const;
@@ -230,24 +271,223 @@ export const callsDeclared = (node: unknown, structure: Structure): boolean =>
   declaredCalled(node, structure).length > 0;
 
 /**
+ * Whether a support function of an aggregate may write: a declared one, by the rule of any
+ * function; a built-in one by the volatility of the built-in catalog. One that is neither is
+ * unknown, so volatile.
+ */
+const supportVolatile = (
+  support: ReturnType<typeof aggregateSupports>[number],
+  structure: Structure,
+): boolean => {
+  const declared = [...structure.functions.values()].filter(
+    (fn) =>
+      !isAggregate(fn) &&
+      fn.name === support.name &&
+      fn.identity.schema === support.schema &&
+      fn.signature.length === support.arguments,
+  );
+  if (declared.length > 0) {
+    return declared.some((fn) => fn.definition["volatility"] === undefined);
+  }
+  const builtin = builtinFunctions().filter(
+    (fn) => fn.name === support.name && fn.argumentTypes.length === support.arguments,
+  );
+  return support.schema !== "pg_catalog" || builtin.length === 0
+    ? true
+    : builtin.some((fn) => fn.volatility === "volatile");
+};
+
+/**
  * Whether `node` calls a declared function that may write: a volatile one, which the structure
  * stores without a volatility (`VOLATILE` is the default and is not kept). Its body is not modeled,
- * so it may write any table.
+ * so it may write any table. A call of a declared aggregate counts as calls of its support
+ * functions (ADR 0061 Decision 8.2).
  */
 export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).some(({ definition }) => definition["volatility"] === undefined);
+  declaredCalled(node, structure).some((fn) =>
+    isAggregate(fn)
+      ? aggregateSupports(fn).some((support) => supportVolatile(support, structure))
+      : fn.definition["volatility"] === undefined,
+  );
+
+/** The columns of `table` that a statement fills with their default, by the written column names. */
+const filledColumns = (statement: DataStatement, table: DatabaseTable): ReadonlySet<string> => {
+  const names = table.columns.map((column) => column.name);
+  const filled = new Set<string>();
+  const defaulted = (list: readonly SetClause[] | undefined) => {
+    for (const { column, value } of assignedColumns(list ?? [])) {
+      if (value._tag === "DefaultValue") {
+        filled.add(column);
+      }
+    }
+  };
+  const inserted = (item: {
+    readonly columns?: readonly { readonly column: string }[] | undefined;
+    readonly defaultValues?: true | undefined;
+    readonly values?: readonly (readonly Value[])[] | undefined;
+  }) => {
+    const given = item.columns?.map(({ column }) => column);
+    const width = item.values?.[0]?.length;
+    if (item.defaultValues === true || (given === undefined && width === undefined)) {
+      names.forEach((name) => filled.add(name));
+      return;
+    }
+    const listed = given ?? names.slice(0, width);
+    names.filter((name) => !listed.includes(name)).forEach((name) => filled.add(name));
+    for (const row of item.values ?? []) {
+      row.forEach((value, at) => {
+        if (value._tag === "DefaultValue" && listed[at] !== undefined) {
+          filled.add(listed[at]);
+        }
+      });
+    }
+  };
+  if (statement._tag === "Insert") {
+    inserted(statement);
+    defaulted(statement.onConflict?.update?.assignments);
+  } else if (statement._tag === "Update") {
+    defaulted(statement.assignments);
+  } else if (statement._tag === "Merge") {
+    for (const { action } of statement.whens) {
+      if (action._tag === "MergeInsert") {
+        inserted({ ...action, values: action.values && [action.values] });
+      } else if (action._tag === "MergeUpdate") {
+        defaulted(action.assignments);
+      }
+    }
+  }
+  return filled;
+};
+
+/**
+ * Every call a data statement runs, as nodes the volatile-call rule reads (ADR 0061 Decision 8.2):
+ * the statement as written, the queries of the plain views it reads or writes through, the
+ * defaults it fills (a view column's first), the generated columns and `CHECK` constraints it
+ * evaluates, and the domain `CHECK` constraints of the written columns' types, and the calls that
+ * foreign-key actions run on the rows they rewrite. `REFRESH` runs the
+ * stored query of its view, unless `WITH NO DATA`. Reading a materialized view runs no query.
+ * PGO-09 (rule actions) and PGO-10 (policies) add their calls here.
+ */
+const runCalls = (
+  state: Structure,
+  statement: DataStatement,
+  /** What the resolution met: the view queries followed, the tables written and how to find them. */
+  met: {
+    readonly followed?: readonly unknown[];
+    /** The statement on the written table, for a write through a view. */
+    readonly onBase?: DataStatement;
+    readonly tableOf?: (identity: TableIdentity) => DatabaseTable | undefined;
+    readonly viewDefaults?: ReadonlyMap<string, Constraint>;
+    readonly written?: readonly TableIdentity[];
+  } = {},
+): readonly unknown[] => {
+  if (statement._tag === "RefreshMaterializedView") {
+    return statement.withData !== false
+      ? [state.views.get(tableKey(relationIdentity(statement.schema, statement.name)))?.query]
+      : [];
+  }
+  const run = met.onBase ?? statement;
+  const writing = run._tag === "Insert" || run._tag === "Merge" || run._tag === "Update";
+  const calls: unknown[] = [statement, ...(met.followed ?? [])];
+  /** The calls on the rows written to `table`: `filled` columns get their default. */
+  const onRows = (
+    table: DatabaseTable,
+    filled: ReadonlySet<string>,
+    viewDefaults?: ReadonlyMap<string, Constraint>,
+  ) => {
+    calls.push(
+      table.constraints.filter((item) => item.kind === "Check").map((item) => item.properties),
+    );
+    for (const column of table.columns) {
+      const view = viewDefaults?.get(column.name);
+      const filling = filled.has(column.name);
+      const own = column.constraints.find((item) => item.kind === "Default");
+      calls.push(
+        column.constraints
+          .filter(
+            (item) =>
+              item.kind === "Check" ||
+              item.kind === "Generated" ||
+              (item === own && filling && view === undefined),
+          )
+          .map((item) => item.properties),
+        filling ? view?.properties : undefined,
+      );
+      // The domains of the column's type: their checks, and their default when nothing else fills.
+      let type = column.dataType as unknown as DataType;
+      const seen = new Set<string>();
+      while (type.kind === "domain") {
+        const key = tableKey({ name: type.name, schema: type.schema });
+        const domain = state.domains?.get(key);
+        if (domain === undefined || seen.has(key)) {
+          break;
+        }
+        seen.add(key);
+        calls.push(domainChecks(domain).map((check) => check.expression));
+        if (filling && view === undefined && own === undefined) {
+          calls.push(domain.definition[defaultKey]);
+        }
+        type = baseOf(domain);
+      }
+    }
+  };
+  for (const identity of writing ? (met.written ?? []) : []) {
+    const table = met.tableOf?.(identity);
+    if (table !== undefined) {
+      onRows(table, filledColumns(run, table), met.viewDefaults);
+    }
+  }
+  // The foreign-key actions rewrite child rows: their checks run, and `SET DEFAULT` fills defaults.
+  const starts: FiringWrite[] = [];
+  if (run._tag === "Update" || run._tag === "Delete" || run._tag === "Merge") {
+    const merged = run._tag === "Merge" ? run.whens.map(({ action }) => action._tag) : [];
+    const kinds: FiringWrite["kind"][] =
+      run._tag === "Update"
+        ? ["update"]
+        : run._tag === "Delete"
+          ? ["delete"]
+          : [
+              ...(merged.includes("MergeUpdate") ? (["update"] as const) : []),
+              ...(merged.includes("MergeDelete") ? (["delete"] as const) : []),
+            ];
+    for (const table of met.written ?? []) {
+      starts.push(...kinds.map((kind): FiringWrite => ({ kind, table })));
+    }
+  }
+  const walked = new Set<string>();
+  while (starts.length > 0) {
+    const from = starts.pop()!;
+    for (const { action, write } of foreignKeyActions(state, from)) {
+      const key = `${write.kind}:${tableKey(write.table)}`;
+      if (walked.has(key)) {
+        continue;
+      }
+      walked.add(key);
+      const child = met.tableOf?.(write.table);
+      if (write.kind === "update" && child !== undefined) {
+        onRows(child, new Set(action === "SET DEFAULT" ? write.columns : []));
+      }
+      starts.push(write);
+    }
+  }
+  return calls;
+};
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
  * the statement reads and writes: "every table" for both when a name does not resolve. Not
  * modeled: writes by triggers and by foreign-key actions, inheritance and partitions.
- * `onRead` is told each relation of a `FROM`, for the uses of externals.
+ * `onRead` is told each relation of a `FROM`, for the uses of externals. `routine` is the routine
+ * whose `BEGIN ATOMIC` body holds the statement: its arguments are the outermost scope level.
+ * `rows` are the `OLD` and `NEW` rows of the rule whose action the statement is.
  */
 export const resolveDataStatement = (
   state: Structure,
   temporaries: Temporaries,
   statement: DataStatement,
   onRead?: (identity: TableIdentity) => void,
+  routine?: NameReads["arguments"],
+  rows?: NameReads["rows"],
 ): DataResolution => {
   const refusals: DataRefusal[] = [];
   // The partition trees of the structure and of the temporary tables (ADR 0056 Decision 5.10).
@@ -260,6 +500,8 @@ export const resolveDataStatement = (
   });
   const statementReads = collector();
   const { columns: readColumns, tables: readTables } = statementReads;
+  /** The queries of the plain views the statement reads, recursively. */
+  const followed: unknown[] = [];
   let opaque = false;
   let partReadsEvery = false;
   let scope: NodeScope = { entries: [] };
@@ -344,6 +586,9 @@ export const resolveDataStatement = (
       },
       columns,
       {
+        // The statement's own nodes see the arguments; a view it follows does not.
+        ...(outer && routine !== undefined ? { arguments: routine } : {}),
+        ...(outer && rows !== undefined ? { rows } : {}),
         entries,
         ...(from === undefined ? {} : { from }),
         ...(lazyFrom ? { lazyFrom: true as const } : {}),
@@ -361,6 +606,10 @@ export const resolveDataStatement = (
           const view = state.views.get(tableKey(relation));
           if (view !== undefined && !into.views.has(tableKey(relation))) {
             into.views.add(tableKey(relation));
+            // Reading a materialized view runs no query.
+            if (into === statementReads && !isMaterialized(view)) {
+              followed.push(view.query);
+            }
             reads(view.query, { entries: [] }, false, into);
           }
         },
@@ -390,12 +639,25 @@ export const resolveDataStatement = (
     verb: (identity: TableIdentity) => string,
     writable = false,
   ): Target => {
-    const temporary = temporaryOf(temporaries, named.schema, named.name)?.table;
+    const found = temporaryOf(temporaries, named.schema, named.name);
+    const temporary = found?.table;
     const identity =
       temporary === undefined
         ? relationIdentity(named.schema, named.name)
         : { name: named.name, schema: temporarySchema };
     const key = tableKey(identity);
+    if (found?.view === true && writable) {
+      // A temporary view is outside the structure: its write path is not modelled yet.
+      refusals.push({
+        identity,
+        refusal: {
+          code: NotModelledYet,
+          reason: "writes through a temporary view are not supported yet",
+        },
+        verb: verb(identity),
+      });
+      return { identity, table: undefined };
+    }
     const table = temporary ?? state.relations.get(key) ?? externalTable(state, key);
     if (table === undefined) {
       const found = state.views.get(key);
@@ -495,12 +757,27 @@ export const resolveDataStatement = (
     operations: readonly ViewOperation[],
     written: readonly string[],
     merge = false,
+    /** The view columns each `INSERT` lists, when known. */
+    inserts: readonly (readonly string[])[] = [],
   ) => {
     const own = entryOf(place, alias);
-    const path = viewPath(state, columns, place.identity, operations, written, merge);
+    const path = viewPath(state, columns, place.identity, operations, written, merge, {
+      inserts,
+    });
     if (path._tag !== "Table") {
       if (path._tag === "Refused") {
         viewRefused = { identity: place.identity, refusal: path.refusal, verb };
+      } else if (path._tag === "Rule" && tableKey(path.on) !== tableKey(place.identity)) {
+        // The rules of a view an automatic update reaches rewrite that update (ADR 0061 Decision
+        // 4.1); the model rewrites a statement by the rules of the relation it names only.
+        viewRefused = {
+          identity: place.identity,
+          refusal: {
+            code: NotModelledYet,
+            reason: `the rules of view ${labelOf(path.on)} apply to it through the automatically updatable view ${labelOf(place.identity)}, and that rewrite is not modelled yet`,
+          },
+          verb,
+        };
       }
       return { own, path };
     }
@@ -516,6 +793,8 @@ export const resolveDataStatement = (
         (column) => from.find((item) => item.base === column.name)?.name ?? "\u0000",
       );
     const filters: ViewFilter[] = [];
+    const checks: ViewCheck[] = [];
+    const defaults = new Map<string, Constraint>();
     for (const level of path.levels.toReversed()) {
       const from = level.names.map((name, at) => ({ ...row[at]!, name }));
       const entry: Entry = {
@@ -526,12 +805,16 @@ export const resolveDataStatement = (
         ...(level.from.alias === undefined ? { schema: below.schema! } : {}),
       };
       if (level.where !== undefined) {
-        filters.push({
+        const filter: ViewFilter = {
           alias: entry.name,
           columnAliases: aliases(from),
           condition: level.where,
           scope: { entries: [entry] },
-        });
+        };
+        filters.push(filter);
+        if (level.checked) {
+          checks.push({ ...filter, view: level.identity });
+        }
       }
       row = level.outputs.map((output) => {
         const found = output.at === undefined ? undefined : from[output.at];
@@ -541,6 +824,14 @@ export const resolveDataStatement = (
           reads: found?.reads ?? ownReads(output.expression, { entries: [entry] }),
         };
       });
+      // A higher view's default comes first: it fills the column before the views under it see it.
+      const own = viewDefaults(state.views.get(tableKey(level.identity))!);
+      for (const { base, name } of row) {
+        const found = name === undefined ? undefined : own[name];
+        if (base !== undefined && found !== undefined) {
+          defaults.set(base, found);
+        }
+      }
       below = level.identity;
     }
     const through = new Map(
@@ -555,7 +846,9 @@ export const resolveDataStatement = (
         _tag: "Table" as const,
         alias: alias ?? place.identity.name,
         baseName,
+        checks,
         columnAliases: aliases(row),
+        defaults,
         filters,
         levels: path.levels,
       },
@@ -827,6 +1120,7 @@ export const resolveDataStatement = (
           : {}),
       },
       onRead,
+      routine,
     );
     refusals.push(...inner.refusals);
     opaque ||= inner.opaque;
@@ -877,17 +1171,23 @@ export const resolveDataStatement = (
           ? (place.view ?? []).slice(0, count).map((name) => name ?? "?column?")
           : [];
       const declared = columnNames(place);
+      const isDeclared = (name: string) => declared?.includes(name) !== false;
+      // Without a known count, no column is certainly written or omitted.
+      const insertList = statement.defaultValues
+        ? []
+        : (listed ?? (count === undefined ? undefined : positional));
       const throughTo = place.isView
         ? throughView(
             place,
             where,
             statement.alias,
             ["insert"],
-            // Without a known count, no column is certainly written.
             [
-              ...(listed ?? (count === undefined ? [] : positional)),
+              ...(insertList ?? []),
               ...assignedColumns(onConflict?.update?.assignments ?? []).map((item) => item.column),
-            ].filter((name) => declared?.includes(name) !== false),
+            ].filter(isDeclared),
+            false,
+            insertList === undefined ? [] : [insertList.filter(isDeclared)],
           )
         : undefined;
       let inserting = statement;
@@ -1076,6 +1376,7 @@ export const resolveDataStatement = (
         : statement;
       const insertedBy = ({ whens }: Merge) =>
         whens.flatMap(({ action }) => (action._tag === "MergeInsert" ? [action] : []));
+      const isDeclared = (name: string) => declared?.includes(name) !== false;
       const throughTo =
         place.isView && operations.length > 0
           ? throughView(
@@ -1088,8 +1389,16 @@ export const resolveDataStatement = (
                 ...insertedBy(listed).flatMap((action) => action.columns ?? []),
               ]
                 .map((item) => item.column)
-                .filter((name) => declared?.includes(name) !== false),
+                .filter(isDeclared),
               true,
+              // `INSERT DEFAULT VALUES` lists none; values without a known column list say nothing.
+              insertedBy(listed).flatMap((action) =>
+                action.columns
+                  ? [action.columns.map((item) => item.column).filter(isDeclared)]
+                  : action.values
+                    ? []
+                    : [[]],
+              ),
             )
           : undefined;
       let merging = statement;
@@ -1211,6 +1520,42 @@ export const resolveDataStatement = (
       }
       break;
     }
+    case "RefreshMaterializedView": {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const view = state.views.get(key);
+      const verb = `REFRESH MATERIALIZED VIEW ${labelOf(identity)}`;
+      const temporary = temporaryOf(temporaries, statement.schema, statement.name);
+      if (view === undefined || !isMaterialized(view) || temporary !== undefined) {
+        refusals.push({
+          identity,
+          refusal:
+            view === undefined &&
+            holderOfName(state, identity) === undefined &&
+            temporary === undefined
+              ? {
+                  code: "UndeclaredView",
+                  missing: key,
+                  reason: `materialized view ${labelOf(identity)} is not declared by an earlier statement`,
+                }
+              : {
+                  code: "WrongObjectKind",
+                  // PostgreSQL: a table passes the maintenance check and is refused as not a
+                  // materialized view; any other relation is neither (`RangeVarCallbackMaintainsTable`).
+                  reason: `"${identity.name}" is not a ${
+                    state.relations.has(key) || (temporary !== undefined && temporary.view !== true)
+                      ? "materialized view"
+                      : "table or materialized view"
+                  }`,
+                },
+          verb,
+        });
+      } else if (statement.withData !== false) {
+        // The stored query runs; with `WITH NO DATA` nothing is read.
+        resolveNodes(undefined, verb, [view.query], { entries: [] });
+      }
+      break;
+    }
     case "LockTable": {
       const identity =
         temporaryOf(temporaries, statement.schema, statement.name) === undefined
@@ -1259,16 +1604,113 @@ export const resolveDataStatement = (
       }
     }
   }
+  // Row security (ADR 0061 Decision 12.2): the policies of each enabled table the statement reads
+  // or matches join its reads and calls; `rowSecurity` tells the flows what filters the rows.
+  const rowSecurity = new Map<string, RowSecurity>();
+  const policyCalls: unknown[] = [];
+  {
+    const run = viewWrite?._tag === "Table" ? viewWrite.statement : statement;
+    const targetKey = target === undefined ? undefined : tableKey(target);
+    const targetRead = [...readColumns.values()].some((item) => tableKey(item.table) === targetKey);
+    const matching = (): ReadonlySet<PolicyOn> => {
+      const commands = new Set<PolicyOn>();
+      // The statement reads existing rows where it names a column, returns rows or upserts.
+      if (targetRead || ("returning" in run && run.returning !== undefined)) {
+        commands.add("select");
+      }
+      if (run._tag === "Insert") {
+        commands.add("insert");
+        if (run.onConflict !== undefined) {
+          commands.add("select");
+          if (run.onConflict.update !== undefined) {
+            commands.add("update");
+          }
+        }
+      } else if (run._tag === "Update") {
+        commands.add("update");
+      } else if (run._tag === "Delete") {
+        commands.add("delete");
+      } else if (run._tag === "Merge") {
+        // `MERGE` reads its target.
+        commands.add("select");
+        for (const { action } of run.whens) {
+          commands.add(
+            action._tag === "MergeInsert"
+              ? "insert"
+              : action._tag === "MergeUpdate"
+                ? "update"
+                : "delete",
+          );
+        }
+      }
+      return commands;
+    };
+    const done = new Set<string>();
+    const pending = [...readTables.keys(), ...(targetKey === undefined ? [] : [targetKey])];
+    while (pending.length > 0) {
+      const key = pending.pop()!;
+      const table = state.relations.get(key);
+      if (done.has(key) || table === undefined || !hasRowSecurity(table)) {
+        done.add(key);
+        continue;
+      }
+      done.add(key);
+      const own = tableEntry(table);
+      /** What the `USING` of `commands`' policies read; every part joins the statement's reads. */
+      const policiesRead = (commands: ReadonlySet<PolicyOn>) => {
+        const filter = collector();
+        for (const policy of policiesFor(state.policies?.values(), table.identity, commands)) {
+          const { check, using } = policy.definition as Readonly<Record<string, unknown>>;
+          for (const part of [using, check]) {
+            if (part !== undefined) {
+              policyCalls.push(part);
+              reads(part, { entries: [own] }, false, statementReads);
+            }
+          }
+          if (using !== undefined) {
+            reads(using, { entries: [own] }, false, filter);
+          }
+        }
+        return [...filter.columns.values()];
+      };
+      const isTarget =
+        key === targetKey &&
+        (run._tag === "Insert" ||
+          run._tag === "Update" ||
+          run._tag === "Delete" ||
+          run._tag === "Merge");
+      const select = policiesRead(new Set<PolicyOn>(["select"]));
+      const info: RowSecurity = { matched: isTarget ? policiesRead(matching()) : select, select };
+      rowSecurity.set(key, info);
+      for (const below of treeDescendantKeys(tree, key)) {
+        if (!rowSecurity.has(below)) {
+          rowSecurity.set(below, info);
+        }
+      }
+      pending.push(...readTables.keys());
+    }
+  }
   const unknown = refusals.length > 0 || partReadsEvery;
+  const calls = [
+    ...policyCalls,
+    ...runCalls(state, statement, {
+      followed,
+      ...(viewWrite?._tag === "Table"
+        ? { onBase: viewWrite.statement, viewDefaults: viewWrite.defaults }
+        : {}),
+      tableOf: (identity) =>
+        identity.schema === temporarySchema
+          ? temporaries.get(identity.name)?.table
+          : state.relations.get(tableKey(identity)),
+      written: writes,
+    }),
+    viewWrite?._tag === "Table" ? viewWrite.levels : undefined,
+  ];
   // An `INSTEAD OF` trigger may write anything.
   const unbounded =
-    viewWrite?._tag === "Trigger" ||
-    partWrites.every ||
-    callsVolatileDeclared(
-      [statement, viewWrite?._tag === "Table" ? viewWrite.levels : undefined],
-      state,
-    );
+    viewWrite?._tag === "Trigger" || partWrites.every || callsVolatileDeclared(calls, state);
   return {
+    calls,
     facts: {
       kind,
       overwrites:
@@ -1293,6 +1735,7 @@ export const resolveDataStatement = (
     opaque,
     readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    rowSecurity,
     ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({
       entries: [],

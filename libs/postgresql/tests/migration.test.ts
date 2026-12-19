@@ -18,7 +18,9 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
+import type { Query } from "../src/codecs/query/types.ts";
 import {
+  canonicalDatabaseSchema,
   columnDefinition,
   dialect,
   encodeMigration,
@@ -38,6 +40,8 @@ import {
 } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
 import { typeConversion } from "../src/migration/type-change.ts";
+import { viewInPlace } from "../src/migration/view-changes.ts";
+import { queryResultTypes } from "../src/model/query-result-types.ts";
 import {
   caseModel,
   caseResolutions,
@@ -171,6 +175,8 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
+  // No catalog extension is not relocatable: `extension-migrations.test.ts` injects one.
+  "UnsupportedExtensionChange",
 ];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {
@@ -195,10 +201,6 @@ for (const name of cases) {
       expectedOf(name),
     );
     for (const item of result.failure.diagnostics) {
-      // ADR 0026 Decision 5 fixes this message, which offers no remedy.
-      if (item.code === "UnsupportedExtensionChange") {
-        continue;
-      }
       // ADR 0028 Decision 4 fixes this message, whose remedy is its second sentence.
       if (item.code.startsWith("UnsupportedEnumValue")) {
         assert.match(item.message, /\. Declare the wanted values under a new type name: /);
@@ -456,7 +458,7 @@ test("phases 4 and 12: index changes of a surviving table drop before creating",
   assertOrder(sql, ["DROP INDEX public.j", "CREATE INDEX i"]);
 });
 
-test("a replaced view is dropped and created, with the views that read it", () => {
+test("a view that appends a column is replaced in place, the views that read it kept", () => {
   const sql = sqlOf(
     `CREATE TABLE t (a integer, b integer); CREATE VIEW v AS SELECT a FROM t;
      CREATE VIEW w AS SELECT a FROM v; CREATE VIEW x AS SELECT b FROM t`,
@@ -464,12 +466,8 @@ test("a replaced view is dropped and created, with the views that read it", () =
      CREATE VIEW w AS SELECT a FROM v; CREATE VIEW x AS SELECT b FROM t`,
   );
   assert.deepEqual(statements(sql), [
-    "DROP VIEW public.w;",
-    "DROP VIEW public.v;",
-    "CREATE VIEW public.v AS SELECT a, b FROM public.t;",
-    "CREATE VIEW public.w AS SELECT a FROM public.v;",
+    "CREATE OR REPLACE VIEW public.v AS SELECT a, b FROM public.t;",
   ]);
-  assert.doesNotMatch(sql, /CREATE OR REPLACE/);
 });
 
 // ---------------------------------------------------------------------------
@@ -1886,6 +1884,80 @@ test("a changed materialized view query is a drop and a create, with its readers
   assert.doesNotMatch(sql, /CREATE OR REPLACE/);
 });
 
+const matview = (extra: string, query = "SELECT a, b FROM t") =>
+  `CREATE TABLE t (a integer, b text);
+   CREATE MATERIALIZED VIEW m ${extra.startsWith("WITH") ? `${extra} ` : ""}AS ${query};
+   ${extra.startsWith("WITH") ? "" : extra}`;
+
+test("the indexes and properties of a materialized view change in place (ADR 0061 Decision 5)", () => {
+  const plain = matview("");
+  const indexed = matview(
+    "CREATE INDEX m_a ON m (a); CREATE UNIQUE INDEX m_b ON m (b); COMMENT ON INDEX m_b IS 'one';",
+  );
+  assert.deepEqual(statements(sqlOf(plain, indexed)), [
+    "CREATE INDEX m_a ON public.m (a);",
+    "CREATE UNIQUE INDEX m_b ON public.m (b);",
+    "COMMENT ON INDEX public.m_b IS 'one';",
+  ]);
+  assert.deepEqual(statements(sqlOf(indexed, plain)), [
+    "DROP INDEX public.m_a;",
+    "DROP INDEX public.m_b;",
+  ]);
+  // A changed index is dropped and created, or altered when only its properties differ.
+  const changed = matview(
+    "CREATE UNIQUE INDEX m_a ON m (a); CREATE UNIQUE INDEX m_b ON m (b) WITH (fillfactor = 70);",
+  );
+  assert.deepEqual(statements(sqlOf(indexed, changed)), [
+    "DROP INDEX public.m_a;",
+    "CREATE UNIQUE INDEX m_a ON public.m (a);",
+    "ALTER INDEX public.m_b SET (fillfactor = 70);",
+    "COMMENT ON INDEX public.m_b IS NULL;",
+  ]);
+  // Properties, and the clustering that names an index of the same migration.
+  const withProperties = `${matview("WITH (fillfactor = 70)")}
+    CREATE INDEX m_a ON m (a);
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a;
+    ALTER MATERIALIZED VIEW m ALTER COLUMN b SET STATISTICS 200;`;
+  const sql = sqlOf(plain, withProperties);
+  assert.deepEqual(statements(sql), [
+    "ALTER MATERIALIZED VIEW public.m SET (fillfactor = 70);",
+    "ALTER MATERIALIZED VIEW public.m ALTER COLUMN b SET STATISTICS 200;",
+    "CREATE INDEX m_a ON public.m (a);",
+    "ALTER MATERIALIZED VIEW public.m CLUSTER ON m_a;",
+  ]);
+  assert.doesNotMatch(sql, /DROP|WARNING/);
+  // A removed property is written as its default, and a clustering index that goes is released first.
+  assert.deepEqual(statements(sqlOf(withProperties, plain)), [
+    "ALTER MATERIALIZED VIEW public.m SET WITHOUT CLUSTER;",
+    "DROP INDEX public.m_a;",
+    "ALTER MATERIALIZED VIEW public.m RESET (fillfactor);",
+    "ALTER MATERIALIZED VIEW public.m ALTER COLUMN b SET STATISTICS DEFAULT;",
+  ]);
+});
+
+test("a materialized view that is created again gets its indexes, properties and comments again", () => {
+  const properties = `WITH (fillfactor = 70)`;
+  const rest = `CREATE INDEX m_a ON m (a); COMMENT ON INDEX m_a IS 'by a';
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a;
+    ALTER MATERIALIZED VIEW m ALTER COLUMN a SET STATISTICS 100;
+    COMMENT ON MATERIALIZED VIEW m IS 'the view';`;
+  const reader = "CREATE MATERIALIZED VIEW n AS SELECT a FROM m; CREATE INDEX n_a ON n (a);";
+  const before = `${matview(properties).replace("AS SELECT a, b FROM t;", `AS SELECT a, b FROM t; ${rest} ${reader}`)}`;
+  const after = before.replace("SELECT a, b FROM t;", "SELECT a, b, a + 1 AS c FROM t;");
+  const sql = sqlOf(before, after);
+  assert.deepEqual(statements(sql), [
+    "DROP MATERIALIZED VIEW public.n;",
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m WITH (fillfactor = 70) AS SELECT a, b, a + 1 AS c FROM public.t;",
+    "CREATE INDEX m_a ON public.m (a);",
+    "ALTER MATERIALIZED VIEW public.m CLUSTER ON m_a, ALTER COLUMN a SET STATISTICS 100;",
+    "CREATE MATERIALIZED VIEW public.n AS SELECT a FROM public.m;",
+    "CREATE INDEX n_a ON public.n (a);",
+    "COMMENT ON MATERIALIZED VIEW public.m IS 'the view';",
+    "COMMENT ON INDEX public.m_a IS 'by a';",
+  ]);
+});
+
 test("a change between plain and materialized drops one kind and creates the other", () => {
   const table = "CREATE TABLE t (a integer)";
   const plain = `${table}; CREATE VIEW m AS SELECT a FROM t`;
@@ -2740,4 +2812,590 @@ test("a parent's column added before the child's own columns is refused as a pos
     diagnostics.map(({ code }) => code),
     ["UnsupportedColumnPosition"],
   );
+});
+
+// ---------------------------------------------------------------------------
+// Schemas and sequences (PGO-03-6, ADR 0061 Decisions 2.3, 2.5 and 6.2).
+
+test("schemas: a new schema is created, then given its owner; a changed owner is OWNER TO", () => {
+  assert.deepEqual(statements(sqlOf("", "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_monitor")), [
+    "CREATE SCHEMA s;",
+    "ALTER SCHEMA s OWNER TO pg_monitor;",
+  ]);
+  const owned = "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_monitor";
+  assert.deepEqual(statements(sqlOf("CREATE SCHEMA s", owned)), [
+    "ALTER SCHEMA s OWNER TO pg_monitor;",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(owned, "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_read_all_data")),
+    ["ALTER SCHEMA s OWNER TO pg_read_all_data;"],
+  );
+  assert.deepEqual(statements(sqlOf(owned, "CREATE SCHEMA s")), [
+    "ALTER SCHEMA s OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(statements(sqlOf("", "ALTER SCHEMA public OWNER TO pg_monitor")), [
+    "ALTER SCHEMA public OWNER TO pg_monitor;",
+  ]);
+});
+
+test("sequences: a created sequence is owned after its creation and persistence; an owner changes in place", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "",
+        "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED; ALTER SEQUENCE s OWNER TO pg_monitor",
+      ),
+    ),
+    [
+      "CREATE SEQUENCE public.s AS BIGINT;",
+      "ALTER SEQUENCE public.s SET UNLOGGED;",
+      "ALTER SEQUENCE public.s OWNER TO pg_monitor;",
+    ],
+  );
+  const owned = "CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO pg_monitor";
+  assert.deepEqual(statements(sqlOf("CREATE SEQUENCE s", owned)), [
+    "ALTER SEQUENCE public.s OWNER TO pg_monitor;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned, "CREATE SEQUENCE s")), [
+    "ALTER SEQUENCE public.s OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("schemas: a schema whose tables are all answered rename is ALTER SCHEMA RENAME", () => {
+  const before =
+    "CREATE SCHEMA a; CREATE TABLE a.t (id serial PRIMARY KEY); CREATE VIEW a.v AS SELECT id FROM a.t";
+  const after =
+    "CREATE SCHEMA b; CREATE TABLE b.t (id serial PRIMARY KEY); CREATE VIEW b.v AS SELECT id FROM b.t";
+  const { sql } = resolvedCase(before, after, { "a.t": { action: "rename", target: "b.t" } });
+  assert.deepEqual(statements(sql), ["ALTER SCHEMA a RENAME TO b;"]);
+  // The owner and the comment are compared as usual.
+  const owned = resolvedCase(
+    before,
+    `${after}; ALTER SCHEMA b OWNER TO pg_monitor; COMMENT ON SCHEMA b IS 'x'`,
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  assert.deepEqual(statements(owned.sql), [
+    "ALTER SCHEMA a RENAME TO b;",
+    "ALTER SCHEMA b OWNER TO pg_monitor;",
+    "COMMENT ON SCHEMA b IS 'x';",
+  ]);
+});
+
+test("schemas: a rename that fails a condition keeps today's lowering", () => {
+  const before = "CREATE SCHEMA a; CREATE TABLE a.t (id integer PRIMARY KEY)";
+  // (ii) The table is not answered rename: it is dropped and created.
+  assert.ok(
+    !statements(sqlOf(before, "CREATE SCHEMA b; CREATE TABLE b.t (id integer PRIMARY KEY)")).some(
+      (item) => item.startsWith("ALTER SCHEMA"),
+    ),
+  );
+  // (ii) The table is renamed to another name.
+  const renamed = resolvedCase(
+    before,
+    "CREATE SCHEMA b; CREATE TABLE b.u (id integer PRIMARY KEY)",
+    {
+      "a.t": { action: "rename", target: "b.u" },
+    },
+  );
+  assert.ok(!statements(renamed.sql).some((item) => item.startsWith("ALTER SCHEMA")));
+  assert.ok(statements(renamed.sql).includes("ALTER TABLE a.t SET SCHEMA b;"));
+  // (iii) A view of the schema changes its definition.
+  const changed = resolvedCase(
+    `${before}; CREATE VIEW a.v AS SELECT id FROM a.t`,
+    "CREATE SCHEMA b; CREATE TABLE b.t (id integer PRIMARY KEY); CREATE VIEW b.v AS SELECT id + 1 AS id FROM b.t",
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  assert.ok(!statements(changed.sql).some((item) => item.startsWith("ALTER SCHEMA")));
+  // (i) Two schemas are removed.
+  assert.ok(
+    !statements(
+      sqlOf(
+        "CREATE SCHEMA a; CREATE SCHEMA c; CREATE SEQUENCE a.s",
+        "CREATE SCHEMA b; CREATE SEQUENCE b.s",
+      ),
+    ).some((item) => item.startsWith("ALTER SCHEMA")),
+  );
+});
+
+test("schemas: a sequence moved to another schema is dropped and created, or follows its table", () => {
+  const moved = resolvedCase(
+    "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE a.t (id serial PRIMARY KEY)",
+    "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE b.t (id serial PRIMARY KEY)",
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  // The owned sequence follows the table's SET SCHEMA: no statement of its own.
+  assert.deepEqual(statements(moved.sql), ["ALTER TABLE a.t SET SCHEMA b;"]);
+});
+
+test("a target without public is refused with the history table's reason", () => {
+  const before = modelOf("");
+  const after = {
+    ...before,
+    namespaces: (before.namespaces ?? []).filter((item) => item.name !== "public"),
+  };
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result));
+  assert.ok(
+    result.failure.message.includes(
+      "Namespace public holds the migration history table and cannot be dropped; keep public in the schema",
+    ),
+    result.failure.message,
+  );
+});
+
+test("canonical: the owner of a schema or a sequence is not live state, the persistence is", () => {
+  const model = modelOf(
+    "CREATE SCHEMA s AUTHORIZATION pg_monitor; CREATE SEQUENCE s.q; ALTER SEQUENCE s.q SET UNLOGGED; ALTER SEQUENCE s.q OWNER TO pg_monitor",
+  );
+  const canonical = Effect.runSync(canonicalDatabaseSchema(model));
+  assert.deepEqual(canonical.namespaces?.find((item) => item.name === "s")?.options, {});
+  assert.deepEqual(canonical.sequences?.[0]?.definition["unlogged"], true);
+  assert.equal(canonical.sequences?.[0]?.definition["postgresql:owner"], undefined);
+});
+
+const itemTable = "CREATE TABLE item (id integer PRIMARY KEY, name text, price integer);";
+
+test("views: option and default changes are made in place, never by a drop (ADR 0061 Decision 3)", () => {
+  const sql = sqlOf(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; CREATE VIEW w AS SELECT id FROM v`,
+    `${itemTable} CREATE VIEW v WITH (security_invoker = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN id SET DEFAULT 0; CREATE VIEW w AS SELECT id FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER VIEW public.v SET (security_invoker = true);",
+    "ALTER VIEW public.v RESET (security_barrier);",
+    "ALTER VIEW public.v ALTER id SET DEFAULT 0;",
+    "ALTER VIEW public.v ALTER name DROP DEFAULT;",
+  ]);
+});
+
+test("views: a query that keeps the columns and appends some is replaced, its readers kept", () => {
+  const sql = sqlOf(
+    `${itemTable} CREATE VIEW v AS SELECT id FROM item; CREATE VIEW w AS SELECT id FROM v`,
+    `${itemTable} CREATE VIEW v AS SELECT id, name FROM item; CREATE VIEW w AS SELECT id FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "CREATE OR REPLACE VIEW public.v AS SELECT id, name FROM public.item;",
+  ]);
+});
+
+test("views: a kept column the typer cannot type means drop and create, in both directions", () => {
+  // Replay refuses an untyped view column, so the model is edited: the cast of the first column
+  // of a replayed view is rewritten from text to regclass.
+  const typed = modelOf(`${itemTable} CREATE VIEW v AS SELECT id, name FROM item`);
+  const cast = modelOf(
+    `${itemTable} CREATE VIEW v AS SELECT 'public.item'::text AS id, name FROM item`,
+  );
+  const untyped = structuredClone(cast);
+  const viewOf = (model: DatabaseSchema) => {
+    const view = model.views?.[0];
+    assert.ok(view);
+    return view;
+  };
+  const column = (viewOf(untyped).query as any).body.columns[0].expression;
+  assert.equal(column.type.name, "text");
+  column.type.name = "regclass";
+  assert.equal(
+    queryResultTypes(viewOf(untyped).query as unknown as Query, untyped)?.[0]?.type,
+    "untyped",
+  );
+  const directions: readonly (readonly [DatabaseSchema, DatabaseSchema])[] = [
+    [untyped, typed],
+    [typed, untyped],
+  ];
+  for (const [before, after] of directions) {
+    assert.equal(
+      Effect.runSync(viewInPlace(viewOf(before), viewOf(after), { after, before }, new Set())),
+      undefined,
+    );
+    // Lowering refuses the model up front (`fromDatabaseSchema` reparses the emitted view), so no
+    // DROP and CREATE is emitted.
+    const result = lower(upMigration(before, after), before, after);
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof EncodeError);
+  }
+});
+
+test("views: a query that breaks the column rules is dropped and created with its dependents", () => {
+  for (const query of [
+    "SELECT name, id FROM item",
+    "SELECT id AS key FROM item",
+    "SELECT 1 AS id",
+  ]) {
+    const sql = sqlOf(
+      `${itemTable} CREATE VIEW v AS SELECT id, name FROM item; CREATE VIEW w AS SELECT id FROM v`,
+      `${itemTable} CREATE VIEW v AS ${query}; CREATE VIEW w AS SELECT 1 AS id`,
+    );
+    assertOrder(sql, ["DROP VIEW public.v", "CREATE VIEW public.v"]);
+    assert.match(sql, /DROP VIEW public\.w/);
+  }
+});
+
+test("views: a view that a table change drops is created again with options and defaults", () => {
+  const { sql } = dropCase(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+    `${itemTable.replace("name text", "name varchar")} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+    [],
+  );
+  assert.deepEqual(
+    statements(sql).filter((line) => line.includes("VIEW")),
+    [
+      "DROP VIEW public.v;",
+      "CREATE VIEW public.v WITH (security_barrier = true) AS SELECT id, name FROM public.item;",
+      "ALTER VIEW public.v OWNER TO pg_monitor;",
+      "ALTER VIEW public.v ALTER name SET DEFAULT 'a';",
+    ],
+  );
+});
+
+test("views: the owner is set after the view, and a removed owner returns to the running role", () => {
+  const owned = `${itemTable} CREATE VIEW v AS SELECT id FROM item; ALTER VIEW v OWNER TO pg_monitor`;
+  const plain = `${itemTable} CREATE VIEW v AS SELECT id FROM item`;
+  assert.deepEqual(statements(sqlOf(plain, owned)), ["ALTER VIEW public.v OWNER TO pg_monitor;"]);
+  assert.deepEqual(statements(sqlOf(owned, plain)), ["ALTER VIEW public.v OWNER TO CURRENT_USER;"]);
+  assert.deepEqual(statements(sqlOf("", owned)).slice(-2), [
+    "CREATE VIEW public.v AS SELECT id FROM public.item;",
+    "ALTER VIEW public.v OWNER TO pg_monitor;",
+  ]);
+});
+
+test("canonical: a view keeps its options and column default presence, not its owner", () => {
+  const model = modelOf(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item WITH LOCAL CHECK OPTION;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+  );
+  const canonical = Effect.runSync(canonicalDatabaseSchema(model));
+  assert.deepEqual(canonical.views?.[0]?.options, {
+    "postgresql:checkOption": "local",
+    "postgresql:columnDefaults": { name: { kind: "Default", properties: {} } },
+    "postgresql:securityBarrier": true,
+  });
+});
+
+// Routines (ADR 0061 Decisions 2.5 and 7.8, PGO-06-7): ALTER, OR REPLACE or recreate.
+
+const routineBase = `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;`;
+
+test("a routine whose options only change is altered in place", () => {
+  const text = sqlOf(
+    routineBase,
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5 AS $$ SELECT $1 $$;`,
+  );
+  assert.deepEqual(statements(text), [
+    "ALTER FUNCTION public.f(INTEGER) STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5;",
+  ]);
+  const back = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE STRICT SECURITY DEFINER LEAKPROOF PARALLEL SAFE COST 5 AS $$ SELECT $1 $$;`,
+    routineBase,
+  );
+  assert.deepEqual(statements(back), [
+    "ALTER FUNCTION public.f(INTEGER) VOLATILE CALLED ON NULL INPUT SECURITY INVOKER NOT LEAKPROOF PARALLEL UNSAFE COST 100;",
+  ]);
+});
+
+test("a settings change uses SET, RESET and RESET ALL", () => {
+  const set = (list: string) =>
+    `CREATE FUNCTION f() RETURNS integer LANGUAGE sql ${list} AS $$ SELECT 1 $$;`;
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        set("SET work_mem = '1MB' SET statement_timeout = 5"),
+        set("SET statement_timeout = 7 SET search_path = public"),
+      ),
+    ),
+    [
+      "ALTER FUNCTION public.f() RESET work_mem SET statement_timeout TO 7 SET search_path TO public;",
+    ],
+  );
+  assert.deepEqual(statements(sqlOf(set("SET work_mem = '1MB'"), set(""))), [
+    "ALTER FUNCTION public.f() RESET ALL;",
+  ]);
+});
+
+test("a routine whose body changes is replaced, with every option it keeps written", () => {
+  const text = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE AS $$ SELECT $1 $$;`,
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT $1 + 1 $$;`,
+  );
+  assert.deepEqual(statements(text), [
+    "CREATE OR REPLACE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT $1 + 1 $$;",
+  ]);
+});
+
+test("a routine whose result changes is dropped and created", () => {
+  const text = sqlOf(
+    routineBase,
+    `CREATE FUNCTION f(integer) RETURNS bigint LANGUAGE sql SECURITY DEFINER AS $$ SELECT $1 $$;`,
+  );
+  assertOrder(text, ["DROP FUNCTION public.f(INTEGER)", "CREATE FUNCTION public.f(INTEGER)"]);
+  assert.ok(!text.includes("ALTER FUNCTION"));
+});
+
+test("a removed SUPPORT is replaced, as ALTER FUNCTION has no action for it", () => {
+  const support = `CREATE FUNCTION s(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = (option: string) =>
+    `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT ${option} AS 'generate_series_int4';`;
+  const text = sqlOf(`${support}${gs("SUPPORT s")}`, `${support}${gs("")}`);
+  assert.deepEqual(statements(text), [
+    "CREATE OR REPLACE FUNCTION public.gs(INTEGER, INTEGER) RETURNS SETOF INTEGER LANGUAGE internal STRICT AS $$generate_series_int4$$;",
+  ]);
+});
+
+test("a SUPPORT function is created before the function that names it, and dropped after it", () => {
+  const support = `CREATE FUNCTION s(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT SUPPORT s AS 'generate_series_int4';`;
+  assertOrder(sqlOf("", `${support}${gs}`), [
+    "CREATE FUNCTION public.s(INTERNAL)",
+    "CREATE FUNCTION public.gs(",
+  ]);
+  const drop = statements(sqlOf(`${support}${gs}`, ""));
+  assert.deepEqual(drop, [
+    "DROP FUNCTION public.gs(INTEGER, INTEGER), public.s(INTERNAL) RESTRICT;",
+  ]);
+});
+
+test("the owner is written after creation, and kept through a replacement", () => {
+  const owned = (role: string, body = "SELECT $1") =>
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ ${body} $$; ${role === "" ? "" : `ALTER FUNCTION f(integer) OWNER TO ${role};`}`;
+  assert.deepEqual(statements(sqlOf("", owned("alice"))), [
+    "CREATE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql AS $$ SELECT $1 $$;",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO alice;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned("bob"))), [
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO bob;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned(""))), [
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned("alice"), owned("alice", "SELECT $1 + 1"))), [
+    "CREATE OR REPLACE FUNCTION public.f(INTEGER) RETURNS INTEGER LANGUAGE sql AS $$ SELECT $1 + 1 $$;",
+  ]);
+  const both = sqlOf(owned("alice"), owned("bob", "SELECT $1 + 1"));
+  assertOrder(both, [
+    "CREATE OR REPLACE FUNCTION",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO bob",
+  ]);
+  assert.equal(emptyScript, sqlOf(owned("alice"), owned("alice")));
+});
+
+test("a recreated routine is given its owner again", () => {
+  const text = sqlOf(
+    `CREATE FUNCTION f(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$; ALTER FUNCTION f(integer) OWNER TO alice;`,
+    `CREATE FUNCTION f(integer) RETURNS bigint LANGUAGE sql AS $$ SELECT $1 $$; ALTER FUNCTION f(bigint) OWNER TO alice;`.replace(
+      "f(bigint)",
+      "f(integer)",
+    ),
+  );
+  assertOrder(text, [
+    "DROP FUNCTION public.f(INTEGER)",
+    "CREATE FUNCTION public.f(INTEGER)",
+    "ALTER FUNCTION public.f(INTEGER) OWNER TO alice",
+  ]);
+});
+
+test("procedures are created, altered, replaced and dropped as procedures", () => {
+  const p = (options: string, body = "SELECT v") =>
+    `CREATE PROCEDURE p(v integer) LANGUAGE sql ${options} AS $$ ${body} $$;`;
+  assert.deepEqual(statements(sqlOf("", p("SECURITY DEFINER"))), [
+    "CREATE PROCEDURE public.p(v INTEGER) LANGUAGE sql SECURITY DEFINER AS $$ SELECT v $$;",
+  ]);
+  assert.deepEqual(statements(sqlOf(p(""), p("SECURITY DEFINER SET work_mem = '1MB'"))), [
+    "ALTER PROCEDURE public.p(INTEGER) SECURITY DEFINER SET work_mem TO '1MB';",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(p("SECURITY DEFINER"), p("SECURITY DEFINER", "SELECT v + 1"))),
+    [
+      "CREATE OR REPLACE PROCEDURE public.p(v INTEGER) LANGUAGE sql SECURITY DEFINER AS $$ SELECT v + 1 $$;",
+    ],
+  );
+  assert.deepEqual(statements(sqlOf(p(""), "")), ["DROP PROCEDURE public.p(INTEGER) RESTRICT;"]);
+  assert.deepEqual(statements(sqlOf(`${p("")}${routineBase}`, "")), [
+    "DROP ROUTINE public.f(INTEGER), public.p(INTEGER) RESTRICT;",
+  ]);
+});
+
+test("a BEGIN ATOMIC routine is created after what its body reads, and dropped before it", () => {
+  const table = `CREATE TABLE t (a integer);`;
+  const helper = `CREATE FUNCTION h(integer) RETURNS integer LANGUAGE sql IMMUTABLE RETURN $1;`;
+  const routines = `CREATE FUNCTION g() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT sum(h(a)) FROM t; END;
+    CREATE PROCEDURE w(v integer) LANGUAGE sql BEGIN ATOMIC INSERT INTO t VALUES (v); END;`;
+  assertOrder(sqlOf("", `${table}${helper}${routines}`), [
+    "CREATE FUNCTION public.h(",
+    "CREATE TABLE public.t",
+    "CREATE FUNCTION public.g(",
+    "CREATE PROCEDURE public.w(",
+  ]);
+  assertOrder(sqlOf(`${table}${helper}${routines}`, `${helper}`), [
+    "DROP ROUTINE public.w(INTEGER), public.g()",
+    "DROP TABLE public.t",
+  ]);
+});
+
+test("a recreated SUPPORT function recreates the routines that name it", () => {
+  const support = (argument: string) =>
+    `CREATE FUNCTION s(${argument}internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';`;
+  const gs = `CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal STRICT SUPPORT s AS 'generate_series_int4';`;
+  const text = sqlOf(`${support("")}${gs}`, `${support("x ")}${gs}`);
+  assertOrder(text, [
+    "DROP FUNCTION public.gs(INTEGER, INTEGER), public.s(INTERNAL)",
+    "CREATE FUNCTION public.s(x INTERNAL)",
+    "CREATE FUNCTION public.gs(",
+  ]);
+});
+
+// Aggregates (ADR 0061 Decisions 2.5 and 9, PGO-07-5).
+
+const aggregateStep = `CREATE FUNCTION st(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT $1 + $2 $$;`;
+const aggregateOf = (options = "") =>
+  `CREATE AGGREGATE ag(integer) (SFUNC = st, STYPE = integer${options});`;
+
+test("an aggregate is created after its support function and dropped before it", () => {
+  assertOrder(sqlOf("", `${aggregateStep}${aggregateOf()}`), [
+    "CREATE FUNCTION public.st(",
+    "CREATE AGGREGATE public.ag(INTEGER) (SFUNC = public.st, STYPE = INTEGER)",
+  ]);
+  assertOrder(sqlOf(`${aggregateStep}${aggregateOf()}`, ""), [
+    "DROP AGGREGATE public.ag(INTEGER) RESTRICT",
+    "DROP FUNCTION public.st(INTEGER, INTEGER) RESTRICT",
+  ]);
+});
+
+test("an aggregate whose support function reads a table is late too, and replays", () => {
+  const reads = `CREATE TABLE t (a integer);
+CREATE FUNCTION s(integer, integer) RETURNS integer LANGUAGE sql RETURN (SELECT count(*) FROM t)::integer + $2;
+CREATE AGGREGATE ag(integer) (SFUNC = s, STYPE = integer);`;
+  const created = sqlOf("", reads);
+  assertOrder(created, [
+    "CREATE TABLE public.t",
+    "CREATE FUNCTION public.s(",
+    "CREATE AGGREGATE public.ag(INTEGER)",
+  ]);
+  assertOrder(sqlOf(reads, ""), [
+    "DROP AGGREGATE public.ag(INTEGER) RESTRICT",
+    "DROP FUNCTION public.s(",
+    "DROP TABLE public.t",
+  ]);
+  const replayed = Effect.runSync(
+    Effect.flatMap(dialect.parse(created), (ast) => dialect.toDatabaseSchema(ast)),
+  );
+  assert.deepEqual(Effect.runSync(diffStructures(dialect, replayed, modelOf(reads))).changes, []);
+});
+
+test("an aggregate is replaced in place, and its owner changed with ALTER AGGREGATE", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${aggregateStep}${aggregateOf()}`,
+        `${aggregateStep}${aggregateOf(", PARALLEL = SAFE")}`,
+      ),
+    ),
+    [
+      "CREATE OR REPLACE AGGREGATE public.ag(INTEGER) (SFUNC = public.st, STYPE = INTEGER, PARALLEL = SAFE);",
+    ],
+  );
+  const owned = `${aggregateStep}${aggregateOf()}ALTER AGGREGATE ag(integer) OWNER TO alice;`;
+  assert.deepEqual(statements(sqlOf(`${aggregateStep}${aggregateOf()}`, owned)), [
+    "ALTER AGGREGATE public.ag(INTEGER) OWNER TO alice;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned, `${aggregateStep}${aggregateOf()}`)), [
+    "ALTER AGGREGATE public.ag(INTEGER) OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("an aggregate whose kind changes is dropped and created", () => {
+  const ordered = `CREATE AGGREGATE ag(ORDER BY integer) (SFUNC = st, STYPE = integer, FINALFUNC = fin);`;
+  const finish = `CREATE FUNCTION fin(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;`;
+  assertOrder(sqlOf(`${aggregateStep}${aggregateOf()}`, `${aggregateStep}${finish}${ordered}`), [
+    "DROP AGGREGATE public.ag(INTEGER)",
+    "CREATE AGGREGATE public.ag(ORDER BY INTEGER)",
+  ]);
+});
+
+const eventSetup = `CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TABLE t (id integer);`;
+const eventTrigger = (name: string) =>
+  `CREATE EVENT TRIGGER ${name} ON ddl_command_end EXECUTE FUNCTION f();`;
+
+test("event triggers: state and owner are altered, anything else is dropped and created", () => {
+  const plain = `${eventSetup}${eventTrigger("a")}`;
+  assert.deepEqual(statements(sqlOf(plain, `${plain}ALTER EVENT TRIGGER a DISABLE;`)), [
+    "ALTER EVENT TRIGGER a DISABLE;",
+  ]);
+  assert.deepEqual(statements(sqlOf(`${plain}ALTER EVENT TRIGGER a ENABLE ALWAYS;`, plain)), [
+    "ALTER EVENT TRIGGER a ENABLE;",
+  ]);
+  const owned = `${plain}ALTER EVENT TRIGGER a OWNER TO admin;`;
+  assert.deepEqual(statements(sqlOf(plain, owned)), ["ALTER EVENT TRIGGER a OWNER TO admin;"]);
+  assert.deepEqual(statements(sqlOf(owned, plain)), [
+    "ALTER EVENT TRIGGER a OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(
+    statements(
+      sqlOf(plain, `${eventSetup}CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION f();`),
+    ),
+    ["DROP EVENT TRIGGER a;", "CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION public.f();"],
+  );
+  // A rebuilt event trigger keeps its state and owner.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        plain,
+        `${eventSetup}CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION f();ALTER EVENT TRIGGER a DISABLE;`,
+      ),
+    ).slice(-2),
+    [
+      "CREATE EVENT TRIGGER a ON sql_drop EXECUTE FUNCTION public.f();",
+      "ALTER EVENT TRIGGER a DISABLE;",
+    ],
+  );
+});
+
+test("event triggers are dropped first and created after the triggers and before comments", () => {
+  const before = `${eventSetup}${eventTrigger("gone")}`;
+  const after = `${eventSetup}CREATE TABLE u (id integer);
+CREATE TRIGGER u_touch AFTER INSERT ON u FOR EACH ROW EXECUTE FUNCTION touch();
+${eventTrigger("added")} COMMENT ON TABLE u IS 'u';`;
+  const text = sqlOf(before, after);
+  assertOrder(text, [
+    "DROP EVENT TRIGGER gone",
+    "CREATE TABLE public.u",
+    "CREATE TRIGGER u_touch",
+    "CREATE EVENT TRIGGER added",
+    "COMMENT ON TABLE",
+  ]);
+  assert.equal(statements(text)[0], "DROP EVENT TRIGGER gone;");
+});
+
+test("an event trigger that runs a recreated function is dropped first and created again", () => {
+  const before = modelOf(`${eventSetup}${eventTrigger("a")}`);
+  // The model of the new function is hand-made: SQL cannot say a function recreated in place.
+  const function_ = before.functions!.find((item) => item.name === "f")!;
+  const changed = {
+    ...function_,
+    definition: {
+      ...function_.definition,
+      returns: { ...(function_.definition["returns"] as object), setOf: true },
+    },
+  };
+  const after = {
+    ...before,
+    functions: before.functions!.map((item) => (item === function_ ? changed : item)),
+  };
+  const plan = Effect.runSync(
+    lowerMigration(
+      { procedures: [{ _tag: "ReplaceFunction", after: changed, before: function_ }] },
+      before,
+      after,
+    ),
+  );
+  assertOrder(Effect.runSync(encodeMigration(plan)), [
+    "DROP EVENT TRIGGER a",
+    "DROP FUNCTION public.f",
+    "CREATE FUNCTION public.f",
+    "CREATE EVENT TRIGGER a",
+  ]);
 });

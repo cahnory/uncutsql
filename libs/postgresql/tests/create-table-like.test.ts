@@ -193,6 +193,68 @@ test("each option copies what it names", () => {
   assert.deepEqual(statistics, copy(""));
 });
 
+const statisticsSource = `CREATE TABLE s (a integer, b integer, c text);
+CREATE STATISTICS s_ab ON a, b FROM s;
+CREATE STATISTICS (ndistinct) ON a, (b + 1) FROM s;
+ALTER STATISTICS s_ab SET STATISTICS 100;`;
+
+test("INCLUDING STATISTICS copies each statistics object with a derived name, kinds kept", () => {
+  const model = modelFor(`${statisticsSource} CREATE TABLE t (LIKE s INCLUDING STATISTICS);`);
+  const source = (model.statistics ?? []).filter((item) => item.target.name === "s");
+  const copied = (model.statistics ?? []).filter((item) => item.target.name === "t");
+  assert.deepEqual(
+    copied.map((item) => item.name),
+    ["t_a_b_stat", "t_a_expr_stat"],
+  );
+  assert.deepEqual(
+    copied.map((item) => item.identity),
+    [
+      { name: "t_a_b_stat", schema: "public" },
+      { name: "t_a_expr_stat", schema: "public" },
+    ],
+  );
+  // The target of the source is not copied; the other parts of the definition are the source's.
+  const sourceNamed = (name: string) => source.find((item) => item.name === name)?.definition;
+  assert.deepEqual(copied[0]?.definition, { columns: ["a", "b"] });
+  assert.deepEqual(copied[1]?.definition, sourceNamed("s_a_expr_stat"));
+  assert.deepEqual(copied[1]?.definition, {
+    columns: ["a"],
+    expressions: (sourceNamed("s_a_expr_stat") as { expressions: unknown }).expressions,
+    "postgresql:kinds": ["ndistinct"],
+  });
+});
+
+test("INCLUDING ALL copies statistics; EXCLUDING STATISTICS and EXCLUDING ALL copy none", () => {
+  const named = (sql: string) => (modelFor(sql).statistics ?? []).map((item) => item.name).sort();
+  const sourceOnly = ["s_a_expr_stat", "s_ab"];
+  assert.deepEqual(named(`${statisticsSource} CREATE TABLE t (LIKE s INCLUDING ALL);`), [
+    ...sourceOnly,
+    "t_a_b_stat",
+    "t_a_expr_stat",
+  ]);
+  assert.deepEqual(
+    named(`${statisticsSource} CREATE TABLE t (LIKE s EXCLUDING STATISTICS);`),
+    sourceOnly,
+  );
+  assert.deepEqual(
+    named(`${statisticsSource} CREATE TABLE t (LIKE s INCLUDING ALL EXCLUDING STATISTICS);`),
+    sourceOnly,
+  );
+  assert.deepEqual(
+    named(`${statisticsSource} CREATE TABLE t (LIKE s INCLUDING STATISTICS EXCLUDING ALL);`),
+    sourceOnly,
+  );
+});
+
+test("a copied statistics name that another statistics object has takes PostgreSQL's counter", () => {
+  const model = modelFor(
+    `${statisticsSource} CREATE TABLE u (x integer, y integer); CREATE STATISTICS t_a_b_stat ON x, y FROM u; CREATE TABLE t (LIKE s INCLUDING STATISTICS);`,
+  );
+  assert.ok(
+    model.statistics?.some((item) => item.name === "t_a_b_stat1" && item.target.name === "t"),
+  );
+});
+
 test("INCLUDING INDEXES names the keys and indexes for the new table", () => {
   const table = copy(" INCLUDING INDEXES");
   assert.deepEqual(

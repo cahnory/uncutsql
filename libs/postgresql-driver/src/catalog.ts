@@ -89,6 +89,11 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
       UNION ALL
+      SELECT 'statistics', n.nspname, s.stxname, NULL, ${description("pg_statistic_ext", "s.oid")}
+      FROM pg_statistic_ext s
+      JOIN pg_namespace n ON n.oid = s.stxnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
+      UNION ALL
       SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
       FROM pg_type t
       JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -102,7 +107,7 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'extension', n.nspname, e.extname, NULL, ${extensionComment("e")}
       FROM pg_extension e
       JOIN pg_namespace n ON n.oid = e.extnamespace
-      WHERE ${managedNamespace("n", scope)}
+      WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
     ) found
     WHERE comment IS NOT NULL
     ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
@@ -155,12 +160,13 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionOwned("pg_type", "t.oid")}
     GROUP BY n.nspname, t.typname
     ORDER BY 1, 2`,
-  // ADR 0026 Decision 6: the extensions of managed namespaces. Their members are not read.
+  // ADR 0026 Decision 6: the extensions of managed namespaces, and `plpgsql` (ADR 0061 Decision
+  // 13.4). Their members are not read.
   extensions: `
-    SELECT n.nspname AS schema, e.extname AS name, e.extversion AS version
+    SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)}
+    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
     ORDER BY e.extname`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
@@ -171,7 +177,12 @@ const queries = (scope: readonly string[]) => ({
       l.lanname AS language, p.prokind::text AS kind, p.provolatile::text AS volatility,
       p.proisstrict AS strict, p.prosecdef AS "securityDefiner", p.proleakproof AS leakproof,
       p.proparallel::text AS parallel, p.procost::text AS cost, p.prorows::text AS rows,
-      p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body
+      p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body,
+      p.probin AS "objectFile", pg_get_function_sqlbody(p.oid) AS "sqlBody",
+      (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.proname)
+        FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
+        WHERE s.oid = p.prosupport) AS support,
+      NULLIF(pg_get_userbyid(p.proowner), current_user) AS role
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
@@ -218,7 +229,11 @@ const queries = (scope: readonly string[]) => ({
           AND t.relname IN ${driverTables})
     ORDER BY 1, 2`,
   schemas: `
-    SELECT n.nspname AS name
+    -- The owner reads as absent when it is the running role, or the owner of a fresh public
+    -- schema (ADR 0061 Decision 2.3).
+    SELECT n.nspname AS name, CASE WHEN pg_get_userbyid(n.nspowner) = current_user
+        OR (n.nspname = 'public' AND pg_get_userbyid(n.nspowner) = 'pg_database_owner')
+        THEN NULL ELSE pg_get_userbyid(n.nspowner) END AS role
     FROM pg_namespace n
     WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
@@ -228,7 +243,8 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
       s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
       s.seqcache AS cache, s.seqcycle AS cycle,
-      o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn"
+      o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn",
+      NULLIF(pg_get_userbyid(c.relowner), current_user) AS role
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -245,11 +261,29 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
-  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments and the
-  // deferral options.
+  // ADR 0061 Decision 14.2: extended statistics. The terms are the columns and expressions as
+  // `pg_get_statisticsobjdef_columns` deparses them, the kinds the letters of `stxkind`, the target
+  // `stxstattarget` (NULL is the default) and the role the owner unless it is the running role.
+  statistics: `
+    SELECT n.nspname AS schema, s.stxname AS name, tn.nspname AS "tableSchema",
+      c.relname AS "table", pg_get_statisticsobjdef_columns(s.oid) AS terms,
+      array_to_string(s.stxkind, '') AS kinds, s.stxstattarget AS target,
+      NULLIF(pg_get_userbyid(s.stxowner), current_user) AS role
+    FROM pg_statistic_ext s
+    JOIN pg_namespace n ON n.oid = s.stxnamespace
+    JOIN pg_class c ON c.oid = s.stxrelid
+    JOIN pg_namespace tn ON tn.oid = c.relnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
+    ORDER BY 1, 2`,
+  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
+  // table and the deferral options; `extensions` are those the trigger depends on (type x).
   triggers: `
     SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
-      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled
+      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled,
+      (SELECT string_agg(e.extname, ', ' ORDER BY e.extname COLLATE "C")
+        FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid
+          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'x') AS extensions
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -257,7 +291,39 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
   views: `
-    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,
+      -- ADR 0061 Decision 3: the options and the column defaults of a view.
+      (SELECT string_agg(o, ', ' ORDER BY o COLLATE "C") FROM unnest(c.reloptions
+        || ARRAY(SELECT 'toast.' || t FROM pg_class tc, unnest(tc.reloptions) t
+          WHERE tc.oid = c.reltoastrelid)) o) AS options,
+      (SELECT string_agg(a.attname || ' ' || pg_get_expr(d.adbin, d.adrelid), ', ' ORDER BY a.attnum)
+        FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE d.adrelid = c.oid) AS defaults,
+      -- ADR 0061 Decision 5, Keys: the properties of a materialized view, none for a plain view.
+      CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
+        AS method,
+      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
+        WHERE s.oid = c.reltablespace) END AS tablespace,
+      CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
+        JOIN pg_class ci ON ci.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) END AS clustered,
+      CASE WHEN c.relkind = 'm' THEN NULLIF(pg_get_userbyid(c.relowner), current_user) END AS role,
+      CASE WHEN c.relkind = 'm' THEN (SELECT string_agg(e.extname, ', ' ORDER BY e.extname COLLATE "C")
+        FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'x') END AS extensions,
+      CASE WHEN c.relkind = 'm' THEN (SELECT string_agg(a.attname || ' '
+          || concat_ws(' ', CASE WHEN a.attstorage <> ty.typstorage THEN 'storage ' || a.attstorage::text END,
+            CASE a.attcompression WHEN 'p' THEN 'compression pglz' WHEN 'l' THEN 'compression lz4' END,
+            'statistics ' || a.attstattarget::text,
+            'options ' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C")
+              FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%')), '; ' ORDER BY a.attnum)
+        FROM pg_attribute a JOIN pg_type ty ON ty.oid = a.atttypid
+        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          AND (a.attstorage <> ty.typstorage OR a.attcompression IN ('p', 'l')
+            OR a.attstattarget IS NOT NULL
+            OR EXISTS (SELECT 1 FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%')))
+        END AS "columnProperties"
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${managedNamespace("n", scope)}

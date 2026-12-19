@@ -5,25 +5,29 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterFunctionStatement } from "./alter-function.ts";
 import type { AlterIndexStatement } from "./alter-index.ts";
+import type { AlterMaterializedViewStatement } from "./alter-materialized-view.ts";
+import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
+import type { AlterTrigger } from "./alter-trigger.ts";
+import type { AlterView } from "./alter-view.ts";
 import type { CommentOn } from "./comment.ts";
+import type { CreateAggregate } from "./create-aggregate.ts";
 import type {
   AlterCollation,
   CreateCollationStatement,
   DropCollation,
 } from "./create-collation.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
-import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
+import type { AlterExtension, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
-import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
-import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
 import type { AlterType, CreateType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
@@ -47,8 +51,12 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
+import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
 import type { Merge } from "./merge.ts";
+import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { WithClause } from "./query/types.ts";
+import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
+import type { AlterRuleRename, CreateRule, DropRule } from "./rule.ts";
 import type {
   Begin,
   Commit,
@@ -59,6 +67,7 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./session-data.ts";
+import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -86,12 +95,21 @@ class UnsupportedStatementError extends ParseError {
 export type Statement =
   | AlterCollation
   | AlterDomain
-  | AlterExtensionUpdate
+  | AlterExtension
+  | AlterFunctionStatement
   | AlterIndexStatement
+  | AlterMaterializedViewStatement
+  | AlterSchema
   | AlterSequence
   | AlterTable
   | AlterTableMoveAll
+  | AlterEventTrigger
+  | AlterPolicy
+  | AlterStatistics
+  | AlterRuleRename
+  | AlterTrigger
   | AlterType
+  | AlterView
   | Begin
   | CommentOn
   | Commit
@@ -101,6 +119,7 @@ export type Statement =
   | DropCollation
   | DropDomain
   | CreateExtension
+  | CreateAggregate
   | CreateFunction
   | CreateIndex
   | CreateSchema
@@ -108,15 +127,23 @@ export type Statement =
   | CreateTable
   | CreateTableAs
   | CreateTemporaryTable
+  | CreateEventTrigger
+  | CreatePolicy
+  | CreateStatistics
+  | CreateRule
   | CreateTrigger
   | CreateView
   | DeclareExternalExtension
   | DeclareExternalFunction
   | DeclareExternalTable
   | DeclareExternalType
+  | DropEventTrigger
   | DropExtension
   | DropFunction
   | DropIndex
+  | DropPolicy
+  | DropStatistics
+  | DropRule
   | DropSchema
   | DropSequence
   | DropTable
@@ -129,6 +156,7 @@ export type Statement =
   | Merge
   | Prepare
   | QueryStatement
+  | RefreshMaterializedView
   | SequencePositionCopy
   | Truncate
   | Update;
@@ -145,20 +173,45 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  readonly AGGREGATE: StatementMember<CreateAggregate>;
+  /** Under `ALTER_AGGREGATE`, the key of the statements read after `ALTER AGGREGATE`. */
+  readonly ALTER_AGGREGATE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
+  /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
+  readonly ALTER_EVENT: StatementMember<AlterEventTrigger>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
-  readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
+  readonly ALTER_EXTENSION: StatementMember<AlterExtension>;
+  /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
+  readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
+  /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
+  readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
+  /** Under `ALTER_POLICY`, the key of the statements read after `ALTER POLICY`. */
+  readonly ALTER_POLICY: StatementMember<AlterPolicy>;
+  /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
+  readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
+  /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
+  readonly ALTER_ROUTINE: StatementMember<AlterFunctionStatement>;
+  /** Under `ALTER_RULE`, the key of the statements read after `ALTER RULE`. */
+  readonly ALTER_RULE: StatementMember<AlterRuleRename>;
+  /** Under `ALTER_SCHEMA`, the key of the statements read after `ALTER SCHEMA`. */
+  readonly ALTER_SCHEMA: StatementMember<AlterSchema>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
+  /** Under `ALTER_STATISTICS`, the key of the statements read after `ALTER STATISTICS`. */
+  readonly ALTER_STATISTICS: StatementMember<AlterStatistics>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
+  /** Under `ALTER_TRIGGER`, the key of the statements read after `ALTER TRIGGER`. */
+  readonly ALTER_TRIGGER: StatementMember<AlterTrigger>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
+  /** Under `ALTER_VIEW`, the key of the statements read after `ALTER VIEW`. */
+  readonly ALTER_VIEW: StatementMember<AlterView>;
   /** Under `COLLATION`, the key of the statements read after `CREATE COLLATION`. */
   readonly COLLATION: StatementMember<CreateCollationStatement>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
@@ -173,20 +226,34 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
   /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
   readonly DOMAIN: StatementMember<CreateDomain>;
+  /** Under `DROP_AGGREGATE`, the key of the statements read after `DROP AGGREGATE`. */
+  readonly DROP_AGGREGATE: StatementMember<DropFunction>;
   /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
   readonly DROP_COLLATION: StatementMember<DropCollation>;
   /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
   readonly DROP_DOMAIN: StatementMember<DropDomain>;
+  /** Under `DROP_EVENT`, the key of the statements read after `DROP EVENT`. */
+  readonly DROP_EVENT: StatementMember<DropEventTrigger>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_POLICY`, the key of the statements read after `DROP POLICY`. */
+  readonly DROP_POLICY: StatementMember<DropPolicy>;
+  /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
+  readonly DROP_PROCEDURE: StatementMember<DropFunction>;
+  /** Under `DROP_ROUTINE`, the key of the statements read after `DROP ROUTINE`. */
+  readonly DROP_ROUTINE: StatementMember<DropFunction>;
+  /** Under `DROP_RULE`, the key of the statements read after `DROP RULE`. */
+  readonly DROP_RULE: StatementMember<DropRule>;
   /** Under `DROP_SCHEMA`, the key of the statements read after `DROP SCHEMA`. */
   readonly DROP_SCHEMA: StatementMember<DropSchema>;
   /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
   readonly DROP_SEQUENCE: StatementMember<DropSequence>;
+  /** Under `DROP_STATISTICS`, the key of the statements read after `DROP STATISTICS`. */
+  readonly DROP_STATISTICS: StatementMember<DropStatistics>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
@@ -194,9 +261,14 @@ export interface PostgresqlStatementMembers {
   readonly DROP_TYPE: StatementMember<DropType>;
   /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
   readonly DROP_VIEW: StatementMember<DropView>;
+  readonly EVENT: StatementMember<CreateEventTrigger>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
+  readonly POLICY: StatementMember<CreatePolicy>;
+  /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
+  readonly PROCEDURE: StatementMember<CreateFunction>;
+  readonly RULE: StatementMember<CreateRule>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
   /** Under `STATEMENT_<WORD>`, the key of the statements that start with that word. */
@@ -207,6 +279,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
+  readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -214,6 +287,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_SELECT: StatementMember<QueryStatement | SequencePositionCopy>;
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
+  readonly STATISTICS: StatementMember<CreateStatistics>;
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
@@ -344,26 +418,55 @@ export const preparableRule = (codecs: {
   });
 };
 
+/** `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE` and `ALTER AGGREGATE` are one codec under four keys. */
+const alterFunctionMember = (
+  codec: Codec<AlterFunctionStatement>,
+): StatementMember<AlterFunctionStatement> => ({
+  codec,
+  modifiers: [],
+  tags: {
+    AlterFunction: true,
+    AlterFunctionDependsOn: true,
+    AlterFunctionOwner: true,
+    AlterFunctionRename: true,
+    AlterFunctionSetSchema: true,
+  },
+});
+
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterDomain: Codec<AlterDomain>;
-  readonly alterExtension: Codec<AlterExtensionUpdate>;
+  readonly alterEventTrigger: Codec<AlterEventTrigger>;
+  readonly alterExtension: Codec<AlterExtension>;
+  readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
+  readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  readonly alterPolicy: Codec<AlterPolicy>;
+  readonly alterRule: Codec<AlterRuleRename>;
+  readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
+  readonly alterStatistics: Codec<AlterStatistics>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
+  readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
+  readonly alterView: Codec<AlterView>;
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
+  readonly createAggregate: Codec<CreateAggregate>;
   readonly createCollation: Codec<CreateCollationStatement>;
   readonly createDomain: Codec<CreateDomain>;
+  readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
+  readonly createPolicy: Codec<CreatePolicy>;
+  readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
+  readonly createStatistics: Codec<CreateStatistics>;
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
@@ -377,11 +480,15 @@ export const postgresqlStatementMembers = (codecs: {
   readonly deleteStatement: Codec<Delete>;
   readonly dropCollation: Codec<DropCollation>;
   readonly dropDomain: Codec<DropDomain>;
+  readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropPolicy: Codec<DropPolicy>;
+  readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
+  readonly dropStatistics: Codec<DropStatistics>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
@@ -391,11 +498,18 @@ export const postgresqlStatementMembers = (codecs: {
   readonly merge: Codec<Merge>;
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
+  readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
+  AGGREGATE: {
+    codec: codecs.createAggregate,
+    modifiers: ["or", "replace"],
+    tags: { CreateAggregate: true },
+  },
+  ALTER_AGGREGATE: alterFunctionMember(codecs.alterFunction),
   ALTER_COLLATION: {
     codec: codecs.alterCollation,
     modifiers: [],
@@ -423,11 +537,25 @@ export const postgresqlStatementMembers = (codecs: {
       AlterDomainValidateConstraint: true,
     },
   },
+  ALTER_EVENT: {
+    codec: codecs.alterEventTrigger,
+    modifiers: [],
+    tags: {
+      AlterEventTriggerOwner: true,
+      AlterEventTriggerRename: true,
+      AlterEventTriggerState: true,
+    },
+  },
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
     modifiers: [],
-    tags: { AlterExtensionUpdate: true },
+    tags: {
+      AlterExtensionMember: true,
+      AlterExtensionSetSchema: true,
+      AlterExtensionUpdate: true,
+    },
   },
+  ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
   ALTER_INDEX: {
     codec: codecs.alterIndex,
     modifiers: [],
@@ -439,21 +567,58 @@ export const postgresqlStatementMembers = (codecs: {
       AlterIndexRename: true,
     },
   },
+  ALTER_MATERIALIZED: {
+    codec: codecs.alterMaterializedView,
+    modifiers: [],
+    tags: {
+      AlterMaterializedView: true,
+      AlterMaterializedViewDependsOn: true,
+      AlterMaterializedViewMoveAll: true,
+    },
+  },
+  ALTER_POLICY: {
+    codec: codecs.alterPolicy,
+    modifiers: [],
+    tags: { AlterPolicyChange: true, AlterPolicyRename: true },
+  },
+  ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
+  ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
+  ALTER_RULE: { codec: codecs.alterRule, modifiers: [], tags: { AlterRuleRename: true } },
+  ALTER_SCHEMA: {
+    codec: codecs.alterSchema,
+    modifiers: [],
+    tags: { AlterSchemaOwner: true, AlterSchemaRename: true },
+  },
   ALTER_SEQUENCE: {
     codec: codecs.alterSequence,
     modifiers: [],
     tags: {
-      AlterSequence: true,
       AlterSequenceOptions: true,
+      AlterSequenceOwner: true,
       AlterSequenceRename: true,
       AlterSequenceSetPersistence: true,
       AlterSequenceSetSchema: true,
+    },
+  },
+  ALTER_STATISTICS: {
+    codec: codecs.alterStatistics,
+    modifiers: [],
+    tags: {
+      AlterStatisticsOwner: true,
+      AlterStatisticsRename: true,
+      AlterStatisticsSetSchema: true,
+      AlterStatisticsSetTarget: true,
     },
   },
   ALTER_TABLE: {
     codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),
     modifiers: [],
     tags: { AlterTable: true, AlterTableMoveAll: true },
+  },
+  ALTER_TRIGGER: {
+    codec: codecs.alterTrigger,
+    modifiers: [],
+    tags: { AlterTriggerDependsOn: true, AlterTriggerRename: true },
   },
   ALTER_TYPE: {
     codec: codecs.alterType,
@@ -469,6 +634,7 @@ export const postgresqlStatementMembers = (codecs: {
       AlterTypeSetSchema: true,
     },
   },
+  ALTER_VIEW: { codec: codecs.alterView, modifiers: [], tags: { AlterView: true } },
   COLLATION: {
     codec: codecs.createCollation,
     modifiers: [],
@@ -496,17 +662,29 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { DeclareExternalType: true },
   },
   DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
+  DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
+  DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
+  DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+  DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+  DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
   DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
   DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
+  DROP_STATISTICS: {
+    codec: codecs.dropStatistics,
+    modifiers: [],
+    tags: { DropStatistics: true },
+  },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
+  EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -514,6 +692,13 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { CreateFunction: true },
   },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
+  POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
+  PROCEDURE: {
+    codec: codecs.createFunction,
+    modifiers: ["or", "replace"],
+    tags: { CreateFunction: true },
+  },
+  RULE: { codec: codecs.createRule, modifiers: ["or", "replace"], tags: { CreateRule: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
   SEQUENCE: {
     codec: codecs.createSequence,
@@ -528,6 +713,11 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
   STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
+  STATEMENT_REFRESH: {
+    codec: codecs.refreshMaterializedView,
+    modifiers: [],
+    tags: { RefreshMaterializedView: true },
+  },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
       delete: codecs.deleteStatement,
@@ -540,6 +730,11 @@ export const postgresqlStatementMembers = (codecs: {
   },
   STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
+  STATISTICS: {
+    codec: codecs.createStatistics,
+    modifiers: [],
+    tags: { CreateStatistics: true },
+  },
   TABLE: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
@@ -626,7 +821,8 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
       }
     }
     for (const tag of Object.keys(member.tags)) {
-      if (writers.has(tag)) {
+      // One codec may be the member of several keys, as `CREATE FUNCTION` and `CREATE PROCEDURE`.
+      if (writers.has(tag) && writers.get(tag) !== member.codec) {
         // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementRule found ${tag} in two statement members`);
       }
@@ -680,9 +876,6 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "alter" && alterKeys.length > 0) {
           const after = (yield* trivia.decode(create.next)).next;
           const found = word(after);
-          if (found?.word === "trigger") {
-            return yield* rejectAlterTrigger(after);
-          }
           const key = found?.word.toUpperCase();
           const member =
             key === undefined || !Object.hasOwn(record, `${alterPrefix}${key}`)
@@ -758,15 +951,6 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const key = found?.word.toUpperCase();
         const member = key === undefined || !Object.hasOwn(record, key) ? undefined : record[key];
-        const rejectedForm =
-          found === undefined || !Object.hasOwn(rejectedCreateForms, found.word)
-            ? undefined
-            : rejectedCreateForms[found.word];
-        if (member === undefined && rejectedForm !== undefined) {
-          return yield* Effect.fail(
-            parseError(next, `supported syntax (${rejectedForm} is not supported yet)`, true),
-          );
-        }
         if (member === undefined) {
           return yield* Effect.fail(parseError(next, expected, true));
         }

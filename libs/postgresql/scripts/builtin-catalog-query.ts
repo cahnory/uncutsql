@@ -29,10 +29,15 @@ const queries = {
       pronargdefaults::text AS defaults, ${typeName("prorettype")} AS result,
       CASE WHEN proretset THEN '1' ELSE '0' END AS "setReturning", provolatile::text AS volatility
     FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+  internals: `
+    SELECT DISTINCT prosrc::text AS name FROM pg_proc
+    WHERE prolang = (SELECT oid FROM pg_language WHERE lanname = 'internal')`,
   operators: `
     SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
       ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result
     FROM pg_operator WHERE oprnamespace = 'pg_catalog'::regnamespace`,
+  settings: `
+    SELECT name::text AS name FROM pg_settings WHERE name NOT LIKE '%.%'`,
   types: `
     SELECT typname::text AS name, typcategory::text AS category,
       CASE WHEN typispreferred THEN '1' ELSE '0' END AS preferred,
@@ -61,7 +66,7 @@ const header = `/*
  * Generated from PostgreSQL 18.7's \`pg_catalog\`: do not edit. Regenerate as DEVELOPMENT.md says.
  * One string array per table, a row per line, tab-separated fields; \`builtin-catalog.ts\` documents
  * their order and decodes them lazily. A native test asserts that the rows equal \`pg_proc\`,
- * \`pg_operator\`, \`pg_cast\` and \`pg_type\`.
+ * \`pg_operator\`, \`pg_cast\`, \`pg_settings\` and \`pg_type\`.
  */
 `;
 

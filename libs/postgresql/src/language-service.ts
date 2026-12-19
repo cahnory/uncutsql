@@ -25,6 +25,7 @@ import type { AlterTable, AlterTableStatementAction } from "./codecs/alter-table
 import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import { punctuation } from "./codecs/lexical.ts";
@@ -42,6 +43,7 @@ import {
 } from "./model/extensions/catalog.ts";
 import { writtenClassExtension } from "./model/extensions/indexes.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
+import { schemaName } from "./model/schema-elements.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { declaredNames, scriptDiagnostics } from "./script-diagnostics.ts";
 import { keyOf, lifetimes } from "./script-lifetimes.ts";
@@ -63,6 +65,7 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateAggregate: "function",
   CreateBaseType: "type",
   CreateCollation: "type",
   CreateCollationFrom: "type",
@@ -228,6 +231,12 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
 const changes = (statement: Statement) =>
   statement._tag.startsWith("Drop") ||
   statement._tag.endsWith("Rename") ||
+  (statement._tag === "AlterView" &&
+    (statement.action._tag === "RenameTable" || statement.action._tag === "SetSchema")) ||
+  (statement._tag === "AlterMaterializedView" &&
+    statement.actions.some(
+      (action) => action._tag === "RenameTable" || action._tag === "SetSchema",
+    )) ||
   (statement._tag === "AlterTable" &&
     statement.actions.some((action) => /^(?:Drop|Rename)/.test(action._tag)));
 
@@ -242,8 +251,12 @@ const otherRelations = (statements: readonly Statement[]) =>
         name === undefined ? [] : [{ name, schema: schema ?? defaultNamespace }],
       );
     switch (statement._tag) {
+      case "CreateSequence": {
+        return found(statement.persistence === "TEMPORARY" ? "pg_temp" : statement.schema, [
+          statement.name,
+        ]);
+      }
       case "CreateIndex":
-      case "CreateSequence":
       case "CreateView": {
         return found(statement.schema, [statement.name]);
       }
@@ -263,6 +276,22 @@ const otherRelations = (statements: readonly Statement[]) =>
             element._tag === "PrimaryKey" || element._tag === "Unique" ? [element.name] : [],
           ),
         );
+      }
+      case "AlterMaterializedView": {
+        return statement.actions.flatMap((action) =>
+          action._tag === "RenameTable"
+            ? found(statement.schema, [action.target])
+            : action._tag === "SetSchema"
+              ? found(action.schema, [statement.name])
+              : [],
+        );
+      }
+      case "AlterView": {
+        return statement.action._tag === "RenameTable"
+          ? found(statement.schema, [statement.action.target])
+          : statement.action._tag === "SetSchema"
+            ? found(statement.action.schema, [statement.name])
+            : [];
       }
       case "AlterTable": {
         return statement.actions.flatMap((action) =>
@@ -731,6 +760,8 @@ const walk = (
         break;
       }
       case "CONSTRAINT":
+      case "POLICY":
+      case "RULE":
       case "TRIGGER": {
         const { name, namespace } = addTarget(references, written!, statement, false);
         if (target.kind === "TRIGGER") {
@@ -1143,11 +1174,20 @@ const walk = (
       }
       case "DropView": {
         if (applies) {
-          const [namespace, name] = relationOf(
-            node.children.find((child) => child.kind === "QualifiedName")!,
-          );
-          names.dropHolder(namespace, name, statement);
+          for (const written of node.children.filter((child) => child.kind === "QualifiedName")) {
+            const [namespace, name] = relationOf(written);
+            names.dropHolder(namespace, name, statement);
+          }
         }
+        return true;
+      }
+      case "AlterView": {
+        addTarget(
+          occurrences,
+          node.children.find((child) => child.kind === "QualifiedName")!,
+          statement,
+          false,
+        );
         return true;
       }
       case "DropTrigger": {
@@ -1165,13 +1205,22 @@ const walk = (
         dropFunctions(node, statement);
         return true;
       }
-      case "AlterExtensionUpdate":
+      case "AlterExtensionMember":
+      case "AlterExtensionSetSchema":
+      case "AlterExtensionUpdate": {
+        // `ALTER EXTENSION` is one codec for both actions, so its node is not named by the tag.
+        const action = node.children.find((child) => child.kind === "AlterExtension") ?? node;
+        addExtensionUse(occurrences, value.name, statement, identifiers(action)[0]!);
+        return true;
+      }
       case "DropExtension": {
-        addExtensionUse(occurrences, value.name, statement, identifiers(node)[0]!);
-        const found = names.extensions.live(extensionKeyOf(value.name));
-        if (value._tag === "DropExtension" && found !== undefined && applies) {
-          names.end(found, statement);
-        }
+        value.extensions.forEach((item, at) => {
+          addExtensionUse(occurrences, item.name, statement, identifiers(node)[at]!);
+          const found = names.extensions.live(extensionKeyOf(item.name));
+          if (found !== undefined && applies) {
+            names.end(found, statement);
+          }
+        });
         return true;
       }
       case "DropType": {
@@ -1234,15 +1283,18 @@ const walk = (
       }
       continue;
     }
-    if (outer.kind === "AlterSequence") {
+    if (outer.kind === "AlterSequenceOptions") {
       // `OWNED BY NONE`, a rename and options reference no table.
-      const { owner: written } = parsed.success.value[position] as { readonly owner?: unknown };
+      const { options } = parsed.success.value[position] as {
+        readonly options?: readonly { readonly _tag: string; readonly owner?: unknown }[];
+      };
+      const written = options?.find((option) => option._tag === "OwnedBy")?.owner;
       if (completing || typeof written !== "object") {
         continue;
       }
       // The owner table and column are references, as a foreign key's. The statement declares and
       // outlines nothing: the sequence is not an outline kind.
-      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const node = outer.children.find((child) => child.kind === "AlterSequence") ?? outer;
       const owner = identifiers(node);
       const column = owner.at(-1)!;
       const table = owner.at(-2)!;
@@ -1267,6 +1319,20 @@ const walk = (
       }
       continue;
     }
+    if (outer.kind === "CreateEventTrigger") {
+      // An event trigger is in the outline; its function is not resolved here (ADR 0061 Decision 10.3).
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const name = identifiers(node)[0]!;
+      symbols.push({
+        children: [],
+        detail: "event trigger",
+        kind: "trigger",
+        name: nameOf(name),
+        range: span(outer),
+        selection: span(name),
+      });
+      continue;
+    }
     if (other(outer, statementValue, position)) {
       continue;
     }
@@ -1277,9 +1343,11 @@ const walk = (
     // The document wraps each statement (with its `;`) around the statement's own node.
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
-    // An index written without a name declares nothing: replay derives its name.
+    // An index written without a name declares nothing: replay derives its name. Neither does a
+    // schema named only by a role word.
     const unnamed =
-      outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined;
+      (outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined) ||
+      (outer.kind === "CreateSchema" && schemaName(statementValue as CreateSchema) === undefined);
     const nameNode = unnamed
       ? undefined
       : qualifiedDeclarations.has(outer.kind)

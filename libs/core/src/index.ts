@@ -1,17 +1,24 @@
 export {
   commentObjects,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionKey,
   functionLabel,
+  policyKey,
+  policyObjects,
+  ruleKey,
+  ruleObjects,
   schemaValueEqual,
+  statisticsKey,
+  statisticsObjects,
   tableKey,
   triggerKey,
 } from "./model.ts";
 export { NotModelledYet, OpaqueStatement, UnmatchedTransaction } from "./statement-outcomes.ts";
 export type { StatementOutcomeCode } from "./statement-outcomes.ts";
-export { replayProbe } from "./replay-probe.ts";
+export { replayProbe, replayProbesAfter } from "./replay-probe.ts";
 export type { ProbeReplay } from "./replay-probe.ts";
 export type {
   CommentObject,
@@ -21,13 +28,17 @@ export type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePolicy,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -59,6 +70,7 @@ export type {
   EnumChange,
   EnumRenames,
   EnumValueRename,
+  EventTriggerChange,
   ExtensionChange,
   FunctionChange,
   MigratedEnumValueSubject,
@@ -67,7 +79,10 @@ export type {
   MissingObject,
   NamespaceChange,
   ObjectRenames,
+  PolicyChange,
+  RuleChange,
   SequenceChange,
+  StatisticsChange,
   TableAlteration,
   TableChange,
   TriggerChange,

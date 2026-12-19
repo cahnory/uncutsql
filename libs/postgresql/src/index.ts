@@ -3,9 +3,11 @@ export {
   alterCollation,
   alterDomain,
   alterExtension,
+  alterSchema,
   alterSequence,
   alterTable,
   alterType,
+  alterView,
   begin,
   columnDefinition,
   commentOn,
@@ -144,6 +146,7 @@ export type {
 export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export { multirangeIdentity } from "./model/range-types.ts";
+export { columnDefaultsKey, viewReloptions } from "./model/views.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
   accessMethodExtension,
@@ -164,6 +167,19 @@ export type {
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
 export type {
+  AlterFunction,
+  AlterFunctionDependsOn,
+  AlterFunctionOption,
+  AlterFunctionOwner,
+  AlterFunctionRename,
+  AlterFunctionSetSchema,
+  AlterFunctionStatement,
+  ResetAllOption,
+  ResetOption,
+  RoutineArgument,
+  RoutineWord,
+} from "./codecs/alter-function.ts";
+export type {
   AlterIndex,
   AlterIndexAction,
   AlterIndexAttach,
@@ -173,12 +189,31 @@ export type {
   AlterIndexStatement,
 } from "./codecs/alter-index.ts";
 export type {
+  AlterMaterializedView,
+  AlterMaterializedViewAction,
+  AlterMaterializedViewColumnAction,
+  AlterMaterializedViewDependsOn,
+  AlterMaterializedViewMoveAll,
+  AlterMaterializedViewProperty,
+  AlterMaterializedViewStatement,
+} from "./codecs/alter-materialized-view.ts";
+export type {
+  AlterView,
+  AlterViewAction,
+  AlterViewDropDefault,
+  AlterViewOwnerTo,
+  AlterViewResetParameters,
+  AlterViewSetParameters,
+} from "./codecs/alter-view.ts";
+export type {
   AlterSequence,
+  AlterSequenceOption,
   AlterSequenceOptions,
   AlterSequenceOwner,
   AlterSequenceRename,
   AlterSequenceSetPersistence,
   AlterSequenceSetSchema,
+  SequenceRestart,
 } from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,
@@ -216,8 +251,10 @@ export type {
   DropExtension,
   DropFunction,
   DropIndex,
+  DroppedExtension,
   DroppedFunction,
   DroppedIndex,
+  DroppedView,
   DropSchema,
   DropSequence,
   DropTrigger,
@@ -241,6 +278,7 @@ export type {
   Value,
 } from "./codecs/data-statements.ts";
 export type { Merge, MergeAction, MergeInsert, MergeWhen } from "./codecs/merge.ts";
+export type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 export type {
   Begin,
   Commit,
@@ -274,6 +312,50 @@ export type {
   DomainQualifier,
   DropDomain,
 } from "./codecs/create-domain.ts";
+export type { AlterSchema, AlterSchemaOwner, AlterSchemaRename } from "./codecs/alter-schema.ts";
+export type {
+  AlterEventTrigger,
+  AlterEventTriggerOwner,
+  AlterEventTriggerRename,
+  AlterEventTriggerState,
+  CreateEventTrigger,
+  DropEventTrigger,
+  EventTriggerFilter,
+} from "./codecs/event-trigger.ts";
+export type {
+  AlterPolicy,
+  AlterPolicyChange,
+  AlterPolicyRename,
+  CreatePolicy,
+  DropPolicy,
+  PolicyCommand,
+} from "./codecs/policy.ts";
+export type {
+  AlterStatistics,
+  AlterStatisticsOwner,
+  AlterStatisticsRename,
+  AlterStatisticsSetSchema,
+  AlterStatisticsSetTarget,
+  CreateStatistics,
+  DropStatistics,
+  StatisticsColumn,
+  StatisticsExpression,
+  StatisticsKind,
+  StatisticsTerm,
+} from "./codecs/statistics.ts";
+export type {
+  AlterRuleRename,
+  CreateRule,
+  DropRule,
+  Notify,
+  RuleAction,
+  RuleEvent,
+} from "./codecs/rule.ts";
+export type {
+  AlterTrigger,
+  AlterTriggerDependsOn,
+  AlterTriggerRename,
+} from "./codecs/alter-trigger.ts";
 export type {
   AlterCollation,
   AlterCollationOwner,
@@ -289,11 +371,15 @@ export type {
   DropCollation,
 } from "./codecs/create-collation.ts";
 export type {
+  AlterExtension,
+  AlterExtensionMember,
+  AlterExtensionSetSchema,
   AlterExtensionUpdate,
   CreateExtension,
+  ExtensionMember,
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
-export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type {
   AlterType,
   AlterTypeAction,
@@ -314,12 +400,18 @@ export type {
   CreateType,
 } from "./codecs/create-type.ts";
 export type {
+  AggregateArgument,
+  AggregateOption,
+  AggregateSignature,
+  CreateAggregate,
+} from "./codecs/create-aggregate.ts";
+export type {
   CreateFunction,
   FunctionArgument,
   FunctionArgumentMode,
   FunctionOption,
   FunctionResult,
-  FunctionSearchPathValue,
+  FunctionSettingValue,
   FunctionStrictness,
   FunctionType,
 } from "./codecs/create-function.ts";

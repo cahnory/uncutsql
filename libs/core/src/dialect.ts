@@ -278,6 +278,18 @@ export interface Dialect<
    */
   readonly normalizeSchema?: (schema: DatabaseSchema) => Effect.Effect<DatabaseSchema, E, R>;
   readonly parse: (source: string) => Effect.Effect<Ast, E, R>;
+  /**
+   * Replays a probe after a setup, as `replayProbesAfter` uses it (ADR 0061 Decision 16).
+   * `replayAfter(setup)(probe)` succeeds and fails exactly as `toDatabaseSchema(combineSchemas([setup,
+   * probe]), "after", { onDataStatement: () => {} })` followed, on success, by
+   * `toDataFlow(combineSchemas([setup, probe]))` (`[]` without `toDataFlow`): the same flows with
+   * the same document and statement indexes, and on failure a `SchemaDiffError` with the same
+   * diagnostics. The setup is replayed once per `replayAfter(setup)` call; each probe starts from
+   * the state after it. Absent means the probes replay as whole documents.
+   */
+  readonly replayAfter?: (
+    setup: Ast,
+  ) => (probe: Ast) => Effect.Effect<readonly StatementFlow[], E, R>;
   /** Derive semantic facts from a structural schema, including decoded snapshots. */
   readonly resolveSemanticSchema?: (
     schema: DatabaseSchema,

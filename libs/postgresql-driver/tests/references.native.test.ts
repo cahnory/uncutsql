@@ -42,7 +42,12 @@ const publicNamespace = {
 const written = (externals: DatabaseExternals): Promise<string> =>
   Effect.runPromise(
     Effect.flatMap(
-      fromDatabaseSchema({ externals, namespaces: [publicNamespace], tables: [] }),
+      fromDatabaseSchema({
+        extensions: [{ name: "plpgsql" }],
+        externals,
+        namespaces: [publicNamespace],
+        tables: [],
+      }),
       (statements) => dialect.format(statements),
     ),
   );

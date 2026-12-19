@@ -18,7 +18,10 @@ import type {
   Condition,
   Constraint,
   CostItem,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseExtension,
+  DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
   DataFlow,
@@ -56,6 +59,7 @@ import type {
   WithClause,
 } from "../codecs/query/types.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
+import type { RefreshMaterializedView } from "../codecs/refresh-materialized-view.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
@@ -72,11 +76,11 @@ import {
 import { trivia } from "../tokens.ts";
 import { applicationOrder, reachedTables } from "./alter-order.ts";
 import { columnsHolding, typedTablesOf } from "./alter-types.ts";
-import { skippedAction } from "./alterations.ts";
+import { columnsOf, skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
-import { foreignKeyReferences } from "./constraints.ts";
+import { mergeSides } from "./column-uses.ts";
 import { carriedWrite } from "./cte-sources.ts";
-import { structureCosts, tableLock } from "./data-flow-costs.ts";
+import { refreshLock, structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
   assignedValue,
   constant,
@@ -92,11 +96,10 @@ import {
   callsDeclared,
   callsVolatileDeclared,
   mergeAssignments,
-  mergeSides,
   qualified,
   resolveDataStatement,
 } from "./data-resolution.ts";
-import type { DataStatement } from "./data-resolution.ts";
+import type { DataStatement, RowSecurity } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import {
@@ -112,14 +115,20 @@ import {
   substituted,
 } from "./derived-tables.ts";
 import type { Descends, NamesOf } from "./derived-tables.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { extensionDropLosses } from "./extension-changes.ts";
+import { listMembers } from "./extension-members.ts";
+import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
-import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
+import { schemaDropper, schemaDropTables } from "./namespace-changes.ts";
+import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
+import { hasRowSecurity } from "./policies.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
+import { partsRewrite, ruleRewrite } from "./rule-rewrite.ts";
+import type { RewrittenQuery } from "./rule-rewrite.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
@@ -131,6 +140,14 @@ import { rewriteReferences } from "./views.ts";
 
 /** The replay's state. It is the structure before the statement until the statement applies. */
 export interface ReplayState {
+  /** The collations and schemas, which a member of an extension may be. */
+  readonly collations?: Map<string, DatabaseCollation>;
+  /** The extensions declared so far, managed and external. */
+  readonly extensions?: {
+    readonly external: readonly DatabaseExtension[];
+    readonly managed: DatabaseExtension[];
+  };
+  readonly namespaces?: Map<string, DatabaseNamespace>;
   /** A statement as the replay reads it, with its type names resolved. */
   readonly resolve: (statement: Statement) => Statement;
   readonly structure: TypeStructure;
@@ -197,12 +214,19 @@ const sequenceValue = (column: DatabaseColumn, schema: DatabaseSchema): ValueExp
   };
 };
 
-/** What a new row holds in a column that no statement assigns. */
-const defaultContent = (column: DatabaseColumn, schema: DatabaseSchema): ValueExpression => {
-  if (constraintOf(column, "Identity")) {
+/**
+ * What a new row holds in a column that no statement assigns. `filled` is the default of a view the
+ * row is inserted through, which fills the column first (ADR 0061 Decision 4.3).
+ */
+const defaultContent = (
+  column: DatabaseColumn,
+  schema: DatabaseSchema,
+  filled?: Constraint,
+): ValueExpression => {
+  if (filled === undefined && constraintOf(column, "Identity")) {
     return sequenceValue(column, schema);
   }
-  const found = constraintOf(column, "Default");
+  const found = filled ?? constraintOf(column, "Default");
   if (!found) {
     return { _tag: "Null" };
   }
@@ -745,6 +769,87 @@ const structureSteps = (
       });
       return () => steps;
     }
+    case "DropSchema": {
+      // `CASCADE` drops the tables of the schemas, and those that depend on them, as DROP TABLE does.
+      const steps = schemaDropTables(
+        {
+          ...state.structure,
+          collations: new Map(),
+          extensions: [],
+          externalExtensions: [],
+          namespaces: new Map(statement.schemas.map((name) => [name, namespaceModel(name)])),
+        },
+        {
+          cascade: statement.cascade === true,
+          collationUsers: () => [],
+          ifExists: true,
+          names: statement.schemas,
+        },
+      ).map((table): StructureStep => ({ _tag: "TableDropped", table }));
+      return () => steps;
+    }
+    case "DropExtension": {
+      // The members go with the extension, and with `CASCADE` the columns of its types, and the
+      // tables that lose them whole.
+      if (state.extensions === undefined) {
+        return () => [];
+      }
+      const dropping = {
+        ...state.structure,
+        collations: state.collations ?? new Map(),
+        extensions: state.extensions.managed,
+        externalExtensions: state.extensions.external,
+        namespaces: state.namespaces ?? new Map(),
+      };
+      const { columns, tables } = extensionDropLosses(dropping, {
+        cascade: statement.cascade === true,
+        ...schemaDropper(dropping, () => []),
+        ifExists: statement.ifExists === true,
+        names: statement.extensions.map((item) => item.name),
+      });
+      const steps = [
+        ...columns.map(({ column, table }): StructureStep => ({
+          _tag: "ColumnDropped",
+          column,
+          table,
+        })),
+        ...tables.map((table): StructureStep => ({ _tag: "TableDropped", table })),
+      ];
+      return () => steps;
+    }
+    case "AlterExtensionSetSchema": {
+      // The member tables in the extension's schema move as `ALTER TABLE … SET SCHEMA` moves them.
+      const steps = listMembers({
+        ...state.structure,
+        extensions: state.extensions?.managed ?? [],
+        externalExtensions: [],
+      })
+        .filter((member) => member.extension === statement.name && member.slot === "relations")
+        .flatMap(({ key }): StructureStep[] => {
+          const { identity } = state.structure.relations.get(key)!;
+          return identity.schema === statement.schema
+            ? []
+            : [
+                {
+                  _tag: "TableRenamed",
+                  from: identity,
+                  to: { ...identity, schema: statement.schema },
+                },
+              ];
+        });
+      return () => steps;
+    }
+    case "AlterSchemaRename": {
+      // Each table of the schema moves as `ALTER TABLE … SET SCHEMA` moves it.
+      const steps = [...state.structure.relations.values()]
+        .filter((table) => table.identity.schema === statement.name)
+        .map(({ identity }): StructureStep => ({
+          _tag: "TableRenamed",
+          from: identity,
+          to: { ...identity, schema: statement.target },
+        }));
+      return () => steps;
+    }
     case "DropType": {
       // The columns that `CASCADE` drops are those of the structure before the statement.
       const keys = statement.types.map((item) =>
@@ -1003,6 +1108,8 @@ const insertedValue = (
   index: number,
   resolution: Resolution,
   state: ReplayState,
+  /** The view default that `DEFAULT` takes first. */
+  filled?: Constraint,
 ): ValueExpression | undefined => {
   const schema = enumSchema(state.structure);
   const { query, values } = statement;
@@ -1011,7 +1118,7 @@ const insertedValue = (
     const rows = values.map((row) => {
       const value = row[index];
       return value?._tag === "DefaultValue"
-        ? defaultContent(column, schema)
+        ? defaultContent(column, schema, filled)
         : value && assignedValue(value, column, context);
     });
     if (!rows.every((row) => row !== undefined)) {
@@ -1079,6 +1186,8 @@ const insertAssignments = (
   modeled: boolean,
   /** The column that a name of `excluded` is: another one through a view. */
   excludedColumn: (name: string) => string,
+  /** Through a view, the view defaults that fill base columns first. */
+  filled: ReadonlyMap<string, Constraint> = new Map(),
 ): DataFlow["assignments"] => {
   const schema = enumSchema(state.structure);
   const { onConflict, query, values } = statement;
@@ -1141,11 +1250,11 @@ const insertAssignments = (
           );
         }
         if (index < 0) {
-          return definition ? defaultContent(definition, schema) : opaque();
+          return definition ? defaultContent(definition, schema, filled.get(column)) : opaque();
         }
         const value =
           modeled && definition
-            ? insertedValue(statement, definition, index, resolution, state)
+            ? insertedValue(statement, definition, index, resolution, state, filled.get(column))
             : undefined;
         return value ?? opaque(columnRefs(inserted(index)));
       };
@@ -1270,16 +1379,6 @@ const firedTriggers = (
     );
   });
 
-/** Whether a foreign key of `table` has no action triggers on the table it references. */
-const noActionSide = (
-  relations: ReadonlyMap<string, DatabaseTable>,
-  table: DatabaseTable,
-  constraint: Constraint,
-): boolean => {
-  const entry = foreignKeysOf(table).find((item) => item.constraint === constraint);
-  return entry !== undefined && !foreignKeySides(relations, table, entry).action;
-};
-
 /**
  * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
  * and the triggers that fire on each table on the way. Trigger functions are not modeled: one that
@@ -1296,40 +1395,6 @@ const sideWrites = (
   // TRUNCATE runs no foreign-key action, so it fires no trigger of a referencing table.
   const truncates = writes.some((write) => write.kind === "truncate");
   let triggered = false;
-  const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] =>
-    kind === "insert"
-      ? []
-      : [...structure.relations.values(), ...structure.externalTables].flatMap((child) =>
-          foreignKeyReferences(child).flatMap((key): FiringWrite[] => {
-            const action = kind === "update" ? key.onUpdate : key.onDelete;
-            if (
-              tableKey(key.target) !== tableKey(table) ||
-              action === undefined ||
-              action === "RESTRICT" ||
-              // A NOT ENFORCED foreign key runs no action (ADR 0056 Decision 8).
-              key.notEnforced === true ||
-              // A foreign key whose action triggers do not fire in this role runs no action.
-              firesOnlyOutsideOrigin(key.actionTriggers) ||
-              // A clone on a partition has no action triggers: the key it comes from has them.
-              noActionSide(structure.relations, child, key.constraint)
-            ) {
-              return [];
-            }
-            return action === "CASCADE" && kind !== "update"
-              ? [{ kind: "delete", table: child.identity }]
-              : [
-                  {
-                    // `SET NULL (cols)` and `SET DEFAULT (cols)` of ON DELETE write only those.
-                    columns:
-                      kind !== "update" && key.onDeleteColumns !== undefined
-                        ? key.onDeleteColumns
-                        : key.columns,
-                    kind: "update",
-                    table: child.identity,
-                  },
-                ];
-          }),
-        );
   const found = firedSideWrites(writes, (write) => {
     const fired = firedTriggers(state, write, rowsOnly);
     if (fired.length && (!truncates || write.kind === "truncate")) {
@@ -1341,7 +1406,7 @@ const sideWrites = (
         on.names.add(identity.name);
       }
     }
-    return cascaded(write);
+    return foreignKeyActions(structure, write).map((item) => item.write);
   });
   return {
     tables: triggered ? "every table" : found,
@@ -1418,8 +1483,8 @@ const valueDomains = (
 };
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
-const dataFlow = (
-  authored: DataStatement,
+const unsecuredFlow = (
+  authored: Exclude<DataStatement, RefreshMaterializedView>,
   state: ReplayState,
   /** The group of the flows of a `MERGE`: one per `MERGE` of a statement. */
   disjointGroup = 0,
@@ -1435,6 +1500,7 @@ const dataFlow = (
       ? resolved
       : {
           ...resolveDataStatement(state.structure, state.temporaries, inlined),
+          calls: resolved.calls,
           facts: resolved.facts,
           opaque: resolved.opaque,
           sourceReads: resolved.sourceReads,
@@ -1442,13 +1508,13 @@ const dataFlow = (
   const { facts, view } = resolution;
   const through = view?._tag === "Table" ? view : undefined;
   // A write through a view is lowered as the write of its base table.
-  const statement: DataStatement = through?.statement ?? inlined;
+  const statement: Exclude<DataStatement, RefreshMaterializedView> = through?.statement ?? inlined;
   const unresolved =
     facts.reads === "every table" ||
     resolution.opaque ||
     callsDeclared([authored, through?.levels], state.structure);
   // The body of a function that may write is not modeled: it may write any table.
-  const mayWrite = callsVolatileDeclared([authored, through?.levels], state.structure);
+  const mayWrite = callsVolatileDeclared(resolution.calls, state.structure);
   const every = facts.reads === "every table" ? [] : columnRefs(facts.reads.columns);
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node));
   const base = {
@@ -1872,6 +1938,7 @@ const dataFlow = (
           state,
           !unresolved,
           (name) => name,
+          through?.defaults,
         ),
         when: chosen([when]),
       }));
@@ -1886,7 +1953,13 @@ const dataFlow = (
           const values = branches.map(({ assignments, when }) => ({
             value:
               assignments.find((item) => item.column === column)?.value ??
-              (definition ? defaultContent(definition, enumSchema(state.structure)) : opaque()),
+              (definition
+                ? defaultContent(
+                    definition,
+                    enumSchema(state.structure),
+                    through?.defaults.get(column),
+                  )
+                : opaque()),
             when,
           }));
           const last = values.at(-1)!.value;
@@ -2094,6 +2167,7 @@ const dataFlow = (
           state,
           !unresolved,
           through?.baseName ?? ((name) => name),
+          through?.defaults,
         ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),
@@ -2104,16 +2178,196 @@ const dataFlow = (
 };
 
 /**
+ * The flows of `flow` with the rows of the tables that have row security filtered (ADR 0061
+ * Decision 12.2): by an `OpaqueCondition` over the reads of the policies, none when no policy
+ * applies (default deny). The matched rows of an `UPDATE` and `DELETE` follow the policies of
+ * their command; every other read, those of `SELECT`. `TRUNCATE` is not filtered.
+ */
+const secured = (flow: Flow, rowSecurity: ReadonlyMap<string, RowSecurity>): Flow => {
+  if (flow.write === "truncate") {
+    return flow;
+  }
+  const matching = flow.write === "update" || flow.write === "delete";
+  const found = flow.rows.sources.flatMap((source) => {
+    const info = rowSecurity.get(tableKey(source));
+    if (info === undefined) {
+      return [];
+    }
+    const matched =
+      matching && flow.target !== undefined && tableKey(flow.target) === tableKey(source);
+    return [matched ? info.matched : info.select];
+  });
+  if (found.length === 0) {
+    return flow;
+  }
+  const condition: Condition = { _tag: "OpaqueCondition", reads: columnRefs(found.flat()) };
+  const { shape } = flow.rows;
+  const next: RowShape =
+    shape._tag === "Total"
+      ? { _tag: "Filtered", condition }
+      : shape._tag === "Filtered"
+        ? { _tag: "Filtered", condition: { _tag: "And", conditions: [shape.condition, condition] } }
+        : shape._tag === "MayMultiply" && matching
+          ? // The update question of a row that may be matched more than once stays.
+            shape
+          : { _tag: "Opaque" };
+  return { ...flow, rows: { ...flow.rows, shape: next } };
+};
+
+/** The flows of a data statement, the rows of tables with row security filtered. */
+const dataFlow = (
+  authored: Exclude<DataStatement, RefreshMaterializedView>,
+  state: ReplayState,
+  disjointGroup = 0,
+): Flow | readonly Flow[] => {
+  const flows = unsecuredFlow(authored, state, disjointGroup);
+  // Schemas without row security keep their flows as they are.
+  if (![...state.structure.relations.values()].some(hasRowSecurity)) {
+    return flows;
+  }
+  const { rowSecurity } = resolveDataStatement(state.structure, state.temporaries, authored);
+  if (rowSecurity.size === 0) {
+    return flows;
+  }
+  return Array.isArray(flows)
+    ? (flows as readonly Flow[]).map((flow) => secured(flow, rowSecurity))
+    : secured(flows as Flow, rowSecurity);
+};
+
+/**
+ * The flows of `REFRESH MATERIALIZED VIEW` (ADR 0061 Decision 5.4): the view is truncated, then,
+ * unless `WITH NO DATA`, filled from its stored query. The rows and values are opaque over what
+ * the query reads: the view holds no authored data. The statement may abort, as a unique index of
+ * the view may refuse its rows. The calls of the query are the statement's (Decision 8.2).
+ */
+const refreshFlows = (statement: RefreshMaterializedView, state: ReplayState): readonly Flow[] => {
+  const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
+  const { facts } = resolution;
+  const view = relationIdentity(statement.schema, statement.name);
+  // A refused statement names no set: the replay then fails and drops the flows.
+  const found = state.structure.views.get(tableKey(view));
+  const unresolved =
+    facts.reads === "every table" ||
+    resolution.opaque ||
+    callsDeclared(resolution.calls, state.structure);
+  const mayWrite = callsVolatileDeclared(resolution.calls, state.structure);
+  const lock = refreshLock(view, statement.concurrently === true);
+  const base = {
+    _tag: "DataFlow" as const,
+    assignments: [],
+    mayAbort: true,
+    sideWrites: mayWrite ? ("every table" as const) : [],
+    target: found?.identity ?? view,
+  };
+  const emptied: Flow = {
+    ...base,
+    costs: lock,
+    reads: [],
+    rows: { shape: { _tag: "Total" }, sources: [view] },
+    // The calls run with the query, after the view is emptied.
+    sideWrites: [],
+    write: "truncate",
+  };
+  if (statement.withData === false) {
+    return [emptied];
+  }
+  const reads = unresolved ? [] : columnRefs(resolution.sourceReads.columns);
+  const output = columnsOf(state.structure)(view.schema!, view.name) ?? [];
+  return [
+    emptied,
+    {
+      ...base,
+      assignments: output.map((column) => ({ column, value: opaque(reads) })),
+      reads: unresolved ? "every table" : reads,
+      // The query's tables are read, not copied: a materialized view holds no authored data, so no
+      // source is named and finalize asks nothing (core asks about the rows copied from a source).
+      rows: { shape: { _tag: "Opaque" }, sources: [] },
+      write: "insert",
+    },
+  ];
+};
+
+/** The columns a value reads. */
+const valueReads = (value: ValueExpression): readonly ColumnRef[] => [
+  ...taggedNodes(value, "Column").map(
+    (node) => ({ column: node["column"], table: node["table"] }) as ColumnRef,
+  ),
+  ...taggedNodes(value, "Opaque").flatMap((node) => node["reads"] as readonly ColumnRef[]),
+];
+
+/** A flow whose rows and values cannot be known: opaque over what they read. */
+const opaqueFlow = (flow: Flow): Flow => ({
+  ...flow,
+  assignments: flow.assignments.map((assignment) => ({
+    ...assignment,
+    value: opaque(columnRefs(valueReads(assignment.value))),
+  })),
+  rows: { ...flow.rows, shape: { _tag: "Opaque" } },
+});
+
+/**
+ * The flows of the queries of a rule rewrite (ADR 0061 Decision 11.4), in PostgreSQL's order, all on
+ * the statement's snapshot. A query that reads a table an earlier one writes, or that could not be
+ * built exactly, gets opaque rows and values.
+ */
+const rewrittenFlows = (
+  queries: readonly RewrittenQuery[],
+  state: ReplayState,
+): readonly Flow[] => {
+  const written = new Set<string>();
+  let everything = false;
+  return queries.flatMap(({ opaque: inexact, statement }) => {
+    const { facts } = resolveDataStatement(state.structure, state.temporaries, statement);
+    const late =
+      (everything || written.size > 0) &&
+      (everything ||
+        facts.reads === "every table" ||
+        facts.reads.tables.some((table) => written.has(tableKey(table))));
+    const flows = [dataFlow(statement, state)].flat();
+    for (const flow of flows) {
+      if (flow.write !== "none" && flow.target !== undefined) {
+        written.add(tableKey(flow.target));
+      }
+      if (flow.sideWrites === "every table") {
+        everything = true;
+      } else {
+        flow.sideWrites.forEach((table) => written.add(tableKey(table)));
+      }
+    }
+    if (facts.writes === "every table") {
+      everything = true;
+    } else {
+      facts.writes.tables.forEach((table) => written.add(tableKey(table)));
+    }
+    return late || inexact === true ? flows.map(opaqueFlow) : flows;
+  });
+};
+
+/**
  * The flows of a data statement: those of its data-modifying CTEs first, all on the statement's
- * snapshot, then its own.
+ * snapshot, then its own; or those of the queries its rules rewrite it into.
  */
 const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow[] => {
+  if (statement._tag === "RefreshMaterializedView") {
+    return refreshFlows(statement, state);
+  }
+  const rewrite =
+    statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
+      ? ruleRewrite(state.structure, qualified(statement, state.temporaries))
+      : undefined;
+  // A refused rewrite fails the replay, which drops the flows.
+  const inParts = partsRewrite(state.structure, state.temporaries, statement);
+  const replaced = inParts?._tag === "Rewritten" ? inParts : undefined;
   const holder: WithClause =
     statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
   const ctes = holder.with ?? [];
-  const parts = ctes.flatMap((cte, at) => {
+  const parts = ctes.flatMap((cte, at): readonly Flow[] => {
     if (!isCteWrite(cte.query)) {
       return [];
+    }
+    const rewrittenPart = replaced?.parts.get(at);
+    if (rewrittenPart !== undefined) {
+      return rewrittenFlows(rewrittenPart, state);
     }
     const visible = partCtes(holder, cte, at);
     return [
@@ -2130,9 +2384,15 @@ const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow
         state,
         at,
       ),
-    ];
+    ].flat();
   });
-  return [...parts, dataFlow(statement, state, ctes.length)].flat();
+  const own: readonly Flow[] =
+    rewrite?._tag === "Rewritten"
+      ? rewrittenFlows(rewrite.queries, state)
+      : [dataFlow(statement, state, ctes.length)].flat();
+  // A part a rule replaced answers with the `RETURNING` of the rule's action, which the statement
+  // reads as written: what the statement does with those rows is not known.
+  return [...parts, ...(replaced?.returning === true ? own.map(opaqueFlow) : own)];
 };
 
 export const flowLowering = (statements: readonly Statement[]) => {
@@ -2237,12 +2497,13 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const table = structure.relations.get(key);
         return table ? [table.identity] : [];
       }
-      case "AlterSequence": {
-        const { owner } = statement;
-        const named =
-          owner === undefined || owner === "NONE"
-            ? []
-            : [relationIdentity(owner.schema, owner.table)];
+      case "AlterSequenceOptions": {
+        const owned = statement.options.find((option) => option._tag === "OwnedBy");
+        if (owned === undefined) {
+          return [];
+        }
+        const { owner } = owned;
+        const named = owner === "NONE" ? [] : [relationIdentity(owner.schema, owner.table)];
         return [...ownerOf(statement), ...named];
       }
       case "AlterSequenceRename":
@@ -2289,6 +2550,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
       case "LockTable":
       case "Merge":
       case "QueryStatement":
+      case "RefreshMaterializedView":
       case "Truncate":
       case "Update": {
         const guard = guardOf(statements[position]!, position, state);

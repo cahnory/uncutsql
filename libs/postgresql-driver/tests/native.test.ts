@@ -215,11 +215,6 @@ const triggered = `${table} ${triggerFunction}
   CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();`;
 const unsupportedCases: readonly (readonly [string, string])[] = [
   [
-    "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
-    "index on materialized view public.mv.i",
-  ],
-  ["CREATE UNLOGGED SEQUENCE s", "unlogged sequence public.s"],
-  [
     "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
     "default reading a sequence public.t.a",
   ],
@@ -245,11 +240,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE ALWAYS TRIGGER x`, "always-enabled trigger public.t.x"],
   [
-    `${table} CREATE TABLE r (a integer); ${triggerFunction}
-      CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f()`,
-    "constraint trigger with FROM public.t.x",
-  ],
-  [
     // A function of any extension; `plpgsql` is on every server.
     `${triggered} ALTER EXTENSION plpgsql ADD FUNCTION f()`,
     "trigger public.t.x calls function public.f owned by extension plpgsql",
@@ -257,36 +247,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
   [`${table} ALTER TABLE t ENABLE ROW LEVEL SECURITY`, "row-level security public.t"],
-  ["CREATE PROCEDURE pr() LANGUAGE sql AS 'SELECT 1'", "procedure public.pr"],
   ["CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer)", "aggregate public.total"],
-  [
-    `CREATE FUNCTION w() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`,
-    "window function public.w",
-  ],
-  [
-    `CREATE FUNCTION c(integer, integer) RETURNS integer LANGUAGE internal AS 'int4pl'`,
-    "function public.c in language internal",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql RETURN 1",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1'",
-    "leakproof function public.f",
-  ],
-  [
-    "CREATE FUNCTION f(a text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'",
-    "function public.f with a SUPPORT function",
-  ],
-  [
-    "CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-    "function public.f with a VARIADIC argument",
-  ],
   [
     "CREATE FUNCTION f(a anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
     "function public.f with polymorphic type anyelement",
@@ -314,10 +275,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [
     "CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'",
     "event_trigger function public.f",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public SET work_mem = '1MB' AS 'SELECT 1'",
-    "function public.f with configuration work_mem",
   ],
   [
     "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",
@@ -381,10 +338,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [
     "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
     "conversion public.my_conversion",
-  ],
-  [
-    "CREATE TABLE t (a integer, b integer); CREATE STATISTICS st ON a, b FROM t",
-    "extended statistics public.st",
   ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
@@ -1012,6 +965,16 @@ const withExtensions = (
   });
 };
 
+/** `plpgsql`, in `pg_catalog`, is the model's default entry (ADR 0061 Decision 13.4). */
+const modelExtension = (name: string, versions: ReadonlyMap<string, string>) =>
+  name === "plpgsql" ? { name } : { name, schema: "public", version: versions.get(name)! };
+
+const fingerprintExtension = (name: string, versions: ReadonlyMap<string, string>) => ({
+  name,
+  schema: name === "plpgsql" ? "pg_catalog" : "public",
+  version: versions.get(name)!,
+});
+
 /** The installed version of each extension, by name. */
 const installedVersions = async (client: pg.Client): Promise<ReadonlyMap<string, string>> => {
   const { rows } = await client.query("SELECT extname, extversion FROM pg_extension");
@@ -1026,15 +989,15 @@ withExtensions(
     const { fingerprint, model } = await read(client, ["public"]);
     assert.deepEqual(model, {
       ...declared(""),
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => modelExtension(name, versions)),
     });
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [...extensions]
+      extensions: [...extensions, "plpgsql"]
         .toSorted()
-        .map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+        .map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1058,17 +1021,12 @@ withExtensions(
     assert.deepEqual(model.sequences, undefined);
     assert.deepEqual(
       model.extensions?.map((extension) => extension.name),
-      ["citext"],
+      ["citext", "plpgsql"],
     );
+    const versions = await installedVersions(client);
     assert.deepEqual(fingerprint, {
       ...emptyFingerprint,
-      extensions: [
-        {
-          name: "citext",
-          schema: "public",
-          version: (await installedVersions(client)).get("citext")!,
-        },
-      ],
+      extensions: ["citext", "plpgsql"].map((name) => fingerprintExtension(name, versions)),
     });
   },
 );
@@ -1081,7 +1039,12 @@ const unpinned = (model: DatabaseSchema): DatabaseSchema => ({
   ...model,
   ...(model.extensions === undefined
     ? {}
-    : { extensions: model.extensions.map(({ name, schema }) => ({ name, schema: schema! })) }),
+    : {
+        extensions: model.extensions.map(({ name, schema }) => ({
+          name,
+          ...(schema === undefined ? {} : { schema }),
+        })),
+      }),
 });
 
 /** The model of the statements `fromDatabaseSchema` writes for `model`, as formatted text. */
@@ -1144,7 +1107,7 @@ withExtensions(
     const { model } = await read(client, ["public"]);
     assert.deepEqual(
       model.extensions,
-      publicExtensions.map((name) => ({ name, schema: "public", version: versions.get(name)! })),
+      [...publicExtensions, "plpgsql"].toSorted().map((name) => modelExtension(name, versions)),
     );
     assert.deepEqual(unpinned(model), declared(`${publicDeclarations}${typedSchema}`));
     assert.deepEqual(rewritten(model), model);
@@ -1198,7 +1161,7 @@ native("an external extension in an unmanaged schema types managed objects", asy
   await server.withDatabase(async (client) => {
     await client.query(`${setup}; ${managed}`);
     const typed = (await read(client, ["public"])).model;
-    assert.equal(typed.extensions, undefined);
+    assert.deepEqual(typed.extensions, [{ name: "plpgsql" }]);
     assert.deepEqual(typed, declared(`${declarations}${managed}`));
     assert.deepEqual(rewritten({ ...typed, externals }), typed);
     // Live spelling under the migrations' search_path.
@@ -1294,7 +1257,7 @@ native("objects of unmanaged schemas are never read", async () => {
     await client.query("ALTER TABLE auth.users ADD COLUMN x integer; CREATE SCHEMA other");
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
     const [row] = await historyRows(client);
-    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public" }]);
+    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public", role: null }]);
     assert.deepEqual(
       await Effect.runPromise(
         rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),
@@ -2000,6 +1963,7 @@ withAvailableExtensions(
     const tip = (await historyRows(client)).at(-1)!;
     assert.deepEqual(JSON.parse(tip.catalog_json).extensions, [
       { name: "citext", schema: "public", version: "1.8" },
+      { name: "plpgsql", schema: "pg_catalog", version: versions.get("plpgsql") },
     ]);
     // The down script recreates the unpinned extension at the server's default version.
     await Effect.runPromise(
@@ -2099,10 +2063,10 @@ withAvailableExtensions(
     const target = await urlOf(client);
     await apply(target, files, models[1]!);
     await removeFingerprintEntries(client, ["extensions"]);
-    // Without an extension, the missing entry is empty, not drift.
-    assert.deepEqual(
-      await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel)),
-      { appliedIds: [], lastAppliedId: 1 },
+    // A missing entry is empty, so the default `plpgsql` is a hand-installed extension too.
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
     );
     await client.query("CREATE EXTENSION citext");
     assert.equal(
@@ -2111,10 +2075,13 @@ withAvailableExtensions(
     );
     assert.equal(
       await fingerprintFailure(target, files, models[1]!),
-      catalogDrift("unexpected extension citext"),
+      catalogDrift("unexpected extension citext", "unexpected extension plpgsql"),
     );
     await client.query("DROP EXTENSION citext");
-    await Effect.runPromise(applyMigrations(target, files, models[1]!, anyModel));
+    assert.equal(
+      await fingerprintFailure(target, files, models[1]!),
+      catalogDrift("unexpected extension plpgsql"),
+    );
   },
 );
 
@@ -2271,7 +2238,7 @@ native(
     await server.withDatabase(async (client) => {
       const target = await urlOf(client);
       await apply(target, files.slice(0, 1), models[1]!);
-      await removeFingerprintEntries(client, ["extensions", "functions", "sequences"]);
+      await removeFingerprintEntries(client, ["functions", "sequences"]);
       // The row is read, not refused as malformed: the missing entries are drift, as documented.
       assert.equal(
         (await applyFailure(target, files, models[2]!)).message,
@@ -2438,7 +2405,7 @@ native("views with WITH queries apply with no drift and migrate on a changed CTE
   );
   assert.match(
     files[1]!.sql,
-    /DROP VIEW public\.v;[\s\S]*CREATE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
+    /CREATE OR REPLACE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
   );
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);
@@ -3628,8 +3595,15 @@ interface ModelObject {
   readonly identity?: unknown;
   readonly indexes?: readonly { readonly name: string }[];
   readonly name: string;
+  readonly options?: { readonly [key: string]: unknown };
   readonly signature?: unknown;
 }
+
+/** The indexes of a table, or of a materialized view (ADR 0061 Decision 5, Keys). */
+const indexesOf = (item: ModelObject): readonly { readonly name: string }[] =>
+  item.indexes ??
+  (item.options?.["postgresql:indexes"] as readonly { name: string }[] | undefined) ??
+  [];
 
 const modelKinds = [
   "enums",
@@ -3637,6 +3611,7 @@ const modelKinds = [
   "functions",
   "namespaces",
   "sequences",
+  "statistics",
   "tables",
   "triggers",
   "views",
@@ -3659,7 +3634,7 @@ const differingObjects = (left: DatabaseSchema, right: DatabaseSchema) =>
         return [];
       }
       const names = found.flatMap((item) =>
-        item ? [item.name, ...(item.indexes ?? []).map((index) => index.name)] : [],
+        item ? [item.name, ...indexesOf(item).map((index) => index.name)] : [],
       );
       return [{ kind, names }];
     });

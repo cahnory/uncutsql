@@ -89,7 +89,9 @@ and an optional typed `owner { table, column }`.
 `DatabaseSchema.functions` is optional like `sequences` (absent ≡ `[]`, writers omit it when empty,
 the CLI lock keeps `formatVersion: 2`). A `DatabaseFunction` has a `TableIdentity`, a
 dialect-normalized `signature` (the argument types that identify the overload, in order) and a
-dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads.
+dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads. A
+dialect may hold a `kind` key in it for the routine kinds that share the function name space
+(PostgreSQL: `"procedure"`, later `"aggregate"`; absent for a function); core does not interpret it.
 `functionKey` is `JSON.stringify([catalog, schema, name, signature])`; `functionLabel` prints
 `schema.name(type, …)` for diagnostics.
 
@@ -153,6 +155,85 @@ keeps `formatVersion: 2`.
 - Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
   contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
+### Event triggers
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.eventTriggers` holds `DatabaseEventTrigger { name, definition }`, the definition
+dialect-normalized. Absent and `[]` are the same value; names are unique per database. `comment` is
+optional (see Comments).
+
+- `validateDatabase`: `DuplicateEventTrigger` (a repeated name). `UndeclaredEventTrigger` is
+  registered with the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by name and compares definitions with `schemaValueEqual`:
+  `EventTriggerAdded`, `EventTriggerRemoved` and `EventTriggerChanged`.
+- Procedures: `CreateEventTrigger`, `DropEventTrigger` and `AlterEventTrigger`; `planDownMigration`
+  swaps them. `eventTriggerObjects(...models)` lists event triggers once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedEventTrigger`). PostgreSQL replays, writes and lowers it (PGO-08-3 and PGO-08-4,
+  `libs/postgresql/DEVELOPMENT.md` "Event triggers").
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
+
+### Rules
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.rules` holds `DatabaseRule { name, identity, target, definition }`: `target` is the
+table or view, `identity` the schema of the target and the name of the rule, `definition` dialect
+data that core never interprets. Absent and `[]` are the same value; `ruleKey` (target and name) is
+unique. `comment` is optional (see Comments).
+
+- `validateDatabase`: `DuplicateRule` (a repeated `ruleKey`). `UndeclaredRule` is registered with
+  the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by `ruleKey`, following table and view renames the way triggers do
+  (`diffRules`), and compares definitions with `schemaValueEqual`: `RuleAdded`, `RuleRemoved` and
+  `RuleChanged`.
+- Procedures: `CreateRule`, `DropRule` and `ReplaceRule`; `planDownMigration` swaps them.
+  `ruleObjects(...models)` lists rules once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedRule`). PostgreSQL lowers it (`migration/rules.ts`).
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `rules` key. Breaking for exhaustive consumers.
+
+### Policies
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.policies` holds `DatabasePolicy { name, identity, target, definition }`: `target` is
+the table, `identity` the schema of the target and the name of the policy, `definition` dialect data
+that core never interprets. Absent and `[]` are the same value; `policyKey` (target and name) is
+unique. `comment` is optional (see Comments).
+
+- `validateDatabase`: `DuplicatePolicy` (a repeated `policyKey`). `UndeclaredPolicy` is registered
+  with the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by `policyKey`, following table renames the way rules do (`diffPolicies`),
+  and compares definitions with `schemaValueEqual`: `PolicyAdded`, `PolicyRemoved` and
+  `PolicyChanged`.
+- Procedures: `CreatePolicy`, `DropPolicy` and `AlterPolicy`; `planDownMigration` swaps them.
+  `policyObjects(...models)` lists policies once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedPolicy`); PostgreSQL writes it (PGO-10-4).
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `policies` key. Breaking for exhaustive consumers.
+
+### Statistics
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decisions 2.1 and 14.
+`DatabaseSchema.statistics` holds `DatabaseStatistics { comment?, definition, identity, name, target }`:
+`target` is the table, `identity` the schema and name of the statistics, `definition` dialect data
+that core never interprets. Absent and `[]` are the same value. `statisticsKey` is the identity:
+statistics names are unique per schema, whatever their table.
+
+- `validateDatabase`: `DuplicateStatistics` (a repeated identity).
+- `diffDatabases` pairs by `statisticsKey` (`diffStatistics`), following table renames, and compares
+  definitions with `schemaValueEqual`: `StatisticsAdded`, `StatisticsRemoved`, `StatisticsChanged`.
+  Statistics cannot change table: a different table (after renames) is a removal and an addition.
+- Procedures: `CreateStatistics`, `DropStatistics` and `AlterStatistics`; `planDownMigration` swaps
+  them. `statisticsObjects(...models)` lists them once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedStatistics`). PostgreSQL writes it (PGO-12-4), and since PGO-12 it writes the comment on
+  a rule, policy, event trigger or statistics object.
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `statistics` key. Breaking for exhaustive consumers.
+
 ### Types, domains and collations
 
 `DatabaseSchema.types`, `.domains` and `.collations`
@@ -205,7 +286,8 @@ writers omit the field when it would be empty. Core never reads column types.
 
 `DatabaseTable`, `DatabaseColumn`, `DatabaseView`, `DatabaseIndex`, `Constraint`,
 `DatabaseSequence`, `DatabaseFunction`, `DatabaseEnum`, `DatabaseNamespace`, `DatabaseTrigger` and
-`DatabaseExtension` have an optional `comment`
+`DatabaseExtension`, `DatabaseEventTrigger`, `DatabaseRule`, `DatabasePolicy` and
+`DatabaseStatistics` have an optional `comment`
 ([ADR 0029](../../docs/adr/0029-postgresql-comments.md) Decision 2): non-empty text, compared
 exactly. `DatabaseView.columnComments` holds view column comments by output column name; core does
 not check the names against the view. Writers omit both fields when empty.
@@ -223,6 +305,14 @@ not check the names against the view. Writers omit both fields when empty.
   constraint whose properties change (a renamed column in a table constraint) is not paired, so a
   dialect that keeps it must compare its comments itself. Equal column constraints of two columns
   have equal targets.
+- Comment kinds of ADR 0061 Decision 14 (planner decision): `CommentTarget` has `eventTrigger`
+  (`name`), `rule` and `policy` (`name`, `target` table) and `statistics` (`identity`); `commentObject`
+  labels them `event trigger e`, `rule r on s.t`, `policy p on s.t` and `statistics s.n`. Their own
+  `*Changed` changes ignore `comment`, so a comment-only difference gives exactly one
+  `CommentChanged`, as for triggers and sequences; `diffComments` pairs them as their own diff does,
+  across table renames. Types, domains and collations keep their comment inside `diffObjects` (their
+  `*Changed` changes) and get no `CommentTarget` kind. Procedures and aggregates use the `function`
+  target.
 - Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
   the target as before the table, column, sequence and enum renames.
 - Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.
@@ -364,6 +454,7 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
   `SetupUnparsed`, `ProbeUnparsed`, `SetupFailed` (diagnostics of a setup statement) or `Replayed`
   (the other diagnostics, or the probe's flows). Diagnostics are in replay order.
 - `replayProbe(dialect, setup, probe, { oneDocument: true })` is for a setup that leaves a transaction open ([Decision 2.2](../../docs/adr/0055-model-coverage.md)): it replays the setup alone (`SetupFailed` on a diagnostic), then setup and probe as one document, whose diagnostics are all the probe's and whose flows are those with a statement index at or after the setup's statement count (the last statement index of the setup's own flows plus one; every statement has a flow). Flows carry document 1 in normal mode and the single document 0 in this mode (`ProbeReplay.flows`).
+- `replayProbesAfter(dialect, setup, options?)` returns `(probe) => ProbeReplay` with the same result as `replayProbe` for each probe, but parses and replays the setup once through the optional `Dialect.replayAfter(setup)(probe)`, which gives the flows and failures of the combined replay ([ADR 0061 Decision 16](../../docs/adr/0061-postgresql-schema-objects.md)). Without `replayAfter`, `combineSchemas` or with `oneDocument`, it is `replayProbe`.
 - Used by `apps/syntax-coverage`. It adds no dialect behaviour and does not change the CLI.
 
 ### Compact result

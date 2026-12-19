@@ -1,1 +1,0 @@
-CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path FROM CURRENT AS $$SELECT 1$$;

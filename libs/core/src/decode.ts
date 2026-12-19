@@ -259,6 +259,29 @@ const extension = (value: unknown, path: string): Check =>
     }
   });
 
+const eventTrigger = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.name, `${path}.name`);
+    yield* semanticValue(item.definition, `${path}.definition`);
+  });
+
+const rule = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "name", "target", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* text(item.name, `${path}.name`);
+    yield* identity(item.target, `${path}.target`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+// Policies and statistics have the fields of a rule: owner, name, target, definition and comment.
+const policy = rule;
+
 const databaseEnum = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -313,6 +336,10 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "functions",
         "externals",
         "extensions",
+        "eventTriggers",
+        "rules",
+        "policies",
+        "statistics",
         "enums",
         "types",
         "domains",
@@ -334,6 +361,18 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "extensions")) {
       yield* array(database.extensions, "$database.extensions", extension);
+    }
+    if (Object.hasOwn(database, "eventTriggers")) {
+      yield* array(database.eventTriggers, "$database.eventTriggers", eventTrigger);
+    }
+    if (Object.hasOwn(database, "rules")) {
+      yield* array(database.rules, "$database.rules", rule);
+    }
+    if (Object.hasOwn(database, "policies")) {
+      yield* array(database.policies, "$database.policies", policy);
+    }
+    if (Object.hasOwn(database, "statistics")) {
+      yield* array(database.statistics, "$database.statistics", policy);
     }
     if (Object.hasOwn(database, "externals")) {
       yield* externals(database.externals, "$database.externals");

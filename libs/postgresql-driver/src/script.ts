@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
 import { PostgresExecutionError } from "./error.ts";
+import { historySchema } from "./inspect.ts";
 import type { ObjectName, StepTarget } from "./progress.ts";
 
 type Token =
@@ -86,10 +87,26 @@ const unterminated = (quote: string, start: number) =>
     ),
   );
 
-/** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
+/** The index of the key word after `CREATE`, past an optional `OR REPLACE`. */
+const afterOrReplace = (tokens: readonly Token[]): number =>
+  wordAt(tokens, 1) === "or" && wordAt(tokens, 2) === "replace" ? 3 : 1;
+
+/** Whether `tokens` start `CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`. */
+const createsRoutine = (tokens: readonly Token[]): boolean => {
+  const kind = wordAt(tokens, afterOrReplace(tokens));
+  return wordAt(tokens, 0) === "create" && (kind === "function" || kind === "procedure");
+};
+
+/**
+ * Splits a script into statements at the semicolons outside comments, strings, identifiers and
+ * parentheses. The semicolons of a `BEGIN ATOMIC … END` body belong to the routine, as `psql`
+ * reads them (`CASE … END` nests inside it). So do the semicolons inside parentheses, such as the
+ * actions of a multi-action `CREATE RULE … DO (…)`.
+ */
 const split = (source: string): Effect.Effect<readonly Statement[], PostgresExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
+  let parenDepth = 0;
   const flush = () => {
     if (tokens.length > 0) {
       statements.push({
@@ -99,15 +116,17 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       });
     }
     tokens = [];
+    parenDepth = 0;
   };
   let offset = 0;
+  let atomicDepth = 0;
   while ((offset = skipPostgresTrivia(source, offset)) < source.length) {
     const start = offset;
     const char = source[start]!;
     if (source.startsWith("/*", start)) {
       return Effect.fail(invalid(`unterminated block comment at offset ${start}`));
     }
-    if (char === ";") {
+    if (char === ";" && atomicDepth === 0 && parenDepth === 0) {
       flush();
       offset++;
       continue;
@@ -123,7 +142,17 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
         tokens.push({ end: offset, kind: "string", start });
       } else {
         offset = start + name.length;
-        tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
+        const lower = name.toLowerCase();
+        tokens.push({ end: offset, kind: "word", start, value: lower });
+        if (atomicDepth > 0) {
+          atomicDepth += lower === "case" ? 1 : lower === "end" ? -1 : 0;
+        } else if (
+          lower === "atomic" &&
+          wordAt(tokens, tokens.length - 2) === "begin" &&
+          createsRoutine(tokens)
+        ) {
+          atomicDepth = 1;
+        }
       }
     } else if (char === "'") {
       const end = quotedEnd(source, start, "'", false);
@@ -156,6 +185,11 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
       const digits = match(number, source, start);
       offset = start + (digits?.length ?? 1);
       tokens.push({ end: offset, kind: "symbol", start, value: source.slice(start, offset) });
+      if (char === "(") {
+        parenDepth++;
+      } else if (char === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+      }
     }
   }
   flush();
@@ -201,15 +235,26 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
   return undefined;
 };
 
-/** The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` is the other one. */
+/**
+ * The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` and `EVENT TRIGGER` are the two-word
+ * ones. Every kind `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE) are not.
+ */
 const commentKinds: ReadonlySet<string> = new Set([
+  "aggregate",
+  "collation",
   "column",
   "constraint",
+  "domain",
   "extension",
   "function",
   "index",
+  "policy",
+  "procedure",
+  "routine",
+  "rule",
   "schema",
   "sequence",
+  "statistics",
   "table",
   "trigger",
   "type",
@@ -236,24 +281,30 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
-        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar.
+        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar,
+        // which sequences share (PGO-13-3): a temporary sequence is outside the structure.
         ((second === "temporary" || second === "temp" || second === "unlogged") &&
           third === "table") ||
+        (second === "unlogged" && third === "sequence") ||
+        ((second === "temporary" || second === "temp") && third === "sequence") ||
         ((second === "global" || second === "local") &&
           (third === "temporary" || third === "temp") &&
-          fourth === "table") ||
+          (fourth === "table" || fourth === "sequence")) ||
         // ADR 0028 Decision 4: enum types are created, altered and dropped.
         second === "type" ||
         // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
         second === "domain" ||
         second === "collation" ||
-        second === "view" ||
-        // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
-        second === "trigger" ||
-        (second === "constraint" && third === "trigger") ||
-        // ADR 0023 Decision 6: functions, with or without OR REPLACE.
-        second === "function" ||
-        (second === "or" && third === "replace" && fourth === "function") ||
+        // ADR 0061 Decision 14.2: extended statistics are created, altered and dropped.
+        second === "statistics" ||
+        // ADR 0061 Decision 3: `OR REPLACE`, the persistence prefixes (as for tables) and `RECURSIVE`.
+        createsView(tokens) ||
+        // PGO-13-3: aggregates, rules and event triggers are created, altered and dropped.
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
+        createsReplaceable(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -269,21 +320,49 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "collation" ||
         second === "view" ||
         second === "function" ||
+        second === "procedure" ||
+        second === "routine" ||
         second === "trigger" ||
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
+        second === "statistics" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );
     case "alter":
       return (
         second === "extension" ||
+        second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
         second === "index" ||
+        // ADR 0061 Decision 10.1: `ALTER TRIGGER … RENAME TO` and `[NO] DEPENDS ON EXTENSION`.
+        second === "trigger" ||
+        // PGO-13-3: aggregates, rules, policies and event triggers.
+        second === "aggregate" ||
+        second === "rule" ||
+        second === "policy" ||
+        (second === "event" && third === "trigger") ||
         (second === "table" && !detachesConcurrently(tokens)) ||
         second === "sequence" ||
         second === "type" ||
         second === "domain" ||
-        second === "collation"
+        second === "collation" ||
+        // ADR 0061 Decision 3.5: every form of `ALTER VIEW`.
+        second === "view" ||
+        // ADR 0061 Decision 5: every form of `ALTER MATERIALIZED VIEW`, `ALL IN TABLESPACE` included.
+        (second === "materialized" && third === "view") ||
+        // ADR 0061 Decision 7: `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`.
+        second === "function" ||
+        second === "procedure" ||
+        second === "routine" ||
+        // ADR 0061 Decision 14.2: `ALTER STATISTICS … SET STATISTICS`, `OWNER TO`, `RENAME TO`, `SET SCHEMA`.
+        second === "statistics"
       );
+    // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
+    case "refresh":
+      return second === "materialized" && third === "view";
     case "lock":
       return second === "table";
     // ADR 0046 Decision 2.1: every data form the dialect parses: `SELECT … INTO`, data-modifying
@@ -304,14 +383,58 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "with":
       return true;
     case "comment":
-      // ADR 0029 Decision 3: the target kinds of its Decision 1, never a shared object.
+      // ADR 0029 Decision 3 and ADR 0061 Decision 14.1: the target kinds of its Decision 1 and the
+      // kinds `generate` writes, never a shared object.
       return (
         second === "on" &&
-        (commentKinds.has(third ?? "") || (third === "materialized" && fourth === "view"))
+        (commentKinds.has(third ?? "") ||
+          (third === "materialized" && fourth === "view") ||
+          (third === "event" && fourth === "trigger"))
       );
     default:
       return false;
   }
+};
+
+/**
+ * Whether the statement is `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE]
+ * VIEW`: the prefixes are PostgreSQL's, and a temporary view is outside the structure as a
+ * temporary table is. `finalize`'s parse is the full check of the rest.
+ */
+const createsView = (tokens: readonly Token[]): boolean => {
+  const words = [1, 2, 3, 4, 5, 6].map((index) => wordAt(tokens, index));
+  let at = 0;
+  const skip = (...options: readonly (readonly string[])[]) => {
+    for (const option of options) {
+      if (option.every((word, index) => words[at + index] === word)) {
+        at += option.length;
+        return;
+      }
+    }
+  };
+  skip(["or", "replace"]);
+  skip(["global"], ["local"]);
+  skip(["temporary"], ["temp"]);
+  skip(["recursive"]);
+  return words[at] === "view";
+};
+
+/**
+ * Whether the statement is `CREATE [OR REPLACE] AGGREGATE | RULE | [CONSTRAINT] TRIGGER | FUNCTION |
+ * PROCEDURE`, the kinds PostgreSQL takes `OR REPLACE` for (PGO-08-1 models it for triggers). The
+ * prefix is read as {@link afterOrReplace} reads it, as `createsView` does for views.
+ */
+const createsReplaceable = (tokens: readonly Token[]): boolean => {
+  const at = afterOrReplace(tokens);
+  const kind = wordAt(tokens, at);
+  return (
+    kind === "aggregate" ||
+    kind === "rule" ||
+    kind === "trigger" ||
+    kind === "function" ||
+    kind === "procedure" ||
+    (kind === "constraint" && wordAt(tokens, at + 1) === "trigger")
+  );
 };
 
 const isIdentifier = (token: Token | undefined) =>
@@ -535,11 +658,31 @@ const checkNames = (
   return Effect.void;
 };
 
+const isHistorySchema = (token: Token | undefined) =>
+  (token?.kind === "word" || token?.kind === "quoted") && token.value === historySchema;
+
+/**
+ * Whether the statement drops the history schema or renames it (ADR 0061 Decision 6.2): a
+ * `DROP SCHEMA` naming it, or `ALTER SCHEMA <it> RENAME TO`. The tables of the driver live there.
+ */
+const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  if (first === "drop" && second === "schema") {
+    return tokens.slice(2).some(isHistorySchema);
+  }
+  return (
+    first === "alter" &&
+    second === "schema" &&
+    isHistorySchema(tokens[2]) &&
+    wordAt(tokens, 3) === "rename"
+  );
+};
+
 const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
   const guard = guardIndex(statement.tokens);
   return Effect.andThen(
     checkNames(statement, guard),
-    guard === undefined && !allowed(statement.tokens)
+    guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
       ? Effect.fail(
           invalid(
             `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,

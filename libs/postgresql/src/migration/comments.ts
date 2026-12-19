@@ -2,6 +2,7 @@
 import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseDomain,
   DatabaseFunction,
   DatabaseSchema,
   MigrationProcedure,
@@ -13,6 +14,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentTarget } from "../codecs/comment.ts";
 import { defaultComment, functionComments } from "../model/comments.ts";
+import { domainChecks, notNullOf } from "../model/domains.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { viewColumns } from "../model/triggers.ts";
 import { isMaterialized } from "../model/views.ts";
@@ -49,11 +51,25 @@ export interface CommentPhase {
   readonly procedures: readonly MigrationProcedure[];
   /** Keys of the functions that are dropped and created. */
   readonly recreatedFunctions: ReadonlySet<string>;
+  /** The statements that create collations, domains, rules, policies, statistics, event triggers. */
+  readonly written: readonly MigrationOperation[];
   /** `triggerKey`s of the triggers that phase 12a creates. */
   readonly writtenTriggers: ReadonlySet<string>;
   /** Keys of the views that phase 12 creates. */
   readonly writtenViews: ReadonlySet<string>;
 }
+
+/** The identity a statement names, in the default schema when it names none. */
+const statementName = (statement: {
+  readonly name?: string;
+  readonly schema?: string;
+}): TableIdentity => ({ name: statement.name ?? "", schema: statement.schema ?? defaultNamespace });
+
+/** The constraints of a domain a comment can name: its checks, then its `NOT NULL`. */
+const domainConstraints = (domain: DatabaseDomain) => [
+  ...domainChecks(domain).map((item) => ({ ...item, notNull: false })),
+  ...(notNullOf(domain) === undefined ? [] : [{ ...notNullOf(domain)!, notNull: true }]),
+];
 
 /** The slots of the objects the procedures create, and of those whose comment they set. */
 const commentSlots = (phase: CommentPhase) => {
@@ -80,6 +96,13 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("function", functionKey(target));
       case "trigger":
         return slot("trigger", resolvedTableKey(target.target), target.name);
+      case "eventTrigger":
+        return slot("eventTrigger", target.name);
+      case "policy":
+      case "rule":
+        return slot(target.kind, resolvedTableKey(target.target), target.name);
+      case "statistics":
+        return slot("statistics", resolvedTableKey(target.identity));
       case "viewColumn":
         return slot("viewColumn", resolvedTableKey(target.view), target.column);
       case "column": {
@@ -160,6 +183,83 @@ const commentSlots = (phase: CommentPhase) => {
         }
         break;
       }
+      case "AlterCollation":
+      case "RenameCollation":
+        if (procedure.before.comment !== procedure.after.comment) {
+          changed.add(slot("collation", resolvedTableKey(procedure.after.identity)));
+        }
+        break;
+      case "AlterDomain":
+      case "RenameDomain": {
+        const key = resolvedTableKey(procedure.after.identity);
+        if (procedure.before.comment !== procedure.after.comment) {
+          changed.add(slot("domain", key));
+        }
+        const [was, now] = [
+          domainConstraints(procedure.before),
+          domainConstraints(procedure.after),
+        ];
+        for (const item of now) {
+          const old = item.notNull
+            ? was.find((other) => other.notNull)
+            : was.find((other) => !other.notNull && other.name === item.name);
+          if (old !== undefined && old.comment !== item.comment) {
+            changed.add(slot("domainConstraint", key, item.name));
+          }
+        }
+        break;
+      }
+    }
+  }
+  // What the statements of the migration create, whole or again: PostgreSQL dropped the comments.
+  for (const operation of phase.written) {
+    switch (operation._tag) {
+      case "CreateCollation":
+        created.add(slot("collation", resolvedTableKey(statementName(operation.definition))));
+        break;
+      case "CreateDomain": {
+        const key = resolvedTableKey(statementName(operation.definition));
+        created.add(slot("domain", key));
+        const domain = (after.domains ?? []).find(
+          (item) => resolvedTableKey(item.identity) === key,
+        );
+        for (const item of domain === undefined ? [] : domainConstraints(domain)) {
+          created.add(slot("domainConstraint", key, item.name));
+        }
+        break;
+      }
+      case "AlterDomain":
+        if (operation.statement._tag === "AlterDomainAddConstraint") {
+          const { name } = operation.statement.constraint;
+          if (name !== undefined) {
+            created.add(
+              slot("domainConstraint", resolvedTableKey(statementName(operation.statement)), name),
+            );
+          }
+        }
+        break;
+      case "CreateRule":
+      case "CreatePolicy":
+        // `CREATE OR REPLACE RULE` keeps the comment of the rule it replaces.
+        if (!("orReplace" in operation.definition && operation.definition.orReplace === true)) {
+          created.add(
+            slot(
+              operation._tag === "CreateRule" ? "rule" : "policy",
+              resolvedTableKey({
+                name: operation.definition.table,
+                schema: operation.definition.schema ?? defaultNamespace,
+              }),
+              operation.definition.name,
+            ),
+          );
+        }
+        break;
+      case "CreateStatistics":
+        created.add(slot("statistics", resolvedTableKey(statementName(operation.definition))));
+        break;
+      case "CreateEventTrigger":
+        created.add(slot("eventTrigger", operation.definition.name));
+        break;
     }
   }
   // Recreated objects: PostgreSQL dropped their comments with them.
@@ -302,6 +402,26 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
   for (const fn of after.functions ?? []) {
     write(slot("function", functionKey(fn)), fn.comment, () => functionTarget(fn));
   }
+  for (const item of after.collations ?? []) {
+    write(slot("collation", resolvedTableKey(item.identity)), item.comment, () => ({
+      kind: "COLLATION",
+      name: item.name,
+      schema: item.identity.schema ?? defaultNamespace,
+    }));
+  }
+  for (const item of after.domains ?? []) {
+    const key = resolvedTableKey(item.identity);
+    const schema = item.identity.schema ?? defaultNamespace;
+    write(slot("domain", key), item.comment, () => ({ kind: "DOMAIN", name: item.name, schema }));
+    for (const constraint of domainConstraints(item)) {
+      write(slot("domainConstraint", key, constraint.name), constraint.comment, () => ({
+        domain: item.name,
+        kind: "DOMAIN CONSTRAINT",
+        name: constraint.name,
+        schema,
+      }));
+    }
+  }
   for (const table of after.tables) {
     const key = resolvedTableKey(table.identity);
     const schema = table.identity.schema ?? defaultNamespace;
@@ -376,6 +496,30 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       name: trigger.name,
       schema,
       table: trigger.target.name,
+    }));
+  }
+  for (const kind of ["rule", "policy"] as const) {
+    for (const item of (kind === "rule" ? after.rules : after.policies) ?? []) {
+      const schema = item.target.schema ?? defaultNamespace;
+      write(slot(kind, resolvedTableKey(item.target), item.name), item.comment, () => ({
+        kind: kind === "rule" ? "RULE" : "POLICY",
+        name: item.name,
+        schema,
+        table: item.target.name,
+      }));
+    }
+  }
+  for (const item of after.statistics ?? []) {
+    write(slot("statistics", resolvedTableKey(item.identity)), item.comment, () => ({
+      kind: "STATISTICS",
+      name: item.name,
+      schema: item.identity.schema ?? defaultNamespace,
+    }));
+  }
+  for (const item of after.eventTriggers ?? []) {
+    write(slot("eventTrigger", item.name), item.comment, () => ({
+      kind: "EVENT TRIGGER",
+      name: item.name,
     }));
   }
   return operations;

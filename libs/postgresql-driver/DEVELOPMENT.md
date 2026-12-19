@@ -153,7 +153,7 @@ External means outside `scope`; for relations this includes `pg_catalog` and
   types; the result may also be `trigger` or `void`. Otherwise `external function` with a detail.
 - Type: enums are declared; any other is `external type`.
 - Extension: declared without version when a unit, or a declaration, uses a member and it is
-  installed outside `scope`, except `plpgsql`. Outside the catalog: `external extension`.
+  installed outside `scope`, except `plpgsql` (the model's default entry). Outside the catalog: `external extension`.
 - External table column of any other unlisted type: `external column type <type>`.
 - Not declared: what only function bodies use. A column default reading an unmanaged sequence is
   refused earlier, by the inspection.
@@ -202,7 +202,7 @@ transaction settings and rolls it back.
 - **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
   declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
   `information_schema`); extensions (`CREATE EXTENSION name SCHEMA s` without a version, each after
-  the declared ones it requires, `plpgsql` skipped); enums; tables (declared columns, types,
+  the declared ones it requires, an external `plpgsql` skipped); enums; tables (declared columns, types,
   `NOT NULL`, `PRIMARY KEY` and `UNIQUE`); functions (declared signature and volatility, body
   `SELECT NULL::<result>`, with `WHERE false` for `SETOF`; a `trigger` result gets a PL/pgSQL body,
   since SQL functions cannot return it). Their schemas exist before migration 1, so they never
@@ -479,7 +479,7 @@ enum is refused instead (see Enums).
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
 `operator class`, `operator family`, `text search configuration`, `text search dictionary`,
-`text search parser`, `text search template`, `conversion` and `extended statistics`.
+`text search parser`, `text search template` and `conversion`. Extended statistics are modelled (see "Statistics").
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
@@ -499,8 +499,10 @@ their time, and the fingerprint entries are the same.
 Introspection (`src/inspect.ts`) checks live objects against the catalog of `@uncutsql/postgresql`.
 
 - `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
-  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql` is in
-  `pg_catalog`, so it is never read.
+  `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql`, in
+  `pg_catalog`, is read as the default entry `{ name }` (no schema, no version, a comment only when
+  it is not the default one); a database where it was dropped has no entry. The fingerprint holds
+  it, `isNonempty` and the empty-replay check ignore it, and `emptySchema` holds it.
 - A column, function argument or result of a type that a catalog extension owns, in any
   namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the
   element type for an array), so they do not depend on `search_path`, and modifiers from
@@ -617,17 +619,47 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   read: the current value does not change the model or the fingerprint.
 - The owner is the `pg_depend` row (`classid = refclassid = pg_class`, `refobjsubid > 0`,
   `deptype 'a'`). An owner that is not an ordinary table is refused:
-  `Unsupported live schema object sequence s.p owned by a view column`. Unlogged sequences are
-  refused as `unlogged sequence s.p`.
+  `Unsupported live schema object sequence s.p owned by a view column`. An unlogged sequence
+  (`relpersistence = 'u'`) reads as `definition.unlogged: true`, as replay records it (PGO-03-7);
+  a temporary one stays refused. The owner role of a schema or a sequence is not read into the
+  model, since the canonical form drops it (as for types); the fingerprint covers it (below).
 - A default whose `pg_get_expr` text is exactly `nextval('<regclass>'::regclass)` of the sequence
   its `pg_attrdef` dependency (`deptype 'n'`) names is the model's `Default` (presence only, as for
   every default). Any other default that reads a sequence (`currval`, `setval`, `lastval`, a
   `::text` argument, `nextval(…) + 1`, two sequences) is refused:
   `Unsupported live schema object default reading a sequence s.t.a`. A function call found by name
   in the text without a dependency is refused too.
+- The fingerprint `schemas` and `sequences` entries carry `role`, the owner role by name, absent
+  (null) when it is the running role or, for `public`, `pg_database_owner` (ADR 0061 Decision 2.3);
+  a changed owner is drift, described by Object differences. Breaking change: history rows written
+  before it lack the key.
 - The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
   change: history rows written before it lack the entry, so the first migration after upgrading
   reports catalog drift (see Object differences).
+
+## Views (ADR 0061 Decision 3, PGO-04-4)
+
+Introspection reads a plain view's `reloptions` (`check_option`, `security_barrier`, `security_invoker`) into `postgresql:checkOption`, `postgresql:securityBarrier` and `postgresql:securityInvoker` (`viewReloptions` of `@uncutsql/postgresql`; a stored `false` reads as absent), and the columns that have a `pg_attrdef` row into `postgresql:columnDefaults` (presence only, as for table defaults). The owner is not read: the canonical form drops it, as for sequences and types. `extract` restores the default expressions from `pg_get_expr` and writes the options with `CREATE VIEW`, the defaults with `ALTER VIEW`.
+
+- **Script.** The allowlist accepts `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE] VIEW` and every `ALTER VIEW` form (`createsView`, `src/script.ts`); `finalize`'s parse is the full check. Temporary views are accepted as temporary tables are: they are outside the structure and gone at the end of the session. `ALTER MATERIALIZED VIEW` is accepted since PGO-05-6 (below).
+- The fingerprint `views` entry carries `options` (the `reloptions`, sorted) and `defaults` (column and `pg_get_expr` text); a changed option or default is drift. Breaking change: history rows written before it lack the keys.
+- Tests: `tests/schema-objects.native.test.ts` (inspect equals the canonical replay for options, off options and defaults), `tests/extract.native.test.ts` test 2 (a view with options, a check option and a default), `tests/script.test.ts` (allowlist). Breaking change: `CREATE OR REPLACE VIEW` was refused by the allowlist.
+
+## Materialized views (PGO-05-6)
+
+ADR 0061 Decision 5, Keys; ADR 0020 Decision 6 (its refusal of an index on one is gone).
+
+**Read** (`inspect.ts`, `viewOptions`). A materialized view's `options` hold, next to `postgresql:materialized`, the keys replay records, each absent at PostgreSQL's default: `postgresql:accessMethod` (not `heap`), `postgresql:parameters` (the `reloptions` and the TOAST table's as `toast.name=value`, sorted), `postgresql:tablespace`, `postgresql:clusterOn` (the index with `indisclustered`), `postgresql:dependsOn` (`pg_depend` `x` on an extension) and `postgresql:columnProperties` (the new `viewColumnProperties` query: storage only where it differs from the type's, compression, statistics target, `attoptions` without the internal `pg_attver`). Its indexes are read by `indexModel` as a table's are and sit in `postgresql:indexes`, sorted by name, with their comments. The owner is not in the model (the canonical form drops it) but in the fingerprint. `attributeQuery` (extract) no longer lists these attributes for a materialized view. Index parameters, tablespace and statistics are read for no index yet, so such an index is still refused as before.
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). The `views` entry adds `method`, `tablespace`, `clustered`, `role`, `extensions` and `columnProperties` (null for a plain view) and its `options` include the TOAST parameters; they are reported as `access method`, `tablespace`, `clustered index`, `role`, `extensions` and `column properties`. Breaking change: history rows written before it lack the keys, and a materialized view whose catalog differs in them is drift.
+
+**Script** (`script.ts`). The allowlist accepts `ALTER MATERIALIZED VIEW` (every form, `ALL IN TABLESPACE` included) and `REFRESH MATERIALIZED VIEW [CONCURRENTLY]`, in the migration transaction only: PostgreSQL 18.7 runs `CONCURRENTLY` in a transaction block. `CALL`, `DO` and `EXECUTE` stay refused. Contract change, recorded in [Migration script format](../postgresql/DEVELOPMENT.md#migration-script-format) and as an amendment of ADR 0020.
+
+**Extract.** `restoreDefinitions` restores the index definitions of a materialized view (`postgresql:indexes`) as a table's, and `schemaParts` places their statements in the part of the views, after the view. The column types of a view are not known there, so an operator class is kept as the catalog wrote it.
+
+**Tests.** `tests/materialized-views.native.test.ts` (inspect equals replay, the fingerprint, apply of `REFRESH [CONCURRENTLY]` and the `ALTER` forms with history and verification, extract round trip); `tests/script.test.ts`; the fixtures `matview-*` moved from `migrations-driver-pending` to `migrations` (H2 and native apply), except `matview-indexes-change`, which sets index storage parameters.
+
+**Breaking changes.** The allowlist accepts `ALTER MATERIALIZED VIEW` and `REFRESH MATERIALIZED VIEW [CONCURRENTLY]`, which older drivers refuse; `inspect` no longer refuses an index on a materialized view (`index on materialized view s.v.i`); the `views` fingerprint entry has new keys.
 
 ## Functions (ADR 0023 Decision 7)
 
@@ -635,22 +667,38 @@ Introspection (`src/inspect.ts`) reads `pg_proc` in managed namespaces into `Dat
 the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omitted, argument
 defaults are `true` (presence only) and the body is `prosrc` verbatim.
 
-- Refused, each as `Unsupported live schema object …`: `aggregate s.f`, `procedure s.f`,
-  `window function s.f`, `leakproof function s.f`, `event_trigger function s.f`, and
-  `function s.f` followed by `in language c` (any but `sql` and `plpgsql`),
-  `with SQL-standard body`, `with a SUPPORT function`, `with TRANSFORM`,
-  `with a VARIADIC argument`, `with polymorphic type anyarray`, `with argument type t` or
-  `with result type t` (outside the column type list; `record` needs two `OUT` or `TABLE`
-  columns), `with configuration work_mem` (any but `search_path`),
-  `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
+- Refused, each as `Unsupported live schema object …`: `aggregate s.f`,
+  `event_trigger function s.f`, and `function s.f` followed by `with TRANSFORM`,
+  `with polymorphic type anyarray`, `with argument type t` or `with result type t` (outside the
+  column type list; `record` needs two `OUT` or `TABLE` columns), `with an empty or unreadable
+  search_path` or `with an argument default reading a sequence`. See Routines (PGO-06-8) for what
+  is read.
 - Extension-owned functions are excluded (see Managed scope).
-- `proconfig` `search_path` is split as PostgreSQL splits identifier lists.
+- `proconfig` is the model's `set` object, each parameter's text as stored (PGO-06-1); a `search_path` is checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
   keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
 - The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
   defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
   history rows written before it lack the entry, so the first migration after upgrading reports
   catalog drift (see Object differences).
+
+## Routines (PGO-06-8)
+
+ADR 0061 Decision 7, ADR 0046 Decision 2.1.
+
+**Read** (`inspect.ts`, `functionModel`). As replay stores them: `kind: "procedure"` (no `returns`), `window: true` (`prokind w`), `leakproof`, `support { name, schema }` (the support function as `pg_proc` names it), `set` with every `proconfig` parameter, `VARIADIC` as `mode: "variadic"`, any language by name, the C form as `body` = `probin` and `linkSymbol` = `prosrc` only when `prosrc` differs from the function name (PostgreSQL's default, omitted as in replay; replay pins the old name after a `RENAME`), the cost default per language (1 for `c` and `internal`, else 100), and the pseudo-types `internal`, `cstring` and the handler types in a signature. A SQL-standard body (`prosqlbody`) is `returnBody: null` or `atomicBody: null`: `canonicalDatabaseSchema` reduces both to presence, as a view query, and drops `returnBodyType`. The owner is not in the model (ownership is outside verification).
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). The `functions` entry adds `objectFile` (`probin`), `sqlBody` (`pg_get_function_sqlbody`), `support` and `role` (the owner, absent for the running role), reported as `object file`, `SQL body`, `support` and `role`. Breaking change: history rows written before it differ on these keys only for routines that use them.
+
+**FROM CURRENT.** The live value of a `SET` that the desired model writes as `{ fromCurrent: true }` counts as `{ fromCurrent: true }`, in desired and adopt verification only (`withFromCurrentSettings` in `src/index.ts`). Snapshot and tip checks compare inspected models and keep the live string.
+
+**Extract.** `ExtractDefinitions.functionBodies` carries `pg_get_function_sqlbody` of each routine with a SQL-standard body; `restoreDefinitions` parses it as a `CREATE FUNCTION | PROCEDURE … <body>` statement and stores the `RETURN` expression or the statements. The round trip of `fromDatabaseSchema` does not compare `returnBodyType` when the model has none, since replay derives it.
+
+**Script** (`script.ts`). The allowlist accepts `CREATE [OR REPLACE] PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE` and `DROP PROCEDURE | ROUTINE`. The splitter keeps the semicolons of a `BEGIN ATOMIC … END` body of a `CREATE FUNCTION | PROCEDURE` in the statement (`CASE … END` nests), as `psql` does. Semicolons inside parentheses (a multi-action `CREATE RULE … DO (…)`) stay in the statement too. `CALL`, `DO` and `EXECUTE` stay refused.
+
+**Limits.** An external function of kind procedure or window (`references.ts`) is still refused. A function with composite result types stays pending: `functions-return-body` is in `migrations-driver-pending`. `TRANSFORM` is refused.
+
+**Tests.** `tests/routines.native.test.ts` (inspect equals replay for each property, the fingerprint, apply of every form, `CALL`/`DO`/`EXECUTE` refused, extract round trips); `tests/script.test.ts`; the fixtures `function-*`, `procedure-*` and `functions-return-body-table` moved from `migrations-driver-pending` to `migrations` (H2 and native apply).
 
 ## Triggers (ADR 0027 Decision 5)
 
@@ -661,10 +709,12 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 
 - Refused, each as `Unsupported live schema object …`: `disabled trigger s.t.x`,
   `replica trigger s.t.x`, `always-enabled trigger s.t.x` (`tgenabled` `D`, `R`, `A`),
-  `constraint trigger with FROM s.t.x` and
   `trigger s.t.x calls function s.f owned by extension e`. A clone on a partition (`tgparentid`
   set) is read with `inherited: true` and no longer refused (see "Partitions"); its state is
   refused like any other.
+- A constraint trigger's `FROM` table is read as `constraint.from` (`tgconstrrelid`), and the
+  extensions a trigger depends on (`pg_depend` type `x`) as `postgresql:dependsOn`. A migration may
+  contain `ALTER TRIGGER` (ADR 0061 Decision 10.1).
 - Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
   fingerprint entry lists them.
 - A `CHECK` or foreign key with `convalidated` or `conenforced` false is read as `notValid` and
@@ -791,7 +841,7 @@ Layout: `extract` writes each table that inherits in its own part, after its par
 - **Canonical form.** `postgresql:owner` is dropped from types, as from domains. The canonical collation of an attribute or a range is read without its schema when it is in `pg_catalog` or `public`, but replay keeps a schema as written, so `pg_catalog."C"` written in a migration reads back as drift (known limit).
 - **Fingerprint.** No new entry: the `constraints` entry gains rows of type `dc` (a domain `CHECK`: `pg_get_constraintdef`), `dd` (a domain default, named `default`: `pg_get_expr(typdefaultbin, 0)`) and `cl` (a collation, named `properties`: provider, locale, `LC_COLLATE`, `LC_CTYPE`, determinism and ICU rules, never the version), with the domain or collation in `table`. A database without them has the same fingerprint, and the differences read "domain check constraint", "domain default" and "collation". It does not read the attributes of composite types, the options of range types, shell types nor `reloftype`: the canonical form keeps all of them, so `inspect` compares them, and only a composite type's relation row (`composite type`) is a fingerprint row.
 - **Extract.** `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations` (`CollationProperties`); `restoreDefinitions` parses the texts into the model and writes the properties as replay does (`lcCollate` and `lcCtype` for libc, `locale` and `provider` otherwise, `deterministic: false`, `rules`). Collations go in `1-collations`, domains and types in `2-types` in dependency order, a typed table as `CREATE TABLE … OF` in its table file; `omitDependents` treats both as units, and the self-check compares them.
-- **Script.** `CREATE`, `ALTER` and `DROP` of `DOMAIN` and `COLLATION` are allowed; `PREPARE`, `EXECUTE`, `DEALLOCATE` and `COMMENT ON DOMAIN|COLLATION` stay refused.
+- **Script.** `CREATE`, `ALTER` and `DROP` of `DOMAIN` and `COLLATION` are allowed; `PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused. `COMMENT ON` is allowed for every kind `generate` writes (PGO-12-8: `AGGREGATE`, `COLLATION`, `DOMAIN`, `EVENT TRIGGER`, `POLICY`, `PROCEDURE`, `ROUTINE`, `RULE`, `STATISTICS`, and the earlier kinds); shared objects stay refused.
 
 **Tests.** `tests/types.native.test.ts`: inspect equals the canonical replay for a composite type with a collated attribute and an attribute of another composite type, ranges (non-default operator class, collation, named multirange, subtype diff, over a domain, in another schema), shell types, columns and array columns of composite, range and multirange types, a domain over a composite type, a typed table with `WITH OPTIONS` and `ALTER TYPE … ADD | DROP | ALTER ATTRIBUTE … CASCADE`; a renamed range (replay's model, no canonical form); constructors are not functions; comments; a base type is refused (`tests/base-type.ts` creates it on the engine); extract writes and replays the types and a typed table. `tests/collations-domains.native.test.ts`: inspect equals the canonical replay for ICU, libc, builtin, nondeterministic (`RULES`) and `FROM` collations and for domains with a default, `NOT NULL`, named, derived and `NOT VALID` checks, over a domain, over an array, with a collation, over an enum and as a column type; comments; a hand-made `ALTER DOMAIN` and a changed collation are drift; a database without them keeps its fingerprint keys; extract writes and replays them; `apply` runs them and refuses `PREPARE`. `tests/types-apply.native.test.ts`: `applyMigrations` creates a collation, composite and range types, a domain with a `CHECK` and a table using them, a second migration alters them (`ALTER DOMAIN … ADD CONSTRAINT`, `ALTER TYPE … ADD ATTRIBUTE`, `ALTER COLLATION … RENAME TO` of an unused collation: replay refuses to rename one a column uses), verification passes at `applied` and `desired`, and both migrations roll back through `down`; `tests/script.test.ts` covers the allowlist and `PREPARE`. Known limits: a domain `DEFAULT NULL` is no default in the catalog, and `COLLATE "default"` equals the base type's, so neither reads back as replay writes it; a collation `FROM` a host collation is read by its properties.
 
@@ -804,6 +854,24 @@ Layout: `extract` writes each table that inherits in its own part, after its par
 - `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; `extract` writes collations and domains.
 - The `constraints` entry of the catalog fingerprint holds rows of types `dc`, `dd` and `cl`.
 - The script check allows `CREATE|ALTER|DROP DOMAIN|COLLATION`.
+
+## Statistics (PGO-12-7)
+
+ADR 0061 Decision 14.2, ADR 0046 Decision 2.1; the planner decision of [libs/postgresql DEVELOPMENT.md](../postgresql/DEVELOPMENT.md) "Comment migrations" > "Driver scope": the driver reads extended statistics only.
+
+**Allowlist.** `CREATE STATISTICS`, `ALTER STATISTICS` and `DROP STATISTICS` run in the migration transaction (`script.ts`); `commentKinds` already holds `statistics`.
+
+**Read** (`inspect.ts`, `statistics` query and `statisticsModel`). One row per `pg_statistic_ext` in a managed schema, extension members skipped (`notExtensionOwned`). `columns` follow `stxkeys` in key order; the expressions are held as presence only (`expressions: [null, …]`, the count taken from `pg_get_statisticsobjdef` parsed by the dialect), as a check constraint's is; `postgresql:kinds` is absent when `stxkind` has the three default kinds or none (a single expression); `postgresql:statisticsTarget` is absent when `stxstattarget` is NULL; the comment is `description("pg_statistic_ext", …)`. Statistics on a table the model lacks (unmanaged schema, extension table, other relation kinds) are `unsupported("statistics", schema, name)`; `unitAddresses` keeps `pg_statistic_ext`, so `extract` drops them with a refused table.
+
+**Canonical form.** `canonicalDatabaseSchema` now keeps `statistics`, sorted, without `postgresql:owner` (ownership is not read, as for types) and with each expression reduced to `null`. The expressions themselves are drift in the fingerprint (`terms`). `extract` reads `pg_get_statisticsobjdef` under `search_path = pg_catalog` and `restoreDefinitions` parses it into the resolved expressions replay stores (`ExtractDefinitions.statistics`); `schemaParts` writes `ALTER STATISTICS` in the part of the `CREATE STATISTICS` it follows.
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). A `statistics` entry: schema, name, table schema and table, `terms` (`pg_get_statisticsobjdef_columns`), `kinds` (`stxkind` letters), `target` and `role` (`NULLIF(pg_get_userbyid(stxowner), current_user)`); the `comments` entry covers `COMMENT ON STATISTICS`. Object differences print `changed statistics s.n: target 100 instead of none; role r instead of none`. A statistics object is listed even when its table is gone, since its schema and name are its own.
+
+**Tests.** `tests/statistics.native.test.ts` (inspect equals replay on a table, a materialized view and a partitioned table, extension-owned skipped, fingerprint, apply of `CREATE`, `ALTER SET STATISTICS` and `COMMENT ON STATISTICS` compared with `pg_statistic_ext` and `pg_description`, desired verification, extract round trip); `tests/script.test.ts`; `tests/differences.test.ts`; the fixtures `statistics-*` (nine) moved from `migrations-driver-pending` to `migrations` (H2 and native apply).
+
+**Known limits.** Rules, policies, row-level security, aggregates and event triggers are still refused by `inspect`, so the `comments-objects-*` fixtures stay in `migrations-driver-pending` until they are read.
+
+**Breaking changes.** `inspect` no longer refuses `extended statistics`; the catalog fingerprint has a `statistics` entry and a `statistics` row in `comments`, so history rows written before differ only for databases with statistics (a row without the entry reads as empty); `canonicalDatabaseSchema` keeps `statistics`.
 
 ## Targets
 
@@ -846,24 +914,44 @@ which ends at the first statement that is exactly `COMMIT`, is recognized and ne
 driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
 statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE UNLOGGED SEQUENCE`, `ALTER SCHEMA` (ADR 0061 Decision 6.2),
 `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY TABLE`, `CREATE UNLOGGED TABLE` (ADR 0046 Decision 2.1),
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE|ALTER|DROP TYPE|DOMAIN|COLLATION` (ADR 0046 Decision 2.1;
-`PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused, as do `COMMENT ON DOMAIN|COLLATION`),
-`CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
-query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
+`PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused; `COMMENT ON` is allowed for every kind `generate` writes, PGO-12-8, and refused for shared objects),
+`CREATE [OR REPLACE] [CONSTRAINT] TRIGGER`, `ALTER TRIGGER`, `DROP TRIGGER`, `CREATE [OR REPLACE]
+AGGREGATE|RULE`, `ALTER` and `DROP` of `AGGREGATE`, `RULE` and `POLICY`, `CREATE POLICY`,
+`CREATE|ALTER|DROP EVENT TRIGGER` (PGO-13-3: the forms the parser and replay model; `CALL`, `DO`,
+`EXECUTE`, `PREPARE` and `DEALLOCATE` stay refused), `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`,
+`LOCK TABLE`, the query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
 parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
 `INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is
 the full check, the allowlist only checks the leading key words. Data statements after `COMMIT` stay
 refused; `DO` stays refused; tests in `tests/data-statements.native.test.ts`) and the
-drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`). Never `CREATE [UNIQUE] INDEX
+drop-guard forms). Never `CREATE [UNIQUE] INDEX
 CONCURRENTLY` or `DROP INDEX CONCURRENTLY`: PostgreSQL cannot run them in a transaction block, so the
 body refuses them, and the generated ones run after `COMMIT` as steps (ADR 0030); `ALTER TABLE …
 DETACH PARTITION … CONCURRENTLY | FINALIZE` is refused too (ADR 0056 Decision 5.11). The persistence
-prefixes are for tables only: `CREATE TEMPORARY SEQUENCE` stays refused. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+prefixes are for tables and sequences (PGO-13-3). A temporary object must not outlive the migration
+(`execution.ts`: "Migration left temporary schema objects behind"), so a migration drops its temporary
+sequence itself, `DROP SEQUENCE pg_temp.s`.
+The history schema (`historySchema`, `public`) cannot be dropped or renamed (ADR 0061 Decision 6.2):
+a `DROP SCHEMA` whose list holds it, or `ALTER SCHEMA public RENAME TO`, is refused before any
+statement runs with "statement N is not allowed in a migration: …" (`touchesHistorySchema`, a token
+check: an unquoted word or a quoted identifier equal to the name). Tests: `tests/schema-objects.native.test.ts`
+(the four refusals leave the database and the history untouched; the other PGO-03 forms apply; inspect
+equals replay for unlogged sequences; the fingerprint covers the owners) and `tests/script.test.ts`. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
+
+`COMMENT ON` keeps the kinds of `commentKinds` (`src/script.ts`): the kinds that replay leaves
+`NotModelledYet` (catalog objects, roles, databases, tablespaces, large objects; ADR 0061 Decision 15)
+stay refused, so the allowlist does not grow ahead of the model (PGO-13-3). `inspect` still refuses
+rules, policies, row-level security, aggregates and event-trigger functions (PGO-12-7-a), so a
+migration that leaves one behind fails at the inspection after its body, inside the transaction:
+rolled back, history untouched. A migration that creates and drops them applies. Tests:
+`tests/allowlist-forms.native.test.ts`.
 
 Steps (ADR 0030 Decision 4) are exactly `CREATE [UNIQUE] INDEX CONCURRENTLY name ON …` without
 `IF NOT EXISTS`, `DROP INDEX CONCURRENTLY schema.name` (one name, no `IF EXISTS`, `CASCADE` or
@@ -895,6 +983,10 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 - ADR 0054: the script protocol also accepts queries in the body, never after `COMMIT`.
 - PGT-10-2 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [GLOBAL | LOCAL]
   TEMP|TEMPORARY TABLE` and `CREATE UNLOGGED TABLE` in the body.
+- PGO-13-3 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [OR REPLACE] AGGREGATE`,
+  `CREATE EVENT TRIGGER`, `CREATE [OR REPLACE] RULE`, `CREATE POLICY`, `CREATE OR REPLACE [CONSTRAINT]
+  TRIGGER`, `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY SEQUENCE`, and `ALTER`/`DROP` of `AGGREGATE`,
+  `EVENT TRIGGER`, `RULE` and `POLICY`. Older drivers refuse scripts that contain them.
 
 ### Conformance
 

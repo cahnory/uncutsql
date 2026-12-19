@@ -139,7 +139,55 @@ To apply those migrations, also install
   equal to the default is no property. `generate` writes new and changed properties.
 - **Row-level security as table properties**: `ENABLE | DISABLE ROW LEVEL SECURITY` and
   `[NO] FORCE ROW LEVEL SECURITY`, written by `generate` like the other table properties.
-  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` parse and are refused as not supported yet.
+  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` set the state of a rule (see the next item).
+- **Rules**: `CREATE [OR REPLACE] RULE` for every event, with `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`,
+  several actions and `NOTIFY`, `ALTER RULE … RENAME TO` and `DROP RULE [IF EXISTS]`, replayed with
+  PostgreSQL's checks and kept with their table or view when it is renamed, moved or dropped. The
+  `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
+  back by `fromDatabaseSchema`. Data statements on a relation with rules are rewritten as PostgreSQL rewrites
+  them, and refused as it refuses them (`RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`).
+  `diff` and `generate` write rules after their relations and what they read (`CREATE RULE`,
+  `CREATE OR REPLACE RULE`, `DROP RULE`, `ALTER TABLE … ENABLE | DISABLE RULE` for their state),
+  dropping and recreating a rule around a dependency the migration rebuilds. A rule of a
+  relation reached through an automatically updatable view is not modelled (a data statement
+  reaching one is refused with `NotModelledYet`), and the driver does not manage rules: `extract`
+  lists them as unmanaged, and `apply` and `adopt` refuse a database that has them. Data flow: the
+  queries a rule makes of a statement read the state before it, and one that reads what an earlier
+  query of the rewrite writes sees opaque rows and values, so a fit check never passes it. See
+  [Known limits](#known-limits).
+- **Row-level security policies**: `CREATE POLICY` with `AS`, `FOR`, `TO`, `USING` and `WITH CHECK`,
+  `ALTER POLICY` (every form) and `DROP POLICY [IF EXISTS]`, replayed with PostgreSQL's checks and kept
+  with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their
+  expressions read. Roles are recorded as written (`CURRENT_ROLE` is `CURRENT_USER`, a list with
+  `PUBLIC` is `PUBLIC`) and never checked. Policies are written back by `fromDatabaseSchema`.
+  `diff` and `generate` write them after the rules (`CREATE POLICY`, `DROP POLICY`, and `ALTER
+  POLICY` for a changed `TO`, `USING` or `WITH CHECK`); a changed command, a changed `PERMISSIVE` or
+  `RESTRICTIVE`, or a removed `USING` or `WITH CHECK` drops and creates the policy, as does a rebuilt
+  table, relation or function it reads. The driver does not manage policies or row security.
+  Data statements treat a table with row-level
+  security enabled (forced or not) as filtered: its rows, read or matched, are filtered by an opaque
+  condition over its policies, with none a default deny, and the calls in the policies count as calls
+  of the statement. Checks assume the migration does not bypass row
+  security (see [Known limits](#known-limits)).
+- **Extended statistics**: `CREATE STATISTICS [IF NOT EXISTS]` with a name or without (derived as
+  PostgreSQL derives it), kinds, columns and expressions; `ALTER STATISTICS` (`RENAME TO`,
+  `SET SCHEMA`, `OWNER TO`, `SET STATISTICS`) and `DROP STATISTICS [IF EXISTS]` lists, replayed with
+  PostgreSQL's checks and dropped with their table or column. Statistics are written back by
+  `fromDatabaseSchema`. Refused as PostgreSQL refuses: more than 8 columns and expressions, a type
+  with no default btree operator class (`json`, `point`) in a column or among several terms. The
+  functions and types an expression uses are dependencies: dropping one is refused (`DependentObject`)
+  until the statistics go. `diff` and `generate` write `CREATE STATISTICS`, `DROP STATISTICS` and
+  `ALTER STATISTICS` (`SET STATISTICS` and `OWNER TO` in place; changed terms, kinds or table drop and
+  create, as does a rebuilt table or a column the migration drops). The driver reads, fingerprints and
+  applies statistics and their comments.
+- **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
+  is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
+  `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and
+  `DROP TRIGGER [IF EXISTS] … [CASCADE | RESTRICT]`. `CREATE OR REPLACE TRIGGER` replaces a
+  trigger in any file, as PostgreSQL does, and refuses a constraint trigger and a trigger a
+  partitioned table gave. `generate` writes the dependency on an extension after the trigger. The
+  constraint of a renamed constraint trigger keeps its old name in PostgreSQL; the model does not
+  track that name.
 - **Trigger states**: `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name` and
   `ENABLE | DISABLE TRIGGER ALL | USER` (there is no `SYSTEM`). A foreign key keeps the state of
   its two internal triggers (on the referencing and on the referenced table) and a deferrable
@@ -224,14 +272,38 @@ To apply those migrations, also install
   before it. `ADD UNIQUE | PRIMARY KEY USING INDEX index [deferrability]` turns an existing plain
   index into the constraint, with PostgreSQL's refusals. Every other `ALTER TABLE` action is not
   supported yet, and rejected with a message naming them.
-- **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
-  **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
-  changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
-  The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
-  constraint, index, view, trigger or function, external ones included, uses a type, function,
-  access method or operator class of the extension; uses of its operators and inside function
-  bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
-  actions are not supported yet.
+- **`DROP SCHEMA [IF EXISTS] schema [, …] [CASCADE | RESTRICT]`**, **`ALTER EXTENSION name UPDATE [TO version]`**,
+  **`ALTER EXTENSION name SET SCHEMA schema`** and
+  **`DROP EXTENSION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`**, on what an earlier statement
+  creates; external extensions cannot be changed. Without `CASCADE`, a dropped schema must be empty (`DependentObject`); with it, the
+  schema's objects go with what depends on them elsewhere (views, foreign keys, defaults, columns
+  of its types, triggers, checks and indexes that call its functions). A domain constraint that
+  calls its function, or a column that uses its collation, is still refused. `public` drops like
+  any schema; until it is created again, an unqualified `CREATE` is refused with
+  `no schema has been selected to create in`. The PostgreSQL driver refuses to run a migration that drops or renames `public`, where it keeps
+  its migration history.
+  `ALTER SCHEMA schema RENAME TO name` moves every object of the schema, and every reference to
+  them follows (foreign keys, views, defaults, function calls, types, collations, triggers,
+  comments); a taken name is refused with `schema "name" already exists`. Renaming `public` leaves
+  no `public`. `ALTER SCHEMA schema OWNER TO role` records the owner, as `AUTHORIZATION` does.
+  The version is taken as written; without `TO` it is the extension's default version, or, for an
+  extension the catalog does not list, left to the server. `SET SCHEMA` of an extension the catalog
+  marks not relocatable is refused (`IncompatibleChange`). `DROP EXTENSION` is refused
+  (`DependentObject`) while a column, constraint, index, view, trigger or function, external ones
+  included, uses a type, function, access method or operator class of the extension; uses of its
+  operators and inside function bodies are not seen. With `CASCADE` the columns of its types
+  (not their tables), the functions that name them, and the views, indexes and extensions that
+  use it go too; another user is still refused.
+  `ALTER EXTENSION name ADD | DROP member` takes a schema, table, view, materialized view,
+  sequence, function, procedure, routine, aggregate, type, domain, collation or event trigger:
+  the object becomes a member (`generate` writes the `ADD` after it), `DROP EXTENSION` drops its
+  members, and `SET SCHEMA` moves those in the extension's schema. As in PostgreSQL, an object that
+  is a member of an extension cannot be added again (`IncompatibleChange`) or dropped by name
+  (`DependentObject`), and an object that is no member cannot be dropped from the extension; a
+  `CASCADE` that reaches a member drops the extension. A type or function that the catalog
+  provides is already a member of its extension; dropping it from the extension is a limit of the model (`NotModelledYet`), not a PostgreSQL refusal. The other
+  member kinds (casts, operators, operator classes and families, languages, transforms, text
+  search objects, foreign objects and access methods) parse and are not modelled yet.
 - **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
   `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
   or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]
@@ -239,7 +311,7 @@ To apply those migrations, also install
   PostgreSQL does: an index that nothing declares (`IF EXISTS` skips it), another kind of relation,
   a parameter the index method does not have, a statistics target below -1, a column that is not an
   expression column (statistics need an expression, not a plain or included column), an extension
-  that is not declared (`plpgsql` always is). Several actions apply all or none. The index of a
+  that is not declared (`plpgsql` is, unless dropped). Several actions apply all or none. The index of a
   `PRIMARY KEY` or `UNIQUE` constraint takes parameters, tablespace and an extension dependency;
   renaming it renames the constraint. `DROP EXTENSION` drops the indexes that depend on it, and is
   refused while a constraint's index does. `ALTER COLUMN … TYPE` rebuilds the indexes of the column:
@@ -258,10 +330,18 @@ To apply those migrations, also install
   `UNIQUE` constraint is dropped with its constraint only, and a unique index is kept while a foreign
   key needs it, unless the statement ends with `CASCADE`, which drops that foreign key.
   `CONCURRENTLY` refuses a list and `CASCADE`, as PostgreSQL does.
-- **`DROP [MATERIALIZED] VIEW view`** and **`DROP TRIGGER name ON table`**, one object per statement.
-  They apply where they are written and fail at that statement when the object is not declared or is
-  of another kind. A dropped view takes its triggers and comments with it, and is refused while
-  another view reads it. `IF EXISTS`, `RESTRICT` and lists of objects are not supported yet.
+- **Views** with `WITH (security_barrier, security_invoker, check_option)`, `WITH [CASCADED | LOCAL]
+  CHECK OPTION`, `RECURSIVE`, `OR REPLACE` (the new query keeps the old columns and may append
+  some) and `ALTER VIEW` in every form, column defaults included. `generate` writes the options,
+  check option, column defaults and owner of a new view, and changes them in place with `ALTER VIEW
+  … SET | RESET (…)`, `SET | DROP DEFAULT` and `OWNER TO`. A query that keeps its columns and
+  appends some becomes `CREATE OR REPLACE VIEW` and leaves the views that read it alone; any other
+  change drops and creates the view and the views that read it. Temporary views are outside the
+  schema. `ALTER VIEW … OWNER TO` is recorded, not checked.
+- **`DROP [MATERIALIZED] VIEW [IF EXISTS] a, b [CASCADE | RESTRICT]`** and **`DROP TRIGGER name ON
+  table`**. They apply where they are written and fail at that statement when the object is not
+  declared or is of another kind. A dropped view takes its triggers and comments with it, and is
+  refused while a view outside the list reads it, unless `CASCADE` drops the readers too.
 - **`DROP TYPE [IF EXISTS] a, b [CASCADE | RESTRICT]`** on enum, composite, range, shell and base
   types that an earlier `CREATE TYPE` declares. `DROP TYPE` is refused (`DependentObject`) while a
   column, composite attribute, constraint, index, view, trigger, default or function uses the type,
@@ -278,18 +358,22 @@ To apply those migrations, also install
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
   already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
   error: an owner is never replaced; write `OWNED BY NONE` first.
-- **`ALTER SEQUENCE sequence`** with `OWNED BY NONE`, `RENAME TO name` or
-  `[AS type] option …` (the options of `CREATE SEQUENCE`), and
-  **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
-  sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
-  in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
-  view uses the sequence, and a list applies whole or not at all. `ALTER SEQUENCE [IF EXISTS] …
-  SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a sequence no
-  column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL requires).
-  `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED | UNLOGGED`), and
-  drops and re-creates an unowned sequence that moved schema, with the `SequenceDataLoss` warning.
-  `RESTART`, `OWNER TO`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
-  not supported yet.
+- **`ALTER SEQUENCE [IF EXISTS] sequence`** with `RENAME TO name`, `OWNER TO role`, or any options of
+  `CREATE SEQUENCE` plus `OWNED BY` and `RESTART [[WITH] n]`, in any order, each once, and
+  **`DROP SEQUENCE [IF EXISTS] a [, …] [CASCADE | RESTRICT]`**. They apply where they are written.
+  Options apply together, change the sequence as PostgreSQL does and are checked as in
+  `CREATE SEQUENCE`; `RESTART` changes the position, which is data, so only its value is checked,
+  against the new bounds. A renamed sequence is renamed in the defaults and views that use it.
+  `IF EXISTS` on a missing sequence does nothing. A drop is refused (`DependentObject`) while a
+  default or a view uses the sequence, unless `CASCADE` drops them with it (the default only, not
+  its column), and a list applies whole or not at all. `OWNER TO` is refused for a sequence that a
+  column owns, as PostgreSQL does; a role name is kept as `postgresql:owner` of the sequence and
+  `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` leave it out, and `generate` does not write the
+  owner yet. `SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a
+  sequence no column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL
+  requires). `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED |
+  UNLOGGED`), and drops and re-creates an unowned sequence that moved schema, with the
+  `SequenceDataLoss` warning.
 - **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
   It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view
   uses the function, unless the dependent is an argument default of a function dropped with it.
@@ -331,7 +415,10 @@ To apply those migrations, also install
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A view is written as in PostgreSQL: by its
   `INSTEAD OF` trigger, or into its base table when it is automatically updatable; any other write
-  to it is refused. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
+  to it is refused. An insert through a view fills an omitted column with the view column's
+  default first, then the base column's, and is refused, as PostgreSQL refuses it, when that
+  default is on a column the view cannot write. A row that fails a view's check option aborts the
+  statement when it runs. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
   and every flow of a statement, including those of its `WITH` parts, reads the state before the
   statement. Where two flows of one statement can write the same row, the rows and values they
   write are unknown, and fit checks do not pass them. `finalize`,
@@ -388,8 +475,12 @@ To apply those migrations, also install
   PostgreSQL's defaults change nothing (`NO MINVALUE NO MAXVALUE CACHE 1`, as `pg_dump` writes
   them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
   `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
-  `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
-  `LOGGED` are not supported yet. A sequence shares its name space with tables, views and indexes.
+  `CACHE` below 1) are errors naming the option. `CREATE UNLOGGED SEQUENCE` is an unlogged
+  sequence, as `SET UNLOGGED` makes it. `CREATE [LOCAL | GLOBAL] TEMPORARY | TEMP SEQUENCE` is kept
+  outside the schema, with the temporary tables: the name is read in `pg_temp` first, `DROP SEQUENCE`
+  drops it, and it goes with the temporary table that owns it; `ALTER SEQUENCE` on it is refused
+  (`UnsupportedTemporaryTable`). `SEQUENCE NAME`, `RESTART` and `LOGGED` are not accepted here, as in PostgreSQL.
+  A sequence shares its name space with tables, views and indexes.
 - **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
   regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
   when the whole default is the call. The sequence must be declared earlier; all spellings are the
@@ -447,29 +538,54 @@ To apply those migrations, also install
   `RETURNING`, and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
-  reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
-  `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
-  Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
-  and drift checks compare them. `REFRESH MATERIALIZED VIEW` stays your job, and schema files
-  refuse it. `USING`, `WITH (…)` storage parameters, `TABLESPACE` and indexes on a materialized
-  view are not supported yet; a live database with such an index is refused by name.
+  reads it as a view). Replay tracks whether the view is populated: `WITH NO DATA` leaves it
+  unpopulated, `REFRESH MATERIALIZED VIEW … WITH DATA` populates it, and `REFRESH … WITH NO DATA`
+  empties it. A read of an unpopulated view is refused as PostgreSQL refuses it (55000). `diff` and
+  `generate` ignore population, as it is data, not schema (`pg_dump` writes `WITH NO DATA`): they
+  always create materialized views `WITH DATA`, so they can be read right after a migration, and
+  drift checks compare them. `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` is read as
+  a data statement: its names are checked, and `CONCURRENTLY` needs data and a unique index. Schema
+  files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
+  `ALTER MATERIALIZED VIEW` (`SET (…)`, `CLUSTER ON`, `SET ACCESS METHOD`, `SET TABLESPACE`,
+  `OWNER TO`, `[NO] DEPENDS ON EXTENSION`, the column `SET STATISTICS | STORAGE | COMPRESSION | (…)`,
+  `RENAME`, `SET SCHEMA`, `ALL IN TABLESPACE`), checked as PostgreSQL checks them. `generate` writes
+  the properties and indexes of a materialized view. When only they change, it changes them in place
+  with `ALTER MATERIALIZED VIEW`, `CREATE INDEX`, `DROP INDEX`, `ALTER INDEX` and `COMMENT ON INDEX`;
+  after a recreate it writes them again. The PostgreSQL driver reads them from a live database and
+  compares them in drift checks. A live index with storage parameters is refused by name, as for
+  tables.
 
 **Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
 arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
-`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `PARALLEL`, `COST`, `ROWS` and
-`SET search_path`. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
+`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `[NOT] LEAKPROOF`, `WINDOW`, `SUPPORT`,
+`PARALLEL`, `COST`, `ROWS` and `SET` of any parameter (`TO`, `=` or `FROM CURRENT`), in any order.
+A parameter name that PostgreSQL does not know is refused with its message; a name with a dot is
+accepted. `SET … FROM CURRENT` records the intent, not the session value. `TRANSFORM FOR TYPE` is
+read and reported as not modelled yet. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
 identified by its schema, name and input argument types, so overloads coexist. A text body is opaque:
 it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it does not
 know which tables or functions a body uses. `VARIADIC` parameters and SQL-standard `RETURN expr` bodies
 are read: a `RETURN` body is typed against `RETURNS` (no assignment cast to it is `IncompatibleChange`),
 and the objects it uses are tracked as dependents of the function. Renames and `SET SCHEMA` are carried
-into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. The driver cannot read such
-functions back yet, see [@uncutsql/postgresql-driver](../postgresql-driver/README.md). Each function is declared once, with a
-signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
-first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
-built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
-PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
-live database against a schema with functions does not yet.
+into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. [@uncutsql/postgresql-driver](../postgresql-driver/README.md)
+reads them back, with procedures, every option above, `LANGUAGE internal` and `c`, and `BEGIN ATOMIC` bodies. Each function is declared once, with a
+signature that no other declaration shares; a later `CREATE OR REPLACE` of the same signature replaces it,
+as in PostgreSQL, unless PostgreSQL refuses the replacement (a changed result, input names or routine
+kind, or a lost default). Argument and result types are the
+built-in types below, [extension types](#extensions), the types you declare, and the pseudo-types where
+PostgreSQL accepts them (`void`, `trigger`, `event_trigger`, `record`, `internal`, `cstring`, `any*`);
+PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions and procedures (see below), and
+a live database with them is read, checked and extracted.
+
+**Procedures.** `CREATE [OR REPLACE] PROCEDURE` takes the arguments (`IN`, `OUT`, `INOUT`, `VARIADIC`, defaults),
+`LANGUAGE`, `[EXTERNAL] SECURITY`, `SET`, `TRANSFORM FOR TYPE` (read, not modelled yet) and a string body, in any
+order, and no `RETURNS`; the options that only make sense for a function (`STRICT`, volatility, `PARALLEL`,
+`COST`, `ROWS`, `WINDOW`, `LEAKPROOF`, `SUPPORT`) are refused as PostgreSQL refuses them. A procedure shares its
+name space with functions: the same schema, name and input argument types is `DuplicateFunction`, and
+`CREATE OR REPLACE` cannot change a function into a procedure or the reverse (`WrongObjectKind`). A call in a
+query, or `DROP FUNCTION` of a procedure, is `WrongObjectKind` too. `BEGIN ATOMIC` bodies, `ALTER FUNCTION`,
+`ALTER PROCEDURE`, `ALTER ROUTINE` and `DROP FUNCTION | PROCEDURE | ROUTINE` are supported, and migrations
+generate and apply them. `CALL`, `DO` and `EXECUTE` are not allowed in a migration.
 
 **Triggers.** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER` on declared tables and views, with
 `BEFORE`, `AFTER` or `INSTEAD OF`, `INSERT`, `UPDATE [OF …]`, `DELETE` and `TRUNCATE`, transition
@@ -481,11 +597,41 @@ A trigger name is unique per table or view. Limits:
 
 - a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
   catalog fingerprint, not by comparing it with the schema files;
-- there are no trigger renames, and `ALTER TRIGGER` is not supported yet;
-- function bodies are opaque: the tables a trigger function reads or writes are not tracked;
-- whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
+- function bodies are opaque: the tables a trigger function reads or writes are not tracked, so a
+  write that fires an enabled trigger may write every table;
 - code generation ignores triggers: a required column that a trigger fills is still required on
   insert unless it declares a default.
+
+`ALTER TRIGGER … RENAME TO`, `[NO] DEPENDS ON EXTENSION`, `DROP TRIGGER`, constraint triggers
+`FROM` a table and whole-row `OLD` and `NEW` in `WHEN` are supported (see the list above).
+
+**Aggregates.** `CREATE [OR REPLACE] AGGREGATE` in both syntaxes (the `BASETYPE` form included) with
+`SFUNC`, `STYPE`, `FINALFUNC`, `COMBINEFUNC`, serialization, moving-aggregate and `SORTOP` options,
+`(*)`, ordered-set (`ORDER BY`) and `HYPOTHETICAL` aggregates, `ALTER AGGREGATE` (`RENAME TO`,
+`OWNER TO`, `SET SCHEMA`) and `DROP AGGREGATE`. Each support function must exist with the signature
+PostgreSQL requires, and PostgreSQL's option rules are checked. A call of a declared aggregate is
+typed by its signature, state type and final function. An aggregate depends on its support functions
+and types: dropping one is refused (`DependentObject`) unless `CASCADE` drops the aggregate. In a
+data statement a call counts as calls of its support functions, not of the aggregate itself. `diff`
+and `generate` create aggregates after their support functions, drop them before, and replace a
+changed one with `CREATE OR REPLACE`; only `OWNER TO` is changed in place. The driver does not
+manage aggregates.
+
+**Event triggers.** `CREATE EVENT TRIGGER name ON event [WHEN TAG IN (…)] EXECUTE FUNCTION f()`,
+`ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`) and
+`DROP EVENT TRIGGER [IF EXISTS]`. The event (`ddl_command_start`, `ddl_command_end`, `sql_drop`,
+`table_rewrite`, `login`) and the tags are checked as PostgreSQL 18 checks them, and the function
+must return `event_trigger`. A function an event trigger runs cannot be dropped without `CASCADE`.
+`generate` drops event triggers first and creates them last, so the migration's own statements do not
+fire them. Event triggers have no effect on data statements. The driver does not manage them.
+
+**Calls in data statements.** A data statement that runs a routine that is `VOLATILE` (the default)
+may write every table. The calls looked at are all the statement runs, not only those it contains:
+the queries of the views it reads or writes through, the defaults it fills, the generated columns,
+`CHECK` constraints and domain `CHECK` constraints it evaluates, foreign-key actions, the policies
+that apply, the rule actions, and the support functions of an aggregate. This holds for a string
+body and a `BEGIN ATOMIC` body alike. `IMMUTABLE` and `STABLE` routines keep the narrower flows.
+`CALL` and `DO` stay opaque statements, and migrations refuse them.
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
@@ -614,14 +760,11 @@ because a form is unknown.
 Known limit: host collations, such as the ICU and libc locales `initdb` imports (`en_US`,
 `und-x-icu`), are kept as written and not checked against the server.
 
-**Not supported yet** (rejected with a message naming the form): event triggers, indexes on materialized views,
-other forms of temporary tables (see **Session and data statements** above),
-function languages other than `sql` and `plpgsql`,
-polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
-`CREATE AGGREGATE`, SQL-standard function bodies `BEGIN ATOMIC`, `SET` of parameters
-other than `search_path` in a function, access methods and operator classes outside the built-in
+**Not supported yet** (rejected with a message naming the form): other forms of temporary tables
+(see **Session and data statements** above), access methods and operator classes outside the built-in
 ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
-statement not listed above, such as `DROP ROLE`, is not supported yet.
+statement not listed above, such as `DROP ROLE`, is not supported yet. The limits of the object kinds
+above are in [Known limits](#known-limits).
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
@@ -681,19 +824,30 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
   disagrees. A down migration recreates an unpinned extension at the server's default version.
 - A changed or newly pinned `VERSION` runs `ALTER EXTENSION name UPDATE TO 'v'`. It has no down
   migration. Removing a pin changes nothing.
-- Moving an extension to another schema is not supported yet (`UnsupportedExtensionChange`).
+- Moving an extension to another schema runs `ALTER EXTENSION name SET SCHEMA schema`; its members
+  and what its catalog provides follow without statements of their own. A catalog extension known
+  not to be relocatable is refused when planning (`UnsupportedExtensionChange`); for one the catalog
+  does not list, PostgreSQL decides at run time.
+- Membership (`ALTER EXTENSION name ADD | DROP object`) is written after the object and the
+  extension exist, and a change of it never rebuilds the object. A removed extension with its
+  members is only `DROP EXTENSION`; a member kept free is released with `ALTER EXTENSION … DROP`
+  first. `CASCADE` is never written.
 
 - Supported extensions: `btree_gin`, `btree_gist`, `citext`, `fuzzystrmatch`, `hstore`,
-  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Another
-  name is `UnknownExtension`. Remove `CREATE EXTENSION plpgsql`, which every database has
-  (`BuiltinExtension`).
+  `pg_stat_statements`, `pg_trgm`, `pgcrypto`, `pgstattuple`, `uuid-ossp` and `vector`. Any other
+  extension is accepted and recorded, and provides nothing: declare its objects with
+  `DECLARE EXTERNAL`. `CREATE EXTENSION … CASCADE` declares the required extensions of a listed
+  one. `plpgsql` is present by default and can be dropped
+  with `DROP EXTENSION plpgsql`; `CREATE EXTENSION plpgsql` while it is present is refused.
 - `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
   or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use
   `DECLARE EXTERNAL EXTENSION`, whose schema is required and must not be `public` or a schema the
   files create (`ExternalInManagedNamespace`).
 - Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
-- `CASCADE` and `FROM old_version` are not supported yet: declare each required extension with its
-  own `CREATE EXTENSION`.
+- `CREATE EXTENSION … CASCADE` declares the catalog's required extensions in the same schema, and
+  `DROP EXTENSION … CASCADE` drops what depends on it. `FROM old_version` is a parse error, as in
+  PostgreSQL 18. For an extension the catalog does not list, declare each required extension with its
+  own `CREATE EXTENSION`: the server refuses the migration otherwise.
 
 **Extension indexes.** Indexes can use the access methods `hnsw` and `ivfflat` of `vector` and the
 operator classes of the supported extensions.
@@ -802,7 +956,11 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
 
 - Targets: `SCHEMA`, `TABLE`, `VIEW`, `MATERIALIZED VIEW`, `COLUMN` (of tables and views),
   `SEQUENCE`, `INDEX`, `CONSTRAINT … ON` (primary key, unique, foreign key and check),
-  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION` (with its argument types) and `EXTENSION`.
+  `TRIGGER … ON`, `TYPE` (enums), `FUNCTION`, `PROCEDURE` and `ROUTINE` (with their argument types,
+  or by name alone when it is unique), `AGGREGATE` (with its signature), `EXTENSION`,
+  `EVENT TRIGGER`, `RULE … ON`, `POLICY … ON`, `STATISTICS`, `DOMAIN`, `COLLATION` and
+  `CONSTRAINT … ON DOMAIN`. A comment follows its object through renames and moves, and is lost
+  when the object is dropped and created again.
 - Write the statement after the object it names. Constraints and indexes are named by their
   written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary
   key or unique constraint takes no comment of its own: comment on the constraint.
@@ -813,9 +971,12 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS ''` (write `IS NULL`), `FUNCTION` without
-  parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
-  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind.
+- Not supported yet: `IS ''` (write `IS NULL`) and `NOT NULL` constraints of tables. The other
+  kinds PostgreSQL comments on (`DATABASE`, `ROLE`, `CAST`, `OPERATOR`, `TABLESPACE`, text search
+  objects and so on) parse and are reported as not modelled yet.
+- Migrations write the comments of every kind above. The driver accepts them, but a database that
+  holds aggregates, event triggers, rules or policies is not managed by it (see
+  [Known limits](#known-limits)).
 
 Migrations write comments near the end of the script, once every object has its final shape:
 
@@ -826,6 +987,42 @@ Migrations write comments near the end of the script, once every object has its 
 - an object the migration drops and creates again (for example a rebuilt view, a recreated function
   or trigger, or a changed index) gets its comment again;
 - down migrations restore the previous comments.
+
+### Known limits
+
+What the model records without checking, and what it does not model. Each is a limit, not a
+PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never passes.
+
+- **Owners and roles.** Owners (`OWNER TO`, `AUTHORIZATION`) and policy roles are recorded as
+  written and not checked; a named role is never taken to be the running role. Privileges are not
+  checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
+  PostgreSQL, and replay does not ask for one.
+- **`CREATE SCHEMA` elements.** `GRANT` as a `CREATE SCHEMA` element, and
+  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` without a name, are
+  `NotModelledYet`.
+- **Languages.** `sql`, `plpgsql`, `internal` and `c` are known. Any other language is recorded as
+  written and not checked. String bodies are never read, in any language.
+- **`TRANSFORM FOR TYPE`** is read and is `NotModelledYet`.
+- **Extension members.** `ALTER EXTENSION ADD | DROP` and `COMMENT ON` of access methods, casts,
+  conversions, foreign data wrappers, foreign tables, operators, operator classes and families,
+  languages, servers, text search objects, transforms, publications and subscriptions are
+  `NotModelledYet`. So is dropping a member that the catalog provides for a listed extension. For an
+  extension the catalog does not list, `DROP EXTENSION` cannot see its members' dependents. After
+  `ALTER EXTENSION … SET SCHEMA` of an extension the catalog does not list, declare its
+  `DECLARE EXTERNAL` objects again in the new schema.
+- **Event triggers** have no effect on data statements or on later statements of a migration: replay
+  does not fire them.
+- **Row security** is assumed not to be bypassed. A migration run by a superuser, a `BYPASSRLS` role
+  or the table's owner without `FORCE` sees every row, so checks may ask a question that is not
+  needed, never miss one.
+- **Side writes of routines and trigger functions** are "every table": their bodies are not read.
+- **Rules.** A rule of a relation reached through an automatically updatable view is
+  `NotModelledYet`. A later query of a rule's rewrite that reads an earlier one's writes sees opaque
+  rows and values.
+- **`CALL` and `DO`** stay opaque statements.
+- **The driver** does not manage rules, policies, row security, aggregates or event triggers:
+  `inspect` refuses rules, policies, row security and event-trigger functions, and has no reader
+  for aggregates.
 
 ### Objects that another tool owns
 
@@ -956,12 +1153,17 @@ view. A recreated trigger gets its declared state again after its creation.
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
-Scripts that create or drop materialized views, sequences, functions, triggers, enum types, domains
-or collations need `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
-`CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
+Scripts that create, alter, refresh or drop materialized views, or create, alter or drop sequences,
+functions, triggers, enum types, domains or collations, need `@uncutsql/postgresql-driver` of the same
+release or later: older drivers refuse the `CREATE MATERIALIZED VIEW`, `ALTER MATERIALIZED VIEW`,
+`REFRESH MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
 `DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
 `DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE`, `DROP TYPE`, `CREATE DOMAIN`, `ALTER DOMAIN`,
-`DROP DOMAIN`, `CREATE COLLATION`, `ALTER COLLATION` and `DROP COLLATION` statements.
+`DROP DOMAIN`, `CREATE COLLATION`, `ALTER COLLATION` and `DROP COLLATION` statements. The same
+holds for `CREATE [OR REPLACE] AGGREGATE`, `ALTER AGGREGATE`, `DROP AGGREGATE`, `CREATE EVENT
+TRIGGER`, `ALTER EVENT TRIGGER`, `DROP EVENT TRIGGER`, `CREATE [OR REPLACE] RULE`, `ALTER RULE`,
+`DROP RULE`, `CREATE POLICY`, `ALTER POLICY`, `DROP POLICY`, `CREATE OR REPLACE TRIGGER` and
+`CREATE TEMPORARY SEQUENCE`.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged. The only
 exception is [concurrent indexes](#concurrent-indexes).

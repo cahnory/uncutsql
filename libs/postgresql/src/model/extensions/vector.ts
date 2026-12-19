@@ -22,6 +22,7 @@ const all = ["halfvec", "sparsevec", "vector"] as const;
 export const vectorExtension: ExtensionEntry = {
   accessMethods: ["hnsw", "ivfflat"],
   comment: "vector data type and ivfflat and hnsw access methods",
+  defaultVersion: "0.8.1",
   functions: [
     ...dense.map((type) => immutable("avg", [type], type, { aggregate: true })),
     ...dense.map((type) => immutable("binary_quantize", [type], "bit")),
@@ -66,6 +67,7 @@ export const vectorExtension: ExtensionEntry = {
     operatorClass("ivfflat", "vector_ip_ops", "vector"),
     operatorClass("ivfflat", "vector_l2_ops", "vector", true),
   ],
+  relocatable: true,
   requires: [],
   trusted: false,
   types: [

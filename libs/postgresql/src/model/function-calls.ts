@@ -1,7 +1,8 @@
 import { Result } from "effect";
 
-import { functionKey } from "@uncutsql/core";
+import { functionKey, tableKey } from "@uncutsql/core";
 import type {
+  DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseSchema,
   DatabaseTable,
@@ -10,6 +11,7 @@ import type {
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression, FunctionCall } from "../codecs/expression/types.ts";
+import { aggregateSupports } from "./aggregates.ts";
 import {
   builtinFunctionNames,
   builtinResultColumns,
@@ -27,8 +29,18 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
-import { declaredResultColumns } from "./functions.ts";
+import {
+  callableFunctions,
+  declaredResultColumns,
+  isAggregate,
+  isProcedure,
+  isSupportFunction,
+  sqlBody,
+} from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
+import { policyParts } from "./policies.ts";
+import { ruleParts } from "./rules.ts";
+import { statisticsExpressions } from "./statistics.ts";
 import { isMaterialized } from "./views.ts";
 
 /*
@@ -144,8 +156,9 @@ const inputsOf = (
 
 /** Whether a call with `count` arguments (`"*"` for `f(*)`) is accepted by `fn`'s arity. */
 const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
+  // `f(*)` is a call of an aggregate without arguments.
   if (count === undefined) {
-    return false;
+    return isAggregate(fn) && accepts(fn, 0);
   }
   const { defaults, total, variadic } = inputsOf(fn);
   // PostgreSQL 18 (`FuncnameGetCandidates`): a variadic function takes at least as many arguments
@@ -153,8 +166,12 @@ const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
   return variadic ? total - defaults <= count : total - defaults <= count && count <= total;
 };
 
+/** The arguments a call resolves with: the sorted ones of `WITHIN GROUP` follow its own. */
 const argumentCount = (call: Record_): number | undefined =>
-  Array.isArray(call["arguments"]) ? call["arguments"].length : undefined;
+  Array.isArray(call["arguments"])
+    ? call["arguments"].length +
+      (Array.isArray(call["withinGroup"]) ? call["withinGroup"].length : 0)
+    : undefined;
 
 const typeLabel = (type: unknown): string =>
   isRecord(type) && typeof type["name"] === "string"
@@ -172,11 +189,13 @@ const returnsOf = (fn: DatabaseFunction): Record_ => {
   return isRecord(returns) ? returns : {};
 };
 
-const isTrigger = (fn: DatabaseFunction): boolean => {
+const returnsType = (fn: DatabaseFunction, name: string): boolean => {
   const type = returnsOf(fn)["type"];
   // A `kind` marks an enum of that name.
-  return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
+  return isRecord(type) && type["kind"] === undefined && type["name"] === name;
 };
+
+const isTrigger = (fn: DatabaseFunction): boolean => returnsType(fn, "trigger");
 
 /** Whether a declared function returns a set. */
 export const returnsSet = (fn: DatabaseFunction): boolean => {
@@ -192,9 +211,15 @@ const candidates = (
   schema: string,
   name: string,
   count: number | undefined,
+  kind: "call" | "function" | "procedure" = "function",
 ): readonly DatabaseFunction[] =>
   [...functions].filter(
-    (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
+    (fn) =>
+      (kind === "call" ? isAggregate(fn) || !isProcedure(fn) : !isAggregate(fn)) &&
+      (kind === "call" || isProcedure(fn) === (kind === "procedure")) &&
+      fn.identity.schema === schema &&
+      fn.name === name &&
+      accepts(fn, count),
   );
 
 /**
@@ -219,8 +244,10 @@ export const functionResultColumns =
 
 /** A function a call may resolve to, declared or provided by an extension. */
 interface Candidate {
-  /** Only extensions provide aggregates: `CREATE AGGREGATE` is outside the subset. */
+  /** Declared by `CREATE AGGREGATE`, or provided by an extension. */
   readonly aggregate?: boolean;
+  /** Returns `event_trigger`. */
+  readonly eventTrigger: boolean;
   readonly immutable: boolean;
   readonly label: string;
   readonly setReturning: boolean;
@@ -228,6 +255,8 @@ interface Candidate {
 }
 
 const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
+  aggregate: isAggregate(fn),
+  eventTrigger: returnsType(fn, "event_trigger"),
   immutable: isImmutable(fn),
   label: label(fn),
   setReturning: returnsSet(fn),
@@ -238,6 +267,7 @@ const extensionCandidate =
   (schema: string) =>
   (fn: ExtensionFunction): Candidate => ({
     aggregate: fn.aggregate === true,
+    eventTrigger: fn.result === "event_trigger",
     immutable: fn.volatility === "immutable",
     label: `${schema}.${fn.name}(${fn.arguments.join(", ")})`,
     setReturning: fn.result.startsWith("SETOF ") || fn.result.startsWith("TABLE("),
@@ -409,14 +439,24 @@ export const resolveCalls = <T>(
       }
     }
     const schema = written ?? defaultNamespace;
-    const earlier = [...scope.earlier()];
+    const routines = [...scope.earlier()];
+    const earlier = callableFunctions(routines, true);
     const provided = extensionOverloads(schema, name, scope.extensions);
-    const declared = candidates(earlier, schema, name, count);
+    const declared = candidates(earlier, schema, name, count, "call");
     const accepted = provided.filter((fn) => acceptsExtensionCall(fn, count));
     declared.forEach((fn) => scope.used?.(fn));
     useExtensions(schema, name, accepted, scope.extensions);
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
+      // PostgreSQL 18.7 finds the procedure and refuses it: 42809 `p(integer) is a procedure`.
+      const procedure = candidates(routines, schema, name, count, "procedure")[0];
+      if (procedure !== undefined) {
+        problems.push({
+          code: "WrongObjectKind",
+          message: `Call to ${text} in ${place}: ${label(procedure)} is a procedure, not a function; call it with CALL`,
+        });
+        return call;
+      }
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
       // `a(c)` of one argument is `(c).a` when the argument has a field `a`; its typing decides.
       if (
@@ -481,12 +521,14 @@ export interface ResolvedTriggerFunction {
 /**
  * Resolves `EXECUTE FUNCTION [schema.]name` as a call without input arguments, with the rules of
  * `resolveCalls`. As PostgreSQL does, only a function without input parameters is a candidate:
- * argument defaults do not count. `place` names the trigger.
+ * argument defaults do not count. `place` names the trigger. With `returns` `event_trigger`, the
+ * function of an event trigger (ADR 0061 Decision 10.3): a wrong result is `IncompatibleChange`.
  */
 export const resolveTriggerFunction = (
   written: { readonly name: string; readonly schema?: string },
   place: string,
   scope: CallScope,
+  returns: "event_trigger" | "trigger" = "trigger",
 ): ResolvedTriggerFunction => {
   const { name } = written;
   const builtin = builtinFunctionNames().has(name);
@@ -500,14 +542,17 @@ export const resolveTriggerFunction = (
     code,
     message: `Function ${text} executed by ${place}: ${reason}`,
   });
-  const wrongType = problem("InvalidTriggerFunction", `function ${name} must return type trigger`);
+  const wrongType =
+    returns === "trigger"
+      ? problem("InvalidTriggerFunction", `function ${name} must return type trigger`)
+      : problem("IncompatibleChange", `function ${name} must return type event_trigger`);
   const catalogFunction = (): ResolvedTriggerFunction => {
-    if (builtinTriggerFunctions.has(name)) {
+    if (returns === "trigger" && builtinTriggerFunctions.has(name)) {
       return resolved("pg_catalog");
     }
     return resolved(
       "pg_catalog",
-      internalTriggerFunctions.has(name)
+      returns === "trigger" && internalTriggerFunctions.has(name)
         ? problem("InvalidTriggerFunction", `${name} is internal to PostgreSQL`)
         : wrongType,
     );
@@ -532,7 +577,7 @@ export const resolveTriggerFunction = (
       : catalogFunction();
   }
   const schema = written.schema ?? defaultNamespace;
-  const earlier = [...scope.earlier()].filter(
+  const earlier = callableFunctions(scope.earlier()).filter(
     (fn) => fn.identity.schema === schema && fn.name === name,
   );
   const provided = extensionOverloads(schema, name, scope.extensions);
@@ -542,7 +587,9 @@ export const resolveTriggerFunction = (
   useExtensions(schema, name, accepted, scope.extensions);
   const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
   if (found.length) {
-    return found.every((item) => item.trigger) ? resolved(schema) : resolved(schema, wrongType);
+    return found.every((item) => (returns === "trigger" ? item.trigger : item.eventTrigger))
+      ? resolved(schema)
+      : resolved(schema, wrongType);
   }
   const total = scope.declared.get(callName(schema, name)) ?? 0;
   const overloads = [
@@ -595,17 +642,35 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 
 // Dependencies.
 
+/** The function an event trigger runs, as the model records it. */
+export const eventTriggerFunction = (
+  trigger: DatabaseEventTrigger,
+): { readonly name: string; readonly schema: string } | undefined => {
+  const executed = isRecord(trigger.definition) ? trigger.definition["function"] : undefined;
+  return isRecord(executed) &&
+    typeof executed["name"] === "string" &&
+    typeof executed["schema"] === "string"
+    ? { name: executed["name"], schema: executed["schema"] }
+    : undefined;
+};
+
 /** What holds a reference to a function. */
 export type FunctionDependentKind =
+  | "aggregate support"
   | "check constraint"
   | "column default"
   | "domain constraint"
   | "domain default"
+  | "event trigger"
   | "function argument default"
   | "function body"
+  | "function support"
   | "generated column"
   | "index"
   | "materialized view"
+  | "policy"
+  | "rule"
+  | "statistics"
   | "trigger"
   | "view";
 
@@ -617,6 +682,8 @@ export interface FunctionDependent {
   readonly column?: string;
   /** The name of a CHECK constraint, when it has one; of a domain constraint. */
   readonly constraint?: string;
+  /** The name of an event trigger, which `identity` names too. */
+  readonly eventTrigger?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
   /** The table, view, domain or function that holds the reference; the target of a trigger. */
@@ -624,6 +691,14 @@ export interface FunctionDependent {
   /** The name of an index. */
   readonly index?: string;
   readonly kind: FunctionDependentKind;
+  /** What a `rule` is on, as messages write it. */
+  readonly on?: "table" | "view";
+  /** The name of a policy, on the table `identity`. */
+  readonly policy?: string;
+  /** The name of a rule, on the relation `identity`. */
+  readonly rule?: string;
+  /** The name of a statistics object, which `identity` names too. */
+  readonly statistics?: string;
   /** The name of a trigger. */
   readonly trigger?: string;
 }
@@ -663,6 +738,7 @@ export const calledFunctionKeys = (
       call["schema"],
       call["name"] as string,
       argumentCount(call),
+      "call",
     )) {
       keys.add(functionKey(fn));
     }
@@ -674,7 +750,8 @@ export const calledFunctionKeys = (
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
  * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
- * executed function and the `WHEN` calls). A
+ * executed function and the `WHEN` calls), rules (condition and actions) and the functions that
+ * name it as their `SUPPORT` function (`function support`). A
  * call with several candidates depends on all of them. Built-in calls and calls to functions the
  * model does not declare have no entry.
  */
@@ -757,7 +834,61 @@ export const functionDependents = (
       { identity: trigger.target, kind: "trigger", trigger: trigger.name },
     );
   }
+  for (const policy of model.policies ?? []) {
+    add(policyParts(policy), { identity: policy.target, kind: "policy", policy: policy.name });
+  }
+  for (const item of model.statistics ?? []) {
+    add(statisticsExpressions(item), {
+      identity: item.identity,
+      kind: "statistics",
+      statistics: item.name,
+    });
+  }
+  for (const rule of model.rules ?? []) {
+    add(ruleParts(rule), {
+      identity: rule.target,
+      kind: "rule",
+      on: (model.views ?? []).some((view) => tableKey(view.identity) === tableKey(rule.target))
+        ? "view"
+        : "table",
+      rule: rule.name,
+    });
+  }
+  for (const item of model.eventTriggers ?? []) {
+    // The executed function is the overload without input parameters.
+    const executed = eventTriggerFunction(item);
+    addKeys(
+      functions
+        .filter(
+          (fn) =>
+            executed !== undefined &&
+            fn.identity.schema === executed.schema &&
+            fn.name === executed.name &&
+            fn.signature.length === 0,
+        )
+        .map(functionKey),
+      { eventTrigger: item.name, identity: { name: item.name }, kind: "event trigger" },
+    );
+  }
   for (const fn of functions) {
+    // An aggregate depends on its support functions, which it calls with its state type.
+    if (isAggregate(fn)) {
+      for (const support of aggregateSupports(fn)) {
+        addKeys(
+          functions
+            .filter(
+              (callee) =>
+                !isAggregate(callee) &&
+                !isProcedure(callee) &&
+                callee.name === support.name &&
+                callee.identity.schema === support.schema &&
+                callee.signature.length === support.arguments,
+            )
+            .map(functionKey),
+          { function: functionKey(fn), identity: fn.identity, kind: "aggregate support" },
+        );
+      }
+    }
     const args: unknown = fn.definition["arguments"];
     (Array.isArray(args) ? (args as unknown[]) : []).forEach((argument, at) => {
       if (isRecord(argument) && argument["default"] !== undefined) {
@@ -769,11 +900,35 @@ export const functionDependents = (
         });
       }
     });
-    add(fn.definition["returnBody"], {
+    add(sqlBody(fn), {
       function: functionKey(fn),
       identity: fn.identity,
       kind: "function body",
     });
+    const support = fn.definition["support"];
+    if (isRecord(support)) {
+      addKeys(
+        functions
+          .filter((callee) =>
+            isSupportFunction(callee, { name: support["name"], schema: support["schema"] }),
+          )
+          .map(functionKey),
+        { function: functionKey(fn), identity: fn.identity, kind: "function support" },
+      );
+    }
   }
   return result;
 };
+
+/**
+ * The declared functions among `functions` that a resolved call reaches: the overloads of its
+ * schema and name whose arity accepts its arguments. A call that is not resolved (no schema) or
+ * names the catalog reaches none.
+ */
+export const callReaches = (
+  call: Record_,
+  functions: readonly DatabaseFunction[],
+): readonly DatabaseFunction[] =>
+  typeof call["schema"] !== "string" || call["schema"] === "pg_catalog"
+    ? []
+    : candidates(functions, call["schema"], call["name"] as string, argumentCount(call), "call");

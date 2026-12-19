@@ -80,10 +80,10 @@ const commentName = (row: Row): string => {
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
 };
 
-/** The thirteen entries, in the order of their lines. */
+/** The fourteen entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
-  schemas: { ...columns("name"), attributes: {}, kind: () => "schema" },
+  schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
   extensions: {
     ...columns("name"),
     attributes: sameNames("schema", "version"),
@@ -130,6 +130,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("schema", "name"),
     attributes: {
       ...sequenceParameters,
+      ...sameNames("role"),
       owner: (row) =>
         row["ownerTable"] === null || row["ownerTable"] === undefined
           ? null
@@ -145,20 +146,38 @@ const shapes: Readonly<Record<Entry, Shape>> = {
       "security definer": "securityDefiner",
       ...sameNames("leakproof", "parallel", "cost", "rows"),
       "returns set": "returnsSet",
-      ...sameNames("configuration", "body"),
+      ...sameNames("configuration", "body", "support", "role"),
+      "object file": "objectFile",
+      "SQL body": "sqlBody",
     },
     kind: () => "function",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["identityArguments"]})`,
   },
+  statistics: {
+    ...columns("schema", "name"),
+    attributes: {
+      table: (row) => `${row["tableSchema"]}.${row["table"]}`,
+      ...sameNames("terms", "kinds", "target", "role"),
+    },
+    // Listed even when its table is gone: its schema and name are its own.
+    kind: () => "statistics",
+  },
   triggers: {
     ...columns("schema", "table", "name"),
-    attributes: sameNames("definition", "enabled"),
+    attributes: sameNames("definition", "enabled", "extensions"),
     kind: () => "trigger",
     parent: parentOf("table"),
   },
   views: {
     ...columns("schema", "name"),
-    attributes: sameNames("definition"),
+    attributes: {
+      ...sameNames("definition", "options", "defaults"),
+      "access method": "method",
+      ...sameNames("tablespace"),
+      "clustered index": "clustered",
+      ...sameNames("role", "extensions"),
+      "column properties": "columnProperties",
+    },
     kind: (row, relationKind) => relationKind(parentOf("name")(row)),
     parent: parentOf("name"),
   },

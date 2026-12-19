@@ -470,10 +470,10 @@ test("ENABLE and DISABLE RULE parse to typed actions and print canonically", () 
   );
 });
 
-test("replay refuses a whole ALTER TABLE that enables or disables a rule", () => {
+test("replay refuses a whole ALTER TABLE that names a missing rule", () => {
   const found = diagnostics(
     "CREATE TABLE t (a integer); ALTER TABLE t ENABLE ROW LEVEL SECURITY, ENABLE RULE r",
   );
   assert.equal(found.length, 1);
-  assert.match(found[0]!, /^NotModelledYet: .*ENABLE RULE r: rules are not modelled yet/);
+  assert.match(found[0]!, /^UndeclaredRule: .*rule "r" for relation "t" does not exist/);
 });

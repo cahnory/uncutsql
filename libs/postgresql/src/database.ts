@@ -1,10 +1,12 @@
-import { Effect, Result } from "effect";
+import { Effect, Exit, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  policyKey,
+  ruleKey,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -17,13 +19,17 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePolicy,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
+  DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -38,17 +44,30 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
+import type { AlterFunctionStatement } from "./codecs/alter-function.ts";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
+import type {
+  AlterMaterializedView,
+  AlterMaterializedViewAction,
+  AlterMaterializedViewDependsOn,
+  AlterMaterializedViewMoveAll,
+} from "./codecs/alter-materialized-view.ts";
+import type { AlterSchema } from "./codecs/alter-schema.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
+import { isOwnerWord } from "./codecs/alter-table.ts";
 import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
   AlterTableMoveAll,
   AlterTablePropertyAction,
+  AlterTableSetRule,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+import type { AlterTrigger } from "./codecs/alter-trigger.ts";
+import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
   AlterCollation,
   CreateCollation,
@@ -57,9 +76,10 @@ import type {
 } from "./codecs/create-collation.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
-import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
+import type { AlterExtension } from "./codecs/create-extension.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
 import type {
+  AtomicStatement,
   ColumnTypeReference,
   CreateFunction,
   FunctionType,
@@ -109,10 +129,20 @@ import type {
   DropView,
 } from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
+import type {
+  AlterEventTrigger,
+  CreateEventTrigger,
+  DropEventTrigger,
+} from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { policyMessages } from "./codecs/policy.ts";
+import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
+import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
+import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import type { AlterRuleRename, CreateRule, DropRule, RuleAction } from "./codecs/rule.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type {
@@ -121,9 +151,10 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
-import { statementLocation } from "./documents.ts";
+import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { deferCalls } from "./migration/domain-changes.ts";
@@ -137,10 +168,13 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
+import { alterRoutine, keptByReplace, writtenRoutineName } from "./model/alter-function.ts";
 import {
   alterIndex,
   attachPartitionIndex,
   dependIndex,
+  indexUsesColumn,
   moveAllIndexes,
   renameIndex,
   resetRebuiltIndexes,
@@ -161,6 +195,7 @@ import {
   alterConstraint,
   columnsOf,
   createdNotNull,
+  dependTrigger,
   dropColumn,
   dropConstraint,
   dropFunctions,
@@ -168,7 +203,7 @@ import {
   dropSequences,
   dropTables,
   dropTrigger,
-  dropView,
+  dropViews,
   holderOfName,
   identitiesAfterPersistence,
   identityInTable,
@@ -177,6 +212,7 @@ import {
   missingConstraint,
   moveSequence,
   moveTable,
+  moveView,
   ownedSequencesAfterPersistence,
   relationKindOf,
   renameColumn,
@@ -184,6 +220,10 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
+  renameTrigger,
+  renameView,
+  renameViewColumn,
+  saved,
   setConstraintInheritance,
   setSequencePersistence,
   setTriggerState,
@@ -208,14 +248,16 @@ import {
   resolveCollation,
 } from "./model/collations.ts";
 import type { CollationProblem, CollationReference, CollationScope } from "./model/collations.ts";
-import { definedEntries } from "./model/column-properties.ts";
+import { definedEntries, statisticsEntry } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
+import { commandTag } from "./model/command-tags.ts";
 import {
   applyComments,
   commentStatements,
   commentTypeProblems,
   functionComments,
   isUndeclared,
+  objectComments,
   resolveComment,
   slotOf,
   tableComments,
@@ -256,6 +298,7 @@ import {
   notNullOf,
   orderDomains,
   referencedTypes,
+  withConstraintComment,
 } from "./model/domains.ts";
 import type { DomainScope } from "./model/domains.ts";
 import {
@@ -278,15 +321,32 @@ import {
   shadowedTypeName,
   spellingProblems,
 } from "./model/enums.ts";
-import type { EnumProblem } from "./model/enums.ts";
-import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
-import { dropExtension, updateExtension } from "./model/extension-changes.ts";
+import type { EnumProblem, EnumScope } from "./model/enums.ts";
 import {
+  eventTriggerModel,
+  eventTriggerStatements,
+  withEventTriggerOwner,
+  withEventTriggerState,
+} from "./model/event-triggers.ts";
+import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
+import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
+import {
+  changeMember,
+  listMembers,
+  lostMembers,
+  memberStatements,
+} from "./model/extension-members.ts";
+import {
+  defaultExtension,
+  defaultExtensionSchema,
   extensionModel,
   extensionPositions,
   extensionProblems,
+  extensionSchema,
   extensionStatements,
+  isDefaultExtension,
   orderExtensions,
+  requiredExtensions,
   requirementProblems,
   writtenName,
 } from "./model/extensions/declarations.ts";
@@ -308,12 +368,20 @@ import {
 } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
+  aggregateInputs,
   argumentsOf,
+  callableFunctions,
   functionModel,
-  functionSyntax,
+  functionOwner,
+  isAggregate,
+  isProcedure,
   lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  resolveRoutine,
+  routineKind,
+  routineKindText,
+  supportFunction,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
 import type { Properties } from "./model/functions.ts";
@@ -322,6 +390,7 @@ import {
   maxNameBytes,
   namespaceModel,
   nameTooLong,
+  ownerOption,
   predefinedNamespaces,
   relationIdentity,
   reservedNamespaceName,
@@ -363,10 +432,25 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
-import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
+import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
-import { dropNamespace } from "./model/namespace-changes.ts";
+import {
+  declarationOf,
+  materializedOptionsOf,
+  materializedPropertyStatements,
+  viewAsTable,
+  withColumnAction,
+  withViewDependency,
+} from "./model/materialized-views.ts";
+import {
+  dropNamespaces,
+  ownedNamespace,
+  qualifiedKeyMover,
+  renameNamespace,
+  schemaDropper,
+} from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -382,6 +466,7 @@ import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
 import { keyConstraintsOf } from "./model/partition-indexes.ts";
 import {
   addTriggerClones,
+  isTriggerClone,
   pruneTriggerClones,
   rowTriggersOf,
   triggerClonePlan,
@@ -409,8 +494,17 @@ import {
   withDetachedCheck,
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
-import { cteQuery } from "./model/query-nodes.ts";
+import {
+  byPolicy,
+  policyDefinition,
+  policyRoles,
+  policyStatements,
+  setReturningCall,
+} from "./model/policies.ts";
+import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
+import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
+import type { OuterRelation } from "./model/query-result-types.ts";
 import {
   multirangeIdentity,
   rangeCollisions,
@@ -418,6 +512,22 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import { partsRewrite, rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
+import {
+  byRule,
+  firingRules,
+  readsRow,
+  ruleDefinition,
+  ruleListRefusal,
+  ruleState,
+  ruleStatements,
+  ruleStateOfMode,
+  viewRuleName,
+  withRuleState,
+} from "./model/rules.ts";
+import type { ListColumn } from "./model/rules.ts";
+import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
+import { systemColumns } from "./model/scopes.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -427,9 +537,21 @@ import {
   sequenceFunctionCalls,
   sequenceModel,
   sequencePersistenceSyntax,
+  sequenceRoleSyntax,
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import {
+  byStatistics,
+  derivedStatisticsName,
+  maxStatisticsTerms,
+  modelKinds,
+  noBtreeClassMessage,
+  statisticsDefinition,
+  statisticsStatements,
+  statisticsTargetOption,
+  withoutQualifiers,
+} from "./model/statistics.ts";
 import {
   accessMethodOf,
   alteredTableOptions,
@@ -459,13 +581,23 @@ import {
   onCommitOf,
   temporaryOf,
   temporarySchema,
+  temporarySequenceOf,
   temporaryTarget,
   undeclared,
 } from "./model/temporary-tables.ts";
-import type { Temporaries } from "./model/temporary-tables.ts";
+import type {
+  Temporaries,
+  TemporarySequence,
+  TemporarySequences,
+  TemporaryTable,
+} from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
-import { withTriggerState } from "./model/trigger-states.ts";
-import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
+import {
+  orderTriggers,
+  triggerDependencies,
+  triggerModel,
+  triggerStatements,
+} from "./model/triggers.ts";
 import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
@@ -480,18 +612,40 @@ import {
   typeCollisions,
 } from "./model/types.ts";
 import type { TypeAttribute } from "./model/types.ts";
+import { viewIndexStatements } from "./model/view-indexes.ts";
+import { checkOptionRefusal } from "./model/view-writes.ts";
 import {
+  alteredViewOptions,
+  columnDefaultsKey,
   isMaterialized,
   queryRelations,
+  replaceViewRefusal,
   resolveQuery,
+  resolveWrites,
+  storedView,
+  viewDefaultStatements,
+  viewIndexesOption,
   viewModel,
+  viewOptionKeys,
+  viewOptionsOf,
   viewSyntax,
+  writingTags,
 } from "./model/views.ts";
+import type { ViewColumn } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
 /** The remedy for an object in a schema the files do not create (ADR 0024). */
 const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
+
+/** PostgreSQL's 3F000 for an unqualified `CREATE` once `public` is dropped. */
+const noSchemaSelected = "no schema has been selected to create in";
+
+/** Why the schema of a new object is not declared: none was written, or the one written is missing. */
+const missingSchema = (written: string | undefined, schema: string | undefined, what: string) =>
+  written === undefined && schema === defaultNamespace
+    ? noSchemaSelected
+    : `${what} is in schema ${schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`;
 
 /** The positions whose expressions are typed over their table (Decision 2.5). */
 const typedPositions: ReadonlySet<CallPosition> = new Set<CallPosition>([
@@ -1181,6 +1335,42 @@ const actionText = (action: AlterTableStatementAction): string => {
   }
 };
 
+/** An `ALTER MATERIALIZED VIEW` action as messages write it. */
+const materializedActionText = (action: AlterMaterializedViewAction): string => {
+  switch (action._tag) {
+    case "ClusterOn":
+      return `CLUSTER ON ${action.index}`;
+    case "OwnerTo":
+      return `OWNER TO ${action.role}`;
+    case "RenameColumn":
+      return `RENAME COLUMN ${action.column} TO ${action.target}`;
+    case "RenameTable":
+      return `RENAME TO ${action.target}`;
+    case "ResetColumnOptions":
+      return `ALTER COLUMN ${action.column} RESET (…)`;
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetAccessMethod":
+      return `SET ACCESS METHOD ${action.method ?? "DEFAULT"}`;
+    case "SetColumnOptions":
+      return `ALTER COLUMN ${action.column} SET (…)`;
+    case "SetCompression":
+      return `ALTER COLUMN ${action.column} SET COMPRESSION ${action.compression}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "SetSchema":
+      return `SET SCHEMA ${action.schema}`;
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS ${action.target ?? "DEFAULT"}`;
+    case "SetStorage":
+      return `ALTER COLUMN ${action.column} SET STORAGE ${action.storage}`;
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetWithoutCluster":
+      return "SET WITHOUT CLUSTER";
+  }
+};
+
 /** An `ALTER INDEX` action as messages write it. */
 const indexActionText = (action: AlterIndexAction): string => {
   switch (action._tag) {
@@ -1242,21 +1432,72 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
 /** The table of parameters a `RETURN` body is typed against; no statement can name it. */
 const parametersIdentity: TableIdentity = { name: "parameters", schema: "pg_function_body" };
 
+/** A statement that writes a relation: the data statements of a `BEGIN ATOMIC` body. */
+const isWriting = (item: AtomicStatement): item is Delete | Insert | Merge | Update =>
+  (writingTags as readonly string[]).includes(item._tag);
+
+/**
+ * Why a statement of a `BEGIN ATOMIC` body is refused where the function is created, or
+ * `undefined` when it is modelled. PostgreSQL 18.7 refuses a statement that parse analysis turns
+ * into a utility command with 0A000 `%s is not yet supported in unquoted SQL function body`, and
+ * `SELECT … INTO` with 42601.
+ */
+const atomicRefusal = (
+  item: AtomicStatement,
+): { readonly code: string; readonly message: string } | undefined => {
+  switch (item._tag) {
+    case "ReturnStatement":
+    case "Delete":
+    case "Insert":
+    case "Merge":
+    case "Update":
+      return undefined;
+    case "QueryStatement":
+      return selectIntoTable(item) === undefined
+        ? undefined
+        : { code: "IncompatibleChange", message: "SELECT ... INTO is not allowed here" };
+    default:
+      return {
+        code: "IncompatibleChange",
+        message: `${commandTag(item)} is not yet supported in unquoted SQL function body`,
+      };
+  }
+};
+
 const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
 const commentIdentity = ({ target }: CommentOn): TableIdentity => {
   switch (target.kind) {
-    case "EXTENSION":
-    case "SCHEMA":
-      return { name: target.name };
     case "COLUMN":
     case "CONSTRAINT":
+    case "POLICY":
+    case "RULE":
     case "TRIGGER":
       return relationIdentity(target.schema, target.table);
-    default:
+    case "DOMAIN CONSTRAINT":
+      return relationIdentity(target.schema, target.domain);
+    case "CAST":
+    case "LARGE OBJECT":
+    case "TRANSFORM":
+      return { name: target.kind.toLowerCase() };
+    case "AGGREGATE":
+    case "COLLATION":
+    case "DOMAIN":
+    case "FUNCTION":
+    case "INDEX":
+    case "MATERIALIZED VIEW":
+    case "PROCEDURE":
+    case "ROUTINE":
+    case "SEQUENCE":
+    case "STATISTICS":
+    case "TABLE":
+    case "TYPE":
+    case "VIEW":
       return relationIdentity(target.schema, target.name);
+    default:
+      return { name: (target as { readonly name: string }).name };
   }
 };
 
@@ -1287,6 +1528,7 @@ const dataVerbs = {
   Insert: "INSERT INTO",
   LockTable: "LOCK TABLE",
   Merge: "MERGE INTO",
+  RefreshMaterializedView: "REFRESH MATERIALIZED VIEW",
   SequencePositionCopy: "SELECT setval of",
   Truncate: "TRUNCATE",
   Update: "UPDATE",
@@ -1477,7 +1719,12 @@ const strayParameter = (statement: Statement): number | undefined => {
   }
   const held =
     statement._tag === "CreateFunction"
-      ? { ...statement, options: statement.options.filter((option) => option._tag !== "Return") }
+      ? {
+          ...statement,
+          options: statement.options.filter(
+            (option) => option._tag !== "Return" && option._tag !== "AtomicBody",
+          ),
+        }
       : statement;
   return taggedNodes(held, "ParameterReference")[0]?.["index"] as number | undefined;
 };
@@ -1515,14 +1762,31 @@ const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
     case "CommentOn":
       return commentIdentity(statement);
+    case "AlterEventTriggerOwner":
+    case "AlterEventTriggerRename":
+    case "AlterEventTriggerState":
+    case "CreateEventTrigger":
+    case "DropEventTrigger":
+      return { name: statement.name };
+    case "AlterPolicyChange":
+    case "AlterPolicyRename":
+    case "AlterRuleRename":
     case "AlterTable":
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
+    case "CreatePolicy":
+    case "CreateRule":
     case "CreateTrigger":
+    case "DropPolicy":
+    case "DropRule":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
     case "DropIndex":
       return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "DropView":
+      return relationIdentity(statement.views[0]!.schema, statement.views[0]!.name);
     case "Truncate":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "SequencePositionCopy":
@@ -1531,11 +1795,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterIndexAttach":
     case "AlterIndexDependsOn":
     case "AlterIndexRename":
+    case "AlterMaterializedView":
+    case "AlterMaterializedViewDependsOn":
       return relationIdentity(statement.schema, statement.name);
     case "Begin":
     case "Commit":
     case "QueryStatement":
     case "AlterIndexMoveAll":
+    case "AlterMaterializedViewMoveAll":
     case "AlterTableMoveAll":
       // Names no object.
       return { name: "" };
@@ -1547,8 +1814,21 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         : relationIdentity(statement.schema ?? temporarySchema, statement.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "CreateStatistics":
+      // Without a name, the statistics are reported on their table.
+      return statement.name === undefined
+        ? relationIdentity(statement.tableSchema, statement.table)
+        : relationIdentity(statement.schema, statement.name);
+    case "DropStatistics":
+      return relationIdentity(statement.names[0]!.schema, statement.names[0]!.name);
     case "DropType":
       return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
+    case "AlterFunction":
+    case "AlterFunctionDependsOn":
+    case "AlterFunctionOwner":
+    case "AlterFunctionRename":
+    case "AlterFunctionSetSchema":
+      return relationIdentity(statement.schema, statement.name);
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "DropCollation":
@@ -1561,14 +1841,22 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         relationIdentity(statement.schema, statement.table).schema,
         statement.name ?? statement.table,
       );
+    case "DropExtension":
+      return { name: statement.extensions[0]!.name };
+    case "AlterExtensionMember":
+    case "AlterExtensionSetSchema":
     case "AlterExtensionUpdate":
     case "CreateExtension":
-    case "CreateSchema":
     case "DeclareExternalExtension":
-    case "DropExtension":
-    case "DropSchema":
     // A prepared statement is no relation; the statement it holds names its own objects.
     case "Prepare":
+      return { name: statement.name };
+    case "CreateSchema":
+      return { name: schemaName(statement) ?? statement.authorization! };
+    case "DropSchema":
+      return { name: statement.schemas[0]! };
+    case "AlterSchemaOwner":
+    case "AlterSchemaRename":
       return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
@@ -1602,27 +1890,229 @@ export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
   options: ReplayOptions = {},
-): Effect.Effect<DatabaseSchema, SchemaDiffError> => replay(statements, side, options);
+): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  replay(expandSchemaElements(statements), side, options);
+
+/** The statements of each `CREATE SCHEMA` with elements replaced by the plan of its elements. */
+const expandSchemaElements = (statements: readonly Statement[]): readonly Statement[] =>
+  expandStatements(statements, (statement) => {
+    const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
+    return plan?.kind === "expand" ? plan.statements : undefined;
+  });
 
 /**
  * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
  * fails as it does there.
  */
 export const toDataFlow = (
-  statements: readonly Statement[],
+  written: readonly Statement[],
   options: { readonly externals?: DatabaseExternals } = {},
 ): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
   Effect.suspend(() => {
-    const lower = flowLowering(statements);
-    const flows: StatementFlow[] = [];
-    return Effect.as(
-      replay(statements, "after", options, (position, statement, state) => {
-        const flow = lower(position, statement, state);
-        return () => void flows.push(...[flow()].flat());
-      }),
-      flows,
+    const statements = expandSchemaElements(written);
+    const collected = flowCollector(statements);
+    return Effect.as(replay(statements, "after", options, collected.onStatement), collected.flows);
+  });
+
+/**
+ * `Dialect.replayAfter` (ADR 0061 Decision 16): `replayAfter(setup)(probe)` is
+ * `toDatabaseSchema(combineDocuments([setup, probe]), "after", { onDataStatement: () => {} })`
+ * then, on success, `toDataFlow` of the same document. The setup is walked once, on the first
+ * probe, and each probe continues from a copy of the state after it. The combined document is
+ * replayed instead when the setup's walk reports, throws, or consulted a whole-document scan entry
+ * the probe contributes (`scanEntries`). `onWalk` is told each walk of the setup alone and each replay of the combined document, for tests.
+ */
+export const replayAfter = (
+  written: readonly Statement[],
+  onWalk?: (walk: "combined" | "setup") => void,
+): ((probe: readonly Statement[]) => Effect.Effect<readonly StatementFlow[], SchemaDiffError>) => {
+  const setup = expandSchemaElements(written);
+  interface Prepared {
+    readonly consulted: ReadonlySet<string>;
+    readonly flows: readonly StatementFlow[];
+    readonly state: ReplayCopy;
+  }
+  const prepare: Effect.Effect<Prepared | undefined> = Effect.suspend(() => {
+    onWalk?.("setup");
+    // An empty second document gives the setup's statements their locations in the combined one.
+    const statements = combineDocuments([setup, []]);
+    const consulted = new Set<string>();
+    const collected = flowCollector(statements, true);
+    return Effect.map(
+      Effect.exit(
+        replayWalk(statements, "after", {}, collected.onStatement, {
+          consult: (entry) => void consulted.add(entry),
+        }),
+      ),
+      (exit) =>
+        Exit.isSuccess(exit) && exit.value.reported === 0 && !collected.threw
+          ? { consulted, flows: collected.flows, state: exit.value.copy() }
+          : undefined,
     );
   });
+  let prepared: { readonly ready: Prepared | undefined } | undefined;
+  return (written) =>
+    Effect.gen(function* () {
+      const probe = expandSchemaElements(written);
+      prepared ??= { ready: yield* prepare };
+      const { ready } = prepared;
+      const statements = combineDocuments([setup, probe]);
+      const entries = scanEntries(probe);
+      if (
+        ready === undefined ||
+        entries === undefined ||
+        [...ready.consulted].some((entry) => entries.has(entry))
+      ) {
+        onWalk?.("combined");
+        yield* toDatabaseSchema(statements, "after", { onDataStatement: () => {} });
+        return yield* toDataFlow(statements);
+      }
+      const collected = flowCollector(statements, true, [...ready.flows]);
+      const walk = yield* replayWalk(
+        statements,
+        "after",
+        { onDataStatement: () => {} },
+        collected.onStatement,
+        { resume: { from: setup.length, state: ready.state } },
+      );
+      yield* walk.finish();
+      // `toDataFlow` runs only when `toDatabaseSchema` succeeds; a lowering that threw then throws
+      // again in it.
+      return collected.threw ? yield* toDataFlow(statements) : collected.flows;
+    });
+};
+
+/**
+ * The flows of the statements a walk reads, collected in `flows`. With `catching`, a lowering that
+ * throws sets `threw` and ends the collection, not the walk: the replay's own outcome comes first,
+ * as `toDatabaseSchema` before `toDataFlow`.
+ */
+const flowCollector = (
+  statements: readonly Statement[],
+  catching = false,
+  flows: StatementFlow[] = [],
+) => {
+  const lower = flowLowering(statements);
+  const collected: {
+    readonly flows: StatementFlow[];
+    readonly onStatement: OnStatement;
+    threw: boolean;
+  } = {
+    flows,
+    onStatement: (position, statement, state) => {
+      if (!catching) {
+        const flow = lower(position, statement, state);
+        return () => void flows.push(...[flow()].flat());
+      }
+      if (collected.threw) {
+        return () => {};
+      }
+      try {
+        const flow = lower(position, statement, state);
+        return () => {
+          try {
+            if (!collected.threw) {
+              flows.push(...[flow()].flat());
+            }
+          } catch {
+            collected.threw = true;
+          }
+        };
+      } catch {
+        collected.threw = true;
+        return () => {};
+      }
+    },
+    threw: false,
+  };
+  return collected;
+};
+
+/**
+ * The whole-document scan entries that `statements` contribute, written as `replayWalk` consults
+ * them: relations, functions, extensions, schemas and types declared anywhere. `undefined` when one
+ * declares an external, which the scans of externals read in any order.
+ */
+const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | undefined => {
+  const entries = new Set<string>();
+  for (const statement of statements) {
+    switch (statement._tag) {
+      case "CreateIndex":
+      case "CreateSequence":
+      case "CreateTable":
+      case "CreateTableAs":
+      case "CreateView":
+        if (statement.name !== undefined) {
+          entries.add(`relation:${tableKey(relationIdentity(statement.schema, statement.name))}`);
+        }
+        break;
+      case "CreateAggregate":
+      case "CreateFunction":
+        entries.add(
+          `function:${callName(relationIdentity(statement.schema, statement.name).schema!, statement.name)}`,
+        );
+        break;
+      case "CreateExtension":
+        entries.add(`extension:${statement.name}`);
+        break;
+      case "CreateSchema": {
+        const name = schemaName(statement);
+        if (name !== undefined) {
+          entries.add(`namespace:${name}`);
+        }
+        break;
+      }
+      case "CreateBaseType":
+      case "CreateCompositeType":
+      case "CreateDomain":
+      case "CreateEnumType":
+      case "CreateRangeType":
+      case "CreateShellType":
+        entries.add(`type:${tableKey(relationIdentity(statement.schema, statement.name))}`);
+        entries.add("types:*");
+        break;
+      case "DeclareExternalExtension":
+      case "DeclareExternalFunction":
+      case "DeclareExternalTable":
+      case "DeclareExternalType":
+        return undefined;
+    }
+  }
+  return entries;
+};
+
+/** A map that tells `consult` each key it is asked for. */
+class ConsultedMap<K, V> extends Map<K, V> {
+  consult: (key: K) => void = () => {};
+  override get(key: K): V | undefined {
+    this.consult(key);
+    return super.get(key);
+  }
+  override has(key: K): boolean {
+    this.consult(key);
+    return super.has(key);
+  }
+}
+
+/** A set that tells `consult` each key it is asked for. */
+class ConsultedSet<K> extends Set<K> {
+  consult: (key: K) => void = () => {};
+  override has(key: K): boolean {
+    this.consult(key);
+    return super.has(key);
+  }
+}
+
+/** `entries` as a copy that tells `consult` each key it is asked for, when there is one. */
+const consulting = <T extends ConsultedMap<string, unknown> | ConsultedSet<string>>(
+  copy: T,
+  consult: ((key: string) => void) | undefined,
+): T => {
+  if (consult !== undefined) {
+    copy.consult = consult;
+  }
+  return copy;
+};
 
 export interface ReplayOptions {
   readonly externals?: DatabaseExternals;
@@ -1631,14 +2121,96 @@ export interface ReplayOptions {
 }
 
 /** `onStatement` sees each statement before it applies, and returns what to run after it. */
+type OnStatement = (position: number, statement: Statement, state: ReplayState) => () => void;
+
+type DataFact = { facts: DataFacts; position: number; statement: Statement };
+
+/**
+ * The state of a walk after its statements, which `replayAfter` continues from copies of. Every
+ * mutable variable of `replayWalk` is here: a new one must join it, or the equivalence tests of
+ * `replayAfter` fail.
+ */
+interface ReplayCopy {
+  readonly addedLabels: ReadonlySet<string>;
+  readonly adopting: ReadonlySet<string>;
+  readonly anyEncoding: ReadonlySet<string>;
+  readonly collations: ReadonlyMap<string, DatabaseCollation>;
+  readonly comments: ReadonlyMap<string, string>;
+  readonly dataFacts: readonly DataFact[];
+  readonly diagnostics: readonly DiffDiagnostic[];
+  readonly documentEnums: readonly DatabaseEnum[];
+  readonly documentTables: readonly DatabaseTable[];
+  readonly domains: ReadonlyMap<string, DatabaseDomain>;
+  readonly enums: ReadonlyMap<string, DatabaseEnum>;
+  readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
+  readonly extensions: readonly DatabaseExtension[];
+  readonly externalEnums: readonly DatabaseEnum[];
+  readonly externalExtensions: readonly DatabaseExtension[];
+  readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalTables: readonly DatabaseTable[];
+  readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
+  readonly failed: ReadonlySet<string>;
+  readonly functions: ReadonlyMap<string, DatabaseFunction>;
+  readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly origin: ReadonlyMap<string, number>;
+  readonly policies: ReadonlyMap<string, DatabasePolicy>;
+  readonly relations: ReadonlyMap<string, DatabaseTable>;
+  /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
+  readonly removedExtensions: readonly string[];
+  readonly removedTypes: ReadonlySet<string>;
+  readonly rules: ReadonlyMap<string, DatabaseRule>;
+  readonly sequences: ReadonlyMap<string, DatabaseSequence>;
+  readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
+  readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
+  readonly temporaries: ReadonlyMap<string, TemporaryTable>;
+  readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
+  readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
+  readonly types: ReadonlyMap<string, DatabaseType>;
+  /** The materialized views known unpopulated (ADR 0061 Decision 5.3). */
+  readonly unpopulated: ReadonlySet<string>;
+  readonly unresolved: readonly { readonly at: number; readonly statement: CommentOn }[];
+  readonly views: ReadonlyMap<string, DatabaseView>;
+}
+
+/**
+ * How `replayAfter` drives a walk: `consult` is told each whole-document scan entry the walk reads,
+ * and `resume` starts the walk at `from` with a copy of `state`, the state after the statements
+ * before it. The scans are made over `statements` either way.
+ */
+interface WalkControl {
+  readonly consult?: (entry: string) => void;
+  readonly resume?: { readonly from: number; readonly state: ReplayCopy };
+}
+
+/** A walked replay: `finish` runs the checks on the whole document and gives its outcome. */
+interface ReplayWalk {
+  readonly copy: () => ReplayCopy;
+  readonly finish: () => Effect.Effect<DatabaseSchema, SchemaDiffError>;
+  /** How many diagnostics the walk reported. */
+  readonly reported: number;
+}
+
 const replay = (
   statements: readonly Statement[],
   side: Side,
   options: ReplayOptions,
-  onStatement?: (position: number, statement: Statement, state: ReplayState) => () => void,
+  onStatement?: OnStatement,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  Effect.flatMap(replayWalk(statements, side, options, onStatement), (walk) => walk.finish());
+
+/** Walks the statements, from `control.resume` when given; one walk serves every replay. */
+const replayWalk = (
+  statements: readonly Statement[],
+  side: Side,
+  options: ReplayOptions,
+  onStatement?: OnStatement,
+  control: WalkControl = {},
+): Effect.Effect<ReplayWalk> =>
   Effect.suspend(() => {
-    const diagnostics: DiffDiagnostic[] = [];
+    const { consult } = control;
+    const from = control.resume?.state;
+    const diagnostics: DiffDiagnostic[] = [...(from?.diagnostics ?? [])];
     const report = (
       table: TableIdentity,
       code: string,
@@ -1656,15 +2228,20 @@ const replay = (
       });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
-      predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
+      from?.namespaces ?? predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
     );
     // PostgreSQL relations share one name space per schema (`pg_class`): tables, indexes and
     // views. `indexes` maps an index's relation key to its table's key.
-    const relations = new Map<string, DatabaseTable>();
-    const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
-    const tableIndexes = new Map<string, DatabaseIndex[]>();
-    const views = new Map<string, DatabaseView>();
-    const sequences = new Map<string, DatabaseSequence>();
+    const relations = new Map<string, DatabaseTable>(from?.relations);
+    const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>(
+      from?.indexes,
+    );
+    const tableIndexes = new Map<string, DatabaseIndex[]>(
+      [...(from?.tableIndexes ?? [])].map(([key, list]) => [key, [...list]]),
+    );
+    const views = new Map<string, DatabaseView>(from?.views);
+    const unpopulated = new Set<string>(from?.unpopulated);
+    const sequences = new Map<string, DatabaseSequence>(from?.sequences);
     // Every relation the document declares, anywhere: a serial column's derived sequence name
     // must not equal one (ADR 0022 Decision 3). Indexes live in their table's schema.
     const declaredRelations = new Set<string>();
@@ -1688,8 +2265,8 @@ const replay = (
     }
     // Collations, which resolve once declared (ADR 0057 Decision 8). `anyEncoding` holds the
     // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
-    const collations = new Map<string, DatabaseCollation>();
-    const anyEncoding = new Set<string>();
+    const collations = new Map<string, DatabaseCollation>(from?.collations);
+    const anyEncoding = new Set<string>(from?.anyEncoding);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -1725,9 +2302,17 @@ const replay = (
       }
     };
     // Every function the document declares, by name, for ambiguity and "declared later".
-    const declaredFunctions = new Map<string, number>();
+    const declaredFunctions = consulting(
+      new ConsultedMap<string, number>(),
+      consult && ((key) => consult(`function:${key}`)),
+    );
     for (const statement of statements) {
-      if (statement._tag === "CreateFunction" || statement._tag === "DeclareExternalFunction") {
+      // A procedure is no function in an expression: calls do not see it.
+      if (
+        (statement._tag === "CreateFunction" && statement.kind !== "procedure") ||
+        statement._tag === "CreateAggregate" ||
+        statement._tag === "DeclareExternalFunction"
+      ) {
         const key = callName(
           relationIdentity(statement.schema, statement.name).schema!,
           statement.name,
@@ -1736,17 +2321,26 @@ const replay = (
       }
     }
     // Functions do not share the relation namespace: a table and a function can have one name.
-    const functions = new Map<string, DatabaseFunction>();
+    const functions = new Map<string, DatabaseFunction>(from?.functions);
     // Duplicates are kept, for `validateDatabase` to report them.
-    const extensions: DatabaseExtension[] = [];
-    const externalExtensions: DatabaseExtension[] = [];
-    const externalTables: DatabaseTable[] = [];
-    const externalFunctions: DatabaseFunction[] = [];
+    // Every database starts with `plpgsql`, as with `public` (ADR 0061 Decision 13.4).
+    const extensions: DatabaseExtension[] = [...(from?.extensions ?? [defaultExtension])];
+    const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    /** Whether an earlier statement, or the database, declares the extension, managed or external. */
+    const isDeclaredExtension = (name: string) =>
+      extensions.some((item) => item.name === name) ||
+      externalExtensions.some((item) => item.name === name);
+    const externalTables: DatabaseTable[] = [...(from?.externalTables ?? [])];
+    const externalFunctions: DatabaseFunction[] = [...(from?.externalFunctions ?? [])];
     // Extension types and functions resolve against the extensions declared before their statement
     // (ADR 0026 Decision 3).
     const declaredExtensions = new Map(extensionPositions(statements));
+    from?.removedExtensions.forEach((name) => declaredExtensions.delete(name));
     const extensionScope: ExtensionScope = {
-      declared: (name) => declaredExtensions.has(name),
+      declared: (name) => {
+        consult?.(`extension:${name}`);
+        return declaredExtensions.has(name);
+      },
       earlier: (name) =>
         [...extensions, ...externalExtensions].find((extension) => extension.name === name),
       used: (extension) => uses.extension(extension),
@@ -1963,12 +2557,24 @@ const replay = (
         verb += ` SET ${statement.unlogged ? "UNLOGGED" : "LOGGED"}`;
       } else if (statement._tag === "AlterSequenceSetSchema") {
         verb += ` SET SCHEMA ${statement.target}`;
-      } else if (statement._tag === "AlterSequence") {
-        const { owner } = statement;
-        verb +=
-          owner === "NONE"
-            ? " OWNED BY NONE"
-            : ` OWNED BY ${owner.schema === undefined ? "" : `${owner.schema}.`}${owner.table}.${owner.column}`;
+      } else if (statement._tag === "AlterSequenceOwner") {
+        verb += ` OWNER TO ${statement.role}`;
+      } else {
+        const written = statement.options.find((option) => option._tag === "OwnedBy")?.owner;
+        if (written !== undefined) {
+          verb +=
+            written === "NONE"
+              ? " OWNED BY NONE"
+              : ` OWNED BY ${written.schema === undefined ? "" : `${written.schema}.`}${written.table}.${written.column}`;
+        }
+      }
+      if (temporarySequenceOf(temporarySequences, statement.schema, statement.name) !== undefined) {
+        report(
+          { name: statement.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `ALTER SEQUENCE on temporary sequence ${temporarySchema}.${statement.name} is not supported yet`,
+        );
+        return;
       }
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
@@ -1995,6 +2601,10 @@ const replay = (
           setSequencePersistence(structure, key, statement.unlogged);
           return;
         }
+        if (owned !== undefined && statement._tag === "AlterSequenceOwner") {
+          refused(identity, verb, linkedSequenceOwner(identity, owned.table));
+          return;
+        }
         if (owned !== undefined && statement._tag === "AlterSequenceSetSchema") {
           // PostgreSQL refuses an owned sequence before it looks the schema up.
           const refusal = moveSequence(structure, key, statement.target);
@@ -2004,7 +2614,7 @@ const replay = (
           return;
         }
         // `IF EXISTS` on a missing relation has no effect, as for `ALTER TABLE IF EXISTS`.
-        if (other === undefined && "ifExists" in statement && statement.ifExists) {
+        if (other === undefined && statement.ifExists) {
           return;
         }
         refused(
@@ -2045,25 +2655,42 @@ const replay = (
         }
         return;
       }
-      if (statement._tag === "AlterSequenceOptions") {
-        const { definition, problems } = alteredSequenceModel(
-          sequence.definition as Parameters<typeof alteredSequenceModel>[0],
-          statement,
-        );
-        for (const problem of problems) {
-          report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+      if (statement._tag === "AlterSequenceOwner") {
+        if (sequence.owner !== undefined) {
+          refused(identity, verb, linkedSequenceOwner(identity, sequence.owner.table));
+          return;
         }
-        if (!problems.length) {
-          sequences.set(key, { ...sequence, definition });
-        }
+        const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
+        sequences.set(key, {
+          ...sequence,
+          definition: (isOwnerWord(statement.role)
+            ? rest
+            : { ...rest, [ownerOption]: statement.role }) as DatabaseSequence["definition"],
+        });
         return;
       }
-      if (statement.owner === "NONE") {
+      // The options apply together, in PostgreSQL's order: the values, then `OWNED BY`.
+      const { definition, problems } = alteredSequenceModel(
+        sequence.definition as Parameters<typeof alteredSequenceModel>[0],
+        statement,
+      );
+      for (const problem of problems) {
+        report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+      }
+      if (problems.length) {
+        return;
+      }
+      const written = statement.options.find((option) => option._tag === "OwnedBy")?.owner;
+      if (written === undefined) {
+        sequences.set(key, { ...sequence, definition });
+        return;
+      }
+      if (written === "NONE") {
         const { owner: _owner, ...unowned } = sequence;
-        sequences.set(key, unowned);
+        sequences.set(key, { ...unowned, definition });
         return;
       }
-      const owner = sequenceOwner(identity, statement.owner, verb);
+      const owner = sequenceOwner(identity, written, verb);
       if (owner === undefined) {
         return;
       }
@@ -2072,49 +2699,217 @@ const replay = (
           identity,
           "DuplicateSequenceOwner",
           `${verb}: the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
-          statement.owner.column,
+          written.column,
         );
         return;
       }
-      sequences.set(key, { ...sequence, owner });
+      sequences.set(key, { ...sequence, definition, owner });
     };
+    /** `ALTER SEQUENCE … OWNER TO` of a sequence that a column owns (tablecmds.c, ATExecChangeOwner). */
+    const linkedSequenceOwner = (identity: TableIdentity, table: TableIdentity): Refusal => ({
+      code: "IncompatibleChange",
+      reason: `cannot change owner of sequence ${JSON.stringify(identity.name)}: the sequence is linked to table ${JSON.stringify(table.name)}`,
+    });
     const dropSequence = (statement: DropSequence) => {
-      const targets = statement.sequences.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP SEQUENCE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
-      const refusal = dropSequences(structure, targets);
+      // Names read `pg_temp` first; a statement drops all its sequences or none.
+      const temporary = statement.sequences.filter(
+        (item) => temporarySequenceOf(temporarySequences, item.schema, item.name) !== undefined,
+      );
+      const targets = statement.sequences
+        .filter((item) => !temporary.includes(item))
+        .map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP SEQUENCE ${statement.sequences
+        .map((item) =>
+          temporary.includes(item)
+            ? `${temporarySchema}.${item.name}`
+            : `${relationIdentity(item.schema, item.name).schema}.${item.name}`,
+        )
+        .join(", ")}`;
+      const refusal =
+        targets.length === 0
+          ? undefined
+          : dropSequences(
+              structure,
+              targets,
+              statement.ifExists === true,
+              statement.cascade === true,
+            );
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
+        return;
+      }
+      temporary.forEach((item) => temporarySequences.delete(item.name));
+    };
+    /** A routine name as written, with its input argument types when a list is given. */
+    const writtenRoutine = (item: {
+      readonly arguments?: readonly { readonly mode?: string; readonly type: unknown }[];
+      readonly name: string;
+      readonly schema?: string;
+      readonly signature?: AggregateSignature;
+    }) => {
+      const identity = relationIdentity(item.schema, item.name);
+      const inputs = item.signature === undefined ? undefined : aggregateInputs(item.signature);
+      return `${identity.schema}.${identity.name}${
+        item.signature?.star === true
+          ? "(*)"
+          : inputs !== undefined && "inputs" in inputs
+            ? `(${inputs.inputs.map((argument) => typeLabel(argument.type as unknown as DataType)).join(", ")})`
+            : item.arguments === undefined
+              ? ""
+              : `(${item.arguments
+                  .filter((argument) => argument.mode !== "OUT")
+                  .map((argument) => typeLabel(argument.type as DataType))
+                  .join(", ")})`
+      }`;
+    };
+    /**
+     * `DROP FUNCTION | PROCEDURE | ROUTINE` (ADR 0061 Decisions 2.6 and 7.7): all or none. With
+     * `IF EXISTS`, a name that finds no routine is skipped, as in PostgreSQL; a routine of
+     * another kind or an ambiguous name still refuses.
+     */
+    const dropFunction = (statement: DropFunction) => {
+      const verb = `DROP ${statement.kind} ${statement.functions.map(writtenRoutine).join(", ")}`;
+      const identity = relationIdentity(
+        statement.functions[0]!.schema,
+        statement.functions[0]!.name,
+      );
+      const targets = new Map<string, string>();
+      for (const item of statement.functions) {
+        const missingSchema = item.schema !== undefined && !namespaces.has(item.schema);
+        const lookup = missingSchema
+          ? {
+              problem: {
+                code: "UndeclaredNamespace",
+                missing: JSON.stringify(["namespace", item.schema]),
+                reason: `schema ${JSON.stringify(item.schema)} does not exist, or no earlier statement declares it`,
+              },
+            }
+          : resolveRoutine(structure.functions, item, statement.kind);
+        if ("problem" in lookup) {
+          const { code } = lookup.problem;
+          if (
+            statement.ifExists === true &&
+            (missingSchema || code === "UndeclaredFunction" || code === "UndeclaredType")
+          ) {
+            continue;
+          }
+          refused(identity, verb, lookup.problem);
+          return;
+        }
+        // PostgreSQL finds an aggregate by `FUNCTION` and then refuses it, `IF EXISTS` or not.
+        if (statement.kind === "FUNCTION" && isAggregate(lookup.found)) {
+          refused(identity, verb, {
+            code: "WrongObjectKind",
+            reason: `"${writtenRoutineName(item)}" is an aggregate function (hint: Use DROP AGGREGATE to drop aggregate functions.)`,
+          });
+          return;
+        }
+        targets.set(lookup.key, functionLabel(lookup.found));
+      }
+      const refusal = dropFunctions(structure, targets, statement.cascade === true);
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
       }
     };
-    const dropFunction = (statement: DropFunction) => {
-      const targets = new Map<string, string>();
-      const identities = statement.functions.map((item) => {
-        const { function: wanted, problems } = functionModel({
-          _tag: "CreateFunction",
-          arguments: item.arguments.map(({ type }) => ({ type: type as TypeName })),
-          name: item.name,
-          options: [],
-          orReplace: false,
-          ...(item.schema === undefined ? {} : { schema: item.schema }),
-        });
-        for (const problem of problems) {
-          report(wanted.identity, problem.code, `DROP FUNCTION: ${problem.message}`);
-        }
-        targets.set(functionKey(wanted), functionLabel(wanted));
-        return wanted.identity;
+    /** `ALTER FUNCTION | PROCEDURE | ROUTINE` (ADR 0061 Decisions 7.1 and 7.3). */
+    const alterFunction = (statement: AlterFunctionStatement) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const verb = `ALTER ${statement.routine} ${writtenRoutine(statement)}`;
+      const refusal = alterRoutine(structure, statement, {
+        declaredExtension: isDeclaredExtension,
+        declaredSchema: (name) => namespaces.has(name),
       });
-      const refusal = dropFunctions(structure, targets);
       if (refusal !== undefined) {
-        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
+        refused(identity, verb, refusal);
       }
     };
     // The BEGIN … COMMIT envelope of each document: the signal of a migration document.
     const envelopes = transactionEnvelopes(statements);
     const documentOf = (position: number) => statementLocation(statements, position).document ?? 0;
     const inMigration = (position: number) => envelopes.has(documentOf(position));
+    /** A routine of the one name space, created or replaced (ADR 0061 Decisions 2.4 and 7.1). */
+    const registerRoutine = (
+      fn: DatabaseFunction,
+      orReplace: boolean,
+      noun: string,
+      identity: TableIdentity,
+      position: number,
+    ) => {
+      const key = functionKey(fn);
+      const existing = functions.get(key);
+      if (existing === undefined) {
+        functions.set(key, fn);
+      } else if (orReplace && routineKind(existing) !== routineKind(fn)) {
+        // PostgreSQL ProcedureCreate: 42809, before the result is compared.
+        report(
+          identity,
+          "WrongObjectKind",
+          `${noun} ${functionLabel(fn)}: cannot change routine kind (${functionLabel(existing)} is ${routineKindText(routineKind(existing))})`,
+        );
+      } else if (orReplace) {
+        // ADR 0061 Decision 2.4: OR REPLACE replaces in every document, as PostgreSQL does, when
+        // it can change the function in place.
+        const refusals = [
+          ...replacementRefusals(existing, fn),
+          ...(isAggregate(existing) && isAggregate(fn) ? aggregateRefusals(existing, fn) : []),
+        ];
+        if (refusals.length === 0) {
+          // The owner and the dependency on an extension stay, as PostgreSQL keeps them.
+          functions.set(key, keptByReplace(existing, fn));
+        } else {
+          report(
+            identity,
+            "InvalidFunctionReplacement",
+            `${noun} ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP ${noun.toUpperCase()} it first`,
+          );
+        }
+      } else {
+        report(
+          identity,
+          "DuplicateFunction",
+          inMigration(position)
+            ? `${noun} ${functionLabel(fn)} already exists; use CREATE OR REPLACE ${noun.toUpperCase()} to change it`
+            : `${noun} ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE ${noun.toUpperCase()}`,
+        );
+      }
+    };
+    /** `CREATE [OR REPLACE] AGGREGATE` (ADR 0061 Decision 9.1). */
+    const createAggregate = (statement: CreateAggregate, position: number) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const label = `${identity.schema}.${identity.name}`;
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in aggregate ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Aggregate ${label}`),
+        );
+      }
+      const { function: fn, problems } = aggregateModel(statement, {
+        declared: [...functions.values(), ...externalFunctions],
+        // `plpgsql` provides no operator.
+        extensions: [...extensions, ...externalExtensions].some(
+          (item) => !isDefaultExtension(item),
+        ),
+        hasNamespace: (name) => namespaces.has(name),
+      });
+      for (const problem of problems) {
+        report(identity, problem.code, `Aggregate ${label}: ${problem.message}`);
+      }
+      registerRoutine(fn, statement.orReplace, "Aggregate", identity, position);
+    };
     const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
+      const noun = original.kind === "procedure" ? "Procedure" : "Function";
       // Argument defaults see the functions declared before this one, not the function itself.
       const statement: CreateFunction = {
         ...original,
@@ -2128,7 +2923,7 @@ const replay = (
                   expression: calls(
                     identity,
                     "argument default",
-                    `an argument default of function ${label}`,
+                    `an argument default of ${noun.toLowerCase()} ${label}`,
                     argument.default.expression,
                   ),
                 },
@@ -2144,7 +2939,7 @@ const replay = (
           report(
             identity,
             "NameTooLong",
-            `Name ${JSON.stringify(name)} in function ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+            `Name ${JSON.stringify(name)} in ${noun.toLowerCase()} ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
           );
         }
       }
@@ -2152,7 +2947,7 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(original.schema, identity.schema, `${noun} ${label}`),
         );
       }
       /** The column a `%TYPE` reference names, as PostgreSQL resolves it where the function is created. */
@@ -2163,29 +2958,44 @@ const replay = (
             : `${reference.schema}.${reference.table}`;
         const where = relationIdentity(reference.schema, reference.table);
         const table = relations.get(tableKey(where));
+        const view = views.get(tableKey(where));
+        // The type of a view column is the one its query is typed with; a column the dialect cannot
+        // type is not known yet (ADR 0057 Decision 2.4).
+        const viewResult =
+          table === undefined && view !== undefined
+            ? resultTypes(view.query as unknown as Query)
+            : undefined;
+        const viewAt =
+          viewResult?.findIndex(
+            ({ name }, at) => (view?.columns?.[at] ?? name) === reference.column,
+          ) ?? -1;
         const problem =
-          table !== undefined
+          table !== undefined || view !== undefined
             ? undefined
-            : views.has(tableKey(where))
-              ? ([
-                  "InvalidDataType",
-                  `%TYPE of a column of the view ${JSON.stringify(written)} is not modelled; reference a table column`,
-                ] as const)
-              : ([
-                  "UndeclaredTable",
-                  `relation ${JSON.stringify(written)} does not exist`,
-                ] as const);
+            : (["UndeclaredTable", `relation ${JSON.stringify(written)} does not exist`] as const);
         const column = table?.columns.find((item) => item.name === reference.column);
-        if (problem === undefined && column === undefined) {
+        const viewType = viewAt < 0 ? undefined : viewResult![viewAt]!.type;
+        if (problem === undefined && column === undefined && viewAt < 0) {
           report(
             identity,
             "UndeclaredColumn",
-            `Function ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
+            `${noun} ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
           );
         } else if (problem !== undefined) {
-          report(identity, problem[0], `Function ${label}: ${problem[1]}`);
+          report(identity, problem[0], `${noun} ${label}: ${problem[1]}`);
+        } else if (viewAt >= 0 && viewType === "untyped") {
+          report(
+            identity,
+            NotModelledYet,
+            `${noun} ${label}: the type of ${reference.column}%TYPE of the view ${JSON.stringify(written)} is not known to UncutSQL; this is not supported yet`,
+          );
         }
-        const model = column === undefined ? undefined : fromDataType(column.dataType);
+        const model =
+          column !== undefined
+            ? fromDataType(column.dataType)
+            : viewType === undefined || viewType === "untyped"
+              ? undefined
+              : fromDataType(viewType as DataType);
         if (model === undefined || Result.isFailure(model)) {
           // The problem is reported above; the placeholder keeps the signature checks going.
           return { name: "text" };
@@ -2196,17 +3006,65 @@ const replay = (
         isColumnTypeReference(type) ? columnTypeOf(type) : type;
       // A SQL-standard body is resolved here, where PostgreSQL parses it (ADR 0057 Settled
       // question 1): its calls, its relations and its parameter names.
-      const bodyPlace = `the body of function ${label}`;
-      const options = statement.options.map((option) =>
-        option._tag === "Return"
+      const bodyPlace = `the body of ${noun.toLowerCase()} ${label}`;
+      const options = statement.options.map((option) => {
+        if (option._tag === "Support") {
+          const support = supportFunction(option, functions.values());
+          if ("message" in support) {
+            report(identity, support.code, `${noun} ${label}: ${support.message}`);
+            return option;
+          }
+          return { ...option, schema: support.schema };
+        }
+        if (option._tag === "AtomicBody") {
+          return {
+            ...option,
+            statements: option.statements.map((item): AtomicStatement => {
+              if (item._tag === "ReturnStatement") {
+                return {
+                  ...item,
+                  expression: resolveQuery(
+                    calls(identity, "function body", bodyPlace, item.expression),
+                  ),
+                };
+              }
+              if (item._tag === "QueryStatement") {
+                return {
+                  ...item,
+                  query: resolveWrites(
+                    resolveQuery(calls(identity, "function body", bodyPlace, item.query)),
+                  ),
+                };
+              }
+              return isWriting(item)
+                ? resolveWrites(resolveQuery(calls(identity, "function body", bodyPlace, item)))
+                : item;
+            }),
+          };
+        }
+        return option._tag === "Return"
           ? {
               ...option,
               expression: resolveQuery(
                 calls(identity, "function body", bodyPlace, option.expression),
               ),
             }
-          : option,
-      );
+          : option;
+      });
+      const atomic = options.find((option) => option._tag === "AtomicBody");
+      // PostgreSQL's parse analysis refuses a utility statement in the body (functioncmds.c); the
+      // data statements are not modelled in a body yet.
+      let refusedBody = false;
+      for (const item of atomic?.statements ?? []) {
+        const refusal = atomicRefusal(item);
+        if (refusal !== undefined) {
+          report(identity, refusal.code, `${noun} ${label}: ${refusal.message}`);
+          refusedBody = true;
+        }
+      }
+      if (refusedBody) {
+        return;
+      }
       const resolved: CreateFunction = {
         ...statement,
         arguments: statement.arguments.map((argument) => ({
@@ -2230,41 +3088,13 @@ const replay = (
             }),
       };
       let modelled = functionModel(resolved);
-      const body = options.find((option) => option._tag === "Return");
-      if (body !== undefined) {
+      const returned = options.find((option) => option._tag === "Return");
+      if (returned !== undefined || atomic !== undefined) {
         const inputs = argumentsOf(modelled.function).filter(
           (argument) => argument["mode"] !== "out" && typeof argument["name"] === "string",
         );
-        for (const column of new Set(
-          undeclaredBodyColumns(
-            body.expression,
-            new Set(inputs.map((argument) => argument["name"] as string)),
-            statement.name,
-          ),
-        )) {
-          report(
-            identity,
-            "UndeclaredColumn",
-            `Function ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
-          );
-        }
-        for (const relation of queryRelations(body.expression)) {
-          uses.relation(relation);
-          const key = tableKey(relation);
-          if (
-            !relations.has(key) &&
-            !views.has(key) &&
-            externalTable(structure, key) === undefined
-          ) {
-            report(
-              identity,
-              "UndeclaredTable",
-              `Function ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
-            );
-          }
-        }
-        // The body is typed over the parameters as the columns of a table without rows; it is not
-        // checked against RETURNS here.
+        const inputNames = new Set(inputs.map((argument) => argument["name"] as string));
+        // The body is typed over the parameters as the columns of a table without rows.
         const parameters: DatabaseTable = {
           columns: inputs.map((argument) => ({
             constraints: [],
@@ -2283,103 +3113,340 @@ const replay = (
           .map((argument) =>
             isRecord(argument["type"]) ? (argument["type"] as unknown as DataType) : undefined,
           );
-        for (const index of new Set(
-          taggedNodes(body.expression, "ParameterReference").map((node) => node["index"] as number),
-        )) {
-          if (index < 1 || index > positional.length) {
+        const undeclared = (node: unknown) => {
+          for (const column of new Set(undeclaredBodyColumns(node, inputNames, statement.name))) {
+            report(
+              identity,
+              "UndeclaredColumn",
+              `${noun} ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
+            );
+          }
+        };
+        /** `$n` must name an input argument. */
+        const checkParameters = (node: unknown) => {
+          for (const index of new Set(
+            taggedNodes(node, "ParameterReference").map((item) => item["index"] as number),
+          )) {
+            if (index < 1 || index > positional.length) {
+              report(
+                identity,
+                "IncompatibleChange",
+                `${noun} ${label}: there is no parameter $${index}`,
+              );
+            }
+          }
+        };
+        /** The relations and `$n` that a node of the body reads must exist. */
+        const reads = (node: unknown) => {
+          checkParameters(node);
+          for (const relation of queryRelations(node)) {
+            uses.relation(relation);
+            const key = tableKey(relation);
+            if (
+              !relations.has(key) &&
+              !views.has(key) &&
+              externalTable(structure, key) === undefined
+            ) {
+              report(
+                identity,
+                "UndeclaredTable",
+                `${noun} ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
+              );
+            }
+          }
+        };
+        /** The columns a typed query gives, its problems reported. */
+        const typed = (analysis: ReturnType<typeof analysed>) => {
+          for (const found of analysis.problems) {
+            report(identity, found.code, `${noun} ${label}: ${found.message}`);
+          }
+          return analysis.columns;
+        };
+        /** `RETURN expression`: typed as the one column of a query over the parameters. */
+        const returnColumn = (expression: Expression) => {
+          undeclared(expression);
+          reads(expression);
+          return typed(
+            analysed(
+              {
+                _tag: "Query",
+                body: {
+                  _tag: "SelectCore",
+                  columns: [{ _tag: "ExpressionColumn", expression }],
+                  distinct: false,
+                  ...(inputs.length === 0
+                    ? {}
+                    : {
+                        from: {
+                          _tag: "TableReference",
+                          schema: parametersIdentity.schema!,
+                          table: parametersIdentity.name,
+                        },
+                      }),
+                },
+              },
+              parameters,
+              positional,
+            ),
+          )?.[0]?.type;
+        };
+        const { returns } = modelled.function.definition as { readonly returns?: unknown };
+        const procedure = isProcedure(modelled.function);
+        const declaredType =
+          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
+        const hasOutput = argumentsOf(modelled.function).some(
+          (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+        );
+        if (returned !== undefined) {
+          const result = returnColumn(returned.expression);
+          // The body is not checked against RETURNS here beyond the assignment of its type.
+          if (
+            result !== undefined &&
+            result !== "untyped" &&
+            isRecord(declaredType) &&
+            typeof declaredType["name"] === "string" &&
+            !hasOutput &&
+            lacksAssignment(result, declaredType as unknown as DataType)
+          ) {
             report(
               identity,
               "IncompatibleChange",
-              `Function ${label}: there is no parameter $${index}`,
+              `${noun} ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(result)}.`,
             );
           }
+          if (result !== undefined && result !== "untyped") {
+            const { modifiers: _modifiers, ...bare } = result as typeof result & {
+              modifiers?: unknown;
+            };
+            modelled = functionModel(resolved, bare as unknown as Properties);
+          }
         }
-        const analysis = analysed(
-          {
-            _tag: "Query",
-            body: {
-              _tag: "SelectCore",
-              columns: [{ _tag: "ExpressionColumn", expression: body.expression }],
-              distinct: false,
-              ...(inputs.length === 0
-                ? {}
-                : {
-                    from: {
-                      _tag: "TableReference",
-                      schema: parametersIdentity.schema!,
-                      table: parametersIdentity.name,
-                    },
-                  }),
-            },
-          },
-          parameters,
-          positional,
-        );
-        for (const found of analysis.problems) {
-          report(identity, found.code, `Function ${label}: ${found.message}`);
-        }
-        const typed = analysis.columns?.[0]?.type;
-        const { returns } = modelled.function.definition as { readonly returns?: unknown };
-        const declaredType =
-          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
-        if (
-          typed !== undefined &&
-          typed !== "untyped" &&
-          isRecord(declaredType) &&
-          typeof declaredType["name"] === "string" &&
-          !argumentsOf(modelled.function).some(
-            (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
-          ) &&
-          lacksAssignment(typed, declaredType as unknown as DataType)
-        ) {
-          report(
-            identity,
-            "IncompatibleChange",
-            `Function ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
-          );
-        }
-        if (typed !== undefined && typed !== "untyped") {
-          const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
-            modifiers?: unknown;
+        if (atomic !== undefined) {
+          // A query statement reads the arguments as the columns of a relation outside it.
+          const outer = {
+            columns: inputs.map(
+              (argument) =>
+                [
+                  argument["name"] as string,
+                  isRecord(argument["type"])
+                    ? (argument["type"] as unknown as DataType)
+                    : undefined,
+                ] as const,
+            ),
+            name: statement.name,
           };
-          modelled = functionModel(resolved, bare as unknown as Properties);
+          let last: readonly { readonly type: unknown }[] | undefined;
+          // The names of a data statement resolve through the replay's own resolution, with the
+          // arguments as its outermost scope level.
+          const argumentScope = {
+            columns: inputs.map((argument) => argument["name"] as string),
+            name: statement.name,
+          };
+          const resolveWritten = (item: Delete | Insert | Merge | QueryStatement | Update) => {
+            checkParameters(item);
+            relate(item);
+            const { refusals } = resolveDataStatement(
+              structure,
+              temporaries,
+              item,
+              (relation) => uses.relation(relation),
+              argumentScope,
+            );
+            for (const { identity: at, refusal, verb } of refusals) {
+              report(
+                at,
+                refusal.code,
+                `${noun} ${label}: ${verb}: ${refusal.reason}`,
+                refusal.column,
+                refusal.object,
+              );
+            }
+          };
+          for (const item of atomic.statements) {
+            if (item._tag === "ReturnStatement") {
+              const type = returnColumn(item.expression);
+              last = type === undefined ? undefined : [{ type }];
+            } else if (isWriting(item)) {
+              resolveWritten(item);
+              // `RETURNING` is typed as the query that reads it: the write's output.
+              last =
+                item.returning === undefined
+                  ? undefined
+                  : typed(
+                      analysed(
+                        {
+                          ...writeOutputs(item),
+                          ...(item.with === undefined
+                            ? {}
+                            : {
+                                with: item.with,
+                                ...(item.recursive === true ? { recursive: true as const } : {}),
+                              }),
+                        },
+                        undefined,
+                        positional,
+                        outer,
+                      ),
+                    );
+            } else if (item._tag === "QueryStatement") {
+              const writes = writingTags.some((tag) => taggedNodes(item, tag).length > 0);
+              const core = isRecord(item.query.body) ? item.query.body : undefined;
+              if (writes) {
+                resolveWritten(item);
+              } else {
+                if (core?.["_tag"] === "SelectCore" && core["from"] === undefined) {
+                  undeclared(
+                    Object.entries(core)
+                      .filter(([key]) => key !== "_tag")
+                      .map(([, value]) => value),
+                  );
+                }
+                reads(item.query);
+              }
+              last = typed(analysed(item.query, undefined, positional, outer));
+            }
+          }
+          // PostgreSQL's check_sql_fn_retval: the last statement gives the result. A procedure,
+          // `void`, a record or a table result are not checked against its columns.
+          const name = isRecord(declaredType) ? declaredType["name"] : undefined;
+          const mismatch = (detail: string) =>
+            report(
+              identity,
+              "IncompatibleChange",
+              `${noun} ${label}: return type mismatch in function declared to return ${
+                isRecord(declaredType) ? typeLabel(declaredType as unknown as DataType) : "record"
+              }. ${detail}`,
+            );
+          if (!procedure && name !== "void") {
+            const finalStatement = atomic.statements.at(-1);
+            if (
+              finalStatement === undefined ||
+              (isWriting(finalStatement) && finalStatement.returning === undefined)
+            ) {
+              mismatch(
+                "Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.",
+              );
+            } else if (
+              isRecord(declaredType) &&
+              name !== "record" &&
+              !hasOutput &&
+              last !== undefined
+            ) {
+              if (last.length !== 1) {
+                mismatch(
+                  `Final statement returns too ${last.length === 0 ? "few" : "many"} columns.`,
+                );
+              } else if (
+                last[0]!.type !== "untyped" &&
+                lacksAssignment(last[0]!.type as DataType, declaredType as unknown as DataType)
+              ) {
+                mismatch(
+                  `Final statement returns ${typeLabel(last[0]!.type as DataType)} instead of ${typeLabel(declaredType as unknown as DataType)} at column 1.`,
+                );
+              }
+            }
+          }
         }
       }
       const { function: fn, problems } = modelled;
       for (const problem of problems) {
-        report(identity, problem.code, `Function ${label}: ${problem.message}`);
+        report(identity, problem.code, `${noun} ${label}: ${problem.message}`);
       }
-      const key = functionKey(fn);
-      const existing = functions.get(key);
-      if (existing === undefined) {
-        functions.set(key, fn);
-      } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
-        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged; in a
-        // document with a BEGIN … COMMIT envelope, a different OR REPLACE replaces it.
-        const migration = inMigration(position);
-        if (migration && statement.orReplace) {
-          const refusals = replacementRefusals(existing, fn);
-          if (refusals.length === 0) {
-            functions.set(key, fn);
-          } else {
-            report(
-              identity,
-              "InvalidFunctionReplacement",
-              `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
-            );
-          }
-        } else {
+      if (statement.options.some((option) => option._tag === "Transform")) {
+        // The transforms a function names are objects of a later roadmap (ADR 0061 Decision 15.2).
+        report(
+          identity,
+          NotModelledYet,
+          `${noun} ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
+        );
+        return;
+      }
+      // The language `plpgsql` is the extension of that name: without it PostgreSQL refuses the
+      // function (ADR 0061 Decision 13.4). Other language names stay as written (Decision 7.4).
+      const language = statement.options.find((option) => option._tag === "Language");
+      if (language?.name === defaultExtension.name && !isDeclaredExtension(language.name)) {
+        refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
+          code: "UndeclaredExtension",
+          missing: JSON.stringify(["extension", language.name]),
+          reason: `language "${language.name}" does not exist (hint: Use CREATE EXTENSION to load the language into the database.)`,
+        });
+        return;
+      }
+      registerRoutine(fn, statement.orReplace, noun, identity, position);
+    };
+    /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
+    const createTemporarySequence = (statement: CreateSequence) => {
+      const identity = relationIdentity(statement.schema ?? temporarySchema, statement.name);
+      const label = `${temporarySchema}.${statement.name}`;
+      if (identity.schema !== temporarySchema) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `Temporary sequence ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
+        );
+        return;
+      }
+      if (nameTooLong(statement.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(statement.name)} in sequence ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      const { definition, problems } = sequenceModel(statement);
+      for (const problem of problems) {
+        report(identity, "InvalidSequenceOptions", `Sequence ${label}: ${problem}`);
+      }
+      const written = ownedByOf(statement);
+      let owner: TemporarySequence["owner"];
+      if (written !== undefined) {
+        const subject = `Sequence ${label} is owned by ${written.schema === undefined ? "" : `${written.schema}.`}${written.table}.${written.column}`;
+        const table = temporaryOf(temporaries, written.schema, written.table);
+        if (table === undefined) {
+          const persistent = relations.has(
+            tableKey(relationIdentity(written.schema, written.table)),
+          );
           report(
             identity,
-            "DuplicateFunction",
-            migration
-              ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
-              : `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+            persistent ? "SequenceOwnerSchema" : "UndeclaredTable",
+            persistent
+              ? `${subject}, which is in another schema: PostgreSQL requires the same schema`
+              : `${subject}, whose table no earlier CREATE TABLE declares`,
           );
+        } else if (!table.table.columns.some((column) => column.name === written.column)) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `${subject}, but the table does not declare column ${written.column}`,
+            written.column,
+          );
+        } else {
+          owner = { column: written.column, table: written.table };
         }
+      }
+      const created: TemporarySequence = { definition, ...(owner === undefined ? {} : { owner }) };
+      const existing = temporarySequences.get(statement.name);
+      if (existing === undefined && !temporaries.has(statement.name)) {
+        temporarySequences.set(statement.name, created);
+      } else if (
+        !statement.ifNotExists ||
+        existing === undefined ||
+        !schemaValueEqual(existing as unknown as SchemaValue, created as unknown as SchemaValue)
+      ) {
+        report(
+          identity,
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE SEQUENCE IF NOT EXISTS ${label} differs from the existing relation and would be skipped`
+            : `Temporary sequence ${label} is declared twice`,
+        );
       }
     };
     const createSequence = (statement: CreateSequence) => {
+      if (statement.persistence === "TEMPORARY") {
+        createTemporarySequence(statement);
+        return;
+      }
       const identity = relationIdentity(statement.schema, statement.name);
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
@@ -2394,7 +3461,11 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Sequence ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       const { definition, problems } = sequenceModel(statement);
@@ -2433,72 +3504,246 @@ const replay = (
       }
     };
     const createSchema = (statement: CreateSchema) => {
-      const identity = { name: statement.name };
-      if (nameTooLong(statement.name)) {
+      const plan = schemaPlan(statement);
+      if (plan?.kind === "refused") {
+        // PostgreSQL runs nothing of the statement.
+        report(statementIdentity(plan.element as Statement), "IncompatibleChange", plan.message);
+        return;
+      }
+      if (plan?.kind === "unmodelled") {
+        report(
+          { name: schemaName(statement) ?? statement.authorization! },
+          NotModelledYet,
+          plan.message,
+        );
+        return;
+      }
+      const name = schemaName(statement)!;
+      const identity = { name };
+      if (nameTooLong(name)) {
         report(
           identity,
           "NameTooLong",
-          `Schema name ${JSON.stringify(statement.name)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          `Schema name ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
         );
       }
-      if (reservedNamespaceName(statement.name)) {
+      if (reservedNamespaceName(name)) {
         report(
           identity,
           "ReservedNamespaceName",
-          `Schema name ${JSON.stringify(statement.name)} is reserved for system schemas (pg_ prefix and information_schema)`,
+          `Schema name ${JSON.stringify(name)} is reserved for system schemas (pg_ prefix and information_schema)`,
         );
       }
-      if (!namespaces.has(statement.name)) {
-        namespaces.set(statement.name, namespaceModel(statement.name));
-      } else if (!statement.ifNotExists) {
+      const namespace = namespaceModel(name, schemaOwner(statement));
+      const existing = namespaces.get(name);
+      if (existing === undefined) {
+        namespaces.set(name, namespace);
+      } else if (statement.ifNotExists) {
+        if (!schemaValueEqual(existing.options as SchemaValue, namespace.options as SchemaValue)) {
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `CREATE SCHEMA IF NOT EXISTS ${name} differs from the existing schema and would be skipped`,
+          );
+        }
+      } else {
         report(
           identity,
-          predefinedNamespaces.includes(statement.name)
-            ? "PredefinedNamespace"
-            : "DuplicateNamespace",
-          predefinedNamespaces.includes(statement.name)
-            ? `Schema ${statement.name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
-            : `Schema ${statement.name} is created twice`,
+          predefinedNamespaces.includes(name) ? "PredefinedNamespace" : "DuplicateNamespace",
+          predefinedNamespaces.includes(name)
+            ? `Schema ${name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
+            : `Schema ${name} is created twice`,
         );
       }
     };
-    const dropSchema = (statement: DropSchema) => {
-      const { name } = statement;
-      const refusal = dropNamespace(
-        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
-        name,
-      );
-      if (refusal !== undefined) {
-        refused({ name }, `DROP SCHEMA ${name}`, refusal);
+    /** The keys that a statement may drop or move, for `forgetDropped`. */
+    const keysBefore = () => ({
+      domains: new Set(domains.keys()),
+      enums: new Set(enums.keys()),
+      extensions: extensions.map((item) => item.name),
+      relations: new Set([...relations.keys(), ...views.keys()]),
+    });
+    /**
+     * What a statement dropped or moved is gone from the document's bookkeeping too (`moved` maps
+     * the old key of a relation to its new one).
+     */
+    const forgetDropped = (
+      before: ReturnType<typeof keysBefore>,
+      position: number,
+      moved: readonly (readonly [string, string])[] = [],
+    ) => {
+      [...before.relations]
+        .filter((key) => !relations.has(key) && !views.has(key))
+        .forEach((key) => origin.delete(key));
+      for (const [from, to] of moved) {
+        const at = origin.get(from);
+        if (at !== undefined) {
+          origin.set(to, at);
+        }
+      }
+      for (const key of [...before.enums, ...before.domains]) {
+        if (!enums.has(key) && !domains.has(key)) {
+          enumTypes.removed.add(key);
+        }
+      }
+      for (const key of [...enums.keys(), ...domains.keys()]) {
+        if (!before.enums.has(key) && !before.domains.has(key)) {
+          enumTypes.removed.delete(key);
+        }
+      }
+      for (const name of before.extensions.filter(
+        (item) => !extensions.some((one) => one.name === item),
+      )) {
+        consult?.(`extension:${name}`);
+        forgetExtension(name, position);
+      }
+      for (const key of anyEncoding) {
+        if (!collations.has(key)) {
+          anyEncoding.delete(key);
+        }
       }
     };
-    /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
-    const changeExtension = (statement: AlterExtensionUpdate | DropExtension, position: number) => {
+    const dropSchema = (statement: DropSchema, position: number) => {
+      const { schemas } = statement;
+      const before = keysBefore();
+      const refusal = dropNamespaces(
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
+        {
+          cascade: statement.cascade === true,
+          collationUsers: (identity) => collationUsers(identity, declaredSchema()),
+          ifExists: statement.ifExists === true,
+          names: schemas,
+        },
+      );
+      if (refusal !== undefined) {
+        refused({ name: schemas[0]! }, `DROP SCHEMA ${schemas.join(", ")}`, refusal);
+        return;
+      }
+      forgetDropped(before, position);
+    };
+    /** `ALTER SCHEMA … OWNER TO` and `RENAME TO` (ADR 0061 Decision 6.2). */
+    const alterSchema = (statement: AlterSchema) => {
       const { name } = statement;
-      const state = { ...structure, extensions, externalExtensions };
-      const verb = `${statement._tag === "DropExtension" ? "DROP" : "ALTER"} EXTENSION ${writtenName(name)}`;
+      const identity = { name };
+      const found = namespaces.get(name);
+      if (statement._tag === "AlterSchemaOwner") {
+        if (found === undefined) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `ALTER SCHEMA ${name} OWNER TO: schema "${name}" does not exist, or no earlier statement declares it`,
+          );
+        } else {
+          namespaces.set(name, ownedNamespace(found, statement.role));
+        }
+        return;
+      }
+      const { target } = statement;
+      const verb = `ALTER SCHEMA ${name} RENAME TO ${target}`;
+      if (found !== undefined && !namespaces.has(target)) {
+        if (nameTooLong(target)) {
+          report(
+            identity,
+            "NameTooLong",
+            `${verb}: schema name ${JSON.stringify(target)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+          return;
+        }
+        if (reservedNamespaceName(target)) {
+          report(
+            identity,
+            "ReservedNamespaceName",
+            `${verb}: schema name ${JSON.stringify(target)} is reserved for system schemas (pg_ prefix and information_schema)`,
+          );
+          return;
+        }
+      }
+      const moved = qualifiedKeyMover(name, target);
+      const typeKeys = [...enums.keys(), ...types.keys(), ...domains.keys()];
+      const refusal = renameNamespace(
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
+        name,
+        target,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
+      }
+      // The document's bookkeeping follows the keys.
+      const origins = [...origin];
+      origin.clear();
+      origins.forEach(([key, at]) => origin.set(moved(key), at));
+      for (const key of typeKeys.filter((item) => moved(item) !== item)) {
+        enumTypes.removed.add(key);
+        enumTypes.removed.delete(moved(key));
+      }
+      const encodings = [...anyEncoding];
+      anyEncoding.clear();
+      encodings.forEach((key) => anyEncoding.add(moved(key)));
+    };
+    /** `ALTER EXTENSION` and `DROP EXTENSION`, at the statement `position`. */
+    const changeExtension = (statement: AlterExtension | DropExtension, position: number) => {
+      const state = { ...structure, collations, extensions, externalExtensions, namespaces };
+      if (statement._tag === "DropExtension") {
+        const names = statement.extensions.map((item) => item.name);
+        const before = keysBefore();
+        const refusal = dropExtensions(state, {
+          cascade: statement.cascade === true,
+          ...schemaDropper(state, (identity) => collationUsers(identity, declaredSchema())),
+          ifExists: statement.ifExists === true,
+          names,
+        });
+        const first = names[0]!;
+        if (refusal !== undefined) {
+          refused({ name: first }, `DROP EXTENSION ${names.map(writtenName).join(", ")}`, refusal);
+          return;
+        }
+        names.forEach((name) => consult?.(`extension:${name}`));
+        names.forEach((name) => forgetExtension(name, position));
+        forgetDropped(before, position);
+        return;
+      }
+      const { name } = statement;
+      const verb = `ALTER EXTENSION ${writtenName(name)}`;
+      const was = keysBefore();
+      const moved: (readonly [string, string])[] = [];
       const refusal =
-        statement._tag === "DropExtension"
-          ? dropExtension(state, name)
-          : updateExtension(state, name, statement.version.value);
+        statement._tag === "AlterExtensionMember"
+          ? changeMember(state, statement)
+          : statement._tag === "AlterExtensionSetSchema"
+            ? setExtensionSchema(state, name, statement.schema, undefined, moved)
+            : updateExtension(state, name, statement.version?.value);
       if (refusal !== undefined) {
         refused({ name }, verb, refusal);
         return;
       }
+      if (statement._tag === "AlterExtensionMember") {
+        membersSeen = true;
+      }
+      if (statement._tag === "AlterExtensionSetSchema") {
+        forgetDropped(was, position, moved);
+      }
+      consult?.(`extension:${name}`);
+    };
+    /** A dropped extension leaves the document's declarations, unless a later statement creates it. */
+    const forgetExtension = (name: string, position: number) => {
       const createdLater = statements
         .slice(position + 1)
         .some(
           (item) =>
             (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
-            item.name === name,
+            (item.name === name ||
+              (item._tag === "CreateExtension" &&
+                item.cascade === true &&
+                requiredExtensions(item.name).includes(name))),
         );
-      if (statement._tag === "DropExtension" && !createdLater) {
+      if (!createdLater) {
         declaredExtensions.delete(name);
       }
     };
-    const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity => ({
-      name,
-      schema: schema!,
+    const extensionIdentity = (extension: DatabaseExtension): TableIdentity => ({
+      name: extension.name,
+      schema: extensionSchema(extension),
     });
     /** The model of an extension declaration, with its diagnostics at the extension's name. */
     const declaredExtension = (statement: CreateExtension | DeclareExternalExtension) => {
@@ -2510,17 +3755,42 @@ const replay = (
     };
     const createExtension = (statement: CreateExtension) => {
       const extension = declaredExtension(statement);
-      if (!namespaces.has(extension.schema!)) {
+      const existing = extensions.find((item) => item.name === extension.name);
+      // `plpgsql` is installed in `pg_catalog` only, which no document declares (checked natively).
+      if (extension.name === defaultExtension.name) {
+        if (existing === undefined && extension.schema !== undefined) {
+          refused(extensionIdentity(extension), `CREATE EXTENSION ${extension.name}`, {
+            code: "IncompatibleChange",
+            reason: `extension "${extension.name}" must be installed in schema "${defaultExtensionSchema}"`,
+          });
+          return;
+        }
+      } else if (!namespaces.has(extension.schema!)) {
         report(
           extensionIdentity(extension),
           "UndeclaredNamespace",
-          `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
+          statement.schema === undefined && extension.schema === defaultNamespace
+            ? noSchemaSelected
+            : `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
         );
       }
-      const existing = extensions.find((item) => item.name === extension.name);
-      if (existing === undefined || !statement.ifNotExists) {
-        // `validateDatabase` reports the duplicates that are kept.
+      if (existing !== undefined && !statement.ifNotExists) {
+        report(
+          extensionIdentity(extension),
+          "DuplicateExtension",
+          `CREATE EXTENSION ${writtenName(extension.name)}: extension "${extension.name}" already exists`,
+        );
+      } else if (existing === undefined) {
         extensions.push(extension);
+        if (statement.cascade === true) {
+          // The required extensions that are not declared yet, in the same schema.
+          for (const required of requiredExtensions(extension.name)) {
+            if (![...extensions, ...externalExtensions].some((item) => item.name === required)) {
+              consult?.(`extension:${required}`);
+              extensions.push({ name: required, schema: extensionSchema(extension) });
+            }
+          }
+        }
       } else if (
         !schemaValueEqual(existing as unknown as SchemaValue, extension as unknown as SchemaValue)
       ) {
@@ -2557,6 +3827,7 @@ const replay = (
         const name = serialSequenceName(identity.name, column);
         const sequenceIdentity = relationIdentity(identity.schema, name);
         const sequenceKey = tableKey(sequenceIdentity);
+        consult?.(`relation:${sequenceKey}`);
         if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
           report(
             identity,
@@ -2649,6 +3920,7 @@ const replay = (
       source: Query,
       parameters?: DatabaseTable,
       positional?: readonly (DataType | undefined)[],
+      outer?: OuterRelation | readonly OuterRelation[],
     ) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       return analyseQuery(
@@ -2673,6 +3945,7 @@ const replay = (
           ],
         },
         positional,
+        outer,
       );
     };
     const resultTypes = (source: Query, parameters?: DatabaseTable) =>
@@ -2773,7 +4046,7 @@ const replay = (
       }));
       return found(
         { columns, constraints: [], identity: source, name: source.name, options: {} },
-        [],
+        isMaterialized(view) ? (tableIndexes.get(key) ?? []) : [],
         true,
       );
     };
@@ -3086,7 +4359,11 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Table ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       if (statement.onCommit !== undefined) {
@@ -3206,6 +4483,19 @@ const replay = (
           }
         }
         copyComments(identity, modelled.likes);
+        // INCLUDING STATISTICS copies each source's statistics objects, after the table (ADR 0061 14.3).
+        for (const { copy } of modelled.likes) {
+          if (copy.flags.statistics) {
+            const copies = likeStatistics(
+              [...statistics.values()].filter((item) => tableKey(item.target) === copy.key),
+              identity,
+              (name) => statistics.has(tableKey({ name, schema: identity.schema! })),
+            );
+            for (const item of copies) {
+              statistics.set(tableKey(item.identity), item);
+            }
+          }
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -3221,6 +4511,12 @@ const replay = (
         );
       }
     };
+    /** The typed output columns of a view, or `undefined` when its query is not understood. */
+    const viewOutput = (view: DatabaseView): readonly ViewColumn[] | undefined =>
+      analysed(view.query as unknown as Query).columns?.map((item, at) => ({
+        name: view.columns?.[at] ?? item.name,
+        type: item.type,
+      }));
     const createIndex = (written: CreateIndex) => {
       const target = relationIdentity(written.schema, written.table);
       // An unnamed index gets the name PostgreSQL derives from the relations that exist now
@@ -3245,16 +4541,37 @@ const replay = (
       scan(identity, "an index", statement);
       const owner = tableKey(target);
       const ownerView = views.get(owner);
-      if (ownerView !== undefined && isMaterialized(ownerView)) {
-        // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
+      // The indexes of a materialized view are modelled as those of a table (ADR 0061 Decision
+      // 5.2); its terms resolve against its output columns, typed as `CREATE TABLE … AS` types them.
+      const viewOwner =
+        ownerView !== undefined && isMaterialized(ownerView)
+          ? { output: viewOutput(ownerView), view: ownerView }
+          : undefined;
+      if (viewOwner?.output === undefined && viewOwner !== undefined) {
         report(
           identity,
-          "UnsupportedMaterializedViewIndex",
-          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}: indexes on materialized views are not supported yet`,
+          NotModelledYet,
+          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}, whose columns are not known to UncutSQL; this is not supported yet`,
         );
         return;
       }
-      if (!relations.has(owner)) {
+      const viewTable: DatabaseTable | undefined =
+        viewOwner?.output === undefined
+          ? undefined
+          : {
+              columns: viewOwner.output.map(({ name, type }) => ({
+                constraints: [],
+                dataType: type as DataType,
+                key: name,
+                name,
+              })),
+              constraints: [],
+              identity: viewOwner.view.identity,
+              name: viewOwner.view.name,
+              options: {},
+            };
+      const ownerTable = () => relations.get(owner) ?? viewTable;
+      if (ownerTable() === undefined) {
         report(
           identity,
           "UndeclaredTable",
@@ -3276,7 +4593,7 @@ const replay = (
       const undeclared = undeclaredIndexColumns(
         statement,
         target,
-        relations.get(owner)!.columns?.map((column) => column.name),
+        ownerTable()!.columns.map((column) => column.name),
       );
       for (const column of undeclared) {
         report(
@@ -3309,7 +4626,7 @@ const replay = (
             `index ${identity.schema}.${identity.name}`,
             term.expression,
             undefined,
-            () => relations.get(owner),
+            ownerTable,
           ),
         })),
         ...(statement.where === undefined
@@ -3321,13 +4638,18 @@ const replay = (
                 `the predicate of index ${identity.schema}.${identity.name}`,
                 statement.where,
                 undefined,
-                () => relations.get(owner),
+                ownerTable,
               ),
             }),
       };
-      const columns = relations.get(owner)!.columns ?? [];
-      const columnTypes = (name: string) =>
-        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      const columns = ownerTable()!.columns;
+      const columnTypes = (name: string) => {
+        const type = columns.find((column) => column.name === name)?.dataType as unknown as
+          | DataType
+          | "untyped"
+          | undefined;
+        return type === "untyped" ? undefined : type;
+      };
       for (const term of statement.terms) {
         const column = termColumn(term.expression);
         const problem = collateProblem(
@@ -3354,6 +4676,19 @@ const replay = (
         report(identity, problem.code, problem.message, problem.column);
       }
       const index = indexModel(resolved, columnTypes);
+      // A term on a column the typing helper leaves untyped cannot be checked (ADR 0061 Decision 3.6).
+      const untypedRead = viewOwner?.output?.find(
+        (column) => column.type === "untyped" && indexUsesColumn(index, column.name),
+      );
+      if (untypedRead !== undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `Index ${identity.schema}.${identity.name} reads column ${untypedRead.name} of materialized view ${target.schema}.${target.name}, which has a type UncutSQL cannot infer; this is not supported yet`,
+          untypedRead.name,
+        );
+        return;
+      }
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (!taken(key)) {
@@ -3361,6 +4696,10 @@ const replay = (
           indexes.set(key, { index, table: owner });
           tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
         };
+        if (viewTable !== undefined) {
+          place();
+          return;
+        }
         // On a partitioned table, every partition gets an index attached to this one, unless ONLY.
         const failure = cloneIndexToPartitions(
           structure,
@@ -3388,25 +4727,42 @@ const replay = (
         );
       }
     };
-    const createView = (statement: CreateView) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      const label = `view ${identity.schema}.${identity.name}`;
-      tooLong(identity, label, [statement.schema, statement.name, ...(statement.columns ?? [])]);
-      if (!namespaces.has(identity.schema!)) {
+    const createView = (written: CreateView) => {
+      const statement = storedView(written);
+      const plainIdentity = relationIdentity(statement.schema, statement.name);
+      const label = `view ${plainIdentity.schema}.${plainIdentity.name}`;
+      tooLong(plainIdentity, label, [statement.schema, statement.name, ...(written.columns ?? [])]);
+      const explicit = written.temporary === true || statement.schema === temporarySchema;
+      if (!explicit && !namespaces.has(plainIdentity.schema!)) {
         report(
-          identity,
+          plainIdentity,
           "UndeclaredNamespace",
-          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            plainIdentity.schema,
+            `View ${plainIdentity.schema}.${plainIdentity.name}`,
+          ),
         );
       }
-      const key = tableKey(identity);
       const reported = diagnostics.length;
-      const query = calls(identity, "view", label, statement.query);
+      const query = calls(plainIdentity, "view", label, statement.query);
       // The columns are typed as `CREATE TABLE … AS` types them (ADR 0057 Decision 2.4).
-      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${identity.schema}.${identity.name}`;
+      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${plainIdentity.schema}.${plainIdentity.name}`;
+      if (
+        written.recursive === true &&
+        written.columns !== undefined &&
+        written.columns.length > (resultCount(written.query) ?? written.columns.length)
+      ) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: WITH query "${written.name}" has ${resultCount(written.query)} columns available but ${written.columns.length} columns specified`,
+        );
+        return;
+      }
       const analysis = analysed(query);
       for (const found of analysis.problems) {
-        report(identity, found.code, `${verb} ${found.message}`);
+        report(plainIdentity, found.code, `${verb} ${found.message}`);
       }
       if (analysis.problems.length > 0) {
         return;
@@ -3428,10 +4784,20 @@ const replay = (
           );
         });
       const known = readsKnown(queryRelations(resolveQuery(query)), new Set());
+      const qualifiedQuery = qualified(query, temporaries);
+      // A view that reads a temporary relation is temporary (ADR 0061 Decision 3.3).
+      const temporary =
+        explicit ||
+        queryRelations(resolveQuery(qualifiedQuery)).some(
+          (relation) => relation.schema === temporarySchema,
+        );
+      const identity: TableIdentity = temporary
+        ? { name: statement.name, schema: temporarySchema }
+        : plainIdentity;
       // What the statement already refuses is reported once, not again as an untyped column.
       const refusals = resolveDataStatement(structure, temporaries, {
         _tag: "QueryStatement",
-        query: qualified(query, temporaries),
+        query: qualifiedQuery,
       }).refusals;
       const untyped =
         known && diagnostics.length === reported && refusals.length === 0
@@ -3440,22 +4806,136 @@ const replay = (
       if (untyped >= 0) {
         const name = analysis.columns![untyped]!.name;
         report(
-          identity,
+          plainIdentity,
           NotModelledYet,
           `${verb} column ${name} has a type UncutSQL cannot infer (add a cast, such as ${name}::text); this is not supported yet`,
           listed[untyped] ?? name,
         );
         return;
       }
-      const view = viewModel({ ...statement, query }, identity);
+      if (temporary && statement.materialized === true) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: materialized views must not use temporary tables or views`,
+        );
+        return;
+      }
+      if (temporary && statement.schema !== undefined && statement.schema !== temporarySchema) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: cannot create temporary relation in non-temporary schema`,
+        );
+        return;
+      }
+      const parameters = statement.materialized === true ? {} : viewOptionsOf(statement);
+      if ("refusal" in parameters) {
+        report(plainIdentity, "IncompatibleChange", `${verb}: ${parameters.refusal}`);
+        return;
+      }
+      // A materialized view keeps the table properties of its `USING`, `WITH` and `TABLESPACE`.
+      const materializedProperties =
+        statement.materialized === true ? materializedOptionsOf(statement) : { options: {} };
+      if ("refusal" in materializedProperties) {
+        report(plainIdentity, "IncompatibleChange", `${verb}: ${materializedProperties.refusal}`);
+        return;
+      }
+      if (parameters.checkOption !== undefined) {
+        const detail = checkOptionRefusal(
+          structure,
+          columnsOf(structure),
+          (schema, name) => (schema === temporarySchema ? temporaries.get(name)?.table : undefined),
+          statement.columns,
+          resolveQuery(qualifiedQuery),
+        );
+        if (detail !== undefined) {
+          report(
+            plainIdentity,
+            "IncompatibleChange",
+            `${verb}: WITH CHECK OPTION is supported only on automatically updatable views (${detail})`,
+          );
+          return;
+        }
+      }
+      const modelled = viewModel({ ...statement, query }, identity, parameters);
+      const view: DatabaseView =
+        Object.keys(materializedProperties.options).length === 0
+          ? modelled
+          : {
+              ...modelled,
+              options: { ...modelled.options, ...materializedProperties.options },
+            };
+      const named: readonly ViewColumn[] | undefined = analysis.columns?.map((item, at) => ({
+        name: listed[at] ?? item.name,
+        type: item.type,
+      }));
+      const key = tableKey(identity);
+      const previousTemporary = temporary ? temporaries.get(identity.name) : undefined;
+      const previousView = temporary ? undefined : views.get(key);
+      const exists = temporary ? previousTemporary !== undefined : taken(key);
+      const replaced = temporary
+        ? previousTemporary?.view === true
+          ? previousTemporary
+          : undefined
+        : previousView !== undefined && !isMaterialized(previousView)
+          ? previousView
+          : undefined;
+      if (exists && written.orReplace === true) {
+        const name = `${plainIdentity.schema}.${plainIdentity.name}`;
+        if (replaced === undefined) {
+          report(
+            plainIdentity,
+            "WrongObjectKind",
+            `CREATE OR REPLACE VIEW ${name}: "${identity.name}" is not a view`,
+          );
+          return;
+        }
+        const before: readonly ViewColumn[] =
+          "table" in replaced
+            ? replaced.table.columns.map((item) => ({
+                name: item.name,
+                type: item.dataType as DataType,
+              }))
+            : (analysed(replaced.query as unknown as Query).columns ?? []).map((item, at) => ({
+                name: replaced.columns?.[at] ?? item.name,
+                type: item.type,
+              }));
+        const refusal = named === undefined ? undefined : replaceViewRefusal(before, named);
+        if (refusal !== undefined) {
+          report(plainIdentity, "IncompatibleChange", `CREATE OR REPLACE VIEW ${name}: ${refusal}`);
+          return;
+        }
+        scan(identity, "a view", statement);
+        queryRelations(view.query).forEach((relation) => uses.relation(relation));
+        if ("table" in replaced) {
+          temporaries.set(identity.name, temporaryViewEntry(identity, named));
+        } else {
+          // The options other than the replaced ones, the owner among them, stay.
+          const options = {
+            ...Object.fromEntries(
+              Object.entries(replaced.options ?? {}).filter(([at]) => !viewOptionKeys.has(at)),
+            ),
+            ...view.options,
+          };
+          views.set(key, {
+            ...view,
+            ...(replaced.columnComments === undefined
+              ? {}
+              : { columnComments: replaced.columnComments }),
+            ...(replaced.comment === undefined ? {} : { comment: replaced.comment }),
+            ...(Object.keys(options).length === 0 ? {} : { options }),
+          });
+        }
+        return;
+      }
       scan(identity, "a view", statement);
       queryRelations(view.query).forEach((relation) => uses.relation(relation));
-      if (taken(key)) {
-        const existing = views.get(key);
+      if (exists) {
         if (
           statement.ifNotExists !== true ||
-          existing === undefined ||
-          !sameDeclaration(existing, view)
+          previousView === undefined ||
+          !sameDeclaration(declarationOf(previousView), view)
         ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
@@ -3468,13 +4948,49 @@ const replay = (
         }
         return;
       }
-      views.set(key, view);
+      if (temporary) {
+        temporaries.set(identity.name, temporaryViewEntry(identity, named));
+      } else {
+        // The query of a materialized view with data runs (ADR 0061 Decision 5.3).
+        if (
+          isMaterialized(view) &&
+          statement.withData !== false &&
+          readUnpopulated(view.query, plainIdentity, verb)
+        ) {
+          return;
+        }
+        views.set(key, view);
+        if (isMaterialized(view) && statement.withData === false) {
+          unpopulated.add(key);
+        } else {
+          unpopulated.delete(key);
+        }
+      }
     };
+    /** A temporary view as the `pg_temp` name space holds it: its output columns, typed. */
+    const temporaryViewEntry = (
+      identity: TableIdentity,
+      columns: readonly ViewColumn[] | undefined,
+    ): TemporaryTable => ({
+      table: {
+        columns: (columns ?? []).map(({ name, type }) => ({
+          constraints: [],
+          dataType: type as DataType,
+          key: name,
+          name,
+        })),
+        constraints: [],
+        identity,
+        name: identity.name,
+        options: {},
+      },
+      view: true,
+    });
     // The missing objects that a failed statement names: nothing more is reported on them
     // (ADR 0036 Decision 3).
-    const failed = new Set<string>();
+    const failed = new Set<string>(from?.failed);
     /** The partitions the statement attached: their equal foreign keys become clones. */
-    const adopting = new Set<string>();
+    const adopting = new Set<string>(from?.adopting);
     const refused = (identity: TableIdentity, verb: string, refusal: Refusal) => {
       if (refusal.missing !== undefined && failed.has(refusal.missing)) {
         return;
@@ -3569,6 +5085,414 @@ const replay = (
     const forgetViews = (before: readonly string[]) => {
       before.filter((key) => !views.has(key)).forEach((key) => origin.delete(key));
     };
+    /** The text of an `ALTER VIEW` action, as messages write it. */
+    const viewActionText = (action: AlterView["action"]): string => {
+      switch (action._tag) {
+        case "SetDefault":
+          return `ALTER COLUMN ${action.column} SET DEFAULT`;
+        case "DropDefault":
+          return `ALTER COLUMN ${action.column} DROP DEFAULT`;
+        case "OwnerTo":
+          return `OWNER TO ${action.role}`;
+        case "RenameColumn":
+          return `RENAME COLUMN ${action.column} TO ${action.target}`;
+        case "RenameTable":
+          return `RENAME TO ${action.target}`;
+        case "SetSchema":
+          return `SET SCHEMA ${action.schema}`;
+        case "SetParameters":
+          return "SET (…)";
+        case "ResetParameters":
+          return "RESET (…)";
+      }
+    };
+    /** `ALTER VIEW`, one action (ADR 0061 Decision 3.5). */
+    const alterView = (statement: AlterView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const action = statement.action;
+      const verb = `ALTER VIEW ${label} ${viewActionText(action)}`;
+      if (temporaryOf(temporaries, statement.schema, statement.name) !== undefined) {
+        report(
+          { name: statement.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `ALTER VIEW on temporary view ${temporarySchema}.${statement.name} is not supported yet`,
+        );
+        return;
+      }
+      tooLong(identity, `view ${label}`, [
+        statement.schema,
+        statement.name,
+        ...(action._tag === "RenameColumn" ? [action.target] : []),
+      ]);
+      const view = views.get(key);
+      if (view === undefined) {
+        const holder = holderOfName(structure, identity);
+        if (holder === undefined && statement.ifExists === true) {
+          return;
+        }
+        refused(
+          identity,
+          verb,
+          holder === undefined
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a view` },
+        );
+        return;
+      }
+      if (isMaterialized(view)) {
+        refused(identity, verb, {
+          code: "WrongObjectKind",
+          reason: `"${identity.name}" is not a view`,
+        });
+        return;
+      }
+      const withOptions = (options: Record<string, SchemaValue>) => {
+        const { options: _options, ...rest } = view;
+        views.set(key, Object.keys(options).length === 0 ? rest : { ...rest, options });
+      };
+      const current: Record<string, SchemaValue> = (view.options ?? {}) as Record<
+        string,
+        SchemaValue
+      >;
+      switch (action._tag) {
+        case "OwnerTo": {
+          const { [ownerOption]: _owner, ...rest } = current;
+          withOptions(isOwnerWord(action.role) ? rest : { ...rest, [ownerOption]: action.role });
+          return;
+        }
+        case "SetParameters":
+        case "ResetParameters": {
+          const altered = alteredViewOptions(
+            view,
+            action.parameters,
+            action._tag === "ResetParameters",
+          );
+          if ("refusal" in altered) {
+            refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
+            return;
+          }
+          if (action._tag === "SetParameters" && altered.checkOption !== undefined) {
+            const detail = checkOptionRefusal(
+              structure,
+              columnsOf(structure),
+              (schema, name) =>
+                schema === temporarySchema ? temporaries.get(name)?.table : undefined,
+              view.columns,
+              view.query as unknown as Query,
+            );
+            if (detail !== undefined) {
+              refused(identity, verb, {
+                code: "IncompatibleChange",
+                reason: `WITH CHECK OPTION is supported only on automatically updatable views (${detail})`,
+              });
+              return;
+            }
+          }
+          withOptions(altered.options);
+          return;
+        }
+        case "RenameColumn": {
+          const refusal = renameViewColumn(structure, key, action.column, action.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        case "RenameTable":
+        case "SetSchema": {
+          const renamed = action._tag === "RenameTable";
+          if (!renamed && !namespaces.has(action.schema)) {
+            refused(identity, verb, {
+              code: "UndeclaredNamespace",
+              reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+            });
+            return;
+          }
+          const refusal = renamed
+            ? renameView(structure, key, action.target)
+            : moveView(structure, key, action.schema);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          const at = origin.get(key);
+          if (at !== undefined) {
+            origin.delete(key);
+            origin.set(
+              tableKey(
+                renamed
+                  ? { ...identity, name: action.target }
+                  : { ...identity, schema: action.schema },
+              ),
+              at,
+            );
+          }
+          return;
+        }
+        case "SetDefault":
+        case "DropDefault": {
+          const output = columnsOf(structure)(identity.schema!, identity.name);
+          if (output === undefined) {
+            report(
+              identity,
+              NotModelledYet,
+              `${verb}: the columns of view ${label} are not known yet; this is not supported yet`,
+              action.column,
+            );
+            return;
+          }
+          if (!output.includes(action.column)) {
+            refused(identity, verb, {
+              code: "UndeclaredColumn",
+              column: action.column,
+              missing: missingColumn(key, action.column),
+              reason: `column "${action.column}" of relation "${identity.name}" does not exist`,
+            });
+            return;
+          }
+          const { [columnDefaultsKey]: written, ...rest } = current;
+          const { [action.column]: _gone, ...others } = (written ?? {}) as Record<
+            string,
+            SchemaValue
+          >;
+          const defaults: Record<string, SchemaValue> =
+            action._tag === "DropDefault"
+              ? others
+              : {
+                  ...((written ?? {}) as Record<string, SchemaValue>),
+                  [action.column]: resolveDefault(
+                    identity,
+                    columnConstraintModel({
+                      _tag: "Default",
+                      expression: calls(
+                        identity,
+                        "default",
+                        `the default of column ${action.column}`,
+                        action.expression,
+                        action.column,
+                      ),
+                    }),
+                    action.column,
+                  ) as unknown as SchemaValue,
+                };
+          withOptions(
+            Object.keys(defaults).length === 0 ? rest : { ...rest, [columnDefaultsKey]: defaults },
+          );
+          return;
+        }
+      }
+    };
+    /** `ALTER MATERIALIZED VIEW`, every action in written order (ADR 0061 Decision 5.1). */
+    const alterMaterializedView = (statement: AlterMaterializedView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER MATERIALIZED VIEW ${label} ${statement.actions.map(materializedActionText).join(", ")}`;
+      tooLong(identity, `materialized view ${label}`, [
+        statement.schema,
+        statement.name,
+        ...statement.actions.flatMap((action) =>
+          action._tag === "RenameColumn" || action._tag === "RenameTable" ? [action.target] : [],
+        ),
+      ]);
+      const view = views.get(key);
+      if (view === undefined || !isMaterialized(view)) {
+        const holder = holderOfName(structure, identity);
+        const temporary = temporaryOf(temporaries, statement.schema, statement.name) !== undefined;
+        if (
+          view === undefined &&
+          holder === undefined &&
+          !temporary &&
+          statement.ifExists === true
+        ) {
+          return;
+        }
+        refused(
+          identity,
+          verb,
+          view === undefined && holder === undefined && !temporary
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `materialized view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a materialized view` },
+        );
+        return;
+      }
+      let at = key;
+      for (const action of statement.actions) {
+        const current = views.get(at)!;
+        const currentIdentity = current.identity;
+        switch (action._tag) {
+          case "RenameColumn":
+          case "RenameTable":
+          case "SetSchema": {
+            const renamed = action._tag === "RenameTable";
+            if (action._tag === "SetSchema" && !namespaces.has(action.schema)) {
+              refused(identity, verb, {
+                code: "UndeclaredNamespace",
+                reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+              });
+              return;
+            }
+            const refusal =
+              action._tag === "RenameColumn"
+                ? renameViewColumn(structure, at, action.column, action.target)
+                : renamed
+                  ? renameView(structure, at, action.target)
+                  : moveView(structure, at, action.schema);
+            if (refusal !== undefined) {
+              refused(identity, verb, refusal);
+              return;
+            }
+            if (action._tag !== "RenameColumn") {
+              const next = tableKey(
+                renamed
+                  ? { ...currentIdentity, name: action.target }
+                  : { ...currentIdentity, schema: action.schema },
+              );
+              const from = origin.get(at);
+              if (from !== undefined) {
+                origin.delete(at);
+                origin.set(next, from);
+              }
+              at = next;
+            }
+            break;
+          }
+          case "ClusterOn": {
+            const refusal = clusterOn(structure, viewAsTable(current), action.index);
+            if (refusal !== undefined) {
+              refused(identity, verb, refusal);
+              return;
+            }
+            views.set(at, {
+              ...current,
+              options: { ...current.options, [clusterOnOption]: action.index },
+            });
+            break;
+          }
+          case "OwnerTo":
+          case "SetWithoutCluster":
+          case "SetAccessMethod":
+          case "SetTablespace":
+          case "SetParameters":
+          case "ResetParameters": {
+            const altered = alteredTableOptions(current.options ?? {}, action);
+            if ("refusal" in altered) {
+              refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
+              return;
+            }
+            views.set(at, { ...current, options: altered.options });
+            break;
+          }
+          case "SetStatistics":
+          case "SetColumnOptions":
+          case "ResetColumnOptions":
+          case "SetStorage":
+          case "SetCompression": {
+            const output = viewOutput(current);
+            if (output === undefined) {
+              report(
+                identity,
+                NotModelledYet,
+                `${verb}: the columns of materialized view ${label} are not known yet; this is not supported yet`,
+                action.column,
+              );
+              return;
+            }
+            const column = output.find((item) => item.name === action.column);
+            if (column === undefined) {
+              refused(identity, verb, {
+                code: "UndeclaredColumn",
+                column: action.column,
+                missing: missingColumn(at, action.column),
+                reason: `column "${action.column}" of relation "${identity.name}" does not exist`,
+              });
+              return;
+            }
+            const typed = action._tag === "SetStorage" || action._tag === "SetCompression";
+            if (typed && column.type === "untyped") {
+              report(
+                identity,
+                NotModelledYet,
+                `${verb}: column ${column.name} has a type UncutSQL cannot infer (add a cast, such as ${column.name}::text); this is not supported yet`,
+                column.name,
+              );
+              return;
+            }
+            const next = withColumnAction(
+              current,
+              action,
+              column.type === "untyped" ? null : column.type,
+            );
+            if ("refusal" in next) {
+              refused(identity, verb, {
+                code: "IncompatibleChange",
+                column: action.column,
+                reason: next.refusal,
+              });
+              return;
+            }
+            views.set(at, next);
+            break;
+          }
+        }
+      }
+    };
+    /** `ALTER MATERIALIZED VIEW … [NO] DEPENDS ON EXTENSION`. */
+    const dependMaterializedView = (statement: AlterMaterializedViewDependsOn) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER MATERIALIZED VIEW ${label} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
+      const view = views.get(key);
+      if (view === undefined || !isMaterialized(view)) {
+        const holder = holderOfName(structure, identity);
+        refused(
+          identity,
+          verb,
+          view === undefined && holder === undefined
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `materialized view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a materialized view` },
+        );
+        return;
+      }
+      if (!isDeclaredExtension(statement.extension)) {
+        refused(identity, verb, {
+          code: "UndeclaredExtension",
+          missing: JSON.stringify(["extension", statement.extension]),
+          reason: `extension "${statement.extension}" does not exist`,
+        });
+        return;
+      }
+      views.set(key, withViewDependency(view, statement.extension, statement.depends));
+    };
+    /** `ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE …`: the matching views move. */
+    const moveAllMaterializedViews = (statement: AlterMaterializedViewMoveAll) => {
+      for (const [key, view] of views) {
+        if (isMaterialized(view) && movedByAll(view.options, statement)) {
+          const moved = alteredTableOptions(view.options ?? {}, {
+            _tag: "SetTablespace",
+            tablespace: statement.target,
+          });
+          if ("options" in moved) {
+            views.set(key, { ...view, options: moved.options });
+          }
+        }
+      }
+    };
     const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
       const identity = statementIdentity(statement);
       const label = `${identity.schema}.${identity.name}`;
@@ -3599,16 +5523,48 @@ const replay = (
           break;
         }
         case "DropTrigger":
-          verb = `DROP TRIGGER ${statement.name} ON ${label}`;
-          refusal = dropTrigger(structure, identity, statement.name);
+          verb = `DROP TRIGGER ${statement.ifExists === true ? "IF EXISTS " : ""}${statement.name} ON ${label}`;
+          refusal = dropTrigger(structure, identity, statement.name, statement.ifExists === true);
           break;
-        case "DropView":
-          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${label}`;
-          refusal = dropView(structure, identity, statement.materialized === true);
+        case "DropView": {
+          const named = statement.views.map((item) => relationIdentity(item.schema, item.name));
+          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+          // The names read `pg_temp` first; a temporary view is dropped only by a plain DROP VIEW.
+          const temporaryNames: string[] = [];
+          const rest: TableIdentity[] = [];
+          statement.views.forEach((item, index) => {
+            const entry = temporaryOf(temporaries, item.schema, item.name);
+            if (entry === undefined) {
+              rest.push(named[index]!);
+            } else if (entry.view !== true) {
+              refusal ??= { code: "WrongObjectKind", reason: `"${item.name}" is not a view` };
+            } else if (statement.materialized === true) {
+              refusal ??= {
+                code: "WrongObjectKind",
+                reason: `"${item.name}" is not a materialized view`,
+              };
+            } else {
+              temporaryNames.push(entry.table.name);
+            }
+          });
+          if (refusal === undefined && rest.length > 0) {
+            const before = [...views.keys()];
+            refusal = dropViews(
+              structure,
+              rest,
+              statement.materialized === true,
+              statement.ifExists === true,
+              statement.cascade === true,
+            );
+            if (refusal === undefined) {
+              forgetViews(before);
+            }
+          }
           if (refusal === undefined) {
-            origin.delete(tableKey(identity));
+            temporaryNames.forEach((name) => temporaries.delete(name));
           }
           break;
+        }
       }
       if (refusal !== undefined) {
         refused(identity, verb, refusal);
@@ -4128,18 +6084,36 @@ const replay = (
           break;
         case "AlterIndexDependsOn":
           verb = `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
-          refusal = dependIndex(
-            structure,
-            statement,
-            (name) =>
-              name === "plpgsql" ||
-              extensions.some((item) => item.name === name) ||
-              externalExtensions.some((item) => item.name === name),
-          );
+          refusal = dependIndex(structure, statement, isDeclaredExtension);
           break;
       }
       if (refusal !== undefined) {
         refused(identity, verb, refusal);
+      }
+    };
+    /** `ALTER TRIGGER … RENAME TO` and `[NO] DEPENDS ON EXTENSION` (ADR 0061 Decision 10.1). */
+    const alterTrigger = (statement: AlterTrigger) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const head = `ALTER TRIGGER ${statement.name} ON ${target.schema}.${target.name}`;
+      const refusal =
+        statement._tag === "AlterTriggerRename"
+          ? renameTrigger(structure, target, statement.name, statement.to)
+          : dependTrigger(
+              structure,
+              target,
+              statement.name,
+              statement.extension,
+              statement.depends,
+              isDeclaredExtension,
+            );
+      if (refusal !== undefined) {
+        refused(
+          target,
+          statement._tag === "AlterTriggerRename"
+            ? `${head} RENAME TO ${statement.to}`
+            : `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`,
+          refusal,
+        );
       }
     };
     /** `INHERIT parent` and `NO INHERIT parent` (ADR 0056 Decision 4.1). */
@@ -4997,6 +6971,12 @@ const replay = (
         propertyAction(statement, action, verb);
         return;
       }
+      if (action._tag === "SetRule") {
+        if (alteredTable(target, verb) !== undefined) {
+          setRuleState(target, verb, action);
+        }
+        return;
+      }
       if (action._tag === "SetTriggerState") {
         if (alteredTable(target, verb) !== undefined) {
           const refusal = setTriggerState(
@@ -5249,17 +7229,6 @@ const replay = (
       ) {
         return;
       }
-      // Rules are not modelled: the whole statement is refused, whatever its other actions are.
-      const rule = statement.actions.find((action) => action._tag === "SetRule");
-      if (rule !== undefined) {
-        const target = relationIdentity(statement.schema, statement.table);
-        report(
-          target,
-          NotModelledYet,
-          `ALTER TABLE ${target.schema}.${target.name} ${actionText(rule)}: rules are not modelled yet (CREATE RULE is a form of the schema objects roadmap)`,
-        );
-        return;
-      }
       if (refusedBeforeApplying(statement)) {
         return;
       }
@@ -5269,8 +7238,11 @@ const replay = (
         failed: new Set(failed),
         indexes: new Map(indexes),
         origin: new Map(origin),
+        policies: new Map(policies),
         relations: new Map(relations),
+        rules: new Map(rules),
         sequences: new Map(sequences),
+        statistics: new Map(statistics),
         tableIndexes: new Map([...tableIndexes].map(([name, list]) => [name, [...list]])),
         triggers: new Map(triggers),
         views: new Map(views),
@@ -5301,6 +7273,9 @@ const replay = (
         restoreMap(indexes, saved.indexes);
         restoreMap(origin, saved.origin);
         restoreMap(relations, saved.relations);
+        restoreMap(policies, saved.policies);
+        restoreMap(statistics, saved.statistics);
+        restoreMap(rules, saved.rules);
         restoreMap(sequences, saved.sequences);
         restoreMap(tableIndexes, saved.tableIndexes);
         restoreMap(triggers, saved.triggers);
@@ -5311,7 +7286,7 @@ const replay = (
       }
     };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
-    const triggers = new Map<string, DatabaseTrigger>();
+    const triggers = new Map<string, DatabaseTrigger>(from?.triggers);
     const createTrigger = (statement: CreateTrigger) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -5329,6 +7304,7 @@ const replay = (
       }
       if (table === undefined && view === undefined) {
         const other = indexes.has(key) ? "an index" : sequences.has(key) ? "a sequence" : undefined;
+        consult?.(`relation:${key}`);
         const later = statements.some(
           (item) =>
             (item._tag === "CreateTable" ||
@@ -5357,6 +7333,23 @@ const replay = (
           );
         }
         return;
+      }
+      if (statement.from !== undefined) {
+        const referenced = relationIdentity(statement.from.schema, statement.from.name);
+        const referencedKey = tableKey(referenced);
+        consult?.(`relation:${referencedKey}`);
+        if (
+          !relations.has(referencedKey) &&
+          !views.has(referencedKey) &&
+          !structure.externalTables.some((item) => tableKey(item.identity) === referencedKey)
+        ) {
+          report(
+            target,
+            "UndeclaredTable",
+            `${label}: no earlier CREATE TABLE or CREATE VIEW declares ${referenced.schema}.${referenced.name}, the FROM relation of the constraint trigger`,
+          );
+          return;
+        }
       }
       scan(target, `the WHEN condition of ${label}`, statement.when);
       const { problems, trigger } = triggerModel(
@@ -5388,41 +7381,1297 @@ const replay = (
       }
       const identity = JSON.stringify([key, statement.name]);
       const existing = triggers.get(identity);
-      const replaced =
-        existing !== undefined &&
-        statement.orReplace &&
-        sameDeclaration(withTriggerState(existing, undefined), trigger);
-      if (existing === undefined || replaced) {
-        // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
-        // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
-        const plan = isPartitioned(table)
-          ? triggerClonePlan(structure, key, [trigger])
-          : { clones: [] };
-        if ("refusal" in plan && !replaced) {
-          report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
+      // PostgreSQL 18.7 (checked natively): OR REPLACE replaces a user trigger of any definition,
+      // and refuses a constraint trigger and the clone a partitioned parent gives.
+      const notReplaceable =
+        existing === undefined
+          ? undefined
+          : !statement.orReplace
+            ? `trigger "${statement.name}" for relation "${target.name}" already exists`
+            : isTriggerClone(existing)
+              ? `trigger "${statement.name}" for relation "${target.name}" is an internal or a child trigger`
+              : (existing.definition as { readonly constraint?: unknown }).constraint !== undefined
+                ? `trigger "${statement.name}" for relation "${target.name}" is a constraint trigger`
+                : undefined;
+      if (notReplaceable !== undefined) {
+        report(target, "DuplicateTrigger", `${label}: ${notReplaceable}`);
+        return;
+      }
+      // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
+      // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
+      const replacedClones =
+        existing === undefined ? [] : triggerClonesOf(structure, key, statement.name);
+      replacedClones.forEach((clone) =>
+        triggers.delete(JSON.stringify([tableKey(clone.target), clone.name])),
+      );
+      const plan = isPartitioned(table)
+        ? triggerClonePlan(structure, key, [trigger])
+        : { clones: [] };
+      if ("refusal" in plan) {
+        replacedClones.forEach((clone) =>
+          triggers.set(JSON.stringify([tableKey(clone.target), clone.name]), clone),
+        );
+        report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
+        return;
+      }
+      // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again; the
+      // comment stays, and the dependency on an extension goes.
+      triggers.set(identity, trigger);
+      addTriggerClones(structure, plan.clones);
+    };
+    // Event triggers, by name (ADR 0061 Decision 10.3). They fire nothing in replay (Decision 10.4).
+    const eventTriggers = new Map<string, DatabaseEventTrigger>(from?.eventTriggers);
+    const createEventTrigger = (statement: CreateEventTrigger) => {
+      const made = eventTriggerModel(statement, callScope, eventTriggers.has(statement.name));
+      if ("refusal" in made) {
+        report({ name: statement.name }, made.refusal.code, made.refusal.message);
+        return;
+      }
+      eventTriggers.set(statement.name, made.trigger);
+    };
+    const alterEventTrigger = (statement: AlterEventTrigger) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterEventTriggerRename"
+          ? `ALTER EVENT TRIGGER ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER EVENT TRIGGER ${statement.name}`;
+      const found = eventTriggers.get(statement.name);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredEventTrigger",
+          `${verb}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
+        );
+        return;
+      }
+      switch (statement._tag) {
+        case "AlterEventTriggerState":
+          eventTriggers.set(statement.name, withEventTriggerState(found, statement.mode));
+          return;
+        case "AlterEventTriggerOwner":
+          eventTriggers.set(
+            statement.name,
+            withEventTriggerOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+          );
+          return;
+        case "AlterEventTriggerRename":
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (eventTriggers.has(statement.to)) {
+            report(
+              identity,
+              "DuplicateEventTrigger",
+              `${verb}: event trigger ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          eventTriggers.delete(statement.name);
+          eventTriggers.set(statement.to, { ...found, name: statement.to });
+          return;
+      }
+    };
+    const dropEventTrigger = (statement: DropEventTrigger) => {
+      if (eventTriggers.delete(statement.name) || statement.ifExists === true) {
+        return;
+      }
+      report(
+        { name: statement.name },
+        "UndeclaredEventTrigger",
+        `DROP EVENT TRIGGER ${statement.name}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
+      );
+    };
+    // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
+    // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
+    const rules = new Map<string, DatabaseRule>(from?.rules);
+    /** The columns of the row of a table or view, typed; `undefined` when a view's are not known. */
+    const rowColumns = (key: string): readonly ListColumn[] | undefined => {
+      const table = relations.get(key);
+      if (table !== undefined) {
+        return table.columns.map((column) => ({
+          name: column.name,
+          type: column.dataType as DataType,
+        }));
+      }
+      const view = views.get(key);
+      return view === undefined
+        ? undefined
+        : analysed(view.query as unknown as Query).columns?.map((item, at) => ({
+            name: view.columns?.[at] ?? item.name,
+            type: item.type,
+          }));
+    };
+    const writeOutputsOf = (item: Delete | Insert | Update): Query => ({
+      ...writeOutputs(item),
+      ...(item.with === undefined
+        ? {}
+        : { with: item.with, ...(item.recursive === true ? { recursive: true as const } : {}) }),
+    });
+    /**
+     * The table or view a rule statement names, after reporting why PostgreSQL refuses it: a relation
+     * that cannot have rules, or none (`DefineQueryRewrite`, `rewriteDefine.c`).
+     */
+    const ruleRelation = (
+      target: TableIdentity,
+      verb: string,
+      required = true,
+    ): "table" | "view" | undefined => {
+      const key = tableKey(target);
+      const name = JSON.stringify(target.name);
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      if (relations.has(key)) {
+        return "table";
+      }
+      const view = views.get(key);
+      if (view !== undefined) {
+        if (isMaterialized(view)) {
+          refuse("IncompatibleChange", "rules on materialized views are not supported");
+          return undefined;
+        }
+        return "view";
+      }
+      consult?.(`relation:${key}`);
+      if (indexes.has(key) || types.has(key)) {
+        refuse("WrongObjectKind", `cannot open relation ${name}`);
+      } else if (sequences.has(key)) {
+        refuse("WrongObjectKind", `relation ${name} cannot have rules`);
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        refuse(
+          "ExternalTriggerTarget",
+          `${target.schema}.${target.name} is external, and a rule on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        refuse(NotModelledYet, `rules on the temporary relation ${name} are not modelled yet`);
+      } else if (required) {
+        refused(target, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE or CREATE VIEW declares ${target.schema}.${target.name}`,
+        });
+      }
+      return undefined;
+    };
+    const missingRule = (statement: { readonly name: string }, target: TableIdentity) =>
+      `rule ${JSON.stringify(statement.name)} for relation ${JSON.stringify(target.name)} does not exist`;
+    const createRule = (statement: CreateRule) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const verb = `CREATE ${statement.orReplace ? "OR REPLACE " : ""}RULE ${statement.name} ON ${target.schema}.${target.name}`;
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      tooLong(target, `rule ${statement.name}`, [statement.name]);
+      const kind = ruleRelation(target, verb);
+      if (kind === undefined) {
+        return;
+      }
+      const name = JSON.stringify(target.name);
+      const event = statement.event;
+      if (event === "SELECT" && kind === "table") {
+        refuse("WrongObjectKind", `relation ${name} cannot have ON SELECT rules`);
+        return;
+      }
+      const columns = rowColumns(key);
+      const rowNames = columns?.map((column) => column.name);
+      const outers = (names: readonly string[]): OuterRelation[] | undefined =>
+        columns === undefined
+          ? undefined
+          : names.map((item) => ({
+              columns: columns.map(
+                (column) =>
+                  [column.name, column.type === "untyped" ? undefined : column.type] as const,
+              ),
+              name: item,
+            }));
+      const reported = diagnostics.length;
+      /** The names of a statement of the rule, with `OLD` and `NEW` as the outermost level. */
+      const resolveNames = (
+        node: Delete | Insert | Merge | QueryStatement | Update,
+        bare: readonly string[],
+        named: readonly string[],
+      ) => {
+        const { refusals } = resolveDataStatement(
+          structure,
+          temporaries,
+          node,
+          (relation) => uses.relation(relation),
+          undefined,
+          { bare, columns: rowNames, named },
+        );
+        for (const { identity: at, refusal, verb: written } of refusals) {
+          report(
+            at,
+            refusal.code,
+            `${verb}: ${written}: ${refusal.reason}`,
+            refusal.column,
+            refusal.object,
+          );
+        }
+      };
+      const typeProblems = (query: Query, names: readonly string[]) => {
+        for (const found of analysed(query, undefined, undefined, outers(names)).problems) {
+          report(target, found.code, `${verb}: ${found.message}`);
+        }
+      };
+      // The condition sees one row for `INSERT` and `DELETE`, both for `UPDATE`, qualified or not.
+      const conditionRows =
+        event === "INSERT" ? ["new"] : event === "UPDATE" ? ["old", "new"] : ["old"];
+      let where: Expression | undefined;
+      if (statement.where !== undefined) {
+        const place = `the WHERE condition of ${verb}`;
+        scan(target, place, statement.where);
+        where = resolveQuery(calls(target, "function body", place, statement.where)) as Expression;
+        const wrapped: QueryStatement = {
+          _tag: "QueryStatement",
+          query: {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: where }],
+              distinct: false,
+            },
+          },
+        };
+        resolveNames(wrapped, conditionRows, conditionRows);
+        typeProblems(wrapped.query, conditionRows);
+      }
+      const place = `the actions of ${verb}`;
+      const actions: RuleAction[] = [];
+      for (const action of statement.actions) {
+        if (action._tag === "Notify") {
+          actions.push(action);
+          continue;
+        }
+        scan(target, place, action);
+        const resolved: Delete | Insert | QueryStatement | Update =
+          action._tag === "QueryStatement"
+            ? {
+                ...action,
+                query:
+                  event === "SELECT"
+                    ? resolveQuery(calls(target, "view", place, action.query))
+                    : resolveWrites(
+                        resolveQuery(calls(target, "function body", place, action.query)),
+                      ),
+              }
+            : resolveWrites(resolveQuery(calls(target, "function body", place, action)));
+        actions.push(resolved);
+        if (resolved._tag === "QueryStatement" && selectIntoTable(resolved) !== undefined) {
+          refuse("IncompatibleChange", "SELECT ... INTO is not allowed here");
+          continue;
+        }
+        relate(resolved);
+        resolveNames(resolved, [], ["old", "new"]);
+        if (resolved._tag === "QueryStatement") {
+          typeProblems(resolved.query, ["old", "new"]);
+        } else if (resolved.returning !== undefined) {
+          typeProblems(writeOutputsOf(resolved), ["old", "new"]);
+        }
+      }
+      if (diagnostics.length > reported) {
+        return;
+      }
+      // Parse analysis (`transformRuleStmt`).
+      if (statement.where !== undefined && actions.some((item) => item._tag === "Notify")) {
+        refuse(
+          "IncompatibleChange",
+          "rules with WHERE conditions can only have SELECT, INSERT, UPDATE, or DELETE actions",
+        );
+        return;
+      }
+      if (
+        statement.where !== undefined &&
+        actions.some(
+          (item) => item._tag === "QueryStatement" && item.query.body._tag === "CompoundSelect",
+        )
+      ) {
+        refuse(
+          "IncompatibleChange",
+          "conditional UNION/INTERSECT/EXCEPT statements are not implemented",
+        );
+        return;
+      }
+      const used = (row: "new" | "old") =>
+        readsRow(
+          actions.filter((item) => item._tag !== "Notify"),
+          row,
+        ) ||
+        (where !== undefined && readsRow(where, row));
+      for (const action of actions) {
+        const parts =
+          action._tag === "QueryStatement"
+            ? action.query.with
+            : action._tag === "Notify"
+              ? undefined
+              : action.with;
+        const row = (["old", "new"] as const).find((item) => readsRow(parts, item));
+        if (row !== undefined) {
+          refuse("IncompatibleChange", `cannot refer to ${row.toUpperCase()} within WITH query`);
           return;
         }
-        if (replaced) {
-          for (const clone of triggerClonesOf(structure, key, statement.name)) {
-            triggers.delete(JSON.stringify([tableKey(clone.target), clone.name]));
-          }
+      }
+      const forbidden =
+        event === "SELECT"
+          ? (["old", "new"] as const).find(used)
+          : event === "INSERT"
+            ? used("old")
+              ? "old"
+              : undefined
+            : event === "DELETE" && used("new")
+              ? "new"
+              : undefined;
+      if (forbidden !== undefined) {
+        refuse("IncompatibleChange", `ON ${event} rule cannot use ${forbidden.toUpperCase()}`);
+        return;
+      }
+      const id = ruleKey({ name: statement.name, target });
+      if (event === "SELECT") {
+        selectRule(statement, target, key, verb, actions, columns);
+        return;
+      }
+      // `DefineQueryRewrite`.
+      if (statement.name === viewRuleName) {
+        refuse(
+          "IncompatibleChange",
+          `non-view rule for ${name} must not be named "${viewRuleName}"`,
+        );
+        return;
+      }
+      let returning = false;
+      for (const action of actions) {
+        if (
+          action._tag === "Notify" ||
+          action._tag === "QueryStatement" ||
+          action.returning === undefined
+        ) {
+          continue;
         }
-        // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again.
-        triggers.set(identity, trigger);
-        const again = isPartitioned(table)
-          ? triggerClonePlan(structure, key, [trigger])
-          : { clones: [] };
-        if ("clones" in again) {
-          addTriggerClones(structure, again.clones);
+        if (returning) {
+          refuse("IncompatibleChange", "cannot have multiple RETURNING lists in a rule");
+          return;
         }
-      } else {
-        // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
+        returning = true;
+        if (statement.where !== undefined) {
+          refuse("IncompatibleChange", "RETURNING lists are not supported in conditional rules");
+          return;
+        }
+        if (!statement.instead) {
+          refuse("IncompatibleChange", "RETURNING lists are not supported in non-INSTEAD rules");
+          return;
+        }
+        const got = analysed(writeOutputsOf(action), undefined, undefined, outers(["old", "new"]));
+        const problem =
+          columns === undefined || got.columns === undefined
+            ? undefined
+            : ruleListRefusal(columns, got.columns, false);
+        if (problem !== undefined) {
+          refuse("IncompatibleChange", problem);
+          return;
+        }
+      }
+      const existing = rules.get(id);
+      if (existing !== undefined && !statement.orReplace) {
+        refuse(
+          "DuplicateRule",
+          `rule ${JSON.stringify(statement.name)} for relation ${name} already exists`,
+        );
+        return;
+      }
+      // PostgreSQL keeps the state and the comment of the rule it replaces.
+      rules.set(id, {
+        ...(existing?.comment === undefined ? {} : { comment: existing.comment }),
+        definition: ruleDefinition(statement, {
+          actions,
+          enabled: existing === undefined ? undefined : ruleState(existing),
+          where,
+        }),
+        identity: { name: statement.name, schema: target.schema! },
+        name: statement.name,
+        target,
+      });
+    };
+    /** `ON SELECT`: the `"_RETURN"` rule of a view replaces its query (ADR 0061 Decision 11.2). */
+    const selectRule = (
+      statement: CreateRule,
+      target: TableIdentity,
+      key: string,
+      verb: string,
+      actions: readonly RuleAction[],
+      columns: readonly ListColumn[] | undefined,
+    ) => {
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      const name = JSON.stringify(target.name);
+      const [action] = actions;
+      if (!statement.instead || action?._tag !== "QueryStatement") {
+        refuse("IncompatibleChange", "rules on SELECT must have action INSTEAD SELECT");
+        return;
+      }
+      if (actions.length > 1) {
+        refuse("IncompatibleChange", "multiple actions for rules on SELECT are not implemented");
+        return;
+      }
+      if (writingTags.some((tag) => taggedNodes(action, tag).length > 0)) {
+        refuse(
+          "IncompatibleChange",
+          "rules on SELECT must not contain data-modifying statements in WITH",
+        );
+        return;
+      }
+      if (statement.where !== undefined) {
+        refuse(
+          "IncompatibleChange",
+          "event qualifications are not implemented for rules on SELECT",
+        );
+        return;
+      }
+      const analysis = analysed(action.query);
+      const got = analysis.columns;
+      if (columns === undefined || got === undefined) {
         report(
           target,
-          "DuplicateTrigger",
-          `${label} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each trigger once`,
+          NotModelledYet,
+          `${verb}: the columns of the rule's query or of the view cannot be typed, so they are not compared; this is not supported yet`,
+        );
+        return;
+      }
+      const problem = ruleListRefusal(columns, got, true);
+      if (problem !== undefined) {
+        refuse("IncompatibleChange", problem);
+        return;
+      }
+      if (!statement.orReplace) {
+        refuse("IncompatibleChange", `${name} is already a view`);
+        return;
+      }
+      if (statement.name !== viewRuleName) {
+        refuse("IncompatibleChange", `view rule for ${name} must be named "${viewRuleName}"`);
+        return;
+      }
+      const untyped = got.findIndex((item) => item.type === "untyped");
+      if (untyped >= 0) {
+        report(
+          target,
+          NotModelledYet,
+          `${verb} column ${got[untyped]!.name} has a type UncutSQL cannot infer (add a cast, such as ${got[untyped]!.name}::text); this is not supported yet`,
+        );
+        return;
+      }
+      const view = views.get(key)!;
+      queryRelations(action.query).forEach((relation) => uses.relation(relation));
+      // The options of the view, its comments and its columns stay.
+      views.set(key, { ...view, query: action.query as unknown as SchemaValue });
+    };
+    const alterRule = (statement: AlterRuleRename) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `ALTER RULE ${statement.name} ON ${target.schema}.${target.name} RENAME TO ${statement.to}`;
+      const kind = ruleRelation(target, verb);
+      if (kind === undefined) {
+        return;
+      }
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      const id = ruleKey({ name: statement.name, target });
+      const found = rules.get(id);
+      if (kind === "view" && statement.name === viewRuleName) {
+        refuse("IncompatibleChange", "renaming an ON SELECT rule is not allowed");
+        return;
+      }
+      if (found === undefined) {
+        refuse("UndeclaredRule", missingRule(statement, target));
+        return;
+      }
+      tooLong(target, `rule ${statement.to}`, [statement.to]);
+      if (statement.to === viewRuleName) {
+        refuse(
+          "IncompatibleChange",
+          `non-view rule for ${JSON.stringify(target.name)} must not be named "${viewRuleName}"`,
+        );
+        return;
+      }
+      // Renaming a rule to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+      const next = ruleKey({ name: statement.to, target });
+      if (rules.has(next)) {
+        refuse(
+          "DuplicateRule",
+          `rule ${JSON.stringify(statement.to)} for relation ${JSON.stringify(target.name)} already exists`,
+        );
+        return;
+      }
+      rules.delete(id);
+      rules.set(next, {
+        ...found,
+        identity: { ...found.identity, name: statement.to },
+        name: statement.to,
+      });
+    };
+    const dropRule = (statement: DropRule) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `DROP RULE ${statement.name} ON ${target.schema}.${target.name}`;
+      const kind = ruleRelation(target, verb, statement.ifExists !== true);
+      if (kind === undefined) {
+        return;
+      }
+      if (kind === "view" && statement.name === viewRuleName) {
+        report(
+          target,
+          "DependentObject",
+          `${verb}: cannot drop rule ${viewRuleName} on view ${target.name} because view ${target.name} requires it`,
+        );
+        return;
+      }
+      if (rules.delete(ruleKey({ name: statement.name, target })) || statement.ifExists === true) {
+        return;
+      }
+      report(target, "UndeclaredRule", `${verb}: ${missingRule(statement, target)}`);
+    };
+    // Policies, by table and name (ADR 0061 Decision 12).
+    const policies = new Map<string, DatabasePolicy>(from?.policies);
+    /**
+     * Whether the table a policy statement names is a table the replay holds, after reporting why
+     * PostgreSQL refuses it (`CreatePolicy`, policy.c): a relation that is no table, or none.
+     */
+    const policyTable = (target: TableIdentity, verb: string, required = true): boolean => {
+      const key = tableKey(target);
+      if (relations.has(key)) {
+        return true;
+      }
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      consult?.(`relation:${key}`);
+      if (views.has(key) || indexes.has(key) || types.has(key) || sequences.has(key)) {
+        refuse("WrongObjectKind", `${JSON.stringify(target.name)} is not a table`);
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        refuse(
+          "ExternalTriggerTarget",
+          `${target.schema}.${target.name} is external, and a policy on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        refuse(
+          NotModelledYet,
+          `policies on the temporary table ${JSON.stringify(target.name)} are not modelled yet`,
+        );
+      } else if (required) {
+        refused(target, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+        });
+      }
+      return false;
+    };
+    const missingPolicy = (name: string, target: TableIdentity) =>
+      `policy ${JSON.stringify(name)} for table ${JSON.stringify(target.name)} does not exist`;
+    const takenPolicy = (name: string, target: TableIdentity) =>
+      `policy ${JSON.stringify(name)} for table ${JSON.stringify(target.name)} already exists`;
+    /**
+     * An expression of a policy, resolved and checked as the engine reads it: the columns of the
+     * table are in scope, bare or qualified, and a subquery or a call is allowed. `undefined` after a
+     * diagnostic.
+     */
+    const policyExpression = (
+      target: TableIdentity,
+      verb: string,
+      part: string,
+      written: Expression,
+    ): Expression | undefined => {
+      const before = diagnostics.length;
+      const place = `the ${part} expression of ${verb}`;
+      scan(target, place, written);
+      const resolved = resolveQuery(
+        calls(target, "check", place, written, undefined, () => relations.get(tableKey(target))),
+      ) as Expression;
+      const srf = setReturningCall(resolved, (name) =>
+        [...functions.values()].some((fn) => fn.name === name),
+      );
+      if (srf !== undefined) {
+        report(
+          target,
+          "SetReturningFunctionCall",
+          `${place}: set-returning functions are not allowed in policy expressions (${srf})`,
         );
       }
+      const wrapped: QueryStatement = {
+        _tag: "QueryStatement",
+        query: {
+          _tag: "Query",
+          body: {
+            _tag: "SelectCore",
+            columns: [{ _tag: "ExpressionColumn", expression: resolved }],
+            distinct: false,
+            from: { _tag: "TableReference", schema: target.schema!, table: target.name },
+          },
+        },
+      } as unknown as QueryStatement;
+      const { refusals } = resolveDataStatement(structure, temporaries, wrapped, (relation) =>
+        uses.relation(relation),
+      );
+      for (const { identity: at, refusal, verb: written } of refusals) {
+        report(
+          at,
+          refusal.code,
+          `${verb}: ${written}: ${refusal.reason}`,
+          refusal.column,
+          refusal.object,
+        );
+      }
+      // The typing of `calls` reports its own problems; the rest are typed here once.
+      if (diagnostics.length === before) {
+        for (const found of analysed(wrapped.query).problems) {
+          report(target, found.code, `${place}: ${found.message}`);
+        }
+      }
+      return diagnostics.length > before ? undefined : resolved;
+    };
+    /** Why `statement`'s expressions do not fit the command of the policy, as PostgreSQL words it. */
+    const policyCommandRefusal = (
+      command: string | undefined,
+      using: unknown,
+      check: unknown,
+      altered: boolean,
+    ): string | undefined =>
+      command === "insert" && using !== undefined
+        ? policyMessages.insertUsing
+        : (command === "select" || command === "delete") && check !== undefined
+          ? altered
+            ? policyMessages.selectCheckAlter
+            : policyMessages.selectCheck
+          : undefined;
+    /** The `USING` and `WITH CHECK` expressions of a statement, resolved; `undefined` after a diagnostic. */
+    const policyExpressions = (
+      target: TableIdentity,
+      verb: string,
+      statement: { readonly check?: Expression; readonly using?: Expression },
+    ): { readonly check?: Expression; readonly using?: Expression } | undefined => {
+      const using =
+        statement.using === undefined
+          ? undefined
+          : policyExpression(target, verb, "USING", statement.using);
+      const check =
+        statement.check === undefined
+          ? undefined
+          : policyExpression(target, verb, "WITH CHECK", statement.check);
+      return (statement.using !== undefined && using === undefined) ||
+        (statement.check !== undefined && check === undefined)
+        ? undefined
+        : { ...(check === undefined ? {} : { check }), ...(using === undefined ? {} : { using }) };
+    };
+    const createPolicy = (statement: CreatePolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `CREATE POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      tooLong(target, `policy ${statement.name}`, [statement.name]);
+      if (!policyTable(target, verb)) {
+        return;
+      }
+      const parts = policyExpressions(target, verb, statement);
+      if (parts === undefined) {
+        return;
+      }
+      const { check, using } = parts;
+      const id = policyKey({ name: statement.name, target });
+      if (policies.has(id)) {
+        report(target, "DuplicatePolicy", `${verb}: ${takenPolicy(statement.name, target)}`);
+        return;
+      }
+      policies.set(id, {
+        definition: policyDefinition(statement, {
+          check,
+          roles: policyRoles(statement.roles),
+          using,
+        }),
+        identity: { name: statement.name, schema: target.schema! },
+        name: statement.name,
+        target,
+      });
+    };
+    const alterPolicy = (statement: AlterPolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb =
+        statement._tag === "AlterPolicyRename"
+          ? `ALTER POLICY ${statement.name} ON ${target.schema}.${target.name} RENAME TO ${statement.to}`
+          : `ALTER POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      if (!policyTable(target, verb)) {
+        return;
+      }
+      const id = policyKey({ name: statement.name, target });
+      const found = policies.get(id);
+      if (found === undefined) {
+        report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
+        return;
+      }
+      if (statement._tag === "AlterPolicyRename") {
+        tooLong(target, `policy ${statement.to}`, [statement.to]);
+        // Renaming a policy to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+        const next = policyKey({ name: statement.to, target });
+        if (policies.has(next)) {
+          report(target, "DuplicatePolicy", `${verb}: ${takenPolicy(statement.to, target)}`);
+          return;
+        }
+        policies.delete(id);
+        policies.set(next, {
+          ...found,
+          identity: { ...found.identity, name: statement.to },
+          name: statement.to,
+        });
+        return;
+      }
+      const definition = found.definition as Readonly<Record<string, SchemaValue>>;
+      const incompatible = policyCommandRefusal(
+        definition["command"] as string | undefined,
+        statement.using,
+        statement.check,
+        true,
+      );
+      if (incompatible !== undefined) {
+        report(target, "IncompatibleChange", `${verb}: ${incompatible}`);
+        return;
+      }
+      const parts = policyExpressions(target, verb, statement);
+      if (parts === undefined) {
+        return;
+      }
+      const { check, using } = parts;
+      // Only the parts the statement names are replaced; `TO PUBLIC` removes the roles.
+      const { check: _check, roles: _roles, using: _using, ...kept } = definition;
+      const roles =
+        statement.roles === undefined ? definition["roles"] : policyRoles(statement.roles);
+      policies.set(id, {
+        ...found,
+        definition: {
+          ...kept,
+          ...(roles === undefined ? {} : { roles: roles as SchemaValue }),
+          ...((using ?? definition["using"]) === undefined
+            ? {}
+            : { using: (using ?? definition["using"]) as SchemaValue }),
+          ...((check ?? definition["check"]) === undefined
+            ? {}
+            : { check: (check ?? definition["check"]) as SchemaValue }),
+        },
+      });
+    };
+    const dropPolicy = (statement: DropPolicy) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `DROP POLICY ${statement.name} ON ${target.schema}.${target.name}`;
+      if (!policyTable(target, verb, statement.ifExists !== true)) {
+        return;
+      }
+      if (
+        policies.delete(policyKey({ name: statement.name, target })) ||
+        statement.ifExists === true
+      ) {
+        return;
+      }
+      report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
+    };
+    // Extended statistics, by schema and name (ADR 0061 Decision 14.2).
+    const statistics = new Map<string, DatabaseStatistics>(from?.statistics);
+    /**
+     * The table (or materialized view, typed as an index types it) a `CREATE STATISTICS` names, or
+     * `undefined` after reporting why PostgreSQL refuses it (`CreateStatistics`, statscmds.c).
+     */
+    const statisticsTable = (
+      target: TableIdentity,
+      report_: TableIdentity,
+      verb: string,
+    ): DatabaseTable | undefined => {
+      const key = tableKey(target);
+      const found = relations.get(key);
+      if (found !== undefined) {
+        return found;
+      }
+      consult?.(`relation:${key}`);
+      const view = views.get(key);
+      if (view !== undefined && isMaterialized(view)) {
+        const output = viewOutput(view);
+        if (output === undefined) {
+          report(
+            report_,
+            NotModelledYet,
+            `${verb}: materialized view ${target.schema}.${target.name} has columns UncutSQL cannot know; this is not supported yet`,
+          );
+          return undefined;
+        }
+        return {
+          columns: output.map(({ name, type }) => ({
+            constraints: [],
+            dataType: type as DataType,
+            key: name,
+            name,
+          })),
+          constraints: [],
+          identity: view.identity,
+          name: view.name,
+          options: {},
+        };
+      }
+      if (view !== undefined || indexes.has(key) || types.has(key) || sequences.has(key)) {
+        report(
+          report_,
+          "WrongObjectKind",
+          `${verb}: cannot define statistics for relation ${JSON.stringify(target.name)}`,
+        );
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        report(
+          report_,
+          "ExternalTriggerTarget",
+          `${verb}: ${target.schema}.${target.name} is external, and statistics on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        report(
+          report_,
+          NotModelledYet,
+          `${verb}: statistics on the temporary table ${JSON.stringify(target.name)} are not modelled yet`,
+        );
+      } else {
+        refused(report_, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+        });
+      }
+      return undefined;
+    };
+    const createStatistics = (statement: CreateStatistics) => {
+      const target = relationIdentity(statement.tableSchema, statement.table);
+      // A given name is placed in the first schema of the search path (or the one it names), an
+      // omitted name in the schema of the table (checked natively).
+      const schema =
+        statement.name === undefined
+          ? target.schema!
+          : relationIdentity(statement.schema, statement.name).schema!;
+      const at: TableIdentity = { name: statement.name ?? target.name, schema };
+      const verb = `CREATE STATISTICS ${statement.name === undefined ? `ON ${target.schema}.${target.name}` : `${schema}.${statement.name}`}`;
+      tooLong(at, `statistics ${at.name}`, [
+        statement.name,
+        ...statement.terms.flatMap((term) =>
+          term._tag === "StatisticsColumn" ? [term.column] : [],
+        ),
+      ]);
+      const owner = statisticsTable(target, at, verb);
+      if (owner === undefined) {
+        return;
+      }
+      if (statement.name !== undefined && !namespaces.has(schema)) {
+        report(
+          at,
+          "UndeclaredNamespace",
+          `${verb}: ${missingSchema(statement.schema, schema, `Statistics ${statement.name}`)}`,
+        );
+        return;
+      }
+      const existing = statement.name === undefined ? undefined : statistics.get(tableKey(at));
+      /** Whether PostgreSQL finds a default btree class for a column or expression type. */
+      const hasClass = (type: unknown): boolean =>
+        type === undefined ||
+        type === "untyped" ||
+        hasDefaultBtreeClass(type as DataType, {
+          domainBase: (domain) => {
+            const found = domains.get(tableKey({ name: domain.name, schema: domain.schema! }));
+            return found === undefined ? undefined : baseOf(found);
+          },
+          isBaseType: (named) =>
+            types.get(tableKey({ name: named.name, schema: named.schema! }))?.kind === "base",
+        });
+      /** The model of what the statement names, after the checks of `CreateStatistics`. */
+      const build = () => {
+        const problem = (code: string, message: string, column?: string) =>
+          report(at, code, `${verb}: ${message}`, column);
+        if (statement.terms.length > maxStatisticsTerms) {
+          // PostgreSQL: 54011, "cannot have more than 8 columns in statistics", counted over the
+          // columns and expressions together. A program limit has no code of its own in the
+          // dialect: it is an `IncompatibleChange` (ADR 0061 Decision 14.2 (a)).
+          problem("IncompatibleChange", "cannot have more than 8 columns in statistics");
+          return undefined;
+        }
+        const names = owner.columns.map((column) => column.name);
+        const before = diagnostics.length;
+        const columns: string[] = [];
+        const expressions: unknown[] = [];
+        const seen = new Set<string>();
+        for (const term of statement.terms) {
+          let column = term._tag === "StatisticsColumn" ? term.column : undefined;
+          let expression: unknown;
+          if (term._tag === "StatisticsExpression") {
+            const stripped = withoutQualifiers(term.expression, target);
+            if (stripped.foreign !== undefined) {
+              report(
+                at,
+                "UndeclaredTable",
+                `${verb}: missing FROM-clause entry for table ${JSON.stringify(stripped.foreign)}`,
+              );
+              continue;
+            }
+            const bare = stripped.node as Expression;
+            if (bare._tag === "ColumnReference" && bare.table === undefined) {
+              column = bare.column;
+            } else {
+              expression = bare;
+            }
+          }
+          if (column !== undefined) {
+            if (systemColumns.has(column)) {
+              problem(
+                "IncompatibleChange",
+                "statistics creation on system columns is not supported",
+              );
+            } else if (!names.includes(column)) {
+              problem(
+                "UndeclaredColumn",
+                `column ${JSON.stringify(column)} does not exist in ${target.schema}.${target.name}`,
+                column,
+              );
+            } else if (!hasClass(owner.columns.find((item) => item.name === column)?.dataType)) {
+              problem(
+                "IncompatibleChange",
+                noBtreeClassMessage(
+                  owner.columns.find((item) => item.name === column)!
+                    .dataType as unknown as DataType,
+                  column,
+                ),
+                column,
+              );
+            } else if (columns.includes(column)) {
+              problem("DuplicateColumn", "duplicate column name in statistics definition", column);
+            } else {
+              columns.push(column);
+            }
+            continue;
+          }
+          const unknown = undeclaredIndexColumns(
+            { terms: [{ expression }] } as unknown as CreateIndex,
+            target,
+            names,
+          );
+          for (const missing of unknown) {
+            problem(
+              "UndeclaredColumn",
+              `column ${JSON.stringify(missing)} does not exist`,
+              missing,
+            );
+          }
+          if (unknown.length) {
+            continue;
+          }
+          if (taggedNodes(expression, "Query").length > 0) {
+            problem("IncompatibleChange", "cannot use subquery in statistics expression");
+            continue;
+          }
+          scan(at, verb, expression);
+          const resolved = calls(
+            at,
+            "check",
+            `the expression of ${verb}`,
+            expression as Expression,
+            undefined,
+            () => owner,
+          );
+          const srf = setReturningCall(resolved, (name) =>
+            [...functions.values()].some((fn) => fn.name === name),
+          );
+          if (srf !== undefined) {
+            problem(
+              "SetReturningFunctionCall",
+              `set-returning functions are not allowed in statistics expressions (${srf})`,
+            );
+            continue;
+          }
+          // An expression among other terms needs a default btree class; a single one does not.
+          const type =
+            statement.terms.length > 1
+              ? analysed({
+                  _tag: "Query",
+                  body: {
+                    _tag: "SelectCore",
+                    columns: [{ _tag: "ExpressionColumn", expression: resolved }],
+                    distinct: false,
+                    from: { _tag: "TableReference", schema: target.schema!, table: target.name },
+                  },
+                } as unknown as Query).columns?.[0]?.type
+              : undefined;
+          if (type !== undefined && type !== "untyped" && !hasClass(type)) {
+            problem("IncompatibleChange", noBtreeClassMessage(type));
+            continue;
+          }
+          const text = JSON.stringify(resolved);
+          if (seen.has(text)) {
+            problem("DuplicateColumn", "duplicate expression in statistics definition");
+          } else {
+            seen.add(text);
+            expressions.push(resolved);
+          }
+        }
+        if (diagnostics.length > before) {
+          return undefined;
+        }
+        if (columns.length + expressions.length < 2 && expressions.length !== 1) {
+          problem("IncompatibleChange", "extended statistics require at least 2 columns");
+          return undefined;
+        }
+        if (statement.kinds !== undefined && columns.length === 0 && expressions.length === 1) {
+          problem(
+            "IncompatibleChange",
+            "when building statistics on a single expression, statistics kinds may not be specified",
+          );
+          return undefined;
+        }
+        return statisticsDefinition({
+          columns: columns.toSorted((left, right) => names.indexOf(left) - names.indexOf(right)),
+          expressions,
+          kinds: modelKinds(statement.kinds),
+        });
+      };
+      if (existing !== undefined) {
+        if (statement.ifNotExists !== true) {
+          report(at, "DuplicateStatistics", `${verb}: ${takenStatistics(statement.name!)}`);
+          return;
+        }
+        // The engine skips the statement before it checks the terms: nothing is lost when it is
+        // the same object, and a different one would be silently skipped.
+        const before = diagnostics.length;
+        const definition = build();
+        diagnostics.length = before;
+        const {
+          [ownerOption]: _owner,
+          [statisticsTargetOption]: _target,
+          ...kept
+        } = existing.definition as Record<string, SchemaValue>;
+        if (
+          definition === undefined ||
+          tableKey(existing.target) !== tableKey(target) ||
+          !schemaValueEqual(kept, definition)
+        ) {
+          report(
+            at,
+            "IgnoredIfNotExists",
+            `CREATE STATISTICS IF NOT EXISTS ${schema}.${statement.name} differs from the existing statistics and would be skipped`,
+          );
+        }
+        return;
+      }
+      const definition = build();
+      if (definition === undefined) {
+        return;
+      }
+      const name =
+        statement.name ??
+        derivedStatisticsName(target.name, statement.terms, (candidate) =>
+          statistics.has(tableKey({ name: candidate, schema })),
+        );
+      const identity = { name, schema };
+      if (statement.name === undefined) {
+        tooLong(at, `statistics ${name}`, [name]);
+      }
+      statistics.set(tableKey(identity), { definition, identity, name, target });
+    };
+    const takenStatistics = (name: string) =>
+      `statistics object ${JSON.stringify(name)} already exists`;
+    /**
+     * The statistics a name finds, `undefined` after reporting why not: a schema that is not there,
+     * or no such statistics, unless `ifExists`.
+     */
+    const findStatistics = (
+      written: { readonly name: string; readonly schema?: string },
+      verb: string,
+      ifExists: boolean,
+    ): DatabaseStatistics | undefined => {
+      const identity = relationIdentity(written.schema, written.name);
+      if (written.schema !== undefined && !namespaces.has(written.schema)) {
+        if (!ifExists) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(written.schema)} does not exist`,
+          );
+        }
+        return undefined;
+      }
+      const found = statistics.get(tableKey(identity));
+      if (found === undefined && !ifExists) {
+        report(
+          identity,
+          "UndeclaredStatistics",
+          `${verb}: statistics object ${JSON.stringify(written.schema === undefined ? written.name : `${written.schema}.${written.name}`)} does not exist`,
+        );
+      }
+      return found;
+    };
+    const alterStatistics = (statement: AlterStatistics) => {
+      const ifExists = statement._tag === "AlterStatisticsSetTarget" && statement.ifExists === true;
+      const label = `${relationIdentity(statement.schema, statement.name).schema}.${statement.name}`;
+      const verb = `ALTER STATISTICS ${label}`;
+      const found = findStatistics(statement, verb, ifExists);
+      if (found === undefined) {
+        return;
+      }
+      const id = tableKey(found.identity);
+      const definition = found.definition as Readonly<Record<string, SchemaValue>>;
+      const without = (key: string) => {
+        const { [key]: _removed, ...rest } = definition;
+        return rest;
+      };
+      switch (statement._tag) {
+        case "AlterStatisticsOwner":
+          statistics.set(id, {
+            ...found,
+            definition: isOwnerWord(statement.role)
+              ? without(ownerOption)
+              : { ...definition, [ownerOption]: statement.role },
+          });
+          return;
+        case "AlterStatisticsRename": {
+          tooLong(found.identity, `statistics ${statement.to}`, [statement.to]);
+          const next = { ...found.identity, name: statement.to };
+          // A rename onto its own name is a duplicate too (checked natively).
+          if (statistics.has(tableKey(next))) {
+            report(
+              found.identity,
+              "DuplicateStatistics",
+              `${verb} RENAME TO ${statement.to}: statistics object ${JSON.stringify(statement.to)} already exists in schema ${JSON.stringify(next.schema)}`,
+            );
+            return;
+          }
+          statistics.delete(id);
+          statistics.set(tableKey(next), { ...found, identity: next, name: statement.to });
+          return;
+        }
+        case "AlterStatisticsSetSchema": {
+          if (!namespaces.has(statement.target)) {
+            report(
+              found.identity,
+              "UndeclaredNamespace",
+              `${verb} SET SCHEMA ${statement.target}: schema ${JSON.stringify(statement.target)} does not exist`,
+            );
+            return;
+          }
+          const next = { ...found.identity, schema: statement.target };
+          if (statement.target === found.identity.schema) {
+            return;
+          }
+          if (statistics.has(tableKey(next))) {
+            report(
+              found.identity,
+              "DuplicateStatistics",
+              `${verb} SET SCHEMA ${statement.target}: statistics object ${JSON.stringify(found.name)} already exists in schema ${JSON.stringify(statement.target)}`,
+            );
+            return;
+          }
+          statistics.delete(id);
+          statistics.set(tableKey(next), { ...found, identity: next });
+          return;
+        }
+        case "AlterStatisticsSetTarget": {
+          const checked = statisticsEntry(statement.target);
+          if ("refusal" in checked) {
+            report(found.identity, "IncompatibleChange", `${verb}: ${checked.refusal}`);
+            return;
+          }
+          const level = checked.entry?.properties["target"] as number | undefined;
+          statistics.set(id, {
+            ...found,
+            definition:
+              level === undefined
+                ? without(statisticsTargetOption)
+                : { ...definition, [statisticsTargetOption]: level },
+          });
+          return;
+        }
+      }
+    };
+    const dropStatistics = (statement: DropStatistics) => {
+      const verb = `DROP STATISTICS ${statement.names
+        .map((item) => `${relationIdentity(item.schema, item.name).schema}.${item.name}`)
+        .join(", ")}`;
+      // A statement drops all its statistics or none.
+      const before = diagnostics.length;
+      const found = statement.names.map((item) =>
+        findStatistics(item, verb, statement.ifExists === true),
+      );
+      if (diagnostics.length > before) {
+        return;
+      }
+      for (const item of found) {
+        if (item !== undefined) {
+          statistics.delete(tableKey(item.identity));
+        }
+      }
+    };
+    /** `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE name`. */
+    const setRuleState = (target: TableIdentity, verb: string, action: AlterTableSetRule) => {
+      const id = ruleKey({ name: action.name, target });
+      const found = rules.get(id);
+      if (found === undefined) {
+        report(target, "UndeclaredRule", `${verb}: ${missingRule(action, target)}`);
+        return;
+      }
+      rules.set(id, withRuleState(found, ruleStateOfMode(action.mode)));
+    };
+    /**
+     * Why PostgreSQL's rule rewrite refuses a data statement, or why it waits, or `undefined` (ADR
+     * 0061 Decisions 11.3 and 11.5): `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH`
+     * parts and a `WITH` rewritten into several queries are refused as PostgreSQL refuses them
+     * (0A000), a cycle as 42P17. Only the rules an automatic view update reaches wait.
+     */
+    const ruleRewriteRefusal = (
+      statement: DataStatement,
+    ): { readonly code: string; readonly reason: string } | undefined => {
+      if (rules.size === 0) {
+        return undefined;
+      }
+      const refusal = rulesRefusal(structure, temporaries, statement);
+      if (refusal !== undefined) {
+        return { code: "IncompatibleChange", reason: refusal.reason };
+      }
+      // The statement's own queries, then its data-modifying WITH parts and what they become.
+      const queries: DataStatement[] = [];
+      if (
+        statement._tag === "Delete" ||
+        statement._tag === "Insert" ||
+        statement._tag === "Update"
+      ) {
+        const rewrite = ruleRewrite(structure, qualified(statement, temporaries));
+        queries.push(
+          ...(rewrite?._tag === "Rewritten"
+            ? rewrite.queries.map((item) => item.statement)
+            : [statement]),
+        );
+      }
+      const holder: WithClause =
+        statement._tag === "QueryStatement"
+          ? statement.query
+          : "with" in statement
+            ? statement
+            : {};
+      const inParts = partsRewrite(structure, temporaries, statement);
+      for (const [at, cte] of (holder.with ?? []).entries()) {
+        if (!isCteWrite(cte.query)) {
+          continue;
+        }
+        const part = qualified(cte.query, temporaries);
+        const substitutes = inParts?._tag === "Rewritten" ? inParts.parts.get(at) : undefined;
+        if (substitutes !== undefined) {
+          queries.push(...substitutes.map((item) => item.statement));
+        } else if (part._tag !== "Merge") {
+          queries.push(part as DataStatement);
+        }
+      }
+      for (const query of queries) {
+        if (query._tag !== "Delete" && query._tag !== "Insert" && query._tag !== "Update") {
+          continue;
+        }
+        const own = relationIdentity(query.schema, query.name);
+        if (!views.has(tableKey(own))) {
+          continue;
+        }
+        const { facts: through, view } = resolveDataStatement(structure, temporaries, query);
+        const lower = view?._tag === "Table" ? view.levels.map((level) => level.identity) : [];
+        const below = [
+          ...lower.filter((level) => tableKey(level) !== tableKey(own)),
+          ...(through.writes === "every table" ? [] : through.writes.tables),
+        ];
+        for (const table of below) {
+          const [rule] = firingRules(rules, table, query._tag.toLowerCase());
+          if (tableKey(table) !== tableKey(own) && rule !== undefined) {
+            return {
+              code: NotModelledYet,
+              reason: `rule ${rule.name} on ${table.schema}.${table.name} applies to it through the automatically updatable view ${own.schema}.${own.name}, and that rewrite is not modelled yet`,
+            };
+          }
+        }
+      }
+      return undefined;
     };
     /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
     const checkConstraintTriggers = () => {
@@ -5442,15 +8691,36 @@ const replay = (
       }
     };
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
-    const enums = new Map<string, DatabaseEnum>();
+    const enums = new Map<string, DatabaseEnum>(from?.enums);
     // Composite and shell types (ADR 0057 Decision 5), which share the type name space.
-    const types = new Map<string, DatabaseType>();
+    const types = new Map<string, DatabaseType>(from?.types);
     // Domains (ADR 0057 Decision 7), which share the type name space.
-    const domains = new Map<string, DatabaseDomain>();
-    const externalEnums: DatabaseEnum[] = [];
+    const domains = new Map<string, DatabaseDomain>(from?.domains);
+    const externalEnums: DatabaseEnum[] = [...(from?.externalEnums ?? [])];
     const scope = enumScope(statements, enums, types, domains);
-    const externalTypes = new Map(scope.external);
-    const enumTypes = { ...scope, external: externalTypes };
+    const externalTypes = new Map(from?.externalTypes ?? scope.external);
+    const enumTypes: EnumScope = {
+      ...scope,
+      external: externalTypes,
+      managed: consulting(
+        new ConsultedSet(scope.managed),
+        consult && ((key) => consult(`type:${key}`)),
+      ),
+      namespaces: consulting(
+        new ConsultedSet(scope.namespaces),
+        consult && ((name) => consult(`namespace:${name}`)),
+      ),
+      removed: new Set(from?.removedTypes),
+    };
+    if (consult !== undefined) {
+      // Any type the document declares can be the one a name differs from only in case.
+      Object.defineProperty(enumTypes, "all", {
+        get: () => {
+          consult("types:*");
+          return scope.all;
+        },
+      });
+    }
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
       report(identity, code, message, column);
     const createEnumType = (statement: CreateEnumType) => {
@@ -5465,7 +8735,7 @@ const replay = (
         report(
           item.identity,
           "UndeclaredNamespace",
-          `Type ${label} is in schema ${item.identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, item.identity.schema, `Type ${label}`),
         );
       }
       const key = tableKey(item.identity);
@@ -5534,7 +8804,7 @@ const replay = (
         : statement._tag === "CreateBaseType"
           ? (() => {
               const found = baseModel(statement, {
-                functions: () => [...functions.values(), ...externalFunctions],
+                functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                 shell: completes,
                 used: (fn) => uses.function(fn),
               });
@@ -5550,7 +8820,7 @@ const replay = (
             ? (() => {
                 const found = rangeModel(statement, {
                   collationProblem: (reference) => collationProblem(reference, collationScope),
-                  functions: () => [...functions.values(), ...externalFunctions],
+                  functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                   shell: completes,
                 });
                 return {
@@ -5598,7 +8868,7 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Type ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Type ${label}`),
         );
       }
       const key = tableKey(identity);
@@ -5829,7 +9099,7 @@ const replay = (
             statement,
             kind,
             {
-              functions: () => [...functions.values(), ...externalFunctions],
+              functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
               used: (fn) => uses.function(fn),
             },
           );
@@ -5853,8 +9123,11 @@ const replay = (
             comments: new Map(comments),
             functions: new Map(functions),
             indexes: new Map(indexes),
+            policies: new Map(policies),
             relations: new Map(relations),
+            rules: new Map(rules),
             sequences: new Map(sequences),
+            statistics: new Map(statistics),
             tableIndexes: new Map([...tableIndexes].map(([item, list]) => [item, [...list]])),
             triggers: new Map(triggers),
             types: new Map(types),
@@ -5875,6 +9148,9 @@ const replay = (
             restoreMap(functions, saved.functions);
             restoreMap(indexes, saved.indexes);
             restoreMap(relations, saved.relations);
+            restoreMap(policies, saved.policies);
+            restoreMap(statistics, saved.statistics);
+            restoreMap(rules, saved.rules);
             restoreMap(sequences, saved.sequences);
             restoreMap(tableIndexes, saved.tableIndexes);
             restoreMap(triggers, saved.triggers);
@@ -5914,7 +9190,7 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Collation ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Collation ${label}`),
         );
       }
       const made = collationModel(statement, collationScope);
@@ -6131,7 +9407,7 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Domain ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Domain ${label}`),
         );
       }
       const base = toDataType(statement.type);
@@ -6255,10 +9531,15 @@ const replay = (
     };
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
-    const comments = new Map<string, string>();
-    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [];
+    const comments = new Map<string, string>(from?.comments);
+    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [
+      ...(from?.unresolved ?? []),
+    ];
     const commentState = (): CommentState => ({
+      collations,
+      domains,
       enums,
+      eventTriggers,
       extensions,
       externalEnums: enumTypes.external,
       externalExtensions,
@@ -6267,8 +9548,11 @@ const replay = (
       functions,
       indexes,
       namespaces,
+      policies,
+      rules,
       schemas: enumTypes.namespaces,
       sequences,
+      statistics,
       tables: relations,
       triggers,
       types,
@@ -6290,10 +9574,46 @@ const replay = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
-      } else if (statement.text === undefined) {
-        comments.delete(resolution.slot);
-      } else {
-        comments.set(resolution.slot, statement.text);
+      } else if (!attachComment(resolution.slot, statement.text)) {
+        if (statement.text === undefined) {
+          comments.delete(resolution.slot);
+        } else {
+          comments.set(resolution.slot, statement.text);
+        }
+      }
+    };
+    /**
+     * Sets the comment of the objects that hold it themselves, so that it follows them through
+     * renames and moves and goes with them when they are dropped; `false` for any other slot.
+     */
+    const attachComment = (slot: string, text: string | undefined): boolean => {
+      const [kind, key, name] = JSON.parse(slot) as [string, string, string?];
+      const set = <T extends { readonly comment?: string }>(item: T): T => {
+        const { comment: _, ...rest } = item;
+        return (text === undefined ? rest : { ...rest, comment: text }) as T;
+      };
+      const update = <T extends { readonly comment?: string }>(map: Map<string, T>) => {
+        map.set(key, set(map.get(key)!));
+        return true;
+      };
+      switch (kind) {
+        case "collation":
+          return update(collations);
+        case "domain":
+          return update(domains);
+        case "domainConstraint":
+          domains.set(key, withConstraintComment(domains.get(key)!, name!, text));
+          return true;
+        case "eventTrigger":
+          return update(eventTriggers);
+        case "policy":
+          return update(policies);
+        case "rule":
+          return update(rules);
+        case "statistics":
+          return update(statistics);
+        default:
+          return false;
       }
     };
     /** Tells an object that is declared after its comment from one that is not declared. */
@@ -6312,7 +9632,16 @@ const replay = (
       }
     };
     // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
-    const temporaries: Temporaries = new Map();
+    const temporaries: Temporaries = new Map(from?.temporaries);
+    const temporarySequences: TemporarySequences = new Map(from?.temporarySequences);
+    /** A temporary sequence goes with the temporary table that owns it. */
+    const dropOwnedTemporarySequences = () => {
+      for (const [name, { owner }] of temporarySequences) {
+        if (owner !== undefined && !temporaries.has(owner.table)) {
+          temporarySequences.delete(name);
+        }
+      }
+    };
     const createTemporaryTable = (statement: CreateTemporaryTable) => {
       const identity = relationIdentity(
         statement.table.schema ?? temporarySchema,
@@ -6422,7 +9751,7 @@ const replay = (
         }
         seen.add(name);
       }
-      if (temporaries.has(definition.name)) {
+      if (temporaries.has(definition.name) || temporarySequences.has(definition.name)) {
         report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
         return;
       }
@@ -6434,6 +9763,18 @@ const replay = (
         (item) => temporaryOf(temporaries, item.schema, item.name) !== undefined,
       );
       const rest = statement.tables.filter((item) => !temporary.includes(item));
+      const temporaryView = temporary.find(
+        (item) => temporaryOf(temporaries, item.schema, item.name)?.view === true,
+      );
+      if (temporaryView !== undefined) {
+        const target = relationIdentity(temporaryView.schema, temporaryView.name);
+        refused(
+          target,
+          `DROP TABLE ${statement.tables.map((item) => `${relationIdentity(item.schema, item.name).schema}.${item.name}`).join(", ")}`,
+          { code: "WrongObjectKind", reason: `"${temporaryView.name}" is not a table` },
+        );
+        return;
+      }
       const reported = diagnostics.length;
       if (rest.length) {
         dropTable({ ...statement, tables: rest });
@@ -6451,10 +9792,11 @@ const replay = (
           );
           temporaries.delete(item.name);
         }
+        dropOwnedTemporarySequences();
       }
     };
     /** What the data statements read and write, told at the end of the replay. */
-    const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
+    const dataFacts: DataFact[] = [...(from?.dataFacts ?? [])];
     /** The external uses of the tables a data statement, or one of its data-modifying CTEs, names. */
     const relate = (statement: DataStatement) => {
       const named =
@@ -6493,7 +9835,11 @@ const replay = (
         }
       }
     };
-    const data = (statement: DataStatement, position: number) => {
+    /**
+     * A data statement. `runs` is false for one that does not run its query (`CREATE TABLE … AS …
+     * WITH NO DATA`), which PostgreSQL lets read a view without data.
+     */
+    const data = (statement: DataStatement, position: number, runs = true) => {
       relate(statement);
       const { facts, refusals } = resolveDataStatement(
         structure,
@@ -6504,7 +9850,73 @@ const replay = (
       for (const { identity, refusal, verb } of refusals) {
         refused(identity, verb, refusal);
       }
-      dataFacts.push({ facts, position, statement: statements[position]! });
+      const rewritten = refusals.length === 0 ? ruleRewriteRefusal(statement) : undefined;
+      if (rewritten !== undefined) {
+        const identity = statementIdentity(statement);
+        refused(
+          identity,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
+          rewritten,
+        );
+      }
+      dataFacts.push({
+        facts: rewrittenFacts(structure, temporaries, statement, facts),
+        position,
+        statement: statements[position]!,
+      });
+      if (refusals.length === 0 && runs) {
+        const identity = statementIdentity(statement);
+        readUnpopulated(
+          statement._tag === "RefreshMaterializedView"
+            ? statement.withData === false
+              ? undefined
+              : views.get(tableKey(identity))?.query
+            : qualified(statement, temporaries),
+          identity,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
+        );
+      }
+    };
+    /** Reports the read of a materialized view replay knows unpopulated (ADR 0061 Decision 5.3). */
+    const readUnpopulated = (node: unknown, identity: TableIdentity, verb: string): boolean => {
+      const read = unpopulatedRead(structure, node);
+      if (read !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${notPopulated(read.name)}`);
+      }
+      return read !== undefined;
+    };
+    /**
+     * `REFRESH MATERIALIZED VIEW` (ADR 0061 Decisions 5.3 to 5.5): the names and the reads of the
+     * stored query as for a data statement, the `CONCURRENTLY` preconditions, then the population.
+     */
+    const refresh = (statement: RefreshMaterializedView, position: number) => {
+      const reported = diagnostics.length;
+      data(statement, position);
+      if (diagnostics.length > reported) {
+        return;
+      }
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      if (statement.concurrently === true) {
+        const refusal = concurrentlyRefusal(structure, key, identity);
+        if (refusal !== undefined) {
+          refused(
+            identity,
+            `REFRESH MATERIALIZED VIEW CONCURRENTLY ${identity.schema}.${identity.name}`,
+            refusal,
+          );
+          return;
+        }
+      }
+      if (statement.withData === false) {
+        unpopulated.add(key);
+      } else {
+        unpopulated.delete(key);
+      }
     };
     /**
      * `PREPARE` (ADR 0053 Decision 5): the names of the statement are checked as at its own run,
@@ -6579,8 +9991,29 @@ const replay = (
       ...(collations.size ? { collations: [...collations.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
-      ...(views.size ? { views: [...views.values()] } : {}),
+      ...(views.size
+        ? {
+            views: [...views].map(([key, view]) => {
+              const items = tableIndexes.get(key);
+              return items === undefined
+                ? view
+                : {
+                    ...view,
+                    options: {
+                      ...view.options,
+                      [viewIndexesOption]: items as unknown as SchemaValue,
+                    },
+                  };
+            }),
+          }
+        : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
+      ...(rules.size ? { rules: [...rules.values()].sort(byRule) } : {}),
+      ...(policies.size ? { policies: [...policies.values()].sort(byPolicy) } : {}),
+      ...(statistics.size ? { statistics: [...statistics.values()].sort(byStatistics) } : {}),
+      ...(eventTriggers.size
+        ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
+        : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
       externalTables.length ||
@@ -6637,14 +10070,18 @@ const replay = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Table ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       // The query's names are checked as a top-level query's are.
       const reported = diagnostics.length;
       const reading: QueryStatement = { _tag: "QueryStatement", query };
       if (statement.noData === true) {
-        data(reading, position);
+        data(reading, position, false);
       } else {
         for (const { identity: at, refusal, verb } of resolveDataStatement(
           structure,
@@ -6659,6 +10096,9 @@ const replay = (
       }
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
+      if (statement.noData !== true && readUnpopulated(source, identity, label)) {
+        return;
+      }
       const analysis = analysed(source);
       for (const found of analysis.problems) {
         report(identity, found.code, `${label} ${found.message}`);
@@ -6774,12 +10214,15 @@ const replay = (
       }
     };
     // The statement that declares each table and view, for the checks made on the whole document.
-    const origin = new Map<string, number>();
+    const origin = new Map<string, number>(from?.origin);
     // Every external enum and table of the document, which resolve in any order.
-    const documentEnums = [...externalTypes.values()];
-    const documentTables = statements.flatMap((statement) =>
-      statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
-    );
+    const documentEnums = [...(from?.documentEnums ?? externalTypes.values())];
+    const documentTables = [
+      ...(from?.documentTables ??
+        statements.flatMap((statement) =>
+          statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
+        )),
+    ];
     const seed = seedExternals(
       options.externals,
       statements,
@@ -6798,17 +10241,31 @@ const replay = (
       declaredExternalTables: externalTables,
       domains,
       enums,
+      eventTriggers,
       externalEnums: documentEnums,
       externalTables: documentTables,
       functions,
       indexes,
+      policies,
       relations,
+      rules,
       sequences,
+      statistics,
       tableIndexes,
       triggers,
       types,
+      unpopulated,
       views,
     };
+    // Whether any object is a member of an extension, so that the statements are checked for losing one.
+    let membersSeen =
+      listMembers({
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        namespaces,
+      }).length > 0;
     const uses = externalUses(
       statements,
       {
@@ -6828,7 +10285,7 @@ const replay = (
     };
     // ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction, in a
     // document that has a BEGIN … COMMIT envelope (`envelopes`, computed above the walk).
-    const addedLabels = new Set<string>();
+    const addedLabels = new Set<string>(from?.addedLabels);
     const transactionRules = (statement: Statement, position: number) => {
       const envelope = envelopes.get(documentOf(position));
       if (envelope === undefined) {
@@ -6847,6 +10304,7 @@ const replay = (
         statement._tag === "LockTable" ||
         statement._tag === "Merge" ||
         statement._tag === "QueryStatement" ||
+        statement._tag === "RefreshMaterializedView" ||
         statement._tag === "SequencePositionCopy"
       ) {
         const identity = statementIdentity(statement);
@@ -6868,6 +10326,7 @@ const replay = (
           addedLabels.size > 0 &&
           statement._tag !== "Truncate" &&
           statement._tag !== "LockTable" &&
+          statement._tag !== "RefreshMaterializedView" &&
           statement._tag !== "SequencePositionCopy"
         ) {
           const used = new Set<string>();
@@ -6917,6 +10376,9 @@ const replay = (
       }
     };
     const replayState: ReplayState = {
+      collations,
+      extensions: { external: externalExtensions, managed: extensions },
+      namespaces,
       resolve: (item) =>
         resolveUserTypes(
           resolveExtensionTypes(item, extensionScope).statement,
@@ -6927,6 +10389,9 @@ const replay = (
       temporaries,
     };
     for (const [position, written] of statements.entries()) {
+      if (position < (control.resume?.from ?? 0)) {
+        continue;
+      }
       seed.sync();
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
@@ -6968,7 +10433,10 @@ const replay = (
         continue;
       }
       // Where PostgreSQL refuses an aggregate or a window call (ADR 0057 Decision 2).
-      const misplaced = callPlacementProblem(statement);
+      const misplaced = callPlacementProblem(
+        statement,
+        [...functions.values()].filter(isAggregate),
+      );
       if (misplaced !== undefined) {
         report(statementIdentity(statement), "IncompatibleChange", misplaced);
         locate(before, position);
@@ -6997,11 +10465,20 @@ const replay = (
         continue;
       }
       const applied = onStatement?.(position, statement, replayState);
+      // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
+      // the statement and checked after it.
+      const memberView = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const held =
+        membersSeen && statement._tag !== "AlterExtensionMember"
+          ? listMembers(memberView)
+          : undefined;
+      const undo = held === undefined ? undefined : saved(memberView);
       switch (statement._tag) {
         case "Begin":
           break;
         case "Commit":
           endTransaction(temporaries);
+          dropOwnedTemporarySequences();
           break;
         case "CreateTemporaryTable":
           createTemporaryTable(statement);
@@ -7018,6 +10495,9 @@ const replay = (
         case "Truncate":
           data(statement, position);
           break;
+        case "RefreshMaterializedView":
+          refresh(statement, position);
+          break;
         case "Prepare":
           prepared(statement);
           break;
@@ -7030,6 +10510,16 @@ const replay = (
             commentOn(statement);
           }
           break;
+        case "AlterFunction":
+        case "AlterFunctionDependsOn":
+        case "AlterFunctionOwner":
+        case "AlterFunctionRename":
+        case "AlterFunctionSetSchema":
+          // A signature type that does not resolve is reported above.
+          if (!extended.problems.length && !problems.length) {
+            alterFunction(statement);
+          }
+          break;
         case "DropFunction":
           if (!extended.problems.length && !problems.length) {
             dropFunction(statement);
@@ -7039,8 +10529,14 @@ const replay = (
           dropSequence(statement);
           break;
         case "DropSchema":
-          dropSchema(statement);
+          dropSchema(statement, position);
           break;
+        case "AlterSchemaOwner":
+        case "AlterSchemaRename":
+          alterSchema(statement);
+          break;
+        case "AlterExtensionMember":
+        case "AlterExtensionSetSchema":
         case "AlterExtensionUpdate":
         case "DropExtension":
           changeExtension(statement, position);
@@ -7070,7 +10566,7 @@ const replay = (
         case "DeclareExternalType":
           declareExternalType(statement);
           break;
-        case "AlterSequence":
+        case "AlterSequenceOwner":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
         case "AlterSequenceSetPersistence":
@@ -7092,6 +10588,10 @@ const replay = (
         case "AlterIndexMoveAll":
           moveAllIndexes(structure, statement);
           break;
+        case "AlterTriggerDependsOn":
+        case "AlterTriggerRename":
+          alterTrigger(statement);
+          break;
         case "DropTable":
           dropAnyTable(statement);
           break;
@@ -7099,6 +10599,18 @@ const replay = (
         case "DropTrigger":
         case "DropView":
           dropObject(statement);
+          break;
+        case "AlterView":
+          alterView(statement);
+          break;
+        case "AlterMaterializedView":
+          alterMaterializedView(statement);
+          break;
+        case "AlterMaterializedViewDependsOn":
+          dependMaterializedView(statement);
+          break;
+        case "AlterMaterializedViewMoveAll":
+          moveAllMaterializedViews(statement);
           break;
         case "CreateSchema":
           createSchema(statement);
@@ -7109,6 +10621,9 @@ const replay = (
         case "DeclareExternalExtension":
           externalExtensions.push(declaredExtension(statement));
           seed.shadowExtension(statement.name);
+          break;
+        case "CreateAggregate":
+          createAggregate(statement, position);
           break;
         case "CreateFunction":
           createFunction(statement, position);
@@ -7124,6 +10639,48 @@ const replay = (
           break;
         case "CreateTrigger":
           createTrigger(statement);
+          break;
+        case "CreatePolicy":
+          createPolicy(statement);
+          break;
+        case "AlterPolicyChange":
+        case "AlterPolicyRename":
+          alterPolicy(statement);
+          break;
+        case "DropPolicy":
+          dropPolicy(statement);
+          break;
+        case "CreateStatistics":
+          createStatistics(statement);
+          break;
+        case "AlterStatisticsOwner":
+        case "AlterStatisticsRename":
+        case "AlterStatisticsSetSchema":
+        case "AlterStatisticsSetTarget":
+          alterStatistics(statement);
+          break;
+        case "DropStatistics":
+          dropStatistics(statement);
+          break;
+        case "CreateRule":
+          createRule(statement);
+          break;
+        case "AlterRuleRename":
+          alterRule(statement);
+          break;
+        case "DropRule":
+          dropRule(statement);
+          break;
+        case "CreateEventTrigger":
+          createEventTrigger(statement);
+          break;
+        case "AlterEventTriggerOwner":
+        case "AlterEventTriggerRename":
+        case "AlterEventTriggerState":
+          alterEventTrigger(statement);
+          break;
+        case "DropEventTrigger":
+          dropEventTrigger(statement);
           break;
         case "CreateView":
           createView(statement);
@@ -7195,219 +10752,291 @@ const replay = (
         pruneTriggerClones(structure);
         adopting.clear();
       }
+      const lost = held === undefined ? undefined : lostMembers(held, memberView, statement);
+      if (lost?.refusal !== undefined) {
+        undo?.();
+        report(statementIdentity(statement), lost.refusal.code, lost.refusal.reason);
+      } else if (lost !== undefined && lost.extensions.length > 0) {
+        // A cascade that reached a member drops its extension with the other members (Decision 13.7).
+        const keys = keysBefore();
+        const refusal = dropExtensions(memberView, {
+          cascade: true,
+          ...schemaDropper(memberView, (identity) => collationUsers(identity, declaredSchema())),
+          ifExists: false,
+          names: lost.extensions,
+        });
+        if (refusal !== undefined) {
+          undo?.();
+          refused(
+            statementIdentity(statement),
+            `${statement._tag}: the cascade reaches a member of extension ${lost.extensions.join(", ")}`,
+            refusal,
+          );
+        } else {
+          lost.extensions.forEach((name) => forgetExtension(name, position));
+          forgetDropped(keys, position);
+        }
+      }
       applied?.();
       locate(before, position);
     }
-    seed.sync();
-    // Requirements resolve against every declared extension, managed or external.
-    for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
-      // A seeded external causes no diagnostic by existing.
-      if (!seed.isSeeded(problem.extension)) {
-        report(extensionIdentity(problem.extension), problem.code, problem.message);
+    const copy = (): ReplayCopy => ({
+      addedLabels,
+      adopting,
+      anyEncoding,
+      collations,
+      comments,
+      dataFacts,
+      diagnostics,
+      documentEnums,
+      documentTables,
+      domains,
+      enums,
+      eventTriggers,
+      extensions,
+      externalEnums,
+      externalExtensions,
+      externalFunctions,
+      externalTables,
+      externalTypes,
+      failed,
+      functions,
+      indexes,
+      namespaces,
+      origin,
+      policies,
+      relations,
+      removedExtensions: [...extensionPositions(statements).keys()].filter(
+        (name) => !declaredExtensions.has(name),
+      ),
+      removedTypes: enumTypes.removed,
+      rules,
+      sequences,
+      statistics,
+      tableIndexes,
+      temporaries,
+      temporarySequences,
+      triggers,
+      types,
+      unpopulated,
+      unresolved,
+      views,
+    });
+    const finish = (): Effect.Effect<DatabaseSchema, SchemaDiffError> => {
+      seed.sync();
+      // Requirements resolve against every declared extension, managed or external.
+      for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
+        // A seeded external causes no diagnostic by existing.
+        if (!seed.isSeeded(problem.extension)) {
+          report(extensionIdentity(problem.extension), problem.code, problem.message);
+        }
       }
-    }
-    /**
-     * Foreign key targets and view relations resolve against the whole document, in any order
-     * (ADR 0024 Decision 3). Of the column references inside view queries, only those PostgreSQL
-     * refuses with a reason are checked: `FOR … OF` and the FROM scopes (ADR 0054 Decision 3.2).
-     */
-    const resolveReferences = () => {
-      const targets = new Map(
-        [...externalTables, ...relations.values()].map((table) => [
-          tableKey(table.identity),
-          table,
-        ]),
-      );
-      for (const table of relations.values()) {
-        const label = `Table ${table.identity.schema}.${table.name}`;
-        for (const {
-          column,
-          onDelete,
-          onUpdate,
-          period,
-          referenced,
-          target,
-        } of foreignKeyReferences(table)) {
-          const name = `${target.schema}.${target.name}`;
-          const found = targets.get(tableKey(target));
-          if (
-            found !== undefined &&
-            table.options?.[unloggedOption] !== true &&
-            relations.get(tableKey(target))?.options?.[unloggedOption] === true
-          ) {
-            report(
-              table.identity,
-              "IncompatibleChange",
-              `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
-              column,
-              { table: target },
-            );
-          }
-          if (found === undefined) {
-            report(
-              table.identity,
-              "UndeclaredTable",
-              `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
-              column,
-              { table: target },
-            );
-            continue;
-          }
-          let absent = false;
-          for (const item of referenced) {
-            if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
-              absent = true;
+      /**
+       * Foreign key targets and view relations resolve against the whole document, in any order
+       * (ADR 0024 Decision 3). Of the column references inside view queries, only those PostgreSQL
+       * refuses with a reason are checked: `FOR … OF` and the FROM scopes (ADR 0054 Decision 3.2).
+       */
+      const resolveReferences = () => {
+        const targets = new Map(
+          [...externalTables, ...relations.values()].map((table) => [
+            tableKey(table.identity),
+            table,
+          ]),
+        );
+        for (const table of relations.values()) {
+          const label = `Table ${table.identity.schema}.${table.name}`;
+          for (const {
+            column,
+            onDelete,
+            onUpdate,
+            period,
+            referenced,
+            target,
+          } of foreignKeyReferences(table)) {
+            const name = `${target.schema}.${target.name}`;
+            const found = targets.get(tableKey(target));
+            if (
+              found !== undefined &&
+              table.options?.[unloggedOption] !== true &&
+              relations.get(tableKey(target))?.options?.[unloggedOption] === true
+            ) {
               report(
                 table.identity,
-                "UndeclaredColumn",
-                `${label} references column ${item} of ${name}, which the table does not declare`,
+                "IncompatibleChange",
+                `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
                 column,
-                { column: item, table: target },
+                { table: target },
+              );
+            }
+            if (found === undefined) {
+              report(
+                table.identity,
+                "UndeclaredTable",
+                `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
+                column,
+                { table: target },
+              );
+              continue;
+            }
+            let absent = false;
+            for (const item of referenced) {
+              if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+                absent = true;
+                report(
+                  table.identity,
+                  "UndeclaredColumn",
+                  `${label} references column ${item} of ${name}, which the table does not declare`,
+                  column,
+                  { column: item, table: target },
+                );
+              }
+            }
+            // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
+            const periodProblem = absent
+              ? undefined
+              : (periodReferenceProblem(
+                  found,
+                  target.name,
+                  referenced,
+                  period === true,
+                  primaryKeyColumns(found) !== undefined,
+                ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
+            if (periodProblem !== undefined) {
+              report(
+                table.identity,
+                periodProblem.code,
+                `${label}: ${periodProblem.message}`,
+                column,
+                { table: target },
               );
             }
           }
-          // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
-          const periodProblem = absent
-            ? undefined
-            : (periodReferenceProblem(
-                found,
-                target.name,
-                referenced,
-                period === true,
-                primaryKeyColumns(found) !== undefined,
-              ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
-          if (periodProblem !== undefined) {
-            report(
-              table.identity,
-              periodProblem.code,
-              `${label}: ${periodProblem.message}`,
-              column,
-              { table: target },
-            );
+        }
+        const documentColumns = columnsOf(structure);
+        const isView = (schema: string, name: string) => {
+          const found = views.get(tableKey({ name, schema }));
+          return found !== undefined && !isMaterialized(found);
+        };
+        for (const view of views.values()) {
+          for (const { code, column, reason } of unresolvedNames(
+            view.query,
+            () => true,
+            documentColumns,
+            { isView },
+          )) {
+            if (reason !== undefined) {
+              report(
+                view.identity,
+                code,
+                `View ${view.identity.schema}.${view.name}: ${reason}`,
+                column,
+              );
+            }
+          }
+          for (const relation of queryRelations(view.query)) {
+            const key = tableKey(relation);
+            if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
+              report(
+                view.identity,
+                "UndeclaredTable",
+                `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+                undefined,
+                { table: relation },
+              );
+            }
           }
         }
-      }
-      const documentColumns = columnsOf(structure);
-      const isView = (schema: string, name: string) => {
-        const found = views.get(tableKey({ name, schema }));
-        return found !== undefined && !isMaterialized(found);
       };
-      for (const view of views.values()) {
-        for (const { code, column, reason } of unresolvedNames(
-          view.query,
-          () => true,
-          documentColumns,
-          { isView },
-        )) {
-          if (reason !== undefined) {
-            report(
-              view.identity,
-              code,
-              `View ${view.identity.schema}.${view.name}: ${reason}`,
-              column,
-            );
-          }
-        }
-        for (const relation of queryRelations(view.query)) {
-          const key = tableKey(relation);
-          if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
-            report(
-              view.identity,
-              "UndeclaredTable",
-              `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
-              undefined,
-              { table: relation },
-            );
-          }
-        }
+      explainUnresolvedComments();
+      resolveReferences();
+      checkConstraintTriggers();
+      const external = new Set(
+        externalTables
+          .filter((table) => !seed.isSeeded(table))
+          .map((table) => tableKey(table.identity)),
+      );
+      /** What holds the name of a row type among the tables, views and external tables. */
+      const rowTypeHolder = (key: string): string | undefined =>
+        relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "a materialized view"
+              : "a view"
+            : external.has(key)
+              ? "an external table"
+              : undefined;
+      enumCollisions(
+        [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
+        rowTypeHolder,
+        [...extensions, ...externalExtensions],
+      ).forEach(reportEnum);
+      rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
+      domainCollisions([...domains.values()], (key) =>
+        sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+      ).forEach(reportEnum);
+      typeCollisions([...types.values()], (key) =>
+        sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+      ).forEach(reportEnum);
+      // Casts keep their type names while the statements are read; the model holds enum values.
+      const declarations = declaredSchema();
+      const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
+      for (const { column, identity, message } of unknownEnumValues(database)) {
+        report(identity, "UnknownEnumValue", message, column);
       }
-    };
-    explainUnresolvedComments();
-    resolveReferences();
-    checkConstraintTriggers();
-    const external = new Set(
-      externalTables
-        .filter((table) => !seed.isSeeded(table))
-        .map((table) => tableKey(table.identity)),
-    );
-    /** What holds the name of a row type among the tables, views and external tables. */
-    const rowTypeHolder = (key: string): string | undefined =>
-      relations.has(key)
-        ? "a table"
-        : views.has(key)
-          ? isMaterialized(views.get(key)!)
-            ? "a materialized view"
-            : "a view"
-          : external.has(key)
-            ? "an external table"
-            : undefined;
-    enumCollisions(
-      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
-      rowTypeHolder,
-      [...extensions, ...externalExtensions],
-    ).forEach(reportEnum);
-    rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
-    domainCollisions([...domains.values()], (key) =>
-      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
-    ).forEach(reportEnum);
-    typeCollisions([...types.values()], (key) =>
-      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
-    ).forEach(reportEnum);
-    // Casts keep their type names while the statements are read; the model holds enum values.
-    const declarations = declaredSchema();
-    const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
-    for (const { column, identity, message } of unknownEnumValues(database)) {
-      report(identity, "UnknownEnumValue", message, column);
-    }
-    // Undeclared namespaces are reported above, in statement order.
-    diagnostics.push(
-      ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
-    );
-    const located = diagnostics.map((item) => {
-      const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
-      return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
-    });
-    const told = options.onDataStatement;
-    const tell = Effect.forEach(
-      told === undefined ? [] : dataFacts,
-      ({ facts, position, statement }) =>
-        Effect.gen(function* () {
-          const print = yield* grammar.statement.encode(statement);
-          const where = "where" in statement ? statement.where : undefined;
-          told?.({
-            ...facts,
-            ...statementLocation(statements, position),
-            print,
-            ...(where === undefined ? {} : { condition: yield* grammar.expression.encode(where) }),
-          });
-        }).pipe(
-          Effect.mapError(
-            ({ message }) =>
-              new SchemaDiffError({
-                diagnostics: [
-                  ...located,
-                  {
-                    code: "UnwritableStatement",
-                    message,
-                    side,
-                    table: statementIdentity(statement),
-                    ...statementLocation(statements, position),
-                  },
-                ],
-              }),
+      // Undeclared namespaces are reported above, in statement order.
+      diagnostics.push(
+        ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
+      );
+      const located = diagnostics.map((item) => {
+        const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
+        return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
+      });
+      const told = options.onDataStatement;
+      const tell = Effect.forEach(
+        told === undefined ? [] : dataFacts,
+        ({ facts, position, statement }) =>
+          Effect.gen(function* () {
+            const print = yield* grammar.statement.encode(statement);
+            const where = "where" in statement ? statement.where : undefined;
+            told?.({
+              ...facts,
+              ...statementLocation(statements, position),
+              print,
+              ...(where === undefined
+                ? {}
+                : { condition: yield* grammar.expression.encode(where) }),
+            });
+          }).pipe(
+            Effect.mapError(
+              ({ message }) =>
+                new SchemaDiffError({
+                  diagnostics: [
+                    ...located,
+                    {
+                      code: "UnwritableStatement",
+                      message,
+                      side,
+                      table: statementIdentity(statement),
+                      ...statementLocation(statements, position),
+                    },
+                  ],
+                }),
+            ),
           ),
-        ),
-      { discard: true },
-    );
-    return Effect.andThen(
-      tell,
-      located.length
-        ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
-        : Effect.sync(() => {
-            uses.report();
-            return database;
-          }),
-    );
+        { discard: true },
+      );
+      return Effect.andThen(
+        tell,
+        located.length
+          ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
+          : Effect.sync(() => {
+              uses.report();
+              return database;
+            }),
+      );
+    };
+    return Effect.succeed({ copy, finish, reported: diagnostics.length });
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
@@ -7420,6 +11049,9 @@ const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number =>
 
 const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
   compareCodePoints(functionKey(left), functionKey(right));
+
+const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger): number =>
+  compareCodePoints(left.name, right.name);
 
 const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number =>
   compareCodePoints(triggerKey(left), triggerKey(right));
@@ -7520,17 +11152,47 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     // Functions are written after the functions their argument defaults call.
     schemaValueEqual(
       [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
-      [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+      // The type of a `RETURN` body is derived by the replay: a model that does not carry it (a
+      // restored catalog definition) is equal to the one that does.
+      [...(restored.functions ?? [])].sort(byFunction).map((fn, at) => {
+        const { returnBodyType: _type, ...rest } = fn.definition;
+        const given = [...(model.functions ?? [])].sort(byFunction)[at];
+        return given === undefined ||
+          given.definition["returnBody"] === undefined ||
+          given.definition["returnBodyType"] !== undefined
+          ? fn
+          : { ...fn, definition: rest };
+      }) as unknown as SchemaValue,
     ) &&
     // A child is written after its parents, so the order of tables can differ.
     schemaValueEqual(
       [...model.tables].sort(byTable).map(comparable),
       [...restored.tables].sort(byTable).map(comparable),
     ) &&
+    // Event triggers are written by name.
+    schemaValueEqual(
+      [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
+      [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
       [...(restored.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
+    ) &&
+    // Policies are written by table and name.
+    schemaValueEqual(
+      [...(model.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
+      [...(restored.policies ?? [])].sort(byPolicy) as unknown as SchemaValue,
+    ) &&
+    // Statistics are written by schema and name.
+    schemaValueEqual(
+      [...(model.statistics ?? [])].sort(byStatistics) as unknown as SchemaValue,
+      [...(restored.statistics ?? [])].sort(byStatistics) as unknown as SchemaValue,
+    ) &&
+    // Rules are written by target and name.
+    schemaValueEqual(
+      [...(model.rules ?? [])].sort(byRule) as unknown as SchemaValue,
+      [...(restored.rules ?? [])].sort(byRule) as unknown as SchemaValue,
     ) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
@@ -7561,6 +11223,16 @@ export const fromDatabaseSchema = (
     const model = withoutDefaultComments(input);
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    const ruleWritten = yield* ruleStatements(model);
+    const policyWritten = yield* policyStatements(model);
+    const statisticsWritten = yield* statisticsStatements(model);
+    if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
+      return yield* refuse("Database model contains malformed event triggers");
+    }
+    const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
+    if ("error" in eventTriggerWritten) {
+      return yield* refuse(eventTriggerWritten.error);
     }
     if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
       return yield* refuse("Database model contains malformed sequences");
@@ -7608,6 +11280,7 @@ export const fromDatabaseSchema = (
     const schemaComment = ({ comment, name }: DatabaseNamespace) =>
       commentStatements(comment, () => ({ kind: "SCHEMA", name }));
     const extensions = yield* extensionStatements(model);
+    const memberWritten = yield* memberStatements(model);
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
     const domainsWritten = yield* domainStatements(
@@ -7710,9 +11383,11 @@ export const fromDatabaseSchema = (
     const sequences = yield* Effect.forEach(standalone, (item) =>
       Effect.map(sequenceSyntax(item, declared, true), (created) => {
         const persistence = sequencePersistenceSyntax(item);
+        const role = sequenceRoleSyntax(item);
         return [
           created,
           ...(persistence === undefined ? [] : [persistence]),
+          ...(role === undefined ? [] : [role]),
           ...sequenceComment(item),
         ];
       }),
@@ -7722,9 +11397,9 @@ export const fromDatabaseSchema = (
     const writtenFunctions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
       (item) =>
-        Effect.map(functionSyntax(item, declared), (created) => ({
+        Effect.map(routineSyntax(item, declared), (created) => ({
           late: lateKeys.has(functionKey(item)),
-          statements: [created, ...functionComments(item)],
+          statements: [created, ...functionOwner(item), ...functionComments(item)],
         })),
     );
     const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);
@@ -7808,21 +11483,41 @@ export const fromDatabaseSchema = (
         ];
       }),
     );
-    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
-      (item) => item !== undefined,
-    );
+    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax))
+      .filter((item) => item !== undefined)
+      .map(({ statement }) => statement);
     const viewGroups = yield* Effect.forEach(views, (view) =>
-      Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
+      Effect.gen(function* () {
+        const created = yield* viewSyntax(view, declared);
+        // The indexes of a materialized view follow it (ADR 0061 Decision 5.2).
+        return [
+          created,
+          ...(yield* viewIndexStatements(view)),
+          ...(yield* materializedPropertyStatements(view)),
+          ...viewDefaultStatements(view),
+          ...viewComments(view),
+        ];
+      }),
     );
-    const orderedTriggers = orderTriggers(model);
+    // The triggers `triggerStatements` writes: a clone on a partition is given by its parent.
+    const orderedTriggers = orderTriggers(model).filter((trigger) => !isTriggerClone(trigger));
     // The trigger states come last: they name the triggers and constraints written before.
     const triggerStates = yield* stateStatements(model);
     // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
       // `public` has no CREATE SCHEMA.
-      ...namespaceStatements.flatMap(({ created, namespace }) =>
-        created.length ? [] : schemaComment(namespace),
-      ),
+      // `public` has no owner clause in a `CREATE SCHEMA`: its owner is an `ALTER SCHEMA`.
+      ...namespaceStatements.flatMap(({ created, namespace }) => {
+        const owner = namespace.options[ownerOption];
+        return created.length
+          ? []
+          : [
+              ...(typeof owner === "string"
+                ? [{ _tag: "AlterSchemaOwner" as const, name: namespace.name, role: owner }]
+                : []),
+              ...schemaComment(namespace),
+            ];
+      }),
       ...namespaceStatements.flatMap(({ created, namespace }) =>
         created.length ? [...created, ...schemaComment(namespace)] : [],
       ),
@@ -7835,6 +11530,11 @@ export const fromDatabaseSchema = (
             )
           : []),
       ]),
+      // The default entry is not written, but a comment on it is.
+      ...commentStatements(model.extensions?.find(isDefaultExtension)?.comment, () => ({
+        kind: "EXTENSION",
+        name: defaultExtension.name,
+      })),
       ...collationList,
       ...enums.flatMap((statement) => {
         const item = model.enums!.find(
@@ -7889,7 +11589,20 @@ export const fromDatabaseSchema = (
           })),
         ];
       }),
+      ...triggerDependencies(model),
       ...triggerStates,
+      // Rules follow every relation, function and type they use (ADR 0061 Decision 11.1).
+      ...ruleWritten,
+      // Policies follow their table and every relation, function and type their expressions use.
+      ...policyWritten,
+      // Statistics follow their table and every function their expressions call.
+      ...statisticsWritten,
+      // Event triggers come last, after every function: they fire on the statements after them.
+      ...eventTriggerWritten.statements,
+      // The comments of the objects that carry theirs, once all of them are created.
+      ...objectComments(model),
+      // Members join their extension once the member and the extension exist (Decision 13.3).
+      ...memberWritten,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

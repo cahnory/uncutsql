@@ -1,5 +1,19 @@
-// Writes through views (ADR 0054 Decision 5.2), by PostgreSQL's rules: an `INSTEAD OF` trigger
-// writes, else an automatically updatable view writes its base table, else the write is refused.
+// Writes through views (ADR 0054 Decision 5.2, amended by ADR 0061 Decision 4), in PostgreSQL's
+// order (`RewriteQuery`, rewriteHandler.c), one view at a time:
+//
+// 1. Rules of the view rewrite the write first (ADR 0061 Decision 11, `model/rule-rewrite.ts`): an
+//    enabled unconditional `INSTEAD` rule for each operation replaces it (`Rule`); `ALSO` rules add
+//    their actions and leave the write to the next steps. A `MERGE` on a view with rules waits for
+//    PGO-09-5.
+// 2. Else an `INSTEAD OF` trigger for each operation writes.
+// 3. Else a view with a conditional `INSTEAD` rule is refused; an automatically updatable view
+//    writes the relation it selects from, which is a table or the next view, taken again from step
+//    1; anything else is refused.
+//
+// An automatic update checks the `WHERE` of the views with a check option, and of every view under
+// a `CASCADED` one, on each row it inserts or updates (`ViewLevel.checked`). An `INSERT` fills each
+// column it omits with the view column's default, then the default of the views under it, then the
+// base column's (`viewDefaults`).
 import { tableKey } from "@uncutsql/core";
 import type { DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
@@ -13,9 +27,10 @@ import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-funct
 import { dataTypeOf } from "./data-flow-values.ts";
 import { selectBody } from "./derived-tables.ts";
 import { returnsSet } from "./function-calls.ts";
+import { insteadRule } from "./rules.ts";
 import { namingColumn, systemColumns } from "./scopes.ts";
 import { externalTable } from "./temporary-tables.ts";
-import { isMaterialized } from "./views.ts";
+import { checkOptionKey, isMaterialized, viewDefaults } from "./views.ts";
 
 export type ViewOperation = "delete" | "insert" | "update";
 
@@ -31,6 +46,11 @@ export interface ViewOutput {
 
 /** One automatically updatable view on the way to the base table. */
 export interface ViewLevel {
+  /**
+   * Whether an inserted or updated row must satisfy this view's `WHERE` (44000 otherwise): the
+   * view has a check option, or a view above it has a `CASCADED` one (ADR 0061 Decision 4.2).
+   */
+  readonly checked?: true;
   readonly from: TableReference;
   readonly identity: TableIdentity;
   /** The names `from` exposes, its alias column list applied. */
@@ -40,6 +60,8 @@ export interface ViewLevel {
 }
 
 export type ViewPath =
+  /** `on` is the view whose unconditional `INSTEAD` rules replace the write. */
+  | { readonly _tag: "Rule"; readonly on: TableIdentity }
   /** `on` is the view whose `INSTEAD OF` trigger writes. */
   | { readonly _tag: "Trigger"; readonly on: TableIdentity }
   | { readonly _tag: "Refused"; readonly refusal: Refusal }
@@ -150,7 +172,7 @@ const plainColumns = (columns: readonly SelectColumn[]): readonly ResultColumn[]
 
 /** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
 const outputsOf = (
-  view: DatabaseView,
+  view: Pick<DatabaseView, "columns">,
   columns: readonly ResultColumn[],
   from: TableReference,
   names: readonly string[],
@@ -235,7 +257,9 @@ const viewNames = (
 /**
  * Where a write of the columns `written` of a view goes. `operations` are the write of the
  * statement, or with `merge` the actions of a `MERGE` in clause order. `columnsOf` reads the names
- * of a relation the view selects from.
+ * of a relation the view selects from. `inserts` are the columns each `INSERT` lists, when known:
+ * the view defaults of the others are written too. `cascaded` says a view above has a `CASCADED`
+ * check option.
  */
 export const viewPath = (
   state: Structure,
@@ -244,9 +268,16 @@ export const viewPath = (
   operations: readonly ViewOperation[],
   written: readonly string[],
   merge: boolean,
+  {
+    cascaded = false,
+    inserts = [],
+  }: { readonly cascaded?: boolean; readonly inserts?: readonly (readonly string[])[] } = {},
 ): ViewPath => {
   const key = tableKey(identity);
   const view = state.views.get(key)!;
+  if (!merge && operations.every((operation) => insteadRule(state.rules, identity, operation))) {
+    return { _tag: "Rule", on: identity };
+  }
   const triggered = new Set(
     [...state.triggers.values()].flatMap(({ definition, target }) => {
       const { events, timing } = definition as {
@@ -265,6 +296,10 @@ export const viewPath = (
     _tag: "Refused",
     refusal: viewRefusal(missing, identity.name, detail, merge),
   });
+  // Without an unconditional `INSTEAD` rule or a trigger, a conditional one forbids the update.
+  if (!merge && insteadRule(state.rules, identity, missing, true)) {
+    return refused("Views with conditional DO INSTEAD rules are not automatically updatable.");
+  }
   const detail = notUpdatable(state, query);
   if (detail !== undefined) {
     return refused(detail);
@@ -284,8 +319,17 @@ export const viewPath = (
     from.columnAliases,
   );
   const outputs = outputsOf(view, plainColumns(core.columns), from, names, table);
+  // An `INSERT` fills each column it omits that has a view default (`rewriteTargetListIU`), so the
+  // view writes that column too: one that is not a column of the relation is refused.
+  const defaults = viewDefaults(view);
+  const lists = inserts.map((list) => [
+    ...list,
+    ...outputs.flatMap(({ name }) =>
+      defaults[name] !== undefined && !list.includes(name) ? [name] : [],
+    ),
+  ]);
   const positions: number[] = [];
-  for (const column of written) {
+  for (const column of new Set([...written, ...lists.flat()])) {
     const found = outputs.find((output) => output.name === column);
     if (found?.at === undefined) {
       return {
@@ -301,7 +345,12 @@ export const viewPath = (
     }
     positions.push(found.at);
   }
+  // `rewriteTargetView`: a `DELETE` checks nothing.
+  const option = isRecord(view.options) ? view.options[checkOptionKey] : undefined;
+  const checked =
+    operations.some((operation) => operation !== "delete") && (option !== undefined || cascaded);
   const level: ViewLevel = {
+    ...(checked ? { checked: true as const } : {}),
     from,
     identity,
     names,
@@ -317,6 +366,7 @@ export const viewPath = (
     };
   }
   const columns = viewNames(state, columnsOf, base) ?? [];
+  const lower = (name: string) => columns[outputs.find((output) => output.name === name)!.at!]!;
   const next = viewPath(
     state,
     columnsOf,
@@ -324,8 +374,58 @@ export const viewPath = (
     operations,
     positions.map((at) => columns[at]!),
     merge,
+    {
+      cascaded: cascaded || option === "cascaded",
+      inserts: lists.map((list) => list.map(lower)),
+    },
   );
   return next._tag === "Table" ? { ...next, levels: [level, ...next.levels] } : next;
+};
+
+/**
+ * Why `WITH CHECK OPTION` is refused on a view over `query`, in PostgreSQL's words (0A000, the
+ * hint of `view_query_is_auto_updatable` with `check_cols`): the query is not automatically
+ * updatable, or no output is a column of its relation. `undefined` when it is, or when the relation
+ * is not known yet. `temporary` reads the temporary table a name holds.
+ */
+export const checkOptionRefusal = (
+  state: Structure,
+  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
+  temporary: (schema: string, name: string) => DatabaseTable | undefined,
+  columns: readonly string[] | undefined,
+  query: Query,
+): string | undefined => {
+  const detail = notUpdatable(state, query);
+  if (detail !== undefined) {
+    return detail;
+  }
+  const core = selectBody(query)!;
+  const from = core.from as TableReference;
+  const { base, table: known } = baseOf(state, from);
+  const table = known ?? temporary(base.schema!, base.name);
+  const below = table === undefined ? state.views.get(tableKey(base)) : undefined;
+  if (below !== undefined && isMaterialized(below)) {
+    return single;
+  }
+  const names =
+    table === undefined
+      ? below === undefined
+        ? undefined
+        : viewNames(state, columnsOf, base)
+      : table.columns.map((column) => column.name);
+  if (names === undefined) {
+    return undefined;
+  }
+  const outputs = outputsOf(
+    columns === undefined ? {} : { columns },
+    plainColumns(core.columns),
+    from,
+    renamed(names, from.columnAliases),
+    table,
+  );
+  return outputs.some((output) => output.at !== undefined)
+    ? undefined
+    : "Views that have no updatable columns are not automatically updatable.";
 };
 
 /**

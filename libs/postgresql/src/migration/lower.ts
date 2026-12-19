@@ -1,7 +1,15 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import {
+  functionKey,
+  policyKey,
+  ruleKey,
+  schemaValueEqual,
+  statisticsKey,
+  tableKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -26,10 +34,12 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
+import { aggregateRefusals, aggregateSignatureOf, routineSyntax } from "../model/aggregates.ts";
 import { indexUsesColumn, keyUsesColumn, plainIndexProperties } from "../model/alter-index.ts";
 import { ownerKey } from "../model/alter-types.ts";
 import {
@@ -45,19 +55,26 @@ import { dependencyOrder, referencedTypes } from "../model/domains.ts";
 import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
-import { orderExtensions } from "../model/extensions/declarations.ts";
+import { defaultExtension, orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
+import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
-  functionSyntax,
+  isAggregate,
+  isProcedure,
   isProperties,
   lateFunctionKeys,
   orderFunctions,
   replaceableInPlace,
   typeSyntax,
 } from "../model/functions.ts";
-import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
+import {
+  defaultNamespace,
+  isPredefined,
+  ownerOption,
+  predefinedOption,
+} from "../model/identity.ts";
 import {
   attachedToOption,
   includeOption,
@@ -67,6 +84,7 @@ import {
 } from "../model/indexes.ts";
 import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
+import { materializedPropertyStatements } from "../model/materialized-views.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
@@ -93,7 +111,13 @@ import {
 } from "../model/triggers.ts";
 import { ofTypeOf } from "../model/typed-tables.ts";
 import { createTypeStatements, ownerOf } from "../model/types.ts";
-import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
+import { viewIndexes } from "../model/view-indexes.ts";
+import {
+  isMaterialized,
+  rewriteReferences,
+  viewDefaultStatements,
+  viewSyntax,
+} from "../model/views.ts";
 import {
   applyRenames,
   identitySequence,
@@ -132,6 +156,9 @@ import {
   usesEnum,
 } from "./enum-changes.ts";
 import type { RebuiltEnum } from "./enum-changes.ts";
+import { eventTriggerOperations } from "./event-triggers.ts";
+import { planMembers } from "./extension-members.ts";
+import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
   isKeyConstraint,
@@ -180,11 +207,18 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { policyOperations } from "./policies.ts";
+import { ruleOperations } from "./rules.ts";
+import { schemaRename } from "./schema-renames.ts";
+import { statisticsOperations } from "./statistics.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
+import { materializedChanges, viewInPlace } from "./view-changes.ts";
+import type { MaterializedStatement } from "./view-changes.ts";
+import type { ViewInPlace } from "./view-changes.ts";
 
 /*
  * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
@@ -221,15 +255,20 @@ export const viewReferences = (view: DatabaseView): readonly TableIdentity[] => 
   return [...found.values()];
 };
 
-/** Whether a namespace has a catalog or an option other than `postgresql:predefined`. */
+/** Whether a namespace has a catalog or an option other than `postgresql:predefined` and the owner. */
 const unsupportedNamespace = (namespace: DatabaseNamespace): boolean =>
   namespace.identity.catalog !== undefined ||
   Object.entries(namespace.options ?? {}).some(
-    ([key, value]) => key !== predefinedOption || value !== true,
+    ([key, value]) =>
+      !(key === predefinedOption && value === true) &&
+      !(key === ownerOption && typeof value === "string"),
   );
 
-const isPredefined = (namespace: DatabaseNamespace): boolean =>
-  predefinedNamespaces.includes(namespace.name) || namespace.options?.[predefinedOption] === true;
+/** The owner a namespace records, or `undefined` for the running role. */
+const namespaceOwner = (namespace: DatabaseNamespace): string | undefined => {
+  const role = namespace.options?.[ownerOption];
+  return typeof role === "string" ? role : undefined;
+};
 
 const withName = (item: Constraint, derive: () => string): Constraint =>
   typeof item.properties["name"] === "string"
@@ -419,6 +458,12 @@ const sequenceOwnerDiagnostics = (
 const sequenceUnlogged = (sequence: DatabaseSequence): boolean =>
   (sequence.definition as { readonly unlogged?: unknown })["unlogged"] === true;
 
+/** The role a sequence model records as its owner (Decision 2.5), or `undefined`. */
+const sequenceRole = (sequence: DatabaseSequence): string | undefined => {
+  const role = (sequence.definition as { readonly [key: string]: unknown })[ownerOption];
+  return typeof role === "string" ? role : undefined;
+};
+
 /** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
 const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
   identitySequence(definition, { name: String(definition["dataType"]) });
@@ -519,38 +564,41 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
 
 /**
  * The `UnsupportedFunction` diagnostics of a JSON-restored function outside ADR 0023 Decision 3:
- * another language, a type outside the subset, or a configuration other than `search_path`.
+ * another language, a type outside the subset, or a configuration parameter PostgreSQL refuses.
  */
 const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
   const problems: string[] = [];
   const language = fn.definition["language"];
-  if (language !== "sql" && language !== "plpgsql") {
-    problems.push(
-      `is written in language ${JSON.stringify(language ?? null)}, which the PostgreSQL model does not support; write it in sql or plpgsql`,
-    );
+  // An aggregate has no language, result or settings of its own: its arguments are what is checked.
+  if (!isAggregate(fn) && (typeof language !== "string" || language === "")) {
+    problems.push("has no language");
   }
   const returns = fn.definition["returns"];
-  const resultTypes = isProperties(returns)
-    ? Array.isArray(returns["table"])
-      ? returns["table"].map((column) => (isProperties(column) ? column["type"] : null))
-      : [returns["type"]]
-    : [];
+  const resultTypes = isAggregate(fn)
+    ? []
+    : isProperties(returns)
+      ? Array.isArray(returns["table"])
+        ? returns["table"].map((column) => (isProperties(column) ? column["type"] : null))
+        : [returns["type"]]
+      : [];
   const argumentTypes = argumentsOf(fn).map((argument) => argument["type"]);
-  const special = (type: SchemaValue | undefined) =>
-    isProperties(type) && ["record", "trigger", "void"].includes(String(type["name"]));
   if (
     resultTypes.some((type) => typeSyntax(type) === undefined) ||
-    argumentTypes.some((type) => typeSyntax(type) === undefined || special(type))
+    argumentTypes.some((type) => typeSyntax(type) === undefined)
   ) {
     problems.push("uses a type outside the PostgreSQL subset; use a supported type");
   }
-  const configuration = fn.definition["configuration"];
+  const configuration = fn.definition["set"];
   if (
     configuration !== undefined &&
     (!isProperties(configuration) ||
-      Object.keys(configuration).some((key) => key !== "search_path"))
+      Object.entries(configuration).some(
+        ([name, value]) =>
+          !("name" in resolveSetting(name)) ||
+          (typeof value !== "string" && !(isProperties(value) && value["fromCurrent"] === true)),
+      ))
   ) {
-    problems.push("sets a configuration parameter other than search_path; remove the setting");
+    problems.push("sets a configuration parameter PostgreSQL does not accept; remove the setting");
   }
   return problems.map((problem) => ({
     code: "UnsupportedFunction" as const,
@@ -562,7 +610,13 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
 /** Whether a change can change what the function returns: anything but cost, rows or parallel. */
 export const changesResults = (before: DatabaseFunction, after: DatabaseFunction): boolean => {
   const behavior = (fn: DatabaseFunction) => {
-    const { cost: _cost, parallel: _parallel, rows: _rows, ...rest } = fn.definition;
+    const {
+      cost: _cost,
+      [ownerOption]: _owner,
+      parallel: _parallel,
+      rows: _rows,
+      ...rest
+    } = fn.definition;
     return rest;
   };
   return !schemaValueEqual(behavior(before), behavior(after));
@@ -571,20 +625,50 @@ export const changesResults = (before: DatabaseFunction, after: DatabaseFunction
 /** The `DROP FUNCTION` name and input types of a function. */
 const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignature, EncodeError> =>
   Effect.gen(function* () {
+    if (isAggregate(fn)) {
+      return {
+        aggregate: yield* aggregateSignatureOf(fn),
+        identity: resolvedIdentity(fn.identity),
+        types: [],
+      };
+    }
     const types: TypeName[] = [];
     for (const entry of fn.signature) {
       const type = fromDataType(entry);
-      if (Result.isFailure(type)) {
+      // A pseudo-type (`internal`, `anyelement`) is no data type: the subset writes it as it is.
+      const written = Result.isFailure(type) ? typeSyntax(entry) : type.success;
+      if (written === undefined) {
         return yield* Effect.fail(
           new EncodeError({
-            message: `Function ${functionText(fn)}: ${type.failure.message}`,
+            message: `Function ${functionText(fn)}: ${Result.isFailure(type) ? type.failure.message : "unsupported type"}`,
           }),
         );
       }
-      types.push(type.success);
+      types.push(written as TypeName);
     }
-    return { identity: resolvedIdentity(fn.identity), types };
+    return {
+      identity: resolvedIdentity(fn.identity),
+      ...(isProcedure(fn) ? { procedure: true as const } : {}),
+      types,
+    };
   });
+
+/** A move of an extension the catalog marks not relocatable is refused (ADR 0061 Decision 13.4). */
+export const extensionMoveDiagnostics = (
+  procedure: Extract<MigrationProcedure, { readonly _tag: "MoveExtension" }>,
+  lookup: (name: string) => ExtensionEntry | undefined = extensionByName,
+): readonly MigrationDiagnostic[] => {
+  const { name, schema = defaultNamespace } = procedure.before;
+  return lookup(name)?.relocatable === false
+    ? [
+        {
+          code: "UnsupportedExtensionChange",
+          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
+          table: { name, schema },
+        },
+      ]
+    : [];
+};
 
 /**
  * The extension operations of ADR 0026 Decision 5: `ensure` (creates and version updates) in
@@ -598,25 +682,41 @@ export const extensionOperations = (
   readonly drop: readonly MigrationOperation[];
   readonly ensure: readonly MigrationOperation[];
 } => {
-  const ensured = new Map<DatabaseExtension, MigrationOperation>();
+  const ensured = new Map<DatabaseExtension, MigrationOperation[]>();
   const removed: DatabaseExtension[] = [];
   for (const procedure of procedures) {
     if (procedure._tag === "CreateExtension") {
       const { name, schema, version } = procedure.extension;
-      ensured.set(procedure.extension, {
-        _tag: "CreateExtension",
-        definition: {
+      ensured.set(procedure.extension, [
+        {
           _tag: "CreateExtension",
-          ifNotExists: false,
-          name,
-          schema: schema ?? defaultNamespace,
-          ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
+          definition: {
+            _tag: "CreateExtension",
+            ifNotExists: false,
+            name,
+            // `plpgsql` lives in `pg_catalog`, which `SCHEMA` cannot name here (Decision 13.4).
+            ...(name === defaultExtension.name ? {} : { schema: schema ?? defaultNamespace }),
+            ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
+          },
         },
-      });
+      ]);
     } else if (procedure._tag === "UpdateExtension") {
       // An update is only reported when the new model pins a version.
       const { name, version } = procedure.after;
-      ensured.set(procedure.after, { _tag: "UpdateExtension", name, version: version! });
+      ensured.set(procedure.after, [
+        ...(ensured.get(procedure.after) ?? []),
+        { _tag: "UpdateExtension", name, version: version! },
+      ]);
+    } else if (procedure._tag === "MoveExtension") {
+      // The members and what the catalog provides follow it (Decision 13.4).
+      ensured.set(procedure.after, [
+        ...(ensured.get(procedure.after) ?? []),
+        {
+          _tag: "SetExtensionSchema",
+          name: procedure.after.name,
+          schema: procedure.after.schema ?? defaultNamespace,
+        },
+      ]);
     } else if (procedure._tag === "DropExtension") {
       removed.push(procedure.extension);
     }
@@ -625,7 +725,7 @@ export const extensionOperations = (
     drop: orderExtensions(removed, lookup)
       .toReversed()
       .map((extension) => ({ _tag: "DropExtension", name: extension.name })),
-    ensure: orderExtensions([...ensured.keys()], lookup).map((extension) =>
+    ensure: orderExtensions([...ensured.keys()], lookup).flatMap((extension) =>
       ensured.get(extension)!,
     ),
   };
@@ -914,6 +1014,16 @@ const triggerDiagnostics = (trigger: DatabaseTrigger): readonly MigrationDiagnos
       ];
 };
 
+/** The key of the relation a constraint trigger names in `FROM`, as the model it is read from has it. */
+const constraintFrom = (trigger: DatabaseTrigger): string | undefined => {
+  const definition = isProperties(trigger.definition) ? trigger.definition : {};
+  const constraint = definition["constraint"];
+  const from = isProperties(constraint) ? constraint["from"] : undefined;
+  return isProperties(from)
+    ? resolvedTableKey({ name: from["name"] as string, schema: from["schema"] as string })
+    : undefined;
+};
+
 /** The `UPDATE OF` columns and the `OLD.` and `NEW.` columns of the condition of a trigger. */
 const triggerColumns = (trigger: DatabaseTrigger): readonly string[] => {
   const definition = isProperties(trigger.definition) ? trigger.definition : {};
@@ -1079,7 +1189,7 @@ const procedureDiagnostics = (
         return [
           {
             code: "UnsupportedNamespace",
-            message: `Namespace ${namespace.name} has a catalog or an option other than ${predefinedOption}; remove it (PostgreSQL has one catalog per connection)`,
+            message: `Namespace ${namespace.name} has a catalog or an option other than ${predefinedOption} and ${ownerOption}; remove it (PostgreSQL has one catalog per connection)`,
             table,
           },
         ];
@@ -1088,30 +1198,28 @@ const procedureDiagnostics = (
         ? [
             {
               code: "PredefinedNamespace",
-              message: `Namespace ${namespace.name} exists in every PostgreSQL database and cannot be dropped; keep ${namespace.name} in the schema`,
+              message: `Namespace ${namespace.name} holds the migration history table and cannot be dropped; keep ${namespace.name} in the schema`,
               table,
             },
           ]
         : [];
     }
-    case "AlterNamespace":
-      return [
-        {
-          code: "UnsupportedNamespaceChange",
-          message: `Namespace ${procedure.before.name} changes options, which PostgreSQL cannot alter; drop and recreate the namespace`,
-          table: { name: procedure.before.name },
-        },
-      ];
-    case "MoveExtension": {
-      const { name, schema = defaultNamespace } = procedure.before;
-      return [
-        {
-          code: "UnsupportedExtensionChange",
-          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: moving an extension is not supported yet`,
-          table: { name, schema },
-        },
-      ];
+    case "AlterNamespace": {
+      // The owner is the one option `ALTER SCHEMA` changes.
+      const { [ownerOption]: _before, ...was } = procedure.before.options;
+      const { [ownerOption]: _after, ...now } = procedure.after.options;
+      return schemaValueEqual(was, now) && !unsupportedNamespace(procedure.after)
+        ? []
+        : [
+            {
+              code: "UnsupportedNamespaceChange",
+              message: `Namespace ${procedure.before.name} changes options other than its owner, which PostgreSQL cannot alter; drop and recreate the namespace`,
+              table: { name: procedure.before.name },
+            },
+          ];
     }
+    case "MoveExtension":
+      return extensionMoveDiagnostics(procedure);
     case "CreateFunction":
     case "DropFunction":
       return functionDiagnostics(procedure.function);
@@ -1413,11 +1521,20 @@ interface SurvivingTable {
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  */
 export const lowerMigration = (
-  logical: DatabaseMigration,
-  originalModel: DatabaseSchema,
-  afterModel: DatabaseSchema,
+  givenMigration: DatabaseMigration,
+  givenBefore: DatabaseSchema,
+  givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
+    const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
+    const declaredMigration = members.migration;
+    const declaredBefore = members.before;
+    const afterModel = members.after;
+    // ADR 0061 Decision 6.2: a schema renamed in place is lowered as if it had been renamed first.
+    const renamedSchema = schemaRename(declaredMigration, declaredBefore, afterModel);
+    const logical = renamedSchema?.migration ?? declaredMigration;
+    const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
@@ -1695,13 +1812,20 @@ export const lowerMigration = (
     /** Functions dropped and created again: their changes cannot be made in place. */
     const recreatedFunctions = new Set(
       [...replacedFunctions]
-        .filter(([, { after: next, before: old }]) => !replaceableInPlace(old, next))
+        .filter(
+          ([, { after: next, before: old }]) =>
+            !replaceableInPlace(old, next) ||
+            (isAggregate(old) && isAggregate(next) && aggregateRefusals(old, next).length > 0),
+        )
         .map(([key]) => key),
     );
     const dependents = functionDependents(before);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
-        (dependent.kind === "function argument default" || dependent.kind === "function body") &&
+        (dependent.kind === "function argument default" ||
+          dependent.kind === "function body" ||
+          dependent.kind === "function support" ||
+          dependent.kind === "aggregate support") &&
         dependent.function !== undefined
           ? [dependent.function]
           : [],
@@ -1726,11 +1850,20 @@ export const lowerMigration = (
     const lateFunctionDrops = [...removedFunctions.keys()].filter(
       (key) => !earlyFunctionDrops.has(key),
     );
-    /** Functions written with `CREATE OR REPLACE`; `true` when the change can change results. */
+    /**
+     * Functions changed in place; `true` when the change can change results. Those in
+     * `alteredFunctions` are written with `ALTER` (their actions, and whether the owner changes),
+     * the others with `CREATE OR REPLACE`.
+     */
     const replacedInPlace = new Map<string, boolean>();
+    const alteredFunctions = new Map<string, readonly AlterFunctionOption[]>();
     for (const [key, { after: next, before: old }] of replacedFunctions) {
       if (!recreatedFunctions.has(key)) {
         replacedInPlace.set(key, changesResults(old, next));
+        const actions = yield* alterActions(old, next, declared);
+        if (actions !== undefined) {
+          alteredFunctions.set(key, actions);
+        }
       }
     }
     // A kept function whose argument default calls a function phase 9b drops is written again,
@@ -1744,6 +1877,8 @@ export const lowerMigration = (
         ) {
           replacedInPlace.set(caller, false);
         }
+        // Written again, it is created and replaced, not altered.
+        alteredFunctions.delete(caller);
       }
     }
     /** Functions whose dependents phases 3, 4 and 6 drop: recreated and removed. */
@@ -3621,6 +3756,14 @@ export const lowerMigration = (
         owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
         sequenceUnlogged(next),
       );
+      // A changed owner; one removed from the model is the running role again.
+      if (sequenceRole(old) !== sequenceRole(next)) {
+        sequencePersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "OwnerTo", role: sequenceRole(next) ?? "CURRENT_USER" },
+          sequence: resolvedIdentity(next.identity),
+        });
+      }
     }
     for (const { after: afterTable, renamed } of surviving) {
       const newId = resolvedIdentity(afterTable.identity);
@@ -3764,11 +3907,23 @@ export const lowerMigration = (
 
     // Phase 3: affected views, dependents first.
     const affected = new Set<string>();
+    const inPlaceViews = new Map<string, ViewInPlace>();
     for (const procedure of procedures) {
       if (procedure._tag === "DropView") {
         affected.add(resolvedTableKey(procedure.view.identity));
       } else if (procedure._tag === "ReplaceView") {
-        affected.add(resolvedTableKey(procedure.before.identity));
+        // ADR 0061 Decision 3: what PostgreSQL changes in place keeps the view and its readers.
+        const change = yield* viewInPlace(
+          procedure.before,
+          procedure.after,
+          { after, before: original },
+          declared,
+        );
+        if (change === undefined) {
+          affected.add(resolvedTableKey(procedure.before.identity));
+        } else {
+          inPlaceViews.set(resolvedTableKey(procedure.after.identity), change);
+        }
       }
     }
     // ADR 0023 Decision 6: views that call a recreated or removed function.
@@ -3800,6 +3955,12 @@ export const lowerMigration = (
         }
       }
     }
+    // A view that something else drops is created again with its whole definition.
+    for (const key of inPlaceViews.keys()) {
+      if (affected.has(key)) {
+        inPlaceViews.delete(key);
+      }
+    }
     const viewDrops: string[] = [];
     {
       const done = new Set<string>();
@@ -3827,8 +3988,146 @@ export const lowerMigration = (
     for (const procedure of procedures) {
       if (procedure._tag === "CreateView") {
         viewCreates.add(resolvedTableKey(procedure.view.identity));
-      } else if (procedure._tag === "ReplaceView") {
+      } else if (
+        procedure._tag === "ReplaceView" &&
+        !inPlaceViews.has(resolvedTableKey(procedure.after.identity))
+      ) {
         viewCreates.add(resolvedTableKey(procedure.after.identity));
+      }
+    }
+
+    // Materialized views (ADR 0061 Decisions 5.1 and 5.2): the indexes and properties of a view that
+    // is created, recreated or changed in place. Their index drops and creations join those of the
+    // tables, so `indexSteps` places them; the rest follows the `CREATE` of the view.
+    const viewWork = new Map<
+      string,
+      {
+        readonly alters: MigrationOperation[];
+        readonly creates: MigrationOperation[];
+        readonly properties: MigrationOperation[];
+      }
+    >();
+    const viewIndexCreates = new Set<MigrationOperation>();
+    const viewIndexComments: MigrationOperation[] = [];
+    /** The indexes that a `CLUSTER ON` of a materialized view names. */
+    const viewClusters: { readonly index: string; readonly view: TableIdentity }[] = [];
+    const alterOf = (statement: MaterializedStatement): MigrationOperation => ({
+      _tag: "AlterMaterializedView",
+      statement,
+    });
+    for (const [key, view] of afterViews) {
+      const previous =
+        inPlaceViews.get(key)?.materialized === true ? beforeViews.get(key) : undefined;
+      if (!isMaterialized(view) || (previous === undefined && !viewCreates.has(key))) {
+        continue;
+      }
+      const identity = resolvedIdentity(view.identity);
+      const schema = identity.schema!;
+      const work = {
+        alters: [] as MigrationOperation[],
+        creates: [] as MigrationOperation[],
+        properties: [] as MigrationOperation[],
+      };
+      viewWork.set(key, work);
+      const dropped = new Set<string>();
+      const built = new Set<string>();
+      const commentOn = (index: DatabaseIndex) =>
+        viewIndexComments.push({
+          _tag: "CommentOn",
+          target: { kind: "INDEX", name: index.name, schema },
+          ...(index.comment === undefined ? {} : { text: index.comment }),
+        });
+      const alterIndex = (name: string, before: DatabaseIndex | undefined, after: DatabaseIndex) =>
+        work.alters.push(
+          ...indexAlterations(
+            schema,
+            name,
+            before === undefined ? undefined : plainIndexProperties(before),
+            plainIndexProperties(after),
+          ).map((statement): MigrationOperation => ({ _tag: "AlterIndex", statement })),
+        );
+      const dropOf = (index: DatabaseIndex) => {
+        dropped.add(index.name);
+        const operation = { _tag: "DropIndex" as const, index: { name: index.name, schema } };
+        indexDrops.push(operation);
+        droppedIndexInfo.set(operation, { index, operation, table: identity });
+      };
+      const createOf = (index: DatabaseIndex) =>
+        Effect.gen(function* () {
+          built.add(index.name);
+          const operation = {
+            _tag: "CreateIndex" as const,
+            definition: yield* indexSyntax(withoutAlterOptions(index), schema, view.name),
+          };
+          indexCreates.push(operation);
+          createdIndexInfo.set(operation, { index, operation, table: identity });
+          viewIndexCreates.add(operation);
+          work.creates.push(operation);
+          alterIndex(index.name, undefined, index);
+          if (index.comment !== undefined) {
+            commentOn(index);
+          }
+        });
+      const oldIndexes = previous === undefined ? [] : viewIndexes(previous);
+      const newIndexes = viewIndexes(view);
+      for (const index of oldIndexes) {
+        if (!newIndexes.some((item) => item.name === index.name)) {
+          dropOf(index);
+        }
+      }
+      for (const index of newIndexes) {
+        const old = oldIndexes.find((item) => item.name === index.name);
+        if (old === undefined) {
+          yield* createOf(index);
+        } else if (sameIndexDefinition(old, index)) {
+          if (old.comment !== index.comment) {
+            commentOn(index);
+          }
+        } else if (
+          sameIndexDefinition(withoutIndexProperties(old), withoutIndexProperties(index))
+        ) {
+          alterIndex(index.name, old, index);
+          if (old.comment !== index.comment) {
+            commentOn(index);
+          }
+        } else {
+          dropOf(old);
+          yield* createOf(index);
+        }
+      }
+      if (previous === undefined) {
+        for (const statement of yield* materializedPropertyStatements(view)) {
+          if (
+            statement._tag === "AlterMaterializedView" ||
+            statement._tag === "AlterMaterializedViewDependsOn"
+          ) {
+            work.properties.push(alterOf(statement));
+            for (const action of statement._tag === "AlterMaterializedView"
+              ? statement.actions
+              : []) {
+              if (action._tag === "ClusterOn") {
+                viewClusters.push({ index: action.index, view: identity });
+              }
+            }
+          }
+        }
+      } else {
+        const changes = materializedChanges(previous, view, {
+          gone: (name) => dropped.has(name),
+          recreated: (name) => built.has(name),
+        });
+        releasedProperties.push(...changes.released.map(alterOf));
+        storageProperties.push(...changes.storage.map(alterOf));
+        work.properties.push(...changes.indexed.map(alterOf));
+        for (const statement of changes.indexed) {
+          for (const action of statement._tag === "AlterMaterializedView"
+            ? statement.actions
+            : []) {
+            if (action._tag === "ClusterOn") {
+              viewClusters.push({ index: action.index, view: identity });
+            }
+          }
+        }
       }
     }
 
@@ -3893,7 +4192,12 @@ export const lowerMigration = (
           triggerColumns(trigger).some((column) => removedColumns.get(target)?.has(column)) ||
           blocked.has(JSON.stringify([target, trigger.name])) ||
           droppedViews.has(target) ||
-          droppedKeys.has(target);
+          droppedKeys.has(target) ||
+          // A constraint trigger goes with the relation of its `FROM`.
+          [droppedViews, droppedKeys].some((gone) => {
+            const from = constraintFrom(trigger);
+            return from !== undefined && gone.has(from);
+          });
         if (!dropped) {
           continue;
         }
@@ -3908,6 +4212,83 @@ export const lowerMigration = (
         }
       }
     }
+
+    // Rules (ADR 0061 Decision 2.5): dropped with the triggers, written after them.
+    const rules = ruleOperations({
+      after,
+      before,
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "rule" && dependent.rule !== undefined
+              ? [ruleKey({ name: dependent.rule, target: dependent.identity })]
+              : [],
+          ),
+        ),
+      ),
+      changed: new Set([...droppedKeys, ...viewDrops, ...viewSeeds]),
+      gone: new Set([...droppedKeys, ...viewDrops]),
+      procedures,
+      renamedBefore,
+      statements: afterStatements,
+    });
+
+    // Policies (ADR 0061 Decision 2.5): dropped with the rules, written after them.
+    const policies = policyOperations({
+      after,
+      before,
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "policy" && dependent.policy !== undefined
+              ? [policyKey({ name: dependent.policy, target: dependent.identity })]
+              : [],
+          ),
+        ),
+      ),
+      changed: new Set([...droppedKeys, ...viewDrops, ...viewSeeds]),
+      gone: new Set(droppedKeys),
+      procedures,
+      removedColumns,
+      renamedBefore,
+      retypedColumns: retyped,
+      statements: afterStatements,
+    });
+
+    // Statistics (ADR 0061 Decision 14.2): dropped with the policies, written after them.
+    const statistics = yield* statisticsOperations({
+      after,
+      before,
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "statistics" && dependent.statistics !== undefined
+              ? [statisticsKey({ identity: dependent.identity })]
+              : [],
+          ),
+        ),
+      ),
+      gone: new Set([...droppedKeys, ...viewDrops]),
+      procedures,
+      removedColumns,
+      renamedBefore,
+      retypedColumns: retyped,
+    });
+
+    // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
+    const eventTriggers = eventTriggerOperations({
+      blocked: new Set(
+        [...goneFunctions].flatMap((key) =>
+          (dependents.get(key) ?? []).flatMap((dependent) =>
+            dependent.kind === "event trigger" && dependent.eventTrigger !== undefined
+              ? [dependent.eventTrigger]
+              : [],
+          ),
+        ),
+      ),
+      procedures,
+      statements: afterStatements,
+    });
 
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
     const createdTables = parentsFirst(
@@ -4017,6 +4398,14 @@ export const lowerMigration = (
         createdPersistenceOps.push({
           _tag: "AlterSequence",
           action: { _tag: "SetPersistence", unlogged: true },
+          sequence: resolvedIdentity(sequence.identity),
+        });
+      }
+      const role = sequenceRole(sequence);
+      if (role !== undefined) {
+        createdPersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "OwnerTo", role },
           sequence: resolvedIdentity(sequence.identity),
         });
       }
@@ -4184,6 +4573,33 @@ export const lowerMigration = (
             refuse(`view ${label(view.identity)}`, resolvedIdentity(view.identity));
           }
         }
+        for (const rule of before.rules ?? []) {
+          if (!rules.released.has(ruleKey(rule)) && usesEnum(rule.definition, rebuiltKeys)) {
+            refuse(`rule ${rule.name} on ${label(rule.target)}`, resolvedIdentity(rule.target));
+          }
+        }
+        for (const policy of before.policies ?? []) {
+          if (
+            !policies.released.has(policyKey(policy)) &&
+            usesEnum(policy.definition, rebuiltKeys)
+          ) {
+            refuse(
+              `policy ${policy.name} on ${label(policy.target)}`,
+              resolvedIdentity(policy.target),
+            );
+          }
+        }
+        for (const item of before.statistics ?? []) {
+          if (
+            !statistics.released.has(statisticsKey(item)) &&
+            usesEnum(item.definition, rebuiltKeys)
+          ) {
+            refuse(
+              `statistics ${item.name} on ${label(item.target)}`,
+              resolvedIdentity(item.target),
+            );
+          }
+        }
         for (const trigger of before.triggers ?? []) {
           const dropped = triggerDrops.some(
             (item) =>
@@ -4227,6 +4643,12 @@ export const lowerMigration = (
     const operations: MigrationOperation[] = [];
     /** Expand; the same list as `operations` without phases. */
     const early: MigrationOperation[] = phased ? [] : operations;
+    // Event triggers that go or change are dropped before any other statement (Decision 10.3).
+    early.push(...eventTriggers.drops);
+    // A schema rename comes next: the guards and every statement name the new schema.
+    if (renamedSchema !== undefined) {
+      early.push({ _tag: "RenameSchema", name: renamedSchema.from, target: renamedSchema.to });
+    }
     /** Names what a phase-6 statement works on after the renames that expand ran. */
     const renamedNow =
       temporary === undefined
@@ -4263,13 +4685,27 @@ export const lowerMigration = (
     for (const guard of guards) {
       early.push({ _tag: "CheckEmpty", ...guard });
     }
-    // Phase 2: create namespaces.
+    // Phase 2: create namespaces, then give them their owner (Decision 2.3).
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
         early.push({
           _tag: "CreateSchema",
           name: procedure.namespace.name,
         });
+        const role = namespaceOwner(procedure.namespace);
+        if (role !== undefined) {
+          early.push({ _tag: "OwnSchema", name: procedure.namespace.name, role });
+        }
+      } else if (procedure._tag === "AlterNamespace") {
+        const role = namespaceOwner(procedure.after);
+        // An owner removed from the model is the running role again.
+        if (role !== namespaceOwner(procedure.before)) {
+          early.push({
+            _tag: "OwnSchema",
+            name: procedure.after.name,
+            role: role ?? "CURRENT_USER",
+          });
+        }
       }
     }
     // Phase 2a: create collations, before anything that may name them.
@@ -4280,6 +4716,9 @@ export const lowerMigration = (
     // Phase 2c: drop triggers, before they block a column or function change, or a dropped view or
     // table takes them silently.
     drop(triggerDrops);
+    drop(rules.drops);
+    drop(policies.drops);
+    drop(statistics.drops);
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
@@ -4338,10 +4777,18 @@ export const lowerMigration = (
         if (listed.length) {
           listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
           const ordered = (orderFunctions(listed) ?? listed).toReversed();
-          operations.push({
-            _tag: "DropFunctions",
-            functions: yield* Effect.forEach(ordered, functionSignature),
-          });
+          // An aggregate is dropped before the functions it names, with `DROP AGGREGATE`.
+          for (const group of [
+            ordered.filter(isAggregate),
+            ordered.filter((fn) => !isAggregate(fn)),
+          ]) {
+            if (group.length) {
+              operations.push({
+                _tag: "DropFunctions",
+                functions: yield* Effect.forEach(group, functionSignature),
+              });
+            }
+          }
         }
       });
     yield* dropFunctions(
@@ -4475,13 +4922,34 @@ export const lowerMigration = (
           : recreatedFunctions.has(key)
             ? operations
             : early;
-        list.push({
-          _tag: "CreateFunction",
-          definition: {
-            ...(yield* functionSyntax(fn, declared)),
-            orReplace: replacedInPlace.has(key),
-          },
-        });
+        const actions = alteredFunctions.get(key);
+        if (actions === undefined) {
+          list.push({
+            _tag: "CreateFunction",
+            definition: {
+              ...(yield* routineSyntax(fn, declared)),
+              orReplace: replacedInPlace.has(key),
+            },
+          });
+        } else if (actions.length) {
+          list.push({
+            _tag: "AlterFunction",
+            options: actions,
+            signature: yield* functionSignature(fn),
+          });
+        }
+        // The owner follows the creation. A replacement or an alteration keeps the owner it finds.
+        const kept = recreatedFunctions.has(key)
+          ? undefined
+          : beforeFunctions.find((item) => functionKey(item) === key);
+        const owner = routineOwner(fn);
+        if (kept === undefined ? owner !== undefined : routineOwner(kept) !== owner) {
+          list.push({
+            _tag: "AlterFunctionOwner",
+            role: owner ?? "CURRENT_USER",
+            signature: yield* functionSignature(fn),
+          });
+        }
         listOf.set(key, list);
         for (const part of waiting) {
           if (part.left.delete(key) && part.left.size === 0) {
@@ -4649,7 +5117,8 @@ export const lowerMigration = (
         );
       }
     }
-    operations.push(...steps.creates);
+    // The indexes of a materialized view follow its `CREATE`.
+    operations.push(...steps.creates.filter((operation) => !viewIndexCreates.has(operation)));
     // A property that names an index builds on it: one built after COMMIT does not exist yet.
     const afterCommit = new Set(
       steps.laterCreates.map(({ definition }) =>
@@ -4659,6 +5128,15 @@ export const lowerMigration = (
         ),
       ),
     );
+    for (const { index, view } of viewClusters) {
+      if (afterCommit.has(indexSlot(view, index))) {
+        diagnostics.push({
+          code: "UnsatisfiableOrder",
+          message: `A property of ${label(view)} names index ${index}, which is built after COMMIT with CONCURRENTLY; make the two changes in separate migrations`,
+          table: view,
+        });
+      }
+    }
     for (const operation of indexedProperties) {
       if (operation._tag !== "AlterTable") {
         continue;
@@ -4682,7 +5160,10 @@ export const lowerMigration = (
         ({ definition }) => `${definition.schema ?? defaultNamespace}.${definition.name}`,
       ),
     );
-    for (const operation of indexAlters) {
+    for (const operation of [
+      ...indexAlters,
+      ...[...viewWork.values()].flatMap((item) => item.alters),
+    ]) {
       if (operation._tag !== "AlterIndex") {
         continue;
       }
@@ -4700,12 +5181,45 @@ export const lowerMigration = (
     }
     operations.push(...indexAlters);
     for (const key of afterOrder) {
+      const inPlace = inPlaceViews.get(key);
+      if (inPlace !== undefined) {
+        if (inPlace.replace !== undefined) {
+          operations.push({ _tag: "CreateView", definition: inPlace.replace });
+        }
+        for (const statement of inPlace.alters) {
+          operations.push({ _tag: "AlterView", statement });
+        }
+        const work = viewWork.get(key);
+        if (work !== undefined) {
+          const built = new Set(work.creates);
+          operations.push(
+            ...steps.creates.filter((operation) => built.has(operation)),
+            ...work.alters,
+            ...work.properties,
+          );
+        }
+      }
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
-        (expandViews.has(key) ? early : operations).push({
+        const target = expandViews.has(key) ? early : operations;
+        target.push({
           _tag: "CreateView",
           definition: yield* viewSyntax(view, declared),
         });
+        // Owner and column defaults follow the view (ADR 0061 Decision 3.5).
+        for (const statement of viewDefaultStatements(view)) {
+          target.push({ _tag: "AlterView", statement });
+        }
+        // Its indexes, then the properties that name them (ADR 0061 Decisions 5.1 and 5.2).
+        const work = viewWork.get(key);
+        if (work !== undefined) {
+          const built = new Set(work.creates);
+          target.push(
+            ...steps.creates.filter((operation) => built.has(operation)),
+            ...work.alters,
+            ...work.properties,
+          );
+        }
         // ADR 0020 Decision 6: created WITH DATA, so the query runs inside the transaction.
         if (isMaterialized(view)) {
           const previous = viewDrops.includes(key) ? beforeViews.get(key) : undefined;
@@ -4723,40 +5237,70 @@ export const lowerMigration = (
     operations.push(...lateCreates);
     // Phase 12a: create triggers, once their relations, columns and functions are final. The
     // statements of `fromDatabaseSchema` are canonical and ordered by target, then name.
+    // A trigger's dependency on an extension is written after the trigger it names.
+    const createdTrigger = (statement: { name: string; schema?: string; table: string }) =>
+      triggerCreates.has(
+        triggerKey({
+          definition: null,
+          identity: { name: statement.name, schema: statement.schema! },
+          name: statement.name,
+          scope: "target",
+          target: { name: statement.table, schema: statement.schema! },
+        }),
+      );
     for (const statement of afterStatements) {
-      if (
-        statement._tag === "CreateTrigger" &&
-        triggerCreates.has(
-          triggerKey({
-            definition: null,
-            identity: { name: statement.name, schema: statement.schema! },
-            name: statement.name,
-            scope: "target",
-            target: { name: statement.table, schema: statement.schema! },
-          }),
-        )
-      ) {
+      if (statement._tag === "CreateTrigger" && createdTrigger(statement)) {
         operations.push({ _tag: "CreateTrigger", definition: statement });
       }
     }
+    for (const statement of afterStatements) {
+      if (statement._tag === "AlterTriggerDependsOn" && createdTrigger(statement)) {
+        operations.push({ _tag: "AlterTrigger", statement });
+      }
+    }
+    // Phase 12a, continued: rules, once every relation, column and function they name is final.
+    operations.push(...rules.writes);
+    // Phase 12a, continued: policies, once the row-security property and what they read are final.
+    operations.push(...policies.writes);
+    // Phase 12a, continued: statistics, once their table, columns and functions are final.
+    operations.push(...statistics.writes);
+    // Phase 12a, continued: event triggers last of the structure, with their state and owner.
+    operations.push(...eventTriggers.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     if (!tailDrops.length) {
       operations.push(...extensions.drop);
     }
     // Phase 12c: comments, once every object is in its after state.
     const comments = splitIndexComments(
-      commentOperations({
-        after,
-        before,
-        changedConstraints,
-        createdColumns,
-        createdConstraints,
-        createdIndexes,
-        procedures,
-        recreatedFunctions,
-        writtenTriggers: triggerCreates,
-        writtenViews: viewCreates,
-      }),
+      [
+        ...commentOperations({
+          after,
+          before,
+          changedConstraints,
+          createdColumns,
+          createdConstraints,
+          createdIndexes,
+          procedures,
+          recreatedFunctions,
+          written: [
+            ...collations.create,
+            ...domains.create.flatMap((group) => group.items),
+            ...domains.kept.flatMap((item) =>
+              item.statements.map((statement): MigrationOperation => ({
+                _tag: "AlterDomain",
+                statement,
+              })),
+            ),
+            ...rules.writes,
+            ...policies.writes,
+            ...statistics.writes,
+            ...eventTriggers.writes,
+          ],
+          writtenTriggers: triggerCreates,
+          writtenViews: viewCreates,
+        }),
+        ...viewIndexComments,
+      ],
       steps.laterCreates,
     );
     operations.push(...comments.transaction);
@@ -4802,7 +5346,10 @@ export const lowerMigration = (
         operations.push({ _tag: "DropSchema", name: procedure.namespace.name });
       }
     }
-    const transaction = phased ? [...early, ...operations] : operations;
+    const written = phased ? [...early, ...operations] : operations;
+    const rowsMark = (phased ? early.length : 0) + beforeForeignKeys;
+    const finished = members.finish(written, [early.length, rowsMark]);
+    const transaction = finished.operations;
     const unusable = yield* newValueDiagnostics(after, transaction, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);
@@ -4811,12 +5358,12 @@ export const lowerMigration = (
     const later: readonly MigrationStep[] = [...steps.laterDrops, ...comments.steps];
     return {
       operations: enumTypeSyntax(transaction),
-      ...(createTableOps.length ? { rowsAt: (phased ? early.length : 0) + beforeForeignKeys } : {}),
+      ...(createTableOps.length ? { rowsAt: finished.marks[1]! } : {}),
       ...(temporary === undefined
         ? {}
         : {
             phases: {
-              contract: early.length,
+              contract: finished.marks[0]!,
               ...(recreated.length ? { recreated: fillSubjects(recreated, new Map(), true) } : {}),
               subjects: fillSubjects(
                 [

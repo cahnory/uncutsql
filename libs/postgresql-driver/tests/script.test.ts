@@ -60,6 +60,24 @@ test("splitting keeps function bodies whole", () => {
   ]);
 });
 
+// psql reads the semicolons inside parentheses as part of the statement (multi-action rules).
+test("splitting keeps the semicolons of a multi-action rule inside its statement", () => {
+  const rule =
+    "CREATE RULE r AS ON UPDATE TO app.t DO ALSO (INSERT INTO app.log VALUES (old.a); NOTIFY c)";
+  const script = `BEGIN; CREATE TABLE app.t (a integer); CREATE TABLE app.log (a integer); ${rule}; COMMIT;`;
+  assert.deepEqual(split(script), [
+    "BEGIN",
+    "CREATE TABLE app.t (a integer)",
+    "CREATE TABLE app.log (a integer)",
+    rule,
+    "COMMIT",
+  ]);
+  assert.deepEqual(
+    parsed(script).body.map(({ sql }) => sql),
+    ["CREATE TABLE app.t (a integer)", "CREATE TABLE app.log (a integer)", rule],
+  );
+});
+
 test("splitting numbers statements and skips empty ones", () => {
   assert.deepEqual(Effect.runSync(splitScript(";; BEGIN ;; COMMIT")), [
     { number: 1, sql: "BEGIN" },
@@ -164,6 +182,11 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
     "CREATE CONSTRAINT TRIGGER c AFTER INSERT ON app.account DEFERRABLE FOR EACH ROW EXECUTE FUNCTION app.f()",
     "DROP TRIGGER t ON app.account",
+    // ADR 0061 Decision 14.2: extended statistics.
+    "CREATE STATISTICS app.s (ndistinct) ON a, b FROM app.account",
+    "ALTER STATISTICS app.s SET STATISTICS 100",
+    "ALTER STATISTICS app.s OWNER TO CURRENT_USER",
+    "DROP STATISTICS IF EXISTS app.s",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",
@@ -211,16 +234,76 @@ test("the allowlist accepts types, domains and collations and refuses PREPARE (A
   }
 });
 
-test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
+test("the allowlist accepts procedures and routines, keeps BEGIN ATOMIC bodies whole and refuses CALL, DO and EXECUTE (ADR 0061 Decision 7)", () => {
+  const accepted = [
+    "CREATE PROCEDURE app.p(v integer) LANGUAGE sql AS $$ SELECT v $$",
+    "CREATE OR REPLACE PROCEDURE app.p(v integer) LANGUAGE sql AS $$ SELECT v $$",
+    "CREATE FUNCTION app.f(integer) RETURNS integer LANGUAGE sql IMMUTABLE LEAKPROOF SET work_mem = '1MB' AS $$ SELECT $1 $$",
+    "ALTER FUNCTION app.f(integer) STABLE RESET ALL",
+    "ALTER PROCEDURE app.p(integer) RENAME TO q",
+    "ALTER ROUTINE app.q(integer) SET SCHEMA other",
+    "ALTER TRIGGER t ON app.account RENAME TO u",
+    "ALTER TRIGGER t ON app.account NO DEPENDS ON EXTENSION plpgsql",
+    "DROP TRIGGER IF EXISTS t ON app.account CASCADE",
+    "DROP FUNCTION IF EXISTS app.f(integer), app.g() CASCADE",
+    "DROP PROCEDURE app.q",
+    "DROP ROUTINE IF EXISTS app.r(integer) RESTRICT",
+    "CREATE PROCEDURE app.a(v integer) LANGUAGE sql BEGIN ATOMIC INSERT INTO app.t VALUES (v); SELECT CASE WHEN v > 0 THEN 1 ELSE 0 END; END",
+    "CREATE OR REPLACE FUNCTION app.b() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of ["CALL app.p(1)", "DO $$ BEGIN NULL; END $$", "EXECUTE p"]) {
+    assert.match(failure(wrap(`${statement};`)), /not allowed in a migration/, statement);
+  }
+});
+
+test("the allowlist accepts ALTER and REFRESH MATERIALIZED VIEW inside the transaction only (ADR 0061 Decision 5)", () => {
+  const accepted = [
+    "ALTER MATERIALIZED VIEW IF EXISTS app.v SET (fillfactor = 80), ALTER COLUMN a SET STATISTICS 200",
+    "ALTER MATERIALIZED VIEW app.v CLUSTER ON i",
+    "ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY r SET TABLESPACE x NOWAIT",
+    "ALTER MATERIALIZED VIEW app.v DEPENDS ON EXTENSION pg_trgm",
+    "REFRESH MATERIALIZED VIEW app.v",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY app.v",
+    "REFRESH MATERIALIZED VIEW app.v WITH NO DATA",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of accepted) {
+    assert.match(
+      failure(`${wrap("CREATE SCHEMA app;")}\n${statement};`),
+      /is not allowed after COMMIT/,
+      statement,
+    );
+  }
+  assert.match(failure(wrap("REFRESH app.v;")), /not allowed in a migration/);
+});
+
+test("COMMENT ON is accepted for every target kind of ADR 0029 and ADR 0061 Decision 14.1", () => {
   const statements = [
+    "AGGREGATE app.a(integer)",
+    "COLLATION app.c",
     "COLUMN app.t.a",
     "CONSTRAINT t_pkey ON app.t",
+    "CONSTRAINT c ON DOMAIN app.d",
+    "DOMAIN app.d",
+    "EVENT TRIGGER e",
     "EXTENSION citext",
     "FUNCTION app.f(integer)",
     "INDEX app.i",
     "MATERIALIZED VIEW app.m",
+    "POLICY p ON app.t",
+    "PROCEDURE app.p()",
+    "ROUTINE app.r",
+    "RULE r ON app.t",
     "SCHEMA app",
     "SEQUENCE app.s",
+    "STATISTICS app.s",
     "TABLE app.t",
     "TRIGGER r ON app.t",
     "TYPE app.e",
@@ -232,13 +315,43 @@ test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
   );
 });
 
+// PGO-13-3: the forms the parser and replay model, and the key words they open.
+test("the allowlist accepts aggregates, event triggers, rules, policies, OR REPLACE triggers and temporary sequences", () => {
+  const statements = [
+    "CREATE AGGREGATE app.total(integer) (SFUNC = int4pl, STYPE = integer)",
+    "CREATE OR REPLACE AGGREGATE app.total(integer) (SFUNC = int4pl, STYPE = integer)",
+    "ALTER AGGREGATE app.total(integer) RENAME TO total2",
+    "DROP AGGREGATE app.total2(integer)",
+    "CREATE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
+    "ALTER EVENT TRIGGER et DISABLE",
+    "DROP EVENT TRIGGER et",
+    "CREATE RULE r AS ON INSERT TO app.account DO ALSO NOTHING",
+    "CREATE OR REPLACE RULE r AS ON INSERT TO app.account DO INSTEAD NOTHING",
+    "ALTER RULE r ON app.account RENAME TO r2",
+    "DROP RULE r2 ON app.account",
+    "CREATE POLICY p ON app.account FOR SELECT USING (true)",
+    "ALTER POLICY p ON app.account RENAME TO p2",
+    "DROP POLICY p2 ON app.account",
+    "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE CONSTRAINT TRIGGER c AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
+    "CREATE TEMPORARY SEQUENCE s",
+    "CREATE TEMP SEQUENCE s START WITH 2",
+    "CREATE GLOBAL TEMPORARY SEQUENCE s",
+    "CREATE LOCAL TEMP SEQUENCE s",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
     "COMMENT ON DATABASE other IS 'x'",
     "COMMENT ON ROLE someone IS 'x'",
     "COMMENT ON TABLESPACE s IS 'x'",
-    "COMMENT ON DOMAIN app.d IS 'x'",
     "COMMENT ON MATERIALIZED TABLE app.t IS 'x'",
+    "COMMENT ON EVENT app.e IS 'x'",
     "COMMENT ON \"TABLE\" app.t IS 'x'",
     "BEGIN",
     "ROLLBACK",
@@ -255,17 +368,16 @@ test("the allowlist refuses every other statement", () => {
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
-    "CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
-    "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
-    "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
-    "CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
-    "ALTER TRIGGER t ON app.account RENAME TO u",
-    "DROP PROCEDURE p()",
-    "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
-    "CREATE OR REPLACE VIEW app.v AS SELECT 1",
-    "CREATE TEMPORARY SEQUENCE app.s",
+    "COMMENT ON CAST (integer AS text) IS 'x'",
+    "PREPARE p AS SELECT 1",
+    "EXECUTE p",
+    "DEALLOCATE p",
+    "CREATE OR REPLACE TABLE app.t (a int)",
+    "CREATE OR REPLACE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
+    "CREATE OR REPLACE POLICY p ON app.account USING (true)",
+    "CREATE OR REPLACE SEQUENCE app.s",
     "CREATE DATABASE other",
-    "ALTER SCHEMA app RENAME TO b",
+    "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
     "DO $ BEGIN DELETE FROM app.account; END $",
@@ -338,6 +450,23 @@ test("the allowlist accepts the table and index forms the parser reads (ADR 0046
     "DROP TABLE IF EXISTS app.a, app.b CASCADE",
     "DROP INDEX IF EXISTS app.i, app.j RESTRICT",
     "ALTER SEQUENCE app.s SET UNLOGGED",
+    // ADR 0061 Decision 3: the view forms, temporary ones as temporary tables are.
+    "CREATE OR REPLACE VIEW app.v AS SELECT 1 AS a",
+    "CREATE VIEW app.v WITH (security_barrier = true, check_option = local) AS SELECT 1 AS a",
+    "CREATE VIEW app.v AS SELECT 1 AS a WITH CASCADED CHECK OPTION",
+    "CREATE TEMP VIEW v AS SELECT 1 AS a",
+    "CREATE OR REPLACE LOCAL TEMPORARY VIEW v AS SELECT 1 AS a",
+    "CREATE RECURSIVE VIEW app.v (n) AS SELECT 1 UNION ALL SELECT n + 1 FROM v WHERE n < 3",
+    "CREATE OR REPLACE TEMP RECURSIVE VIEW v (n) AS SELECT 1",
+    "ALTER VIEW IF EXISTS app.v ALTER COLUMN a SET DEFAULT 1",
+    "ALTER VIEW app.v ALTER a DROP DEFAULT",
+    "ALTER VIEW app.v OWNER TO CURRENT_USER",
+    "ALTER VIEW app.v RENAME COLUMN a TO b",
+    "ALTER VIEW app.v RENAME TO w",
+    "ALTER VIEW app.v SET SCHEMA other",
+    "ALTER VIEW app.v SET (security_invoker)",
+    "ALTER VIEW app.v RESET (security_barrier, check_option)",
+    "DROP VIEW IF EXISTS app.v, app.w CASCADE",
   ];
   assert.deepEqual(
     body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
@@ -613,4 +742,36 @@ test("the other ATTACH and DETACH forms pass the allowlist", () => {
       statement,
     );
   }
+});
+
+test("the allowlist takes the PGO-03 schema and sequence forms and refuses dropping or renaming public", () => {
+  const accepted = [
+    "CREATE SCHEMA app AUTHORIZATION pg_monitor CREATE SEQUENCE s",
+    "ALTER SCHEMA app RENAME TO other",
+    "ALTER SCHEMA app OWNER TO pg_monitor",
+    "DROP SCHEMA IF EXISTS app, other CASCADE",
+    "CREATE UNLOGGED SEQUENCE app.s",
+    "ALTER SEQUENCE app.s RESTART WITH 3 INCREMENT 2",
+    "ALTER SEQUENCE app.s OWNER TO pg_monitor",
+    "DROP SEQUENCE IF EXISTS a, b RESTRICT",
+    "ALTER SCHEMA public OWNER TO pg_monitor",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of [
+    "DROP SCHEMA public",
+    "DROP SCHEMA IF EXISTS app, PUBLIC CASCADE",
+    `DROP SCHEMA "public" RESTRICT`,
+    "ALTER SCHEMA public RENAME TO x",
+    `ALTER SCHEMA "public" RENAME TO x`,
+  ]) {
+    assert.match(
+      failure(wrap("CREATE SCHEMA app;", `${statement};`)),
+      /statement 3 is not allowed in a migration/,
+      statement,
+    );
+  }
+  assert.equal(body(wrap(`DROP SCHEMA "Public";`)).length, 1);
 });

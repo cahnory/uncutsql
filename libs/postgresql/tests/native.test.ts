@@ -55,8 +55,12 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { aggregateChangeTests } from "./native/aggregate-changes.ts";
 import { aggregateWindowCallTests } from "./native/aggregate-window-calls.ts";
+import { aggregateTests } from "./native/aggregates.ts";
+import { alterFunctionTests } from "./native/alter-function.ts";
 import { alterIndexTests } from "./native/alter-index.ts";
+import { alterSchemaTests } from "./native/alter-schema.ts";
 import { alterTableActionsTests } from "./native/alter-table-actions.ts";
 import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
 import { alterTypesTests } from "./native/alter-types.ts";
@@ -68,20 +72,27 @@ import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
 import { columnTypesTests } from "./native/column-types.ts";
+import { commentKindTests } from "./native/comment-kinds.ts";
 import { constraintIndexParametersTests } from "./native/constraint-index-parameters.ts";
 import { constraintValidityTests } from "./native/constraint-validity.ts";
+import { createSchemaTests } from "./native/create-schema.ts";
 import { createTableLikeTests } from "./native/create-table-like.ts";
 import { domainTests } from "./native/domains.ts";
 import { dropCascadeTests } from "./native/drop-cascade.ts";
 import { dropsTests } from "./native/drops.ts";
+import { eventTriggerTests } from "./native/event-triggers.ts";
 import { excludeTests } from "./native/exclude.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
 import { expandFillContractTests } from "./native/expand-fill-contract.ts";
+import { extensionMemberTests } from "./native/extension-members.ts";
+import { extensionTests } from "./native/extensions.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
 import { functionBodiesTests } from "./native/function-bodies.ts";
+import { functionLanguageTests } from "./native/function-languages.ts";
+import { functionOptionTests } from "./native/function-options.ts";
 import { identityOptionsTests } from "./native/identity-options.ts";
 import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
 import { indexPropertiesTests } from "./native/index-properties.ts";
@@ -89,6 +100,8 @@ import { inheritanceWritesTests } from "./native/inheritance-writes.ts";
 import { inheritanceTests } from "./native/inheritance.ts";
 import { jsonTableTests } from "./native/json-table.ts";
 import { lexicalFormsTests } from "./native/lexical-forms.ts";
+import { materializedViewIndexTests } from "./native/materialized-view-indexes.ts";
+import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
@@ -96,12 +109,18 @@ import { partitionWritesTests } from "./native/partition-writes.ts";
 import { partitionedIndexTests } from "./native/partitioned-indexes.ts";
 import { partitionedTableTests } from "./native/partitioned-tables.ts";
 import { partitionTests } from "./native/partitions.ts";
+import { policyTests } from "./native/policies.ts";
+import { procedureTests } from "./native/procedures.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { rangeTypesTests } from "./native/range-types.ts";
+import { refreshMaterializedViewTests } from "./native/refresh-materialized-view.ts";
 import { returningTests } from "./native/returning.ts";
 import { rowComparisonTests } from "./native/row-comparisons.ts";
+import { ruleFlowTests } from "./native/rule-flows.ts";
+import { ruleTests } from "./native/rules.ts";
 import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
+import { sequenceTests } from "./native/sequences.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -116,15 +135,19 @@ import {
 import { setSchemaTests } from "./native/set-schema.ts";
 import { specialSyntaxTests } from "./native/special-syntax.ts";
 import { sqlJsonTests } from "./native/sql-json.ts";
+import { statisticsTests } from "./native/statistics.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
 import { triggerStateTests } from "./native/trigger-state.ts";
+import { triggerTests } from "./native/triggers.ts";
 import { truncateTests } from "./native/truncate.ts";
 import { typedTablesTests } from "./native/typed-tables.ts";
 import { typesTests } from "./native/types.ts";
 import { usingIndexTests } from "./native/using-index.ts";
 import { valueFailureTests } from "./native/value-failures.ts";
+import { viewAlterFormTests } from "./native/view-alter-forms.ts";
+import { viewFormTests } from "./native/view-forms.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
 import { withTests } from "./native/with.ts";
@@ -553,21 +576,14 @@ native("a function's search_path is stored as the model normalizes it", async ()
     const stored = await server.withDatabase(async (client) => {
       await client.query(text);
       return (
-        await client.query<{ names: string[] }>(
-          `SELECT ARRAY(SELECT * FROM unnest(string_to_array(regexp_replace(c, '^search_path=', ''), ', '))) AS names FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
+        await client.query<{ value: string }>(
+          `SELECT regexp_replace(c, '^search_path=', '') AS value FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
         )
-      ).rows[0]!.names;
+      ).rows[0]!.value;
     });
-    const written = (
-      model.functions![0]!.definition["configuration"] as {
-        search_path: string[];
-      }
-    ).search_path;
-    // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
-    const quoted = written.map((name) =>
-      /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
-    );
-    assert.deepEqual(stored, quoted, path);
+    // The model holds the text `proconfig` stores: `quote_identifier` names joined by `, `.
+    const written = (model.functions![0]!.definition["set"] as { search_path: string }).search_path;
+    assert.equal(stored, written, path);
   }
 });
 
@@ -1265,10 +1281,13 @@ const liveExtension = async (
   const [extension] = await rows<{
     comment: string;
     config: unknown;
+    defaultVersion: string;
+    relocatable: boolean;
     requires: string[] | null;
     trusted: boolean;
   }>(
-    `SELECT a.comment, v.requires::text[] AS requires, v.trusted, e.extconfig AS config
+    `SELECT a.comment, a.default_version AS "defaultVersion", v.relocatable,
+      v.requires::text[] AS requires, v.trusted, e.extconfig AS config
     FROM pg_extension e
     JOIN pg_available_extensions a ON a.name = e.extname
     JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
@@ -1325,6 +1344,7 @@ const liveExtension = async (
   return {
     accessMethods: methods.map((row) => row.amname),
     comment: extension!.comment,
+    defaultVersion: extension!.defaultVersion,
     functions: functions.map((fn) => {
       assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
       return {
@@ -1339,6 +1359,7 @@ const liveExtension = async (
     }),
     name,
     operatorClasses,
+    relocatable: extension!.relocatable,
     requires: extension!.requires ?? [],
     trusted: extension!.trusted,
     types: types.map((type) => ({
@@ -1449,7 +1470,8 @@ const assertDescriptions = async (client: pg.Client, model: DatabaseSchema): Pro
   }
   for (const { comment, name } of model.extensions ?? []) {
     await describes(
-      comment ?? extensionByName(name)!.comment,
+      comment ??
+        (name === "plpgsql" ? "PL/pgSQL procedural language" : extensionByName(name)!.comment),
       "SELECT obj_description(oid, 'pg_extension') AS comment FROM pg_extension WHERE extname = $1",
       name,
     );
@@ -1965,7 +1987,14 @@ fitDifferentialTests(native, server);
 valueFailureTests(native, server);
 truncateTests(native, server);
 dropsTests(native, server);
+createSchemaTests(native, server);
+viewFormTests(native, server);
+viewAlterFormTests(native, server);
 dropCascadeTests(native, server);
+alterSchemaTests(native, server);
+extensionTests(native, server);
+extensionMemberTests(native, server);
+sequenceTests(native, server);
 typesTests(native, server);
 baseTypesTests(native, server);
 baseTypeAlterationsTests(native, server);
@@ -1985,6 +2014,13 @@ inheritanceWritesTests(native, server);
 partitionWritesTests(native, server);
 columnPropertiesTests(native, server);
 triggerStateTests(native, server);
+triggerTests(native, server);
+eventTriggerTests(native, server);
+commentKindTests(native, server);
+ruleFlowTests(native, server);
+ruleTests(native, server);
+policyTests(native, server);
+statisticsTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);
 usingIndexTests(native, server);
@@ -1995,6 +2031,9 @@ sequencePersistenceTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);
 alterIndexTests(native, server);
+materializedViewIndexTests(native, server);
+materializedViewPropertyTests(native, server);
+refreshMaterializedViewTests(native, server);
 indexNamesTests(native, server);
 nullTreatmentTests(native, server);
 indexPropertiesTests(native, server);
@@ -2002,6 +2041,12 @@ setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
 builtinCatalogTests(native, server);
+functionOptionTests(native, server);
+alterFunctionTests(native, server);
+functionLanguageTests(native, server);
+procedureTests(native, server);
+aggregateTests(native, server);
+aggregateChangeTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
 fromScopeTests(native, server);

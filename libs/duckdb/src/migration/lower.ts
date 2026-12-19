@@ -4,9 +4,13 @@ import type { EncodeError } from "@uncutsql/codec";
 import {
   commentObjects,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
+  policyObjects,
+  ruleObjects,
+  statisticsObjects,
   tableKey,
 } from "@uncutsql/core";
 import type {
@@ -436,6 +440,26 @@ export const lowerMigration = (
         code: "UnsupportedComment",
         message: `${item.label}: comments are not supported in DuckDB yet; remove the comment`,
         table: identityOf(item.identity),
+      })),
+      ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEventTrigger",
+        message: `Event trigger ${item.name} cannot be written: the DuckDB subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name },
+      })),
+      ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedRule",
+        message: `Rule ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no rules yet; remove the rule`,
+        table: item.identity,
+      })),
+      ...policyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPolicy",
+        message: `Policy ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no policies yet; remove the policy`,
+        table: item.identity,
+      })),
+      ...statisticsObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedStatistics",
+        message: `Statistics ${item.name} on ${item.target.name} cannot be written: the DuckDB subset has no extended statistics; remove the statistics`,
+        table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({

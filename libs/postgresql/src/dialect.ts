@@ -3,7 +3,7 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { toDatabaseSchema, toDataFlow } from "./database.ts";
+import { replayAfter, toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { carryStatements, editStatements } from "./edit-statements.ts";
 import { fitGuard } from "./fit-guard.ts";
@@ -12,6 +12,7 @@ import { encodeMigration } from "./migration/encode.ts";
 import { lowerMigration } from "./migration/lower.ts";
 import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
 import { typeChange } from "./migration/type-change.ts";
+import { defaultExtension } from "./model/extensions/declarations.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
 import { normalizeSchema } from "./model/normal-form.ts";
 import { schemaDependencies } from "./schema-dependencies.ts";
@@ -38,8 +39,12 @@ export const dialect: Dialect<
   // The concatenation, which keeps the document boundaries for the diagnostics.
   combineSchemas: combineDocuments,
   editStatements,
-  // An empty PostgreSQL database holds only its predefined namespace.
-  emptyDatabaseSchema: { namespaces: [namespaceModel(defaultNamespace)], tables: [] },
+  // An empty PostgreSQL database holds only its predefined namespace and extension.
+  emptyDatabaseSchema: {
+    extensions: [defaultExtension],
+    namespaces: [namespaceModel(defaultNamespace)],
+    tables: [],
+  },
   encodeMigration,
   fitGuard,
   format: schemaDocument.encode,
@@ -47,6 +52,7 @@ export const dialect: Dialect<
   name: "postgresql",
   normalizeSchema,
   parse: schemaDocument.decode,
+  replayAfter,
   resolveSemanticSchema,
   schemaDependencies,
   supportsDropGuards: true,
