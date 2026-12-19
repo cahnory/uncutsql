@@ -256,6 +256,39 @@ export interface DatabaseCast {
   readonly target: SchemaValue;
 }
 
+/**
+ * An operator family (PostgreSQL): one per schema, name and access method. Its classes are listed
+ * inside it.
+ */
+export interface DatabaseOperatorFamily {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly classes?: readonly DatabaseOperatorClass[];
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized owner and other family properties. Core compares it with `schemaValueEqual`
+   * and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema and the name of the family. */
+  readonly identity: TableIdentity;
+  /** The access method the family belongs to, by name. */
+  readonly method: string;
+}
+
+/** An operator class (PostgreSQL), listed inside its family. Its name is unique per access method. */
+export interface DatabaseOperatorClass {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized input type, default flag, storage type, members and owner. Core compares it
+   * with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema and the name of the class. */
+  readonly identity: TableIdentity;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -400,6 +433,8 @@ export interface DatabaseSchema {
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly operatorFamilies?: readonly DatabaseOperatorFamily[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly operators?: readonly DatabaseOperator[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
@@ -443,6 +478,27 @@ export const operatorLabel = (
   operator: Pick<DatabaseOperator, "identity" | "left" | "right">,
 ): string =>
   `${dotted(operator.identity)}(${operator.left === undefined ? "NONE" : JSON.stringify(operator.left)}, ${JSON.stringify(operator.right)})`;
+
+/** A family is its identity and its access method. */
+export const operatorFamilyKey = (
+  family: Pick<DatabaseOperatorFamily, "identity" | "method">,
+): string => JSON.stringify([tableKey(family.identity), family.method]);
+
+/** A class is its access method and its identity: unique across the families of the method. */
+export const operatorClassKey = (
+  method: string,
+  operatorClass: Pick<DatabaseOperatorClass, "identity">,
+): string => JSON.stringify([method, tableKey(operatorClass.identity)]);
+
+/** `schema.name USING method` for diagnostics. */
+export const operatorFamilyLabel = (
+  family: Pick<DatabaseOperatorFamily, "identity" | "method">,
+): string => `${dotted(family.identity)} USING ${family.method}`;
+
+/** `schema.name USING method` for diagnostics. */
+export const operatorClassLabel = (
+  operatorClass: Pick<DatabaseOperatorClass, "identity"> & { readonly method: string },
+): string => `${dotted(operatorClass.identity)} USING ${operatorClass.method}`;
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
@@ -596,6 +652,17 @@ export const operatorObjects = (
   ).values(),
 ];
 
+/** The operator families of the models, each listed once by its key, with their classes. */
+export const operatorFamilyObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseOperatorFamily[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.operatorFamilies ?? [])
+      .map((item) => [operatorFamilyKey(item), item]),
+  ).values(),
+];
+
 /** The casts of the models, each listed once by its key. */
 export const castObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseCast[] => [
   ...new Map(
@@ -675,6 +742,12 @@ export type CommentTarget =
       readonly right: SchemaValue;
     }
   | { readonly kind: "cast"; readonly source: SchemaValue; readonly target: SchemaValue }
+  /** `identity` is the family's or the class's own identity; `method` is its access method. */
+  | {
+      readonly identity: TableIdentity;
+      readonly kind: "operatorFamily" | "operatorClass";
+      readonly method: string;
+    }
   | { readonly kind: "policy" | "rule"; readonly name: string; readonly target: TableIdentity }
   | { readonly identity: TableIdentity; readonly kind: "statistics" }
   | { readonly identity: NamespaceIdentity; readonly kind: "namespace" }
@@ -733,6 +806,10 @@ const commentObject = (target: CommentTarget): CommentObject => {
         { name: JSON.stringify(target.source) },
         `cast (${JSON.stringify(target.source)} AS ${JSON.stringify(target.target)})`,
       );
+    case "operatorFamily":
+      return on(target.identity, `operator family ${operatorFamilyLabel(target)}`);
+    case "operatorClass":
+      return on(target.identity, `operator class ${operatorClassLabel(target)}`);
     case "rule":
     case "policy":
       return on(target.target, `${target.kind} ${target.name} on ${dotted(target.target)}`);
@@ -820,6 +897,20 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.casts ?? []) {
     add(item, () => ({ kind: "cast", source: item.source, target: item.target }));
+  }
+  for (const family of database.operatorFamilies ?? []) {
+    add(family, () => ({
+      identity: family.identity,
+      kind: "operatorFamily",
+      method: family.method,
+    }));
+    for (const operatorClass of family.classes ?? []) {
+      add(operatorClass, () => ({
+        identity: operatorClass.identity,
+        kind: "operatorClass",
+        method: family.method,
+      }));
+    }
   }
   for (const item of database.rules ?? []) {
     add(item, () => ({ kind: "rule", name: item.name, target: item.target }));

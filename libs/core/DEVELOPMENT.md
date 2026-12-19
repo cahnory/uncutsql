@@ -269,6 +269,33 @@ source and target type. Absent and `[]` are the same value; `castKey` is the two
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedCast`).
 
+### Operator families and classes
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.operatorFamilies` holds `DatabaseOperatorFamily { identity, method, definition,
+classes?, comment? }`; `identity` is the schema and the name, and `method` the access method. Each
+family lists its `DatabaseOperatorClass { identity, definition, comment? }` in `classes`. Absent and
+`[]` are the same value. `operatorFamilyKey` is the identity and the method; `operatorClassKey` is
+the method and the class identity. `operatorFamilyLabel` and `operatorClassLabel` are
+`s.name USING method`.
+
+- `validateDatabase`: `DuplicateOperatorFamily` (`operator family "<name>" for access method
+  "<method>" already exists in schema "<schema>"`), and `DuplicateOperatorClass` with the same
+  wording for `operator class`. A class key is unique across all families of its method.
+- `diffDatabases` pairs families by key and compares definitions: `OperatorFamilyAdded`,
+  `OperatorFamilyRemoved` (carrying the family with its classes, and no class changes) and
+  `OperatorFamilyChanged`. Inside each family both models hold, classes pair by class key:
+  `OperatorClassAdded`, `OperatorClassRemoved` (each with `family: { identity, method }`) and
+  `OperatorClassChanged`. A class that moves to another family is a removal and an addition.
+  Removals are listed first. Comments: `CommentTarget` `{ kind: "operatorFamily" | "operatorClass",
+  identity, method }`, labelled `operator family <label>` and `operator class <label>`.
+- Procedures: `CreateOperatorFamily`, `DropOperatorFamily`, `AlterOperatorFamily`, and the same for
+  classes with `family: { identity, method }` (`CreateOperatorClass`, `DropOperatorClass`,
+  `AlterOperatorClass`). `planDownMigration` swaps them. `operatorFamilyObjects(...models)` lists
+  each family once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedOperatorFamily`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

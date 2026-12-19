@@ -111,6 +111,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedConversion"
   | "UnsupportedOperator"
   | "UnsupportedCast"
+  | "UnsupportedOperatorFamily"
   | "UnsupportedRule"
   | "UnsupportedPolicy"
   | "UnsupportedStatistics"

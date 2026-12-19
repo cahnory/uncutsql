@@ -84,6 +84,8 @@ export const resolveProcedures = (
         procedure._tag === "AlterOperator" ||
         "cast" in procedure ||
         procedure._tag === "AlterCast" ||
+        "family" in procedure ||
+        procedure._tag === "AlterOperatorFamily" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

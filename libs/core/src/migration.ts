@@ -24,6 +24,8 @@ import type {
   DatabaseLanguage,
   DatabaseNamespace,
   DatabaseOperator,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -128,6 +130,28 @@ export type MigrationProcedure =
       readonly _tag: "AlterCast";
       readonly after: DatabaseCast;
       readonly before: DatabaseCast;
+    }
+  /** A family is created or dropped with the classes listed inside it. */
+  | {
+      readonly _tag: "CreateOperatorFamily" | "DropOperatorFamily";
+      readonly family: DatabaseOperatorFamily;
+    }
+  | {
+      readonly _tag: "AlterOperatorFamily";
+      readonly after: DatabaseOperatorFamily;
+      readonly before: DatabaseOperatorFamily;
+    }
+  /** `family` is the class's family, by identity and access method. */
+  | {
+      readonly _tag: "CreateOperatorClass" | "DropOperatorClass";
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+      readonly operatorClass: DatabaseOperatorClass;
+    }
+  | {
+      readonly _tag: "AlterOperatorClass";
+      readonly after: DatabaseOperatorClass;
+      readonly before: DatabaseOperatorClass;
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -327,6 +351,29 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "CastChanged":
         return { _tag: "AlterCast", after: change.after, before: change.before };
+      case "OperatorFamilyAdded":
+      case "OperatorFamilyRemoved":
+        return {
+          _tag:
+            change._tag === "OperatorFamilyAdded" ? "CreateOperatorFamily" : "DropOperatorFamily",
+          family: change.family,
+        };
+      case "OperatorFamilyChanged":
+        return { _tag: "AlterOperatorFamily", after: change.after, before: change.before };
+      case "OperatorClassAdded":
+      case "OperatorClassRemoved":
+        return {
+          _tag: change._tag === "OperatorClassAdded" ? "CreateOperatorClass" : "DropOperatorClass",
+          family: change.family,
+          operatorClass: change.operatorClass,
+        };
+      case "OperatorClassChanged":
+        return {
+          _tag: "AlterOperatorClass",
+          after: change.after,
+          before: change.before,
+          family: change.family,
+        };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -679,6 +726,27 @@ export const planDownMigration = (
         });
         break;
       case "AlterCast":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperatorFamily":
+      case "DropOperatorFamily":
+        procedures.push({
+          ...step,
+          _tag:
+            step._tag === "CreateOperatorFamily" ? "DropOperatorFamily" : "CreateOperatorFamily",
+        });
+        break;
+      case "AlterOperatorFamily":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperatorClass":
+      case "DropOperatorClass":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateOperatorClass" ? "DropOperatorClass" : "CreateOperatorClass",
+        });
+        break;
+      case "AlterOperatorClass":
         procedures.push(swap(step));
         break;
       case "CreateExtension":

@@ -162,7 +162,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-04 — Operator classes and families, in index checks
 
-**Status (2026-12-19):** in progress. Planner decision: built-in and extension operator classes and families, text search objects and wrappers are not objects of a schema file. `ALTER` of one, and `CREATE OPERATOR CLASS … FAMILY` of a built-in or extension family, is `Undeclared<Kind>`; `DROP` is `DependentObject` (ADR 0073 Decision 14.4).
+**Status (2026-12-19):** in progress. Planner decision: built-in and extension operator classes and families, text search objects and wrappers are not objects of a schema file. `ALTER` of one, and `CREATE OPERATOR CLASS … FAMILY` of a built-in or extension family, is `Undeclared<Kind>`; `DROP` is `DependentObject` (ADR 0073 Decision 14.4). PGC-04-2 adds the core list `operatorFamilies` with its classes (`libs/core/DEVELOPMENT.md`, "Operator families and classes"); SQLite, MySQL, MariaDB and DuckDB refuse it; PostgreSQL does not create it yet.
 
 - [ ] `CREATE OPERATOR FAMILY`; `CREATE OPERATOR CLASS … [DEFAULT] FOR TYPE … USING … [FAMILY …] AS` with `OPERATOR` (types, `FOR SEARCH`, `FOR ORDER BY`), `FUNCTION` (types, signature), `STORAGE`; the implicit family; member checks per method as PGC-01 lists them (ADR 0073 Decision 4.1).
 - [ ] `ALTER OPERATOR FAMILY … ADD | DROP`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `ALTER OPERATOR CLASS`; `DROP OPERATOR CLASS | FAMILY … USING` with options (Decision 4.2).

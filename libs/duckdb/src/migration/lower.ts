@@ -12,6 +12,8 @@ import {
   externalObjects,
   functionLabel,
   languageObjects,
+  operatorFamilyLabel,
+  operatorFamilyObjects,
   operatorLabel,
   operatorObjects,
   policyObjects,
@@ -482,6 +484,11 @@ export const lowerMigration = (
         code: "UnsupportedCast",
         message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the DuckDB subset has no casts yet; remove the cast`,
         table: { name: JSON.stringify(item.source) },
+      })),
+      ...operatorFamilyObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedOperatorFamily",
+        message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the DuckDB subset has no operator families yet; remove the operator family`,
+        table: item.identity,
       })),
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedRule",

@@ -9,6 +9,7 @@ import {
   functionLabel,
   NotModelledYet,
   OpaqueStatement,
+  operatorFamilyLabel,
   operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
@@ -2421,6 +2422,19 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (database.operatorFamilies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operatorFamilies
+            .map(
+              (item) =>
+                `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families`,
             )
             .join("; "),
         }),

@@ -89,6 +89,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
   UnsupportedOperator: true,
+  UnsupportedOperatorFamily: true,
   UnsupportedPolicy: true,
   UnsupportedRule: true,
   UnsupportedSequence: true,

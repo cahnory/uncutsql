@@ -7,6 +7,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  operatorFamilyLabel,
   operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
@@ -1063,6 +1064,17 @@ const fromSchema = (
           .map(
             (item) =>
               `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the ${rules.subsetName} subset has no casts`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (model.operatorFamilies?.length) {
+      return yield* refuse(
+        model.operatorFamilies
+          .map(
+            (item) =>
+              `Operator family ${operatorFamilyLabel(item)} cannot be written: the ${rules.subsetName} subset has no operator families`,
           )
           .join("; "),
       );

@@ -313,6 +313,28 @@ const operator = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+const operatorClass = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const operatorFamily = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "method", "definition", "classes", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* text(item.method, `${path}.method`);
+    yield* properties(item.definition, `${path}.definition`);
+    if (Object.hasOwn(item, "classes")) {
+      yield* array(item.classes, `${path}.classes`, operatorClass);
+    }
+  });
+
 const cast = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -405,6 +427,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "collations",
         "casts",
         "operators",
+        "operatorFamilies",
       ],
       "$database",
     );
@@ -413,6 +436,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "operators")) {
       yield* array(database.operators, "$database.operators", operator);
+    }
+    if (Object.hasOwn(database, "operatorFamilies")) {
+      yield* array(database.operatorFamilies, "$database.operatorFamilies", operatorFamily);
     }
     if (Object.hasOwn(database, "languages")) {
       yield* array(database.languages, "$database.languages", language);

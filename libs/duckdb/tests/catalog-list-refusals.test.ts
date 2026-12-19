@@ -87,6 +87,19 @@ test("DuckDB refuses an operator by its label", () => {
   );
 });
 
+test("DuckDB refuses an operator family by its label", () => {
+  refuses(
+    {
+      operatorFamilies: [
+        { definition: {}, identity: { name: "ops", schema: "public" }, method: "btree" },
+      ],
+      tables: [],
+    },
+    "Operator family public.ops USING btree cannot be written: the DuckDB subset has no operator families",
+    "UnsupportedOperatorFamily",
+  );
+});
+
 test("DuckDB refuses a cast by its source and target types", () => {
   refuses(
     {

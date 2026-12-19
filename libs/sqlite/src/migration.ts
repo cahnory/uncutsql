@@ -13,6 +13,8 @@ import {
   externalObjects,
   functionLabel,
   languageObjects,
+  operatorFamilyLabel,
+  operatorFamilyObjects,
   operatorLabel,
   operatorObjects,
   pairedColumns,
@@ -120,6 +122,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedConversion"
     | "UnsupportedOperator"
     | "UnsupportedCast"
+    | "UnsupportedOperatorFamily"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -574,6 +577,11 @@ const lowerMigrationOf = (
         code: "UnsupportedCast" as const,
         message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts yet; remove the cast`,
         table: { name: JSON.stringify(item.source), schema: "main" },
+      })),
+      ...operatorFamilyObjects(previous, next).map((item) => ({
+        code: "UnsupportedOperatorFamily" as const,
+        message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families yet; remove the operator family`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
       })),
     );
     sequenceDiagnostics.push(
@@ -1097,6 +1105,8 @@ const lowerMigrationOf = (
         procedure._tag === "AlterOperator" ||
         "cast" in procedure ||
         procedure._tag === "AlterCast" ||
+        "family" in procedure ||
+        procedure._tag === "AlterOperatorFamily" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

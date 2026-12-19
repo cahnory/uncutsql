@@ -86,6 +86,19 @@ test("MySQL refuses an operator by its label", () => {
   );
 });
 
+test("MySQL refuses an operator family by its label", () => {
+  refuses(
+    {
+      operatorFamilies: [
+        { definition: {}, identity: { name: "ops", schema: "public" }, method: "btree" },
+      ],
+      tables: [],
+    },
+    "Operator family public.ops USING btree cannot be written: the MySQL subset has no operator families",
+    "UnsupportedOperatorFamily",
+  );
+});
+
 test("MySQL refuses a cast by its source and target types", () => {
   refuses(
     {

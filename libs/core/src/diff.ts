@@ -10,6 +10,8 @@ import {
   languageKey,
   namespaceKey,
   namespaceOf,
+  operatorClassKey,
+  operatorFamilyKey,
   operatorKey,
   operatorLabel,
   policyKey,
@@ -37,6 +39,8 @@ import type {
   DatabaseLanguage,
   DatabaseNamespace,
   DatabaseOperator,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -504,6 +508,32 @@ export type CastChange =
       readonly before: DatabaseCast;
     };
 
+/** A family's own changes; its classes are listed by `OperatorClassChange`. */
+export type OperatorFamilyChange =
+  | {
+      readonly _tag: "OperatorFamilyAdded" | "OperatorFamilyRemoved";
+      readonly family: DatabaseOperatorFamily;
+    }
+  | {
+      readonly _tag: "OperatorFamilyChanged";
+      readonly after: DatabaseOperatorFamily;
+      readonly before: DatabaseOperatorFamily;
+    };
+
+/** A class change names the family the class is in, by its identity and access method. */
+export type OperatorClassChange =
+  | {
+      readonly _tag: "OperatorClassAdded" | "OperatorClassRemoved";
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+      readonly operatorClass: DatabaseOperatorClass;
+    }
+  | {
+      readonly _tag: "OperatorClassChanged";
+      readonly after: DatabaseOperatorClass;
+      readonly before: DatabaseOperatorClass;
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -572,6 +602,8 @@ export interface DatabaseDiff {
     | ConversionChange
     | OperatorChange
     | CastChange
+    | OperatorFamilyChange
+    | OperatorClassChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -596,6 +628,18 @@ const operatorDescription = (operator: DatabaseOperator) => ({
 });
 
 const castDescription = (cast: DatabaseCast) => ({ source: cast.source, target: cast.target });
+
+const operatorFamilyDescription = (
+  family: Pick<DatabaseOperatorFamily, "identity" | "method">,
+) => ({
+  identity: family.identity,
+  method: family.method,
+});
+
+const operatorClassDescription = (
+  family: { readonly method: string },
+  operatorClass: Pick<DatabaseOperatorClass, "identity">,
+) => ({ identity: operatorClass.identity, method: family.method });
 
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
   const identity =
@@ -646,18 +690,34 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                                               ? operatorDescription(change.operator)
                                               : "cast" in change
                                                 ? castDescription(change.cast)
-                                                : "right" in change.after
-                                                  ? operatorDescription(change.after)
-                                                  : "source" in change.after
-                                                    ? castDescription(change.after)
-                                                    : "language" in change.after
-                                                      ? {
-                                                          language: change.after.language,
-                                                          type: change.after.type,
-                                                        }
-                                                      : "identity" in change.after
-                                                        ? change.after.identity
-                                                        : { name: change.after.name };
+                                                : "operatorClass" in change
+                                                  ? operatorClassDescription(
+                                                      change.family,
+                                                      change.operatorClass,
+                                                    )
+                                                  : "before" in change && "family" in change
+                                                    ? operatorClassDescription(
+                                                        change.family,
+                                                        change.after,
+                                                      )
+                                                    : "family" in change
+                                                      ? operatorFamilyDescription(change.family)
+                                                      : "right" in change.after
+                                                        ? operatorDescription(change.after)
+                                                        : "source" in change.after
+                                                          ? castDescription(change.after)
+                                                          : "method" in change.after
+                                                            ? operatorFamilyDescription(
+                                                                change.after,
+                                                              )
+                                                            : "language" in change.after
+                                                              ? {
+                                                                  language: change.after.language,
+                                                                  type: change.after.type,
+                                                                }
+                                                              : "identity" in change.after
+                                                                ? change.after.identity
+                                                                : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -1033,6 +1093,32 @@ export const validateDatabase = (
       });
     }
     casts.add(id);
+  }
+  const families = new Set<string>();
+  const classes = new Set<string>();
+  for (const family of database.operatorFamilies ?? []) {
+    const id = operatorFamilyKey(family);
+    if (families.has(id)) {
+      diagnostics.push({
+        code: "DuplicateOperatorFamily",
+        message: `operator family "${family.identity.name}" for access method "${family.method}" already exists in schema "${family.identity.schema ?? ""}"`,
+        side,
+        table: family.identity,
+      });
+    }
+    families.add(id);
+    for (const operatorClass of family.classes ?? []) {
+      const classId = operatorClassKey(family.method, operatorClass);
+      if (classes.has(classId)) {
+        diagnostics.push({
+          code: "DuplicateOperatorClass",
+          message: `operator class "${operatorClass.identity.name}" for access method "${family.method}" already exists in schema "${operatorClass.identity.schema ?? ""}"`,
+          side,
+          table: operatorClass.identity,
+        });
+      }
+      classes.add(classId);
+    }
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1857,6 +1943,72 @@ const diffCasts = (before: DatabaseSchema, after: DatabaseSchema): readonly Cast
   ];
 };
 
+/**
+ * Families are compared by identity and access method, then by definition. Classes are compared
+ * inside each family that both models hold, by access method and identity: a class that moves to
+ * another family is removed from the old one and added to the new one. Removals come first, so a
+ * class leaves before its family is dropped.
+ */
+const diffOperatorFamilies = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly (OperatorFamilyChange | OperatorClassChange)[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.operatorFamilies,
+    after.operatorFamilies,
+    operatorFamilyKey,
+  );
+  const previous = new Map(
+    (before.operatorFamilies ?? []).map((family) => [operatorFamilyKey(family), family]),
+  );
+  const classes = (after.operatorFamilies ?? []).flatMap(
+    (family): readonly OperatorClassChange[] => {
+      const was = previous.get(operatorFamilyKey(family));
+      return was === undefined ? [] : diffOperatorClasses(was, family);
+    },
+  );
+  return [
+    ...classes.filter((change) => change._tag === "OperatorClassRemoved"),
+    ...removed.map((family): OperatorFamilyChange => ({ _tag: "OperatorFamilyRemoved", family })),
+    ...added.map((family): OperatorFamilyChange => ({ _tag: "OperatorFamilyAdded", family })),
+    ...changed.map(([old, item]): OperatorFamilyChange => ({
+      _tag: "OperatorFamilyChanged",
+      after: item,
+      before: old,
+    })),
+    ...classes.filter((change) => change._tag !== "OperatorClassRemoved"),
+  ];
+};
+
+/** The classes of one family that both models hold, by access method and identity. */
+const diffOperatorClasses = (
+  before: DatabaseOperatorFamily,
+  after: DatabaseOperatorFamily,
+): readonly OperatorClassChange[] => {
+  const family = { identity: after.identity, method: after.method };
+  const { added, changed, removed } = diffDefinitions(before.classes, after.classes, (item) =>
+    operatorClassKey(after.method, item),
+  );
+  return [
+    ...removed.map((operatorClass): OperatorClassChange => ({
+      _tag: "OperatorClassRemoved",
+      family,
+      operatorClass,
+    })),
+    ...added.map((operatorClass): OperatorClassChange => ({
+      _tag: "OperatorClassAdded",
+      family,
+      operatorClass,
+    })),
+    ...changed.map(([old, item]): OperatorClassChange => ({
+      _tag: "OperatorClassChanged",
+      after: item,
+      before: old,
+      family,
+    })),
+  ];
+};
+
 /** Event triggers are compared by name, then by definition. */
 const diffEventTriggers = (
   before: DatabaseSchema,
@@ -2080,6 +2232,32 @@ export const diffComments = (
   for (const [old, item] of pairs(before.casts, after.casts, castKey)) {
     compare(old.comment, item.comment, { kind: "cast", source: item.source, target: item.target });
   }
+  for (const [old, item] of pairs(
+    before.operatorFamilies,
+    after.operatorFamilies,
+    operatorFamilyKey,
+  )) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: "operatorFamily",
+      method: item.method,
+    });
+  }
+  const classesOf = (database: DatabaseSchema) =>
+    (database.operatorFamilies ?? []).flatMap((family) =>
+      (family.classes ?? []).map((operatorClass) => ({ method: family.method, operatorClass })),
+    );
+  for (const [old, item] of pairs(
+    classesOf(before),
+    classesOf(after),
+    ({ method, operatorClass }) => operatorClassKey(method, operatorClass),
+  )) {
+    compare(old.operatorClass.comment, item.operatorClass.comment, {
+      identity: item.operatorClass.identity,
+      kind: "operatorClass",
+      method: item.method,
+    });
+  }
   for (const kind of ["rule", "policy"] as const) {
     const key = kind === "rule" ? ruleKey : policyKey;
     const { old } = followTargets(kind === "rule" ? before.rules : before.policies, renames, key);
@@ -2151,6 +2329,7 @@ export const diffDatabases = (
     changes.push(...diffConversions(before, after));
     changes.push(...diffOperators(before, after));
     changes.push(...diffCasts(before, after));
+    changes.push(...diffOperatorFamilies(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

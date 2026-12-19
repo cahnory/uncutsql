@@ -83,6 +83,19 @@ test("SQLite refuses an operator by its label", () => {
   );
 });
 
+test("SQLite refuses an operator family by its label", () => {
+  refuses(
+    {
+      operatorFamilies: [
+        { definition: {}, identity: { name: "ops", schema: "public" }, method: "btree" },
+      ],
+      tables: [],
+    },
+    "Operator family public.ops USING btree cannot be written: the SQLite subset has no operator families",
+    "UnsupportedOperatorFamily",
+  );
+});
+
 test("SQLite refuses a cast by its source and target types", () => {
   refuses(
     {

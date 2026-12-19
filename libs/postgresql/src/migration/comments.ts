@@ -117,6 +117,9 @@ const commentSlots = (phase: CommentPhase) => {
         );
       case "cast":
         return slot("cast", JSON.stringify(target.source), JSON.stringify(target.target));
+      case "operatorFamily":
+      case "operatorClass":
+        return slot(target.kind, resolvedTableKey(target.identity), target.method);
       case "policy":
       case "rule":
         return slot(target.kind, resolvedTableKey(target.target), target.name);
