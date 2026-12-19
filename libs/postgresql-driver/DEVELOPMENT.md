@@ -501,7 +501,11 @@ Introspection (`src/inspect.ts`) checks live objects against the catalog of `@un
 - `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
   `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql`, in
   `pg_catalog`, is read as the default entry `{ name }` (no schema, no version, a comment only when
-  it is not the default one); a database where it was dropped has no entry. The fingerprint holds
+  it is not the default one); a database where it was dropped has no entry. The extensions whose
+  control file fixes `pg_catalog` (`catalogExtensionNames` in `src/inspect.ts`: `plpgsql` and the
+  catalog entries with a `schema`, ADR 0073 Decision 15.3) are read from `pg_catalog` too, as
+  `{ name, version }` without schema (`extensionOfRow`), and `checkExtension` and the references
+  compare them against `fixedExtensionSchema`. The fingerprint holds
   it, `isNonempty` and the empty-replay check ignore it, and `emptySchema` holds it.
 - A column, function argument or result of a type that a catalog extension owns, in any
   namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the

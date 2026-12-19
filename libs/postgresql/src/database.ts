@@ -338,12 +338,12 @@ import {
 } from "./model/extension-members.ts";
 import {
   defaultExtension,
-  defaultExtensionSchema,
   extensionModel,
   extensionPositions,
   extensionProblems,
   extensionSchema,
   extensionStatements,
+  fixedExtensionSchema,
   isDefaultExtension,
   orderExtensions,
   requiredExtensions,
@@ -3756,12 +3756,14 @@ const replayWalk = (
     const createExtension = (statement: CreateExtension) => {
       const extension = declaredExtension(statement);
       const existing = extensions.find((item) => item.name === extension.name);
-      // `plpgsql` is installed in `pg_catalog` only, which no document declares (checked natively).
-      if (extension.name === defaultExtension.name) {
+      // An extension with a fixed schema is installed there only, `pg_catalog` for `plpgsql` and the
+      // procedural languages, which no document declares (ADR 0073 Decision 15.3, checked natively).
+      const fixed = fixedExtensionSchema(extension.name);
+      if (fixed !== undefined) {
         if (existing === undefined && extension.schema !== undefined) {
           refused(extensionIdentity(extension), `CREATE EXTENSION ${extension.name}`, {
             code: "IncompatibleChange",
-            reason: `extension "${extension.name}" must be installed in schema "${defaultExtensionSchema}"`,
+            reason: `extension "${extension.name}" must be installed in schema "${fixed}"`,
           });
           return;
         }
@@ -3787,7 +3789,12 @@ const replayWalk = (
           for (const required of requiredExtensions(extension.name)) {
             if (![...extensions, ...externalExtensions].some((item) => item.name === required)) {
               consult?.(`extension:${required}`);
-              extensions.push({ name: required, schema: extensionSchema(extension) });
+              extensions.push({
+                name: required,
+                ...(fixedExtensionSchema(required) === undefined
+                  ? { schema: extensionSchema(extension) }
+                  : {}),
+              });
             }
           }
         }

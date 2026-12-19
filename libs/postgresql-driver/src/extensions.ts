@@ -3,6 +3,7 @@
 import { Effect } from "effect";
 
 import type { DatabaseExtension, DatabaseSchema } from "@uncutsql/core";
+import { fixedExtensionSchema } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
@@ -91,8 +92,8 @@ const checkExtension = (session: PostgresSession, { name, schema, version }: Dat
     const installed = yield* installedExtension(session, name);
     if (installed !== undefined) {
       const problems: string[] = [];
-      // The default entry, `plpgsql`, has no schema: it is always in `pg_catalog`.
-      const declared = schema ?? (name === "plpgsql" ? "pg_catalog" : undefined);
+      // An extension with a fixed schema (`plpgsql`, the procedural languages) has none declared.
+      const declared = schema ?? fixedExtensionSchema(name);
       if (installed.schema !== declared) {
         problems.push(`${name} is installed in schema ${installed.schema}, declared ${declared}`);
       }

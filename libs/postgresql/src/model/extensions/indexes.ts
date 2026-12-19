@@ -16,7 +16,7 @@ import {
   extensionOperatorClass,
   extensionOperatorClassesNamed,
 } from "./catalog.ts";
-import { writtenName } from "./declarations.ts";
+import { extensionSchema, writtenName } from "./declarations.ts";
 import type { ExtensionScope } from "./types.ts";
 
 /** A problem of an index; `code` is the diagnostic code. */
@@ -82,8 +82,9 @@ const classProblem = (
         : `is provided by extension ${extension}`;
     return `Operator class ${text} ${subject}, ${missing(extension, scope, "operator classes")}`;
   }
-  const actual = found.schema ?? defaultNamespace;
-  if (actual !== (schema ?? defaultNamespace)) {
+  const actual = extensionSchema(found);
+  // `pg_catalog` is on every search path: an unqualified name reaches it.
+  if (actual !== (schema ?? (actual === "pg_catalog" ? actual : defaultNamespace))) {
     return `Operator class ${text}: extension ${extension} is in schema ${actual}; write ${actual === defaultNamespace ? name : `${writtenName(actual)}.${name}`}`;
   }
   scope.used?.(found);

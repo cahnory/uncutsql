@@ -412,7 +412,9 @@ export const resolveCalls = <T>(
     const text = `${written === undefined ? "" : `${written}.`}${name} with ${plural(count)}`;
     const builtin = builtinFunctionNames().has(name);
     const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
-    if (written === "pg_catalog") {
+    // An extension with a fixed schema provides functions in `pg_catalog` (ADR 0073 Decision 15.3).
+    const catalogProvided = extensionOverloads("pg_catalog", name, scope.extensions).length > 0;
+    if (written === "pg_catalog" && (builtin || !catalogProvided)) {
       if (!builtin) {
         problems.push({
           code: "UndeclaredFunction",
@@ -438,7 +440,7 @@ export const resolveCalls = <T>(
         return call;
       }
     }
-    const schema = written ?? defaultNamespace;
+    const schema = written ?? (catalogProvided ? "pg_catalog" : defaultNamespace);
     const routines = [...scope.earlier()];
     const earlier = callableFunctions(routines, true);
     const provided = extensionOverloads(schema, name, scope.extensions);
@@ -557,7 +559,8 @@ export const resolveTriggerFunction = (
         : wrongType,
     );
   };
-  if (written.schema === "pg_catalog") {
+  const catalogProvided = extensionOverloads("pg_catalog", name, scope.extensions).length > 0;
+  if (written.schema === "pg_catalog" && (builtin || !catalogProvided)) {
     return builtin
       ? catalogFunction()
       : resolved(
@@ -576,7 +579,7 @@ export const resolveTriggerFunction = (
         )
       : catalogFunction();
   }
-  const schema = written.schema ?? defaultNamespace;
+  const schema = written.schema ?? (catalogProvided ? "pg_catalog" : defaultNamespace);
   const earlier = callableFunctions(scope.earlier()).filter(
     (fn) => fn.identity.schema === schema && fn.name === name,
   );

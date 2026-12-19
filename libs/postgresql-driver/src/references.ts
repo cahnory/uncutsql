@@ -14,7 +14,7 @@ import type {
   ExtractOmission,
   SchemaValue,
 } from "@uncutsql/core";
-import { extensionByName } from "@uncutsql/postgresql";
+import { extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
@@ -366,10 +366,10 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
   const refuse = (id: string, kind: string, name: string, suffix?: string) =>
     add(id, () => refused(id, kind, name, suffix));
 
-  /** An extension installed outside the scope; `plpgsql` is the model's default entry. */
+  /** An extension installed outside the scope; one in its fixed schema is managed (ADR 0073 15.3). */
   const extension = (name: string): readonly string[] => {
     const schema = catalog.extensions.get(name)!;
-    if (name === "plpgsql" || scope.includes(schema)) {
+    if (fixedExtensionSchema(name) === schema || scope.includes(schema)) {
       return [];
     }
     const id = `extension:${name}`;

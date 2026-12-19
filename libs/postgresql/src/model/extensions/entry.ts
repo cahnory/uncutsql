@@ -51,6 +51,11 @@ export interface ExtensionEntry {
   /** Whether `ALTER EXTENSION … SET SCHEMA` is allowed (`pg_available_extension_versions.relocatable`). */
   readonly relocatable: boolean;
   readonly requires: readonly string[];
+  /**
+   * The schema the control file fixes (`pg_available_extension_versions.schema`); absent when
+   * `CREATE EXTENSION` chooses it (ADR 0073 Decision 15.3).
+   */
+  readonly schema?: string;
   /** Whether a non-superuser with `CREATE` on the database may create it. */
   readonly trusted: boolean;
   readonly types: readonly ExtensionType[];

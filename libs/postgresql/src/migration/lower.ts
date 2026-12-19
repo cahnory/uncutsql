@@ -55,7 +55,11 @@ import { dependencyOrder, referencedTypes } from "../model/domains.ts";
 import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
-import { defaultExtension, orderExtensions } from "../model/extensions/declarations.ts";
+import {
+  extensionSchema,
+  fixedExtensionSchema,
+  orderExtensions,
+} from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
 import { resolveSetting } from "../model/function-settings.ts";
@@ -658,12 +662,13 @@ export const extensionMoveDiagnostics = (
   procedure: Extract<MigrationProcedure, { readonly _tag: "MoveExtension" }>,
   lookup: (name: string) => ExtensionEntry | undefined = extensionByName,
 ): readonly MigrationDiagnostic[] => {
-  const { name, schema = defaultNamespace } = procedure.before;
+  const { name } = procedure.before;
+  const schema = extensionSchema(procedure.before);
   return lookup(name)?.relocatable === false
     ? [
         {
           code: "UnsupportedExtensionChange",
-          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
+          message: `Extension ${name} moves from schema ${schema} to ${extensionSchema(procedure.after)}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
           table: { name, schema },
         },
       ]
@@ -694,8 +699,11 @@ export const extensionOperations = (
             _tag: "CreateExtension",
             ifNotExists: false,
             name,
-            // `plpgsql` lives in `pg_catalog`, which `SCHEMA` cannot name here (Decision 13.4).
-            ...(name === defaultExtension.name ? {} : { schema: schema ?? defaultNamespace }),
+            // An extension with a fixed schema (`plpgsql`, the procedural languages) lives in
+            // `pg_catalog`, which `SCHEMA` cannot name here (ADR 0061 Decision 13.4, ADR 0073 15.3).
+            ...(schema === undefined && fixedExtensionSchema(name) !== undefined
+              ? {}
+              : { schema: schema ?? defaultNamespace }),
             ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
           },
         },
@@ -714,7 +722,7 @@ export const extensionOperations = (
         {
           _tag: "SetExtensionSchema",
           name: procedure.after.name,
-          schema: procedure.after.schema ?? defaultNamespace,
+          schema: extensionSchema(procedure.after),
         },
       ]);
     } else if (procedure._tag === "DropExtension") {

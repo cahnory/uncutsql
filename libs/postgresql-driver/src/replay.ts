@@ -13,6 +13,7 @@ import type {
   MigrationSource,
   ReplayOptions,
 } from "@uncutsql/core";
+import { fixedExtensionSchema } from "@uncutsql/postgresql";
 import type { DataType } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
@@ -361,7 +362,12 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals, o
       })),
       ...(yield* orderedExtensions(session, extensions)).map(({ name, schema }) => ({
         label: `extension ${name}`,
-        sql: `CREATE EXTENSION ${quoteIdent(name)} SCHEMA ${quoteIdent(schema ?? "public")}`,
+        // An extension with a fixed schema is created where its control file puts it.
+        sql: `CREATE EXTENSION ${quoteIdent(name)}${
+          schema === undefined && fixedExtensionSchema(name) !== undefined
+            ? ""
+            : ` SCHEMA ${quoteIdent(schema ?? "public")}`
+        }`,
       })),
       ...enums.map(({ identity, name, values }) => ({
         label: `type ${identity.schema}.${name}`,

@@ -7,11 +7,13 @@ import type {
   ExtensionOperatorClass,
   ExtensionType,
 } from "./entry.ts";
+import { languageExtensions } from "./languages.ts";
 import { vectorExtension } from "./vector.ts";
 
 /** The supported extensions, in name order. */
 export const extensionCatalog: readonly ExtensionEntry[] = [
   ...contribExtensions,
+  ...languageExtensions,
   vectorExtension,
 ].toSorted((left, right) => (left.name < right.name ? -1 : 1));
 

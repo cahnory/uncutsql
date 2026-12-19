@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { SchemaDiffError } from "@uncutsql/core";
 
 import { extensionCatalog } from "../../src/model/extensions/catalog.ts";
+import { languageExtensions } from "../../src/model/extensions/languages.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -228,5 +229,59 @@ export const extensionTests = (native: Native, server: NativeServer): void => {
         assert.ok(found?.message.includes(detail ?? message), `${script}: ${found?.message}`);
       }
     }),
+  );
+
+  // ADR 0073 Decision 15.3: with CASCADE, PostgreSQL ignores the schema of an extension whose control
+  // file fixes it (`CreateExtensionInternal`, extension.c) and installs it there.
+  native("CASCADE installs plpgsql in pg_catalog whatever SCHEMA says", () =>
+    server.withDatabase(async (client) => {
+      const script = "DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql SCHEMA public CASCADE";
+      await client.query(script);
+      assert.deepEqual(await extensionRows(client), [{ name: "plpgsql", schema: "pg_catalog" }]);
+      assert.deepEqual((await Effect.runPromise(replay(script))).extensions, [{ name: "plpgsql" }]);
+    }),
+  );
+
+  // ADR 0073 Decisions 15.3 and 15.4: the refusal comes before the library is loaded, so it is
+  // checked on every server that lists the extension.
+  native(
+    "a procedural language outside pg_catalog is refused as PostgreSQL refuses it",
+    async (t) => {
+      await server.withDatabase(async (client) => {
+        const listed = (
+          await client.query(
+            "SELECT name FROM pg_available_extensions WHERE name = ANY($1) ORDER BY name",
+            [languageExtensions.map(({ name }) => name)],
+          )
+        ).rows.map((row: { name: string }) => row.name);
+        if (listed.length === 0) {
+          t.skip("extension plperl is not available on this server");
+          return;
+        }
+        for (const name of listed) {
+          const script = `CREATE EXTENSION ${name} SCHEMA public`;
+          const message = `extension "${name}" must be installed in schema "pg_catalog"`;
+          await assert.rejects(client.query(script), { code: "0A000", message });
+          await assert.rejects(client.query(`CREATE SCHEMA s; CREATE EXTENSION ${name} SCHEMA s`), {
+            code: "0A000",
+            message,
+          });
+          const refused = (await Effect.runPromise(Effect.flip(replay(script)))) as SchemaDiffError;
+          assert.equal(refused.diagnostics[0]?.code, "IncompatibleChange", script);
+          assert.ok(refused.diagnostics[0]?.message.includes(message), script);
+          // With CASCADE the schema is ignored: the engine goes on to load the library, which a
+          // server without the language pack cannot (58P01), and the model records no schema.
+          const cascaded = `${script} CASCADE`;
+          await client
+            .query(cascaded)
+            .then(() => undefined)
+            .catch((error: { code?: string }) => assert.equal(error.code, "58P01", cascaded));
+          assert.deepEqual((await Effect.runPromise(replay(cascaded))).extensions, [
+            { name: "plpgsql" },
+            { name },
+          ]);
+        }
+      });
+    },
   );
 };

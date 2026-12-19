@@ -9,6 +9,7 @@ import {
   extensionFunctions,
   extensionOperatorClass,
   extensionType,
+  fixedExtensionSchema,
 } from "../src/index.ts";
 
 test("the extension catalog holds the initial extensions of ADR 0026", () => {
@@ -24,10 +25,30 @@ test("the extension catalog holds the initial extensions of ADR 0026", () => {
       "pg_trgm",
       "pgcrypto",
       "pgstattuple",
+      "plperl",
+      "plperlu",
+      "plpython3u",
+      "pltcl",
+      "pltclu",
       "uuid-ossp",
       "vector",
     ],
   );
+});
+
+test("only the procedural language entries fix a schema (ADR 0073 Decision 15.3)", () => {
+  const fixed = extensionCatalog.filter((extension) => extension.schema !== undefined);
+  assert.deepEqual(
+    fixed.map((extension) => [extension.name, extension.schema, extension.relocatable]),
+    ["plperl", "plperlu", "plpython3u", "pltcl", "pltclu"].map((name) => [
+      name,
+      "pg_catalog",
+      false,
+    ]),
+  );
+  assert.equal(fixedExtensionSchema("plpgsql"), "pg_catalog");
+  assert.equal(fixedExtensionSchema("plperl"), "pg_catalog");
+  assert.equal(fixedExtensionSchema("citext"), undefined);
 });
 
 test("a type, a class and a default class each have one owner across the catalog", () => {

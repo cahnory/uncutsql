@@ -158,6 +158,7 @@ export {
   extensionType,
 } from "./model/extensions/catalog.ts";
 export type { Provided } from "./model/extensions/catalog.ts";
+export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {
   ExtensionEntry,
   ExtensionFunction,

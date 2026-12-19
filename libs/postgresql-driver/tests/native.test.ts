@@ -3512,8 +3512,17 @@ test(
       const available = new Set(rows.map((row) => row.name as string));
       const installed = extensionCatalog.filter(({ name }) => available.has(name));
       assert.ok(installed.length > 0);
+      // A procedural language whose library the server cannot load fails with 58P01 (ADR 0073 15.4).
+      const unloadable: string[] = [];
       for (const { name } of installed) {
-        await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        try {
+          await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        } catch (error) {
+          if ((error as { code?: string }).code !== "58P01") {
+            throw error;
+          }
+          unloadable.push(name);
+        }
       }
       const enums = await client.query(`SELECT t.typname FROM pg_type t
         JOIN pg_depend d ON d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e'
@@ -3521,7 +3530,7 @@ test(
       assert.deepEqual(enums.rows, []);
       const missing = extensionCatalog.filter(({ name }) => !available.has(name));
       context.diagnostic(
-        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}`,
+        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}; library not loadable: ${unloadable.join(", ")}`,
       );
     });
   },

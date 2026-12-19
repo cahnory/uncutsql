@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
+import { fixedExtensionSchema } from "../model/extensions/declarations.ts";
 import {
   encodeExtensionName,
   encodeExtensionVersion,
@@ -82,6 +83,7 @@ export interface DeclareExternalFunction {
 
 /**
  * `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]` (ADR 0026 Decision 2).
+ * `SCHEMA` is left out only for an extension whose control file fixes it (ADR 0073 Decision 15.3).
  * The AST keeps the written form, so formatting is a fixed point.
  */
 export interface DeclareExternalExtension {
@@ -89,7 +91,7 @@ export interface DeclareExternalExtension {
   readonly name: string;
   /** The name was written in quotes that it does not need. */
   readonly quoted?: true;
-  readonly schema: string;
+  readonly schema?: string;
   readonly version?: ExtensionVersion;
   readonly with?: true;
 }
@@ -286,8 +288,11 @@ export const declareExternalExtensionRule = (
           const name = yield* readExtensionName(names, state);
           const withWord = (yield* take(state, words.with)) !== undefined;
           yield* rejectExtensionForms(state);
-          yield* need(state, words.schema);
-          const schema = yield* readExtensionSchema(names, state);
+          let schema: string | undefined;
+          if (fixedExtensionSchema(name.name) === undefined || (yield* peek(state, words.schema))) {
+            yield* need(state, words.schema);
+            schema = yield* readExtensionSchema(names, state);
+          }
           yield* rejectExtensionForms(state);
           const version =
             (yield* take(state, words.version)) === undefined
@@ -302,20 +307,22 @@ export const declareExternalExtensionRule = (
           return finish(state, {
             _tag: "DeclareExternalExtension" as const,
             ...name,
-            schema,
+            ...(schema === undefined ? {} : { schema }),
             ...(version === undefined ? {} : { version }),
             ...(withWord ? { with: true as const } : {}),
           });
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          if (typeof value.schema !== "string") {
+          if (typeof value.schema !== "string" && fixedExtensionSchema(value.name) === undefined) {
             return yield* encodeError("DECLARE EXTERNAL EXTENSION needs a schema");
           }
           return [
             `DECLARE EXTERNAL EXTENSION ${yield* encodeExtensionName(names, value)}`,
             ...(value.with === true ? ["WITH"] : []),
-            `SCHEMA ${yield* names.columnId.encode(value.schema)}`,
+            ...(value.schema === undefined
+              ? []
+              : [`SCHEMA ${yield* names.columnId.encode(value.schema)}`]),
             ...(value.version === undefined
               ? []
               : [`VERSION ${yield* encodeExtensionVersion(names, value.version)}`]),

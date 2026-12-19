@@ -490,3 +490,33 @@ native("test 8: apply refuses the database of test 3 with the first refusal", ()
     assert.equal(refused.message, message);
   }),
 );
+
+// ADR 0073 Decisions 15.3 and 15.4: a procedural language is read from pg_catalog, without schema.
+// It runs only where the server lists the language and its library loads.
+test(
+  "an installed procedural language is extracted from pg_catalog without schema",
+  { skip: server.skip },
+  async (t) => {
+    await server.withDatabase(async (client) => {
+      const name = "plperl";
+      const listed = await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [
+        name,
+      ]);
+      if (listed.rowCount === 0) {
+        t.skip(`extension ${name} is not available on this server`);
+        return;
+      }
+      try {
+        await client.query(`CREATE EXTENSION ${name}`);
+      } catch (error) {
+        if (error instanceof pg.DatabaseError && error.code === "58P01") {
+          t.skip(`the library of extension ${name} cannot be loaded on this server`);
+          return;
+        }
+        throw error;
+      }
+      const model = await Effect.runPromise(inspectDatabase(client, scope));
+      assert.deepEqual(model.extensions, [{ name: "plperl", version: "1.0" }, { name: "plpgsql" }]);
+    });
+  },
+);

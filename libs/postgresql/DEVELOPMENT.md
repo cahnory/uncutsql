@@ -932,7 +932,8 @@ Tests: `tests/schema-dependencies.test.ts`.
 
 `src/model/extensions/` holds the closed catalog of
 [ADR 0026, Decision 3](../../docs/adr/0026-postgresql-extensions.md): `entry.ts` (types),
-`contrib.ts` (the ten contrib extensions, generated), `vector.ts` (pgvector) and `catalog.ts`
+`contrib.ts` (the ten contrib extensions, generated), `languages.ts` (the five procedural languages,
+generated, with `schema: 'pg_catalog'`), `vector.ts` (pgvector) and `catalog.ts`
 (the assembled catalog and its lookups, exported from the package). Lookups search the whole
 catalog, so a caller checks that the owning extension is declared. The declarations use names and
 `requires`, and [extension types](#extension-types) use the types.
@@ -953,7 +954,7 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - Fixtures with extensions are left out of the native migration oracle. Language service support:
   see [Language service](#language-service).
 
-Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`.
+Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`. `ExtensionEntry.schema` is `pg_available_extension_versions.schema`, absent when `CREATE EXTENSION` chooses it, and `fixedExtensionSchema(name)` gives it (`pg_catalog` for `plpgsql`). With `CASCADE`, PostgreSQL ignores a `SCHEMA` that names another schema (`CreateExtensionInternal`, checked natively), so that form is recorded without schema too. `DECLARE EXTERNAL EXTENSION` may leave out `SCHEMA` for such an extension only. A call or type of the extension resolves in `pg_catalog`, unqualified or qualified.
 
 Procedural languages the server may not load (ADR 0073 Decision 15.4): the five entries take their control-file fields from `pg_available_extension_versions` and their members from the shipped `<name>--<defaultVersion>.sql`, under the generation rules: `plperl` and `plperlu` have `<name>_call_handler()` and `<name>_validator(oid)`, `plpython3u` has `plpython3_call_handler()` and `plpython3_validator(oid)`, and `pltcl` and `pltclu` have `<name>_call_handler()`, all returning `language_handler` (inline handlers take `internal` and are left out). Native checks are skipped per extension, with `extension <name> is not available on this server` or `the library of extension <name> cannot be loaded on this server`; `UNCUTSQL_POSTGRES_URL` pointing to a server with the languages runs them all.
 

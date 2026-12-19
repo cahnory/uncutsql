@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
+  catalogExtension,
   catalogQuery,
   description,
   driverTables,
@@ -107,7 +108,7 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'extension', n.nspname, e.extname, NULL, ${extensionComment("e")}
       FROM pg_extension e
       JOIN pg_namespace n ON n.oid = e.extnamespace
-      WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
+      WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ) found
     WHERE comment IS NOT NULL
     ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
@@ -166,7 +167,7 @@ const queries = (scope: readonly string[]) => ({
     SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
+    WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ORDER BY e.extname`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.

@@ -839,9 +839,14 @@ Migrations handle extensions declared with `CREATE EXTENSION`, and never touch e
   `DECLARE EXTERNAL`. `CREATE EXTENSION … CASCADE` declares the required extensions of a listed
   one. `plpgsql` is present by default and can be dropped
   with `DROP EXTENSION plpgsql`; `CREATE EXTENSION plpgsql` while it is present is refused.
+- The procedural languages `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` are supported.
+  Like `plpgsql` they are installed in `pg_catalog`, recorded and generated without `SCHEMA`, and
+  `CREATE EXTENSION … SCHEMA s` naming another schema is refused as PostgreSQL refuses it (with
+  `CASCADE` PostgreSQL ignores the schema, and so does UncutSQL).
 - `CREATE EXTENSION` without `SCHEMA` puts the extension in `public`. Its schema must be `public`
   or created earlier (`UndeclaredNamespace`). For an extension that another tool installs, use
-  `DECLARE EXTERNAL EXTENSION`, whose schema is required and must not be `public` or a schema the
+  `DECLARE EXTERNAL EXTENSION`, whose schema is required (except for the extensions installed in
+  `pg_catalog`) and must not be `public` or a schema the
   files create (`ExternalInManagedNamespace`).
 - Each extension is declared once (`DuplicateExtension`, `DuplicateExternal`).
 - `CREATE EXTENSION … CASCADE` declares the catalog's required extensions in the same schema, and

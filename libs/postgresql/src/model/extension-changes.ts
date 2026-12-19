@@ -36,8 +36,8 @@ import type { ExtensionStructure } from "./extension-structure.ts";
 import { accessMethodExtension, extensionByName } from "./extensions/catalog.ts";
 import {
   defaultExtension,
-  defaultExtensionSchema,
   extensionSchema,
+  fixedExtensionSchema,
   writtenName,
 } from "./extensions/declarations.ts";
 import type { ExtensionEntry } from "./extensions/entry.ts";
@@ -185,8 +185,9 @@ export const setExtensionSchema = (
   if (refusal !== undefined) {
     return refusal;
   }
-  // `plpgsql` is in `pg_catalog`, which exists although no document declares it.
-  if (name === defaultExtension.name && schema === defaultExtensionSchema) {
+  // A fixed schema such as `pg_catalog` exists although no document declares it.
+  const fixed = fixedExtensionSchema(name);
+  if (fixed !== undefined && schema === fixed) {
     return undefined;
   }
   if (!state.namespaces.has(schema)) {
@@ -202,8 +203,8 @@ export const setExtensionSchema = (
     return undefined;
   }
   const entry = lookup(name);
-  // `plpgsql` is not relocatable: its control file fixes `pg_catalog`.
-  if ((entry !== undefined && !entry.relocatable) || name === defaultExtension.name) {
+  // `plpgsql` and the procedural languages are not relocatable: their control files fix `pg_catalog`.
+  if ((entry !== undefined && !entry.relocatable) || fixed !== undefined) {
     return {
       code: "IncompatibleChange",
       reason: `extension "${name}" does not support SET SCHEMA`,

@@ -33,7 +33,7 @@ import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { defaultExtension } from "./extensions/declarations.ts";
+import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
 import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { rangeConstructors } from "./range-types.ts";
@@ -469,7 +469,7 @@ const resultRules = (
       });
     const provided = extensionFunctions(name).flatMap(({ extension, value }) => {
       const found = declaredExtensions.get(extension.name);
-      return found !== undefined && (found.schema ?? defaultNamespace) === where
+      return found !== undefined && extensionSchema(found) === where
         ? [
             {
               defaults: value.defaults ?? 0,

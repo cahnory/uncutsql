@@ -28,8 +28,10 @@ import {
   accessMethodExtension,
   columnDefaultsKey,
   dialect,
+  extensionCatalog,
   extensionOperatorClass,
   extensionType,
+  fixedExtensionSchema,
   identitySequenceName,
   intervalFullPrecision,
   intervalRanges,
@@ -66,6 +68,19 @@ export const userNamespace = (alias: string): string =>
 /** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */
 export const managedNamespace = (alias: string, scope: readonly string[]): string =>
   `${alias}.nspname = ANY(ARRAY[${scope.map(literal).join(", ")}]::text[]) AND ${userNamespace(alias)}`;
+
+/**
+ * The extensions that `pg_catalog` holds: `plpgsql`, the model's default entry (ADR 0061 Decision
+ * 13.4), and the catalog entries whose control file fixes that schema (ADR 0073 Decision 15.3).
+ */
+export const catalogExtensionNames: readonly string[] = [
+  "plpgsql",
+  ...extensionCatalog.map(({ name }) => name),
+].filter((name) => fixedExtensionSchema(name) === "pg_catalog");
+
+/** The `pg_extension` row `extension` is one of the extensions that `pg_catalog` holds. */
+export const catalogExtension = (extension: string): string =>
+  `${extension}.extname IN (${catalogExtensionNames.map(literal).join(", ")})`;
 
 /** Not a member of an extension, for the row `oid` of the catalog `catalog`. */
 export const notExtensionOwned = (catalog: string, oid: string): string => `NOT EXISTS (
@@ -400,7 +415,7 @@ const queries = (scope: readonly string[]) => ({
       ${extensionComment("e")} AS comment
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
+    WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ORDER BY e.extname`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
@@ -1014,6 +1029,24 @@ const unsupported = (kind: string, ...names: readonly unknown[]): RefusalError =
   refused(kind, undefined, ...names);
 
 const text = (value: unknown): string => String(value);
+
+/**
+ * The model of a `pg_extension` row. The default entry has no schema and no version, as replay
+ * holds it; an extension in its fixed schema has a version and no schema (ADR 0073 Decision 15.3).
+ */
+export const extensionOfRow = (row: Row): DatabaseExtension => {
+  const name = text(row["name"]);
+  const schema = text(row["schema"]);
+  if (name === "plpgsql" && schema === "pg_catalog") {
+    return { ...commentOf(row), name };
+  }
+  return {
+    ...commentOf(row),
+    name,
+    ...(fixedExtensionSchema(name) === schema ? {} : { schema }),
+    version: text(row["version"]),
+  };
+};
 
 const commentOf = (row: Row): { readonly comment?: string } =>
   typeof row["comment"] === "string" ? { comment: row["comment"] } : {};
@@ -2775,17 +2808,7 @@ const buildModel = (
       compareCodePoints(identityKey(left.identity), identityKey(right.identity)),
     );
     const extensions = rows.extensions
-      .map((row): DatabaseExtension =>
-        // The default entry has no schema and no version, as replay holds it.
-        row["name"] === "plpgsql" && row["schema"] === "pg_catalog"
-          ? { ...commentOf(row), name: "plpgsql" }
-          : {
-              ...commentOf(row),
-              name: text(row["name"]),
-              schema: text(row["schema"]),
-              version: text(row["version"]),
-            },
-      )
+      .map(extensionOfRow)
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const enums = rows.enums
       .filter((row) => !isOmitted(collection, row))

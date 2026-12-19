@@ -32,7 +32,15 @@ type CatalogLookup = (name: string) => ExtensionEntry | undefined;
 export const defaultExtension: DatabaseExtension = Object.freeze({ name: "plpgsql" });
 
 /** The schema `plpgsql` is installed in. */
-export const defaultExtensionSchema = "pg_catalog";
+const defaultExtensionSchema = "pg_catalog";
+
+/**
+ * The schema the control file of `name` fixes (ADR 0073 Decision 15.3): `pg_catalog` for `plpgsql`,
+ * the entry's `schema` for a catalog extension that has one, `undefined` when `CREATE EXTENSION`
+ * chooses it.
+ */
+export const fixedExtensionSchema = (name: string): string | undefined =>
+  name === defaultExtension.name ? defaultExtensionSchema : extensionByName(name)?.schema;
 
 /** Whether `extension` is the default entry, as the replay of an empty document holds it. */
 export const isDefaultExtension = (extension: DatabaseExtension): boolean =>
@@ -40,30 +48,32 @@ export const isDefaultExtension = (extension: DatabaseExtension): boolean =>
   extension.schema === undefined &&
   extension.version === undefined;
 
-/** The schema an extension is installed in; a schema-less entry is the default one. */
+/** The schema an extension is installed in; a schema-less entry is in its fixed schema, else the default one. */
 export const extensionSchema = (extension: DatabaseExtension): string =>
-  extension.schema ??
-  (extension.name === defaultExtension.name ? defaultExtensionSchema : defaultNamespace);
+  extension.schema ?? fixedExtensionSchema(extension.name) ?? defaultNamespace;
 
 /** `name` as a statement writes it, for messages. */
 export const writtenName = (name: string): string =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
 
 /**
- * The model of a declaration. Without `SCHEMA` the extension is in `public` (P3), except `plpgsql`,
- * whose control file fixes `pg_catalog`.
+ * The model of a declaration. Without `SCHEMA` the extension is in `public` (P3), except one whose
+ * control file fixes a schema, such as `plpgsql` (`pg_catalog`): it is recorded without its schema,
+ * also when `CASCADE` makes PostgreSQL ignore a `SCHEMA` that names another one.
  */
 export const extensionModel = (
   statement: CreateExtension | DeclareExternalExtension,
-): DatabaseExtension => ({
-  name: statement.name,
-  // `plpgsql` is recorded without its schema, `pg_catalog`.
-  ...(statement.name === defaultExtension.name &&
-  (statement.schema ?? defaultExtensionSchema) === defaultExtensionSchema
-    ? {}
-    : { schema: statement.schema ?? defaultNamespace }),
-  ...(statement.version === undefined ? {} : { version: statement.version.value }),
-});
+): DatabaseExtension => {
+  const fixed = fixedExtensionSchema(statement.name);
+  const cascaded = statement._tag === "CreateExtension" && statement.cascade === true;
+  return {
+    name: statement.name,
+    ...(fixed !== undefined && (cascaded || (statement.schema ?? fixed) === fixed)
+      ? {}
+      : { schema: statement.schema ?? defaultNamespace }),
+    ...(statement.version === undefined ? {} : { version: statement.version.value }),
+  };
+};
 
 /** The diagnostics of one declaration that need no other statement. */
 export const extensionProblems = (extension: DatabaseExtension): readonly ExtensionProblem[] => {
@@ -165,13 +175,17 @@ const isExtensionList = (value: unknown): boolean =>
       (item) =>
         isRecord(item) &&
         typeof item["name"] === "string" &&
-        (typeof item["schema"] === "string" || item["name"] === defaultExtension.name) &&
+        (typeof item["schema"] === "string" ||
+          (typeof item["name"] === "string" && fixedExtensionSchema(item["name"]) !== undefined)) &&
         (item["version"] === undefined || typeof item["version"] === "string"),
     ));
 
 const declarationFields = (extension: DatabaseExtension) => ({
   name: extension.name,
-  schema: extensionSchema(extension),
+  // An extension with a fixed schema is written without `SCHEMA`.
+  ...(extension.schema === undefined && fixedExtensionSchema(extension.name) !== undefined
+    ? {}
+    : { schema: extensionSchema(extension) }),
   ...(extension.version === undefined
     ? {}
     : { version: { kind: "string" as const, value: extension.version } }),

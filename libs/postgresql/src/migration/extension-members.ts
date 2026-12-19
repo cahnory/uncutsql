@@ -29,8 +29,8 @@ import {
 } from "../model/extension-members.ts";
 import type { ModelObject } from "../model/extension-members.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
+import { extensionSchema } from "../model/extensions/declarations.ts";
 import { isAggregate, typeSyntax } from "../model/functions.ts";
-import { defaultNamespace } from "../model/identity.ts";
 import type { FunctionSignature, MigrationOperation } from "./plan.ts";
 
 /** What the lowering needs of the members: the models and migration it reads, and the operations. */
@@ -291,9 +291,9 @@ export const planMembers = (
         (result, { after: next, before: old }) =>
           followed(
             result,
-            old.schema ?? defaultNamespace,
-            next.schema ?? defaultNamespace,
-            namesOf(old.name, old.schema ?? defaultNamespace),
+            extensionSchema(old),
+            extensionSchema(next),
+            namesOf(old.name, extensionSchema(old)),
             memo,
           ) as T,
         value,

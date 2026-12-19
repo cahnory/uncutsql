@@ -444,3 +444,78 @@ test("plpgsql is not relocatable and always in pg_catalog", () => {
     /extension "plpgsql" does not support SET SCHEMA/,
   );
 });
+
+// ADR 0073 Decision 15.3: extensions whose control file fixes the schema.
+
+test("a procedural language extension is recorded without schema, in pg_catalog", () => {
+  assert.deepEqual(modelOf("CREATE EXTENSION plperl").extensions, [
+    defaultEntry,
+    { name: "plperl" },
+  ]);
+  assert.deepEqual(modelOf("CREATE EXTENSION plperl SCHEMA pg_catalog").extensions, [
+    defaultEntry,
+    { name: "plperl" },
+  ]);
+  assert.deepEqual(modelOf("DECLARE EXTERNAL EXTENSION pltcl").externals?.extensions, [
+    { name: "pltcl" },
+  ]);
+  for (const call of [
+    "plperl_validator(1::oid)::text",
+    "pg_catalog.plperl_validator(1::oid)::text",
+  ]) {
+    assert.deepEqual(diagnosticsOfView(call), [], call);
+  }
+  assert.match(
+    diagnosticsOfView("plperl_validator(1::oid)::text", "").map((item) => item.message)[0] ?? "",
+    /plperl_validator/,
+  );
+});
+
+const diagnosticsOfView = (call: string, extension = "CREATE EXTENSION plperl;") => {
+  const result = Effect.runSync(
+    Effect.result(toDatabaseSchema(parse(`${extension} CREATE VIEW v AS SELECT ${call} AS x`))),
+  );
+  return Result.isFailure(result) && result.failure instanceof SchemaDiffError
+    ? result.failure.diagnostics
+    : [];
+};
+
+test("SCHEMA naming another schema is refused for a fixed-schema extension", () => {
+  const [refused] = diagnosticsOf("CREATE EXTENSION plperl SCHEMA public");
+  assert.equal(refused?.code, "IncompatibleChange");
+  assert.match(
+    refused!.message,
+    /^CREATE EXTENSION plperl: extension "plperl" must be installed in schema "pg_catalog"$/,
+  );
+  // With CASCADE, PostgreSQL ignores the schema of an extension that fixes it (checked natively).
+  assert.deepEqual(modelOf("CREATE EXTENSION plperl SCHEMA public CASCADE").extensions, [
+    defaultEntry,
+    { name: "plperl" },
+  ]);
+  assert.deepEqual(
+    modelOf("DROP EXTENSION plpgsql; CREATE EXTENSION plpgsql SCHEMA public CASCADE").extensions,
+    [defaultEntry],
+  );
+});
+
+test("SET SCHEMA of a fixed-schema extension does nothing in pg_catalog and is refused elsewhere", () => {
+  assert.deepEqual(
+    modelOf("CREATE EXTENSION plperl; ALTER EXTENSION plperl SET SCHEMA pg_catalog").extensions,
+    [defaultEntry, { name: "plperl" }],
+  );
+  assert.match(
+    diagnosticsOf("CREATE EXTENSION plperl; ALTER EXTENSION plperl SET SCHEMA public")[0]!.message,
+    /extension "plperl" does not support SET SCHEMA/,
+  );
+});
+
+test("a fixed-schema extension is generated without SCHEMA and round-trips", () => {
+  const model = modelOf("CREATE EXTENSION plperl; DECLARE EXTERNAL EXTENSION pltcl");
+  const sql = written(model);
+  assert.match(sql, /^CREATE EXTENSION plperl;$/m);
+  assert.match(sql, /^DECLARE EXTERNAL EXTENSION pltcl;$/m);
+  assert.doesNotMatch(sql, /SCHEMA/);
+  assert.deepEqual(modelOf(sql), model);
+  assert.equal(format("DECLARE EXTERNAL EXTENSION plperl"), "DECLARE EXTERNAL EXTENSION plperl;");
+  assert.match(failureOf("DECLARE EXTERNAL EXTENSION citext"), /SCHEMA/);
+});
