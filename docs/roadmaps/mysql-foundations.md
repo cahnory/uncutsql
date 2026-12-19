@@ -16,11 +16,11 @@ It owns no report section of its own. It parses the ADR 0046 Decision 1 subset o
 
 The current report still parses none of these statements. Rejection probes are separate: 9 of their 12 refusals follow from the subset boundary and 3 depend on the setup's schema; none is added to the positive numerator.
 
-Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"):
+Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user on 2026-12-19 (ADR 0065 "Open questions"):
 
 - **Data statements run in transaction groups.** Consecutive statements that do not commit implicitly run in one transaction with the progress update, so a failure rolls the group back and `apply` reruns it (ADR 0065 Decision 4). This lifts ADR 0046 Decision 2.3's objection for MySQL.
-- **Data migrations are gated on `toDataFlow`, not on `experimental`.** MySQL stays experimental until MYS; libSQL gains data migrations as a side effect (Decision 5). MYF-01 found that D1 inherits `toDataFlow` too, so D1's inclusion or explicit exclusion is **rescope MYF-R2**, open in ADR 0065 Open question 9 rather than an implied promise.
-- **Type-change guards are `CHECK` constraints added first**, dropped by the converting `ALTER TABLE` where MySQL accepts that `CHECK` (Decision 6.3). MYF-01 proved the combined statement atomic, but also proved errors 3818/3823 on `AUTO_INCREMENT` and some referential-action columns; those conversions are **rescope MYF-R1**, open in ADR 0065 Open question 8, with no unguarded `MODIFY` allowed meanwhile. Fallback is an `UPDATE` before `MODIFY` when the literal fits both types, expand/fill/contract otherwise (Decision 6.5).
+- **Data migrations are gated on an explicit `supportsDataStatements` capability, not on `experimental` or the incidental presence of `toDataFlow`.** MySQL stays experimental until MYS; libSQL receives the capability with its proven implementation (Decision 5). The user decided **MYF-R2** in favor of that explicit capability: D1's inherited `toDataFlow` does not open its gates, and D1 stays refused until its driver and end-to-end behavior are proven (ADR 0065 Open question 9).
+- **Type-change guards are `CHECK` constraints added first**, dropped by the converting `ALTER TABLE` where MySQL accepts that `CHECK` (Decision 6.3). MYF-01 proved the combined statement atomic, but also proved errors 3818/3823 on `AUTO_INCREMENT` and some referential-action columns. The user decided **MYF-R1** in favor of a conservative `generate` refusal for those conversions, naming the restriction and requiring an authored expand/fill/contract; no unguarded `MODIFY` is allowed (ADR 0065 Open question 8). Fallback is an `UPDATE` before `MODIFY` when the literal fits both types, expand/fill/contract otherwise (Decision 6.5).
 - **Fit guards reason under the driver's strict session mode**; `IGNORE` and `TIMESTAMP` text are `NoGuardPossible` (Decision 7).
 - **Expand/fill/contract commits step by step**; the fill is one group (Decision 8).
 - **`adopt` replays in a database it creates and drops**; `compact` requires `--replay-database` (Decision 12).
@@ -41,21 +41,21 @@ Decided 2026-12-18 (Claude, open to the user's review; ADR 0065 "Open questions"
 
 ## Milestones
 
-| ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                   |
-| ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | ------------------------ |
-| MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 open) |
-| MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                |
-| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                |
-| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                |
-| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                  |
-| MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                  |
-| MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                  |
-| MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                  |
-| MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                  |
-| MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                  |
-| MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ⬜ Todo                  |
-| MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ⬜ Todo                  |
-| MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ⬜ Todo                  |
+| ID     | Owner                     | Depends on                     | Deliverable                                                | Relative effort | Status                      |
+| ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
+| MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
+| MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
+| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                   |
+| MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
+| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                     |
+| MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                     |
+| MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
+| MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
+| MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
+| MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
+| MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ⬜ Todo                     |
+| MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ⬜ Todo                     |
+| MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ⬜ Todo                     |
 
 ```mermaid
 flowchart TD
@@ -91,7 +91,7 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 - [x] Mark ADR 0065 **Accepted** with the date, linking this roadmap, with those two cases explicitly reserved.
 - [x] Record `pnpm bench:dialects` for MySQL and set the speed budget in `libs/mysql/DEVELOPMENT.md`, as PGT-01 did.
 
-**Status (2026-12-19): done with MYF-R1 and MYF-R2 open.** The eight probes in `libs/mysql/tests/native/foundations.ts` pass with the rest of `@uncutsql/mysql` (767 tests). They record the combined `ALTER TABLE` and its atomicity, the exact error 3818/3823 `CHECK` matrix with child/other/parent-column controls, transaction status flags and rollback readback, left-to-right `UPDATE`, and the noted versus silent strict-session conversions, including exact-literal versus `FLOAT`/`DOUBLE` halfway rounding. ADR 0065 is Accepted with the code corrections and both rescopes explicit. The number 0065 is absent from fetched `origin/main` at `d9b0e8a5`; the roadmap fetch left no `origin/roadmap/*` refs. The fresh default `pnpm bench:dialects` exited 0 and the baseline and ratio-1.25 budget are in `libs/mysql/DEVELOPMENT.md`. MYF-06's D1 gate and MYF-07's affected-column conversions wait for the user's rescope choices; independent milestones continue under ADR 0064 Decision 2.4.
+**Status (2026-12-19): done; MYF-R1 and MYF-R2 decided.** The eight probes in `libs/mysql/tests/native/foundations.ts` pass with the rest of `@uncutsql/mysql` (767 tests). They record the combined `ALTER TABLE` and its atomicity, the exact error 3818/3823 `CHECK` matrix with child/other/parent-column controls, transaction status flags and rollback readback, left-to-right `UPDATE`, and the noted versus silent strict-session conversions, including exact-literal versus `FLOAT`/`DOUBLE` halfway rounding. ADR 0065 is Accepted with the code corrections and both rescopes explicit. The number 0065 is absent from fetched `origin/main` at `d9b0e8a5`; the roadmap fetch left no `origin/roadmap/*` refs. The fresh default `pnpm bench:dialects` exited 0 and the baseline and ratio-1.25 budget are in `libs/mysql/DEVELOPMENT.md`. The user subsequently chose MYF-R1's conservative `generate` refusal and MYF-R2's explicit data-statement capability; MYF-07 and MYF-06 implement those boundaries while independent milestones continue under ADR 0064 Decision 2.4.
 
 **Acceptance:** ADR 0065 is Accepted, cites existing paths, and every "to confirm natively" fact it relies on has a passing native probe or a rescope; the baseline and budget are recorded.
 **Depends on:** —
@@ -122,12 +122,13 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 ### MYF-03 — Schema dependencies, managed databases, externals
 
 - [x] `schemaDependencies`: keys `relation` and `database`; needs of foreign keys, views, `CREATE INDEX`, `ALTER TABLE`, qualified names (ADR 0065 Decision 10.2). A directory with a view before its table loads in dependency order.
+- [ ] **MYF-R3 (user decision 2026-12-19):** extend `schemaDependencies` with `DROP TABLE`/`DROP VIEW` relation-target needs and bare `ALTER DATABASE`/`DROP DATABASE` database needs, with ordering and replay tests (ADR 0065 Open question 10).
 - [ ] Managed databases: `supportsManagedSchemas: true`; `managedSchemas` lists database names; the connection database is always managed and not listed; `checkManagedScope` diagnostics as ADR 0024 Decision 1 (Decision 10.3).
 - [ ] `DECLARE EXTERNAL TABLE [db.]name (…)` in the MySQL grammar, with MySQL column types, keys and `NOT NULL`; built as a family that later roadmaps extend (functions with MYO, the accounts and privileges roadmap's members with MYP).
 - [ ] `toDatabaseSchema` honours `externals` and `onExternalUse`; `supportsExternals: true`; seeded externals in static replay (ADR 0036 amendment, ADR 0038).
 - [ ] Driver: preflight and per-run externals check from `INFORMATION_SCHEMA` (ADR 0024 Decision 5, ADR 0038 Decision 2). Prove natively which keys InnoDB accepts as a foreign-key target, as ADR 0024 P2.
 
-**Progress (2026-12-19): schemaDependencies done, managed databases and externals active.** The hook shares replay's foreign-key database resolution, keeps view needs before declaration, and processes rename sources/destinations left to right. Reviewer verdict: APPROVE with no remaining findings. Pure proof: 17/17 focused dependency tests; 18/18 CLI load-order tests, including real temporary-directory replay/generation and cycle paths; 594 MySQL tests passed with 192 native tests explicitly skipped; 238/238 MariaDB tests outside `native.test.ts`; MySQL/CLI typechecks and scoped lint/format green. `DROP TABLE`/`DROP VIEW` relation-target and bare `ALTER DATABASE`/`DROP DATABASE` replay-order edges remain **rescope MYF-R3** (ADR 0065 Open question 10); no full mirror-replay coverage is claimed.
+**Progress (2026-12-19): schemaDependencies done, managed databases and externals active.** The hook shares replay's foreign-key database resolution, keeps view needs before declaration, and processes rename sources/destinations left to right. Reviewer verdict: APPROVE with no remaining findings. Pure proof: 17/17 focused dependency tests; 18/18 CLI load-order tests, including real temporary-directory replay/generation and cycle paths; 594 MySQL tests passed with 192 native tests explicitly skipped; 238/238 MariaDB tests outside `native.test.ts`; MySQL/CLI typechecks and scoped lint/format green. The user decided **MYF-R3** to add the `DROP TABLE`/`DROP VIEW` relation-target and bare `ALTER DATABASE`/`DROP DATABASE` replay-order edges now; that extension and its tests are active (ADR 0065 Open question 10). Until it lands, no full mirror-replay coverage is claimed.
 
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01
@@ -165,7 +166,7 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 - [ ] Resumption: the progress row ends at a step boundary; ADR 0010's case 2 applies to DDL steps only (4.4). Native tests interrupt inside a group (connection killed, statement failing) and resume.
 - [ ] Allowlist: the MYF-05 subset and the guard forms of Decision 4.5; reserved temporary names (4.7); the profile states whether data statements are allowed: `mysqlProfile` yes, `mariadbProfile` no (4.6).
 - [ ] Group failure messages (4.8).
-- [ ] CLI: the four `experimental` gates become `toDataFlow` gates for MySQL and libSQL (Decision 5); D1's gate stays explicit and untouched until MYF-R2 is answered. A libSQL native test confirms a finalized data migration applies; D1 gets the same proof only if Open question 9 includes it.
+- [ ] CLI: the four `experimental` gates become explicit `supportsDataStatements` capability gates for MySQL and libSQL (Decision 5 and the MYF-R2 user decision); D1 stays refused until its driver and end-to-end behavior are proven and the capability is deliberately enabled. A libSQL native test confirms a finalized data migration applies.
 
 **Acceptance:** a MySQL draft with an authored `UPDATE` finalizes and applies natively, and a rerun after a failure inside its group applies each row once; MariaDB still refuses data statements, in the CLI and in its driver.
 **Depends on:** MYF-05
@@ -173,7 +174,7 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 
 ### MYF-07 — Type-change questions and guards
 
-- [ ] `typeChange` for every pair of the modelled types: `classify`, `conversionKind: "implicit"`, `displayTypes`, `validateFallback` (ADR 0065 Decision 6.1–6.2), each pair and write path proven natively under the driver's session, as TCG-04 did. Columns that refuse the `CHECK` guard remain untouched under MYF-R1 until Open question 8 is answered; no unguarded `MODIFY` is allowed for them.
+- [ ] `typeChange` for every pair of the modelled types: `classify`, `conversionKind: "implicit"`, `displayTypes`, `validateFallback` (ADR 0065 Decision 6.1–6.2), each pair and write path proven natively under the driver's session, as TCG-04 did. Under the MYF-R1 user decision, columns that refuse the `CHECK` guard get a conservative `generate` refusal naming the engine restriction and requiring an authored expand/fill/contract; no unguarded `MODIFY` is allowed for them.
 - [ ] Guards as `CHECK` constraints in phase 1, dropped by the converting `ALTER TABLE` (6.3); exact round-trip and convertibility predicates (6.4).
 - [ ] Fallback by `UPDATE` before the guarded `MODIFY`, or by expand/fill/contract when the literal does not fit the source type (6.5; the second path completes in MYF-09).
 - [ ] Refuse the conversions that read `time_zone` (6.6); `ENUM` and `SET` label removal `may_fail`, append and reorder lossless (6.7); down conversions classified (6.8).
