@@ -22,6 +22,7 @@ const rowsOf = {
   functions: data.functionsRows,
   internals: data.internalsRows,
   languages: data.languagesRows,
+  operatorFamilies: data.operatorFamiliesRows,
   operators: data.operatorsRows,
   settings: data.settingsRows,
   types: data.typesRows,

@@ -50,6 +50,9 @@ const queries = {
     FROM pg_language
     WHERE NOT EXISTS (SELECT 1 FROM pg_depend WHERE classid = 'pg_language'::regclass
       AND objid = pg_language.oid AND deptype = 'e')`,
+  operatorFamilies: `
+    SELECT opfname::text AS name, (SELECT amname::text FROM pg_am WHERE pg_am.oid = opfmethod) AS method
+    FROM pg_opfamily WHERE opfnamespace = 'pg_catalog'::regnamespace`,
   operators: `
     SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
       ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result

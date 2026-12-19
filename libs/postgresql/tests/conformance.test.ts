@@ -774,6 +774,8 @@ const createOperator = {
     "CREATE OPERATOR === (FUNCTION = f, LEFTARG = integer, RIGHTARG = integer)",
     "create operator s.=== (procedure = s.f, rightarg = int, commutator = OPERATOR(t.!==), negator = !==, restrict = r, join = j, hashes, merges)",
     "CREATE OPERATOR === (FUNCTION = f, LEFTARG = int, RIGHTARG = int, SORT1 = <, GTCMP = >)",
+    "CREATE OPERATOR FAMILY f USING btree",
+    "CREATE OPERATOR CLASS c FOR TYPE int USING btree AS STORAGE int",
   ],
   rejected: [
     "CREATE OPERATOR",
@@ -783,7 +785,8 @@ const createOperator = {
     "CREATE OPERATOR === (FUNCTION = f, HASHES = true)",
     "CREATE OPERATOR === (FUNCTION = f, COMMUTATOR = OPERATOR(a.b.c))",
     "CREATE OPERATOR === FUNCTION = f",
-    "CREATE OPERATOR CLASS c FOR TYPE int USING btree AS STORAGE int",
+    "CREATE OPERATOR CLASS c FOR TYPE int USING btree",
+    "CREATE OPERATOR FAMILY f",
   ],
 };
 const alterOperator = {

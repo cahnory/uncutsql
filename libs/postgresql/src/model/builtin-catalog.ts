@@ -14,6 +14,7 @@ import {
   functionsRows,
   internalsRows,
   languagesRows,
+  operatorFamiliesRows,
   operatorsRows,
   settingsRows,
   typesRows,
@@ -87,6 +88,11 @@ export interface BuiltinAccessMethod {
   readonly handler: string;
   readonly name: string;
   readonly type: "index" | "table";
+}
+
+export interface BuiltinOperatorFamily {
+  readonly method: string;
+  readonly name: string;
 }
 
 export interface BuiltinConversion {
@@ -214,6 +220,14 @@ export const builtinAccessMethods = lazy((): readonly BuiltinAccessMethod[] =>
   accessMethodsRows.map((row) => {
     const [name, type, handler] = row.split("\t");
     return { handler: handler!, name: name!, type: type === "index" ? "index" : "table" };
+  }),
+);
+
+/** The operator families of `pg_catalog` (`pg_opfamily`), with their access method. */
+export const builtinOperatorFamilies = lazy((): readonly BuiltinOperatorFamily[] =>
+  operatorFamiliesRows.map((row) => {
+    const [name, method] = row.split("\t");
+    return { method: method!, name: name! };
   }),
 );
 

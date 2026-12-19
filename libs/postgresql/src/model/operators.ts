@@ -201,9 +201,14 @@ export const returnsCatalogType = (result: string | undefined, name: string): bo
 
 /** Where an operator comes from. */
 export type OperatorSource =
-  | { readonly kind: "builtin" }
-  | { readonly extension: string; readonly kind: "extension" }
-  | { readonly kind: "declared"; readonly operator: DatabaseOperator };
+  | { readonly kind: "builtin"; readonly result: string; readonly schema: string }
+  | {
+      readonly extension: string;
+      readonly kind: "extension";
+      readonly result: string;
+      readonly schema: string;
+    }
+  | { readonly kind: "declared"; readonly operator: DatabaseOperator; readonly schema: string };
 
 const sameType = (ty: string | undefined, text: string | null | undefined): boolean =>
   ty === undefined
@@ -234,16 +239,17 @@ export const operatorSource = (
   const schemas =
     written.schema === undefined ? ["pg_catalog", defaultNamespace] : [written.schema];
   for (const schema of schemas) {
-    if (
-      schema === "pg_catalog" &&
-      builtinOperators().some(
-        (item) =>
-          item.name === written.name &&
-          sameType(operands.left, item.left ?? null) &&
-          sameType(operands.right, item.right),
-      )
-    ) {
-      return { kind: "builtin" };
+    const builtin =
+      schema === "pg_catalog"
+        ? builtinOperators().find(
+            (item) =>
+              item.name === written.name &&
+              sameType(operands.left, item.left ?? null) &&
+              sameType(operands.right, item.right),
+          )
+        : undefined;
+    if (builtin !== undefined) {
+      return { kind: "builtin", result: builtin.result, schema };
     }
     const provided = extensionOperatorsIn(schema, extensions).find(
       ({ operator }) =>
@@ -252,7 +258,12 @@ export const operatorSource = (
         sameType(operands.right, operator.right),
     );
     if (provided !== undefined) {
-      return { extension: provided.extension, kind: "extension" };
+      return {
+        extension: provided.extension,
+        kind: "extension",
+        result: provided.operator.result,
+        schema,
+      };
     }
     const declared = [...operators.values()].find((item) => {
       const have = operatorOperands(item);
@@ -264,7 +275,7 @@ export const operatorSource = (
       );
     });
     if (declared !== undefined) {
-      return { kind: "declared", operator: declared };
+      return { kind: "declared", operator: declared, schema };
     }
   }
   return undefined;

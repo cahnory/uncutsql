@@ -39,6 +39,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const languages = new Set<string>();
   const operators = new Set<string>();
   const casts = new Set<string>();
+  const operatorClasses = new Set<string>();
+  const operatorFamilies = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -195,6 +197,26 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.name);
         break;
       }
+      // A class names its family, which it creates when no `FAMILY` is written.
+      case "CreateOperatorClass": {
+        operatorClasses.add(statement.name);
+        if (statement.family === undefined) {
+          operatorFamilies.add(statement.name);
+        }
+        break;
+      }
+      case "CreateOperatorFamily": {
+        operatorFamilies.add(statement.name);
+        break;
+      }
+      case "AlterOperatorClassRename": {
+        operatorClasses.add(statement.to);
+        break;
+      }
+      case "AlterOperatorFamilyRename": {
+        operatorFamilies.add(statement.to);
+        break;
+      }
       case "AlterLanguageRename": {
         languages.add(statement.to);
         break;
@@ -224,6 +246,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
     extensions,
     languages,
     namespaces,
+    operatorClasses,
+    operatorFamilies,
     operators,
     policies,
     qualified,
@@ -288,6 +312,28 @@ const external = (statements: readonly Statement[]) => {
             ? [statement.name]
             : [];
       return named.some((name) => !names.operators.has(name));
+    }
+    if (
+      (code === "UndeclaredOperatorClass" || code === "UndeclaredOperatorFamily") &&
+      /^(Alter|Create|Drop)Operator(Class|Family)/.test(statement._tag)
+    ) {
+      // The class or family may be declared by another document: the statement's own name, the
+      // family a class joins, or a sort family.
+      const written = statement as {
+        readonly family?: { readonly name: string };
+        readonly items?: readonly { readonly orderBy?: { readonly name: string } }[];
+        readonly name: string;
+      };
+      const families = [
+        ...(written.family === undefined ? [] : [written.family.name]),
+        ...(written.items ?? []).flatMap((item) =>
+          item.orderBy === undefined ? [] : [item.orderBy.name],
+        ),
+        ...(statement._tag.includes("Family") ? [written.name] : []),
+      ];
+      return code === "UndeclaredOperatorClass"
+        ? !names.operatorClasses.has(written.name)
+        : families.some((name) => !names.operatorFamilies.has(name));
     }
     if (code === "UndeclaredPolicy") {
       // The policy may be declared by another document.

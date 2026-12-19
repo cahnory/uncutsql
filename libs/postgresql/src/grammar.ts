@@ -142,6 +142,20 @@ import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
 import type { Merge } from "./codecs/merge.ts";
+import {
+  alterOperatorClassRule,
+  createOperatorClassRule,
+  createOperatorFamilyRule,
+  dropOperatorClassRule,
+  operatorKinds,
+  operatorWords,
+} from "./codecs/operator-class.ts";
+import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "./codecs/operator-class.ts";
 import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codecs/operator.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
@@ -209,7 +223,7 @@ export interface PostgresqlGrammar {
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER OPERATOR name (left, right)` with `SET (…)`, `SET SCHEMA` or `OWNER TO`. */
-  readonly alterOperator: Codec<AlterOperator>;
+  readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
   /** `ALTER RULE name ON table RENAME TO new`. */
@@ -264,7 +278,7 @@ export interface PostgresqlGrammar {
   readonly createIndex: Codec<CreateIndex>;
   readonly createLanguage: Codec<CreateLanguage>;
   /** `CREATE OPERATOR name (FUNCTION = f, LEFTARG = t, …)`. */
-  readonly createOperator: Codec<CreateOperator>;
+  readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
@@ -323,7 +337,7 @@ export interface PostgresqlGrammar {
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
   /** `DROP OPERATOR [IF EXISTS] name (left, right) [, …] [CASCADE | RESTRICT]`. */
-  readonly dropOperator: Codec<DropOperator>;
+  readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
@@ -619,9 +633,34 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createConversion = createConversionRule(names);
   const dropConversion = dropConversionRule(names);
   const operatorRules = { names, typeName: type };
-  const alterOperator = alterOperatorRule(operatorRules);
-  const createOperator = createOperatorRule(operatorRules);
-  const dropOperator = dropOperatorRule(operatorRules);
+  // `CREATE | ALTER | DROP OPERATOR CLASS | FAMILY` share their keys with the operator statements.
+  const alterOperator = operatorKinds(
+    operatorWords.alter,
+    [operatorWords.class, operatorWords.family],
+    alterOperatorRule(operatorRules),
+    alterOperatorClassRule(operatorRules),
+    (value): value is AlterOperatorClass => /^AlterOperator(Class|Family)/.test(value._tag),
+  );
+  const createOperator = operatorKinds(
+    operatorWords.create,
+    [operatorWords.class, operatorWords.family],
+    createOperatorRule(operatorRules),
+    operatorKinds(
+      operatorWords.create,
+      [operatorWords.family],
+      createOperatorClassRule(operatorRules),
+      createOperatorFamilyRule(operatorRules),
+      (value): value is CreateOperatorFamily => value._tag === "CreateOperatorFamily",
+    ),
+    (value): value is CreateOperatorClass | CreateOperatorFamily => value._tag !== "CreateOperator",
+  );
+  const dropOperator = operatorKinds(
+    operatorWords.drop,
+    [operatorWords.class, operatorWords.family],
+    dropOperatorRule(operatorRules),
+    dropOperatorClassRule(operatorRules),
+    (value): value is DropOperatorClass => value._tag !== "DropOperator",
+  );
   const createCast = createCastRule({ names, typeName: type });
   const dropCast = dropCastRule({ typeName: type });
   const domainRules = { checkExpression, defaultExpression, names, typeName: type };

@@ -44,6 +44,10 @@ import {
 } from "../model/indexes.ts";
 import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import {
+  operatorFamilyStatements,
+  orderOperatorFamilies,
+} from "../model/operator-family-writing.ts";
 import { operatorStatements, orderOperators } from "../model/operators.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
 import { transformText } from "../model/routine-transforms.ts";
@@ -1313,6 +1317,23 @@ export const canonicalDatabaseSchema = (
       ...item,
       definition: withoutOwner(item.definition),
     }));
+    // Checks the shape of every family and class before it is read; the owners are not state.
+    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? []);
+    if ("error" in familyWritten) {
+      return yield* refuse(familyWritten.error);
+    }
+    const operatorFamilies = orderOperatorFamilies(model.operatorFamilies ?? []).map((family) => ({
+      ...family,
+      definition: withoutOwner(family.definition),
+      ...(family.classes === undefined
+        ? {}
+        : {
+            classes: family.classes.map((item) => ({
+              ...item,
+              definition: withoutOwner(item.definition),
+            })),
+          }),
+    }));
     // Checks the shape of every cast before it is read.
     const castWritten = castStatements(model.casts ?? []);
     if ("error" in castWritten) {
@@ -1354,6 +1375,7 @@ export const canonicalDatabaseSchema = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
+      ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
       ...(rules.length ? { rules } : {}),

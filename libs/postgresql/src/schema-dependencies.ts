@@ -15,7 +15,15 @@ import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
 import { schemaName, schemaPlan } from "./model/schema-elements.ts";
 
-type Kind = "cast" | "operator" | "relation" | "schema" | "transform" | "type";
+type Kind =
+  | "cast"
+  | "operator"
+  | "operatorClass"
+  | "operatorFamily"
+  | "relation"
+  | "schema"
+  | "transform"
+  | "type";
 
 interface Written {
   readonly name: string;
@@ -85,6 +93,10 @@ const operatorSchemaKey = (
     operandKey(left),
     operandKey(right),
   ]);
+
+/** The key of a class or family: its identity and access method. */
+const familySchemaKey = (written: Written & { readonly method: string }): string =>
+  JSON.stringify([tableKey(relationIdentity(written.schema, written.name)), written.method]);
 
 /** The key of the cast between two types, as replay keys the types. */
 const castSchemaKey = (source: TypeName, target: TypeName): string =>
@@ -253,6 +265,57 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               "operator",
               operatorSchemaKey(item, item.left, item.right),
               `operator ${item.name}`,
+            );
+          }
+          break;
+        // A family and a class are declared by their name and method; a class without `FAMILY`
+        // declares the family of its name. Members are placed by the order of the statements.
+        case "CreateOperatorFamily":
+          needSchema(current.schema);
+          declare("operatorFamily", familySchemaKey(current));
+          break;
+        case "CreateOperatorClass":
+          needSchema(current.schema);
+          declare("operatorClass", familySchemaKey(current));
+          if (current.family === undefined) {
+            declare("operatorFamily", familySchemaKey(current));
+          } else {
+            needSchema(current.family.schema);
+            need(
+              "operatorFamily",
+              familySchemaKey({ ...current.family, method: current.method }),
+              `operator family ${current.family.name}`,
+            );
+          }
+          break;
+        case "AlterOperatorFamilyAdd":
+        case "AlterOperatorFamilyDrop":
+        case "AlterOperatorFamilyOwner":
+        case "AlterOperatorFamilyRename":
+        case "AlterOperatorFamilySetSchema":
+          needSchema(current.schema);
+          if ("target" in current) {
+            needSchema(current.target);
+          }
+          need("operatorFamily", familySchemaKey(current), `operator family ${current.name}`);
+          break;
+        case "AlterOperatorClassOwner":
+        case "AlterOperatorClassRename":
+        case "AlterOperatorClassSetSchema":
+          needSchema(current.schema);
+          if ("target" in current) {
+            needSchema(current.target);
+          }
+          need("operatorClass", familySchemaKey(current), `operator class ${current.name}`);
+          break;
+        case "DropOperatorFamily":
+        case "DropOperatorClass":
+          needSchema(current.schema);
+          if (current.ifExists !== true) {
+            need(
+              current._tag === "DropOperatorFamily" ? "operatorFamily" : "operatorClass",
+              familySchemaKey(current),
+              `operator ${current._tag === "DropOperatorFamily" ? "family" : "class"} ${current.name}`,
             );
           }
           break;

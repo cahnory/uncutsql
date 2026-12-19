@@ -57,6 +57,12 @@ import type { DropTable } from "./drop-table.ts";
 import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
+import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "./operator-class.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./operator.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { WithClause } from "./query/types.ts";
@@ -105,8 +111,12 @@ export type Statement =
   | CreateConversion
   | DropConversion
   | AlterOperator
+  | AlterOperatorClass
   | CreateOperator
+  | CreateOperatorClass
+  | CreateOperatorFamily
   | DropOperator
+  | DropOperatorClass
   | CreateCast
   | DropCast
   | AlterCollation
@@ -218,7 +228,7 @@ export interface PostgresqlStatementMembers {
   /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
   readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
   /** Under `ALTER_OPERATOR`, the key of the statements read after `ALTER OPERATOR`. */
-  readonly ALTER_OPERATOR: StatementMember<AlterOperator>;
+  readonly ALTER_OPERATOR: StatementMember<AlterOperator | AlterOperatorClass>;
   /** Under `ALTER_POLICY`, the key of the statements read after `ALTER POLICY`. */
   readonly ALTER_POLICY: StatementMember<AlterPolicy>;
   /** Under `ALTER_PROCEDURAL`, the key of the statements read after `ALTER PROCEDURAL`. */
@@ -284,7 +294,7 @@ export interface PostgresqlStatementMembers {
   /** Under `DROP_LANGUAGE`, the key of the statements read after `DROP [PROCEDURAL] LANGUAGE`. */
   readonly DROP_LANGUAGE: StatementMember<DropLanguage>;
   /** Under `DROP_OPERATOR`, the key of the statements read after `DROP OPERATOR`. */
-  readonly DROP_OPERATOR: StatementMember<DropOperator>;
+  readonly DROP_OPERATOR: StatementMember<DropOperator | DropOperatorClass>;
   /** Under `DROP_POLICY`, the key of the statements read after `DROP POLICY`. */
   readonly DROP_POLICY: StatementMember<DropPolicy>;
   /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
@@ -314,7 +324,7 @@ export interface PostgresqlStatementMembers {
   readonly INDEX: StatementMember<CreateIndex>;
   readonly LANGUAGE: StatementMember<CreateLanguage>;
   /** Under `OPERATOR`, the key of the statements read after `CREATE OPERATOR`. */
-  readonly OPERATOR: StatementMember<CreateOperator>;
+  readonly OPERATOR: StatementMember<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   readonly POLICY: StatementMember<CreatePolicy>;
   /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
   readonly PROCEDURE: StatementMember<CreateFunction>;
@@ -495,7 +505,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterLanguage: Codec<AlterLanguage>;
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
-  readonly alterOperator: Codec<AlterOperator>;
+  readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterRule: Codec<AlterRuleRename>;
   readonly alterSchema: Codec<AlterSchema>;
@@ -520,7 +530,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createLanguage: Codec<CreateLanguage>;
-  readonly createOperator: Codec<CreateOperator>;
+  readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   readonly createPolicy: Codec<CreatePolicy>;
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
@@ -548,7 +558,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
-  readonly dropOperator: Codec<DropOperator>;
+  readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
@@ -660,7 +670,19 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_OPERATOR: {
     codec: codecs.alterOperator,
     modifiers: [],
-    tags: { AlterOperatorOwner: true, AlterOperatorSet: true, AlterOperatorSetSchema: true },
+    tags: {
+      AlterOperatorClassOwner: true,
+      AlterOperatorClassRename: true,
+      AlterOperatorClassSetSchema: true,
+      AlterOperatorFamilyAdd: true,
+      AlterOperatorFamilyDrop: true,
+      AlterOperatorFamilyOwner: true,
+      AlterOperatorFamilyRename: true,
+      AlterOperatorFamilySetSchema: true,
+      AlterOperatorOwner: true,
+      AlterOperatorSet: true,
+      AlterOperatorSetSchema: true,
+    },
   },
   ALTER_POLICY: {
     codec: codecs.alterPolicy,
@@ -774,7 +796,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["procedural"],
     tags: { DropLanguage: true },
   },
-  DROP_OPERATOR: { codec: codecs.dropOperator, modifiers: [], tags: { DropOperator: true } },
+  DROP_OPERATOR: {
+    codec: codecs.dropOperator,
+    modifiers: [],
+    tags: { DropOperator: true, DropOperatorClass: true, DropOperatorFamily: true },
+  },
   DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
   DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
@@ -804,7 +830,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["or", "replace", "trusted", "procedural"],
     tags: { CreateLanguage: true },
   },
-  OPERATOR: { codec: codecs.createOperator, modifiers: [], tags: { CreateOperator: true } },
+  OPERATOR: {
+    codec: codecs.createOperator,
+    modifiers: [],
+    tags: { CreateOperator: true, CreateOperatorClass: true, CreateOperatorFamily: true },
+  },
   POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
   PROCEDURE: {
     codec: codecs.createFunction,

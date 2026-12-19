@@ -164,8 +164,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Status (2026-12-19):** in progress. Planner decision: built-in and extension operator classes and families, text search objects and wrappers are not objects of a schema file. `ALTER` of one, and `CREATE OPERATOR CLASS … FAMILY` of a built-in or extension family, is `Undeclared<Kind>`; `DROP` is `DependentObject` (ADR 0073 Decision 14.4). PGC-04-2 adds the core list `operatorFamilies` with its classes (`libs/core/DEVELOPMENT.md`, "Operator families and classes"); SQLite, MySQL, MariaDB and DuckDB refuse it; PostgreSQL does not create it yet.
 
-- [ ] `CREATE OPERATOR FAMILY`; `CREATE OPERATOR CLASS … [DEFAULT] FOR TYPE … USING … [FAMILY …] AS` with `OPERATOR` (types, `FOR SEARCH`, `FOR ORDER BY`), `FUNCTION` (types, signature), `STORAGE`; the implicit family; member checks per method as PGC-01 lists them (ADR 0073 Decision 4.1).
-- [ ] `ALTER OPERATOR FAMILY … ADD | DROP`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `ALTER OPERATOR CLASS`; `DROP OPERATOR CLASS | FAMILY … USING` with options (Decision 4.2).
+- [x] `CREATE OPERATOR FAMILY`; `CREATE OPERATOR CLASS … [DEFAULT] FOR TYPE … USING … [FAMILY …] AS` with `OPERATOR` (types, `FOR SEARCH`, `FOR ORDER BY`), `FUNCTION` (types, signature), `STORAGE`; the implicit family; member checks per method as PGC-01 lists them (ADR 0073 Decision 4.1).
+      Done (PGC-04-3): parsed, replayed against PostgreSQL 18.7's messages, `operatorFamilies` in the model and written by `fromDatabaseSchema` (`libs/postgresql/DEVELOPMENT.md`, "Operator classes and families").
+- [x] `ALTER OPERATOR FAMILY … ADD | DROP`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `ALTER OPERATOR CLASS`; `DROP OPERATOR CLASS | FAMILY … USING` with options (Decision 4.2).
+      Done (PGC-04-3): same record; the built-in and extension cases are Decision 14.4's, and the report covers the section, modelled except the two `OWNER TO` forms.
 - [ ] Index checks: `UndeclaredOperatorClass` and the default-class lookup resolve declared classes in indexes, exclusion constraints, partition keys and range `SUBTYPE_OPCLASS`; one default per type and method; an index on a declared index method needs a class of that method (Decision 4.3).
 - [ ] `diff` and `generate`: families, classes and members, after their operators and functions, before the indexes that use them. Migration fixtures applied natively. Includes recreating the indexes and exclusion constraints of a recreated declared index method (ADR 0073 Decision 6.8).
 

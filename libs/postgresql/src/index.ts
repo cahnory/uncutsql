@@ -346,6 +346,22 @@ export type {
   OperatorSignature,
 } from "./codecs/operator.ts";
 export type {
+  AlterOperatorClass,
+  AlterOperatorFamilyAdd,
+  AlterOperatorFamilyDrop,
+  AlterOperatorMove,
+  AlterOperatorOwnerTo,
+  AlterOperatorRename,
+  ClassItem,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+  DroppedMember,
+  FunctionMember,
+  OperatorMember,
+  StorageMember,
+} from "./codecs/operator-class.ts";
+export type {
   AlterLanguage,
   AlterLanguageOwner,
   AlterLanguageRename,

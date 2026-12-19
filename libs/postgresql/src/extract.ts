@@ -25,6 +25,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { withoutSubqueries } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { punctuation } from "./codecs/lexical.ts";
+import type { ClassItem } from "./codecs/operator-class.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -1045,6 +1046,30 @@ const assignment = (
         : [],
     ),
   );
+  // A class or family goes with the operators; one whose members name a late function is late
+  // too (ADR 0073 Decision 4). An `ALTER` or `DROP` finds a class by the name it is written with.
+  const membersCategory = (items: readonly ClassItem[]): readonly string[] =>
+    items.some(
+      (member) =>
+        member.kind === "function" &&
+        lateFunctions.has(key(member.function.name, member.function.schema)),
+    )
+      ? category("9-late-functions")
+      : category("5-functions");
+  const operatorClassId = (name: string, schemaName: string | undefined, method: string) =>
+    JSON.stringify([key(name, schemaName), method]);
+  const operatorClasses = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateOperatorClass"
+        ? [
+            [
+              operatorClassId(item.name, item.schema, item.method),
+              membersCategory(item.items),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
   // A transform is written with the function it runs; the position keeps the last one a clause names.
   const transforms = new Map(
     statements.flatMap((item, at) => {
@@ -1213,6 +1238,25 @@ const assignment = (
           category("5-functions")
         );
       }
+      case "CreateOperatorFamily":
+      case "AlterOperatorFamilyDrop":
+      case "AlterOperatorFamilyOwner":
+      case "AlterOperatorFamilyRename":
+      case "AlterOperatorFamilySetSchema":
+      case "DropOperatorFamily":
+        return category("5-functions");
+      case "AlterOperatorFamilyAdd":
+        return membersCategory(statement.items);
+      case "CreateOperatorClass":
+      case "AlterOperatorClassOwner":
+      case "AlterOperatorClassRename":
+      case "AlterOperatorClassSetSchema":
+      case "DropOperatorClass":
+        return (
+          operatorClasses.get(
+            operatorClassId(statement.name, statement.schema, statement.method),
+          ) ?? category("5-functions")
+        );
       // A cast goes with its function, or with its source type when it has none (ADR 0073 Decision
       // 2.5): after the types, with a target that a table or an extension gives it written later.
       case "CreateCast":

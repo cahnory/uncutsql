@@ -31,6 +31,7 @@ import type {
   DatabaseLanguage,
   DatabaseNamespace,
   DatabaseOperator,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -147,6 +148,12 @@ import type {
 import type { Expression } from "./codecs/expression/types.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
+import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "./codecs/operator-class.ts";
 import type {
   AlterOperator,
   CreateOperator,
@@ -521,6 +528,17 @@ import {
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
+import {
+  alterOperatorClass,
+  createOperatorClass,
+  createOperatorFamily,
+  dropOperatorClass,
+} from "./model/operator-families.ts";
+import type { FamilyScope, Outcome } from "./model/operator-families.ts";
+import {
+  operatorFamilyStatements,
+  orderOperatorFamilies,
+} from "./model/operator-family-writing.ts";
 import {
   commutatorKey,
   hashesKey,
@@ -2312,6 +2330,7 @@ interface ReplayCopy {
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly languages: ReadonlyMap<string, DatabaseLanguage>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly operatorFamilies: ReadonlyMap<string, DatabaseOperatorFamily>;
   readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly origin: ReadonlyMap<string, number>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
@@ -2432,6 +2451,10 @@ const replayWalk = (
     const conversions = new Map<string, DatabaseConversion>(from?.conversions);
     // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
     const operators = new Map<string, DatabaseOperator>(from?.operators);
+    // Declared operator families by `operatorFamilyKey`, with their classes (ADR 0073 Decision 4).
+    let operatorFamilies: ReadonlyMap<string, DatabaseOperatorFamily> = new Map(
+      from?.operatorFamilies,
+    );
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -8420,6 +8443,32 @@ const replayWalk = (
         );
       }
     };
+    // Operator families and classes (ADR 0073 Decisions 4.1, 4.2 and 14.4), in the order of
+    // PostgreSQL's `DefineOpFamily`, `DefineOpClass`, `AlterOpFamily` and `RemoveOpClassById`.
+    const familyScope = (): FamilyScope => ({
+      calls: callScope,
+      extensions: extensionScope,
+      families: operatorFamilies,
+      hasNamespace: (schema) => namespaces.has(schema),
+      methods: accessMethodScope(),
+      operators,
+      typeOf: (operand) => typeValue(operand.type as never, []) as SchemaValue,
+    });
+    const settleFamilies = (statement: Statement, outcome: Outcome) => {
+      if ("families" in outcome) {
+        operatorFamilies = outcome.families;
+      } else if ("problem" in outcome) {
+        report(statementIdentity(statement), outcome.problem.code, outcome.problem.message);
+      }
+    };
+    const createFamilyStatement = (statement: CreateOperatorFamily) =>
+      settleFamilies(statement, createOperatorFamily(familyScope(), statement));
+    const createClassStatement = (statement: CreateOperatorClass) =>
+      settleFamilies(statement, createOperatorClass(familyScope(), statement));
+    const alterClassStatement = (statement: AlterOperatorClass) =>
+      settleFamilies(statement, alterOperatorClass(familyScope(), statement));
+    const dropClassStatement = (statement: DropOperatorClass) =>
+      settleFamilies(statement, dropOperatorClass(familyScope(), statement));
     // Casts (ADR 0073 Decision 5.1), in the order of PostgreSQL's `CreateCast` and `CastCreate`.
     const castTypes = (): CastTypes => ({ domains, enums, types });
     const castTable = (): CastTable => ({
@@ -11221,6 +11270,9 @@ const replayWalk = (
         ? { conversions: [...orderConversions([...conversions.values()])] }
         : {}),
       ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
+      ...(operatorFamilies.size
+        ? { operatorFamilies: [...orderOperatorFamilies([...operatorFamilies.values()])] }
+        : {}),
       ...(casts.size ? { casts: [...orderCasts([...casts.values()])] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
@@ -11659,6 +11711,9 @@ const replayWalk = (
         written._tag === "AlterOperatorSet" ||
         written._tag === "AlterOperatorSetSchema" ||
         written._tag === "DropOperator" ||
+        written._tag === "CreateOperatorClass" ||
+        written._tag === "AlterOperatorFamilyAdd" ||
+        written._tag === "AlterOperatorFamilyDrop" ||
         written._tag === "CreateTransform" ||
         written._tag === "DropTransform" ||
         (written._tag === "CreateFunction" &&
@@ -11987,6 +12042,26 @@ const replayWalk = (
         case "DropOperator":
           dropOperator(statement);
           break;
+        case "CreateOperatorFamily":
+          createFamilyStatement(statement);
+          break;
+        case "CreateOperatorClass":
+          createClassStatement(statement);
+          break;
+        case "AlterOperatorClassOwner":
+        case "AlterOperatorClassRename":
+        case "AlterOperatorClassSetSchema":
+        case "AlterOperatorFamilyAdd":
+        case "AlterOperatorFamilyDrop":
+        case "AlterOperatorFamilyOwner":
+        case "AlterOperatorFamilyRename":
+        case "AlterOperatorFamilySetSchema":
+          alterClassStatement(statement);
+          break;
+        case "DropOperatorClass":
+        case "DropOperatorFamily":
+          dropClassStatement(statement);
+          break;
         case "CreateCast":
           createCastStatement(statement);
           break;
@@ -12137,6 +12212,7 @@ const replayWalk = (
       indexes,
       languages,
       namespaces,
+      operatorFamilies,
       operators,
       origin,
       policies,
@@ -12534,6 +12610,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderOperators(model.operators ?? []) as unknown as SchemaValue,
       orderOperators(restored.operators ?? []) as unknown as SchemaValue,
     ) &&
+    // Operator families are written by schema, name and method, their classes inside.
+    schemaValueEqual(
+      orderOperatorFamilies(model.operatorFamilies ?? []) as unknown as SchemaValue,
+      orderOperatorFamilies(restored.operatorFamilies ?? []) as unknown as SchemaValue,
+    ) &&
     // Casts are written by source and target.
     schemaValueEqual(
       orderCasts(model.casts ?? []) as unknown as SchemaValue,
@@ -12620,6 +12701,10 @@ export const fromDatabaseSchema = (
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
       return yield* refuse(operatorWritten.error);
+    }
+    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? []);
+    if ("error" in familyWritten) {
+      return yield* refuse(familyWritten.error);
     }
     const castWritten = castStatements(model.casts ?? []);
     if ("error" in castWritten) {
@@ -13038,6 +13123,7 @@ export const fromDatabaseSchema = (
       ...conversionWritten.statements,
       // An operator follows the functions and types it names.
       ...operatorWritten.statements,
+      ...familyWritten.statements,
       // A cast follows its function and its types.
       ...castWritten.statements,
       ...domainSplit.deferred

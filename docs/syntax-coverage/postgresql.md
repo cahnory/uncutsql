@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **74.5%**. Of 1856 forms, 1382 are covered, 3 partial and 471 missing; 2720 of 3989 probes parse.
+Coverage: **75.6%**. Of 1856 forms, 1402 are covered, 3 partial and 451 missing; 2760 of 3989 probes parse.
 
-Modelled: **69.9%**. Of 3989 probes, 2578 are modelled, 0 refused by design, 20 not modelled yet, 122 blocked by setup and 0 defects; 1269 do not parse.
+Modelled: **70.9%**. Of 3989 probes, 2614 are modelled, 0 refused by design, 24 not modelled yet, 122 blocked by setup and 0 defects; 1229 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -44,7 +44,7 @@ Model defects: none.
 | [CREATE AGGREGATE](#create-aggregate) | 100.0% | 21 | 21 | 0 | 0 | 33 / 33 | 100.0% | 33 / 33 | 0 | 0 | 0 | 0 |
 | [ALTER AGGREGATE](#alter-aggregate) | 100.0% | 4 | 4 | 0 | 0 | 14 / 14 | 75.0% | 12 / 14 | 0 | 0 | 2 | 0 |
 | [OPERATOR](#operator) | 100.0% | 12 | 12 | 0 | 0 | 31 / 31 | 91.7% | 28 / 31 | 0 | 0 | 3 | 0 |
-| [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 0.0% | 20 | 0 | 0 | 20 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
+| [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 100.0% | 20 | 20 | 0 | 0 | 40 / 40 | 90.0% | 36 / 40 | 0 | 0 | 4 | 0 |
 | [CAST](#cast) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [COLLATION](#collation) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 92.3% | 20 / 22 | 0 | 0 | 2 | 0 |
 | [CONVERSION](#conversion) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 | 83.3% | 9 / 11 | 0 | 0 | 2 | 0 |
@@ -56,7 +56,7 @@ Model defects: none.
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 7 | 25 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 9 | 23 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
@@ -69,7 +69,7 @@ Model defects: none.
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 10 | 12 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 12 | 10 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 74.5% | 1856 | 1382 | 3 | 471 | 2720 / 3989 | 69.9% | 2578 / 3989 | 0 | 20 | 122 | 0 |
+| **All** | 75.6% | 1856 | 1402 | 3 | 451 | 2760 / 3989 | 70.9% | 2614 / 3989 | 0 | 24 | 122 | 0 |
 
 ## CREATE TABLE
 
@@ -885,69 +885,33 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE OPERATOR CLASS … DEFAULT](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE OPERATOR CLASS … FAMILY family_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE OPERATOR CLASS … OPERATOR … ( op_type, op_type )](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE OPERATOR CLASS … OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] )](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE OPERATOR CLASS … STORAGE storage_type](https://www.postgresql.org/docs/18/sql-createopclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER OPERATOR CLASS … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER OPERATOR CLASS … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER OPERATOR CLASS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropclass.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-dropopclass.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-createopfamily.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER OPERATOR FAMILY … ADD OPERATOR strategy_number operator_name ( op_type, op_type )](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER OPERATOR FAMILY … ADD OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] )](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER OPERATOR FAMILY … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER OPERATOR FAMILY … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER OPERATOR FAMILY … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-dropopfamily.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE OPERATOR CLASS … DEFAULT](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE OPERATOR CLASS … FAMILY family_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE OPERATOR CLASS … OPERATOR … ( op_type, op_type )](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE OPERATOR CLASS … OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] )](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE OPERATOR CLASS … STORAGE storage_type](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER OPERATOR CLASS … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER OPERATOR CLASS … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER OPERATOR CLASS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-dropopclass.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-createopfamily.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER OPERATOR FAMILY … ADD OPERATOR strategy_number operator_name ( op_type, op_type )](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER OPERATOR FAMILY … ADD OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] )](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER OPERATOR FAMILY … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER OPERATOR FAMILY … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER OPERATOR FAMILY … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-dropopfamily.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name: `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <`
-- CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name: `CREATE OPERATOR CLASS public.obj_opc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 5 >`
-- CREATE OPERATOR CLASS … DEFAULT: `CREATE OPERATOR CLASS obj_opc DEFAULT FOR TYPE point USING btree AS FUNCTION 1 obj_pcmp(point, point)`
-- CREATE OPERATOR CLASS … FAMILY family_name: `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree FAMILY obj_opf AS OPERATOR 1 <`
-- CREATE OPERATOR CLASS … OPERATOR … ( op_type, op_type ): `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 < (int, int)`
-- CREATE OPERATOR CLASS … OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name: `CREATE OPERATOR CLASS obj_opc FOR TYPE point USING gist AS OPERATOR 1 << FOR SEARCH`
-- CREATE OPERATOR CLASS … OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name: `CREATE OPERATOR CLASS obj_opc FOR TYPE point USING gist AS OPERATOR 15 <-> (point, point) FOR ORDER BY float_ops`
-- CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] ): `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS FUNCTION 1 btint4cmp(int, int)`
-- CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] ): `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS FUNCTION 1 (int, int) btint4cmp(int, int)`
-- CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] ): `CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS FUNCTION 1 (int) btint4cmp(int, int)`
-- CREATE OPERATOR CLASS … STORAGE storage_type: `CREATE OPERATOR CLASS obj_opc FOR TYPE point USING gist AS STORAGE box`
-- ALTER OPERATOR CLASS … RENAME TO: `ALTER OPERATOR CLASS obj_opc USING btree RENAME TO obj_opc2`
-- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO cov_obj_owner`
-- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO CURRENT_USER`
-- ALTER OPERATOR CLASS … SET SCHEMA: `ALTER OPERATOR CLASS obj_opc USING btree SET SCHEMA obj_s`
-- DROP OPERATOR CLASS: `DROP OPERATOR CLASS obj_opc USING btree`
-- DROP OPERATOR CLASS: `DROP OPERATOR CLASS IF EXISTS obj_opc USING btree`
-- DROP OPERATOR CLASS: `DROP OPERATOR CLASS obj_opc USING btree CASCADE`
-- DROP OPERATOR CLASS: `DROP OPERATOR CLASS obj_opc USING btree RESTRICT`
-- CREATE OPERATOR FAMILY: `CREATE OPERATOR FAMILY obj_opf USING btree`
-- CREATE OPERATOR FAMILY: `CREATE OPERATOR FAMILY public.obj_opf USING hash`
-- ALTER OPERATOR FAMILY … ADD OPERATOR strategy_number operator_name ( op_type, op_type ): `ALTER OPERATOR FAMILY obj_opf USING btree ADD OPERATOR 1 < (int, int)`
-- ALTER OPERATOR FAMILY … ADD OPERATOR strategy_number operator_name ( op_type, op_type ): `ALTER OPERATOR FAMILY obj_opf USING btree ADD OPERATOR 1 < (int, int), OPERATOR 5 > (int, int)`
-- ALTER OPERATOR FAMILY … ADD OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name: `ALTER OPERATOR FAMILY obj_opf USING gist ADD OPERATOR 1 << (point, point) FOR SEARCH`
-- ALTER OPERATOR FAMILY … ADD OPERATOR … FOR SEARCH \| FOR ORDER BY sort_family_name: `ALTER OPERATOR FAMILY obj_opf USING gist ADD OPERATOR 15 <-> (point, point) FOR ORDER BY float_ops`
-- ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]: `ALTER OPERATOR FAMILY obj_opf USING btree ADD FUNCTION 1 (int, int) btint4cmp(int, int)`
-- ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]: `ALTER OPERATOR FAMILY obj_opf USING btree ADD FUNCTION 1 (int, int) btint4cmp`
-- ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]: `ALTER OPERATOR FAMILY obj_opf USING btree ADD FUNCTION 1 btint4cmp(int, int)`
-- ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] ): `ALTER OPERATOR FAMILY obj_opf USING btree DROP OPERATOR 1 (int, int)`
-- ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] ): `ALTER OPERATOR FAMILY obj_opf USING btree DROP OPERATOR 1 (int)`
-- ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] ): `ALTER OPERATOR FAMILY obj_opf USING btree DROP FUNCTION 1 (int, int)`
-- ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] ): `ALTER OPERATOR FAMILY obj_opf USING btree DROP OPERATOR 1 (int, int), FUNCTION 1 (int, int)`
-- ALTER OPERATOR FAMILY … RENAME TO: `ALTER OPERATOR FAMILY obj_opf USING btree RENAME TO obj_opf2`
-- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO cov_obj_owner`
-- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO SESSION_USER`
-- ALTER OPERATOR FAMILY … SET SCHEMA: `ALTER OPERATOR FAMILY obj_opf USING btree SET SCHEMA obj_s`
-- DROP OPERATOR FAMILY: `DROP OPERATOR FAMILY obj_opf USING btree`
-- DROP OPERATOR FAMILY: `DROP OPERATOR FAMILY IF EXISTS obj_opf USING btree`
-- DROP OPERATOR FAMILY: `DROP OPERATOR FAMILY obj_opf USING btree CASCADE`
-- DROP OPERATOR FAMILY: `DROP OPERATOR FAMILY obj_opf USING btree RESTRICT`
+- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1287,6 +1251,8 @@ Model defects: none.
 - ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
+- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
+- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TRANSFORM is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -1297,8 +1263,6 @@ Model defects: none.
 
 - ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
-- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — Expected "." at 2:23, found "obj_opc FOR TYPE"
-- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — Expected "." at 2:24, found "obj_opf USING bt"
 - ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH CONF"
 - ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "TEXT SEARCH DICT"
@@ -1310,8 +1274,8 @@ Model defects: none.
 - ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — Expected "." at 2:23, found "obj_opc FOR TYPE"
-- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — Expected "." at 2:24, found "obj_opf USING bt"
+- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
+- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
@@ -2398,6 +2362,8 @@ Model defects: none.
 - COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'` — NotModelledYet: COMMENT ON CAST (obj_enum AS integer): comments on cast objects are not modelled yet; cast is a later roadmap's object
 - COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'` — NotModelledYet: COMMENT ON CONVERSION obj_conv: comments on conversion objects are not modelled yet; conversion is a later roadmap's object
 - COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR public.===(integer, integer): comments on operator objects are not modelled yet; operator is a later roadmap's object
+- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR CLASS public.obj_opc USING btree: comments on operator class objects are not modelled yet; operator class is a later roadmap's object
+- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR FAMILY public.obj_opf USING btree: comments on operator family objects are not modelled yet; operator family is a later roadmap's object
 - COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
 - COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
 - COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'` — NotModelledYet: COMMENT ON TRANSFORM FOR integer LANGUAGE plpgsql: comments on transform objects are not modelled yet; transform is a later roadmap's object
@@ -2411,8 +2377,6 @@ Model defects: none.
 
 - COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
 - COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
-- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — Expected "." at 1:23, found "obj_opc FOR TYPE"
-- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — Expected "." at 1:24, found "obj_opf USING bt"
 - COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
 - COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH CONF"
 - COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "TEXT SEARCH DICT"
