@@ -31,6 +31,7 @@ import type {
 import type { AlterTriggerDependsOn } from "../codecs/alter-trigger.ts";
 import type { AlterView } from "../codecs/alter-view.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
+import type { AlterConversionOwner, CreateConversion } from "../codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "../codecs/create-aggregate.ts";
 import type {
   AlterCollationOwner,
@@ -240,6 +241,12 @@ export type MigrationOperation =
   | { readonly _tag: "CreateAccessMethod"; readonly definition: CreateAccessMethod }
   /** Never `IF EXISTS` or `CASCADE`; once no relation uses the method. */
   | { readonly _tag: "DropAccessMethod"; readonly name: string }
+  /** `CREATE [DEFAULT] CONVERSION`, after its function and schema (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateConversion"; readonly definition: CreateConversion }
+  /** `ALTER CONVERSION … OWNER TO`. */
+  | { readonly _tag: "AlterConversion"; readonly statement: AlterConversionOwner }
+  /** Never `IF EXISTS` or `CASCADE`; before its function and schema are dropped. */
+  | { readonly _tag: "DropConversion"; readonly name: string; readonly schema: string }
   /** `CREATE LANGUAGE`, or `CREATE OR REPLACE LANGUAGE` when `definition.orReplace` (ADR 0073 Decision 6.1). */
   | { readonly _tag: "CreateLanguage"; readonly definition: CreateLanguage }
   /** `ALTER LANGUAGE … OWNER TO`. */

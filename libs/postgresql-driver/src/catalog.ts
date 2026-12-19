@@ -104,6 +104,11 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = s.stxnamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
       UNION ALL
+      SELECT 'conversion', n.nspname, co.conname, NULL, ${description("pg_conversion", "co.oid")}
+      FROM pg_conversion co
+      JOIN pg_namespace n ON n.oid = co.connamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
+      UNION ALL
       SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
       FROM pg_language l
       WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
@@ -161,6 +166,20 @@ const queries = (scope: readonly string[]) => ({
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ) found
     ORDER BY 1, 2, 3, 4`,
+  // ADR 0073 Decision 2.1: user conversions (managed schemas, not extension members) with the
+  // canonical encoding names, the default flag, the function as `schema.name` and the owner unless
+  // it is the running role.
+  conversions: `
+    SELECT n.nspname AS schema, co.conname AS name,
+      pg_encoding_to_char(co.conforencoding) AS source,
+      pg_encoding_to_char(co.contoencoding) AS destination, co.condefault AS "default",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = co.conproc) AS function,
+      NULLIF(pg_get_userbyid(co.conowner), current_user) AS role
+    FROM pg_conversion co
+    JOIN pg_namespace n ON n.oid = co.connamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
+    ORDER BY 1, 2`,
   // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
   // labels are one JSON array in sort order, empty for an empty enum.
   enums: `

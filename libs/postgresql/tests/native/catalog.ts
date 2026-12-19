@@ -113,6 +113,23 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // User conversions (ADR 0073 Decision 2.1), outside pg_catalog and not extension members: the
+  // canonical encoding names, the default flag, the function as `schema.name`, the owner and the
+  // comment.
+  conversions: `
+    SELECT n.nspname AS schema, co.conname AS name,
+      pg_encoding_to_char(co.conforencoding) AS source,
+      pg_encoding_to_char(co.contoencoding) AS destination, co.condefault AS "default",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = co.conproc) AS function,
+      NULLIF(pg_get_userbyid(co.conowner), current_user) AS owner,
+      obj_description(co.oid, 'pg_conversion') AS comment
+    FROM pg_conversion co
+    JOIN pg_namespace n ON n.oid = co.connamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_conversion'::regclass AND d.objid = co.oid AND d.deptype = 'e')
+    ORDER BY 1, 2`,
   // Domains (ADR 0057 Decision 7): base type, collation, default, NOT NULL and each constraint with
   // its validity, from pg_type and pg_constraint (the NOT NULL constraint is a row of type n).
   domains: `

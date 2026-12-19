@@ -160,6 +160,7 @@ import {
 } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
+import { conversionOperations } from "./conversions.ts";
 import { domainOperations, placeDomains } from "./domain-changes.ts";
 import {
   bodyNames,
@@ -4409,6 +4410,21 @@ export const lowerMigration = (
         return yield* fail(refused);
       }
     }
+    // Conversions (ADR 0073 Decision 2.5): created after their function, dropped before it.
+    const conversions = conversionOperations({
+      after: after.conversions ?? [],
+      droppedFunctions: new Set(
+        beforeFunctions
+          .filter(
+            (fn) =>
+              fn.signature.length === 6 &&
+              (earlyFunctionDrops.has(functionKey(fn)) ||
+                lateFunctionDrops.includes(functionKey(fn))),
+          )
+          .map((fn) => JSON.stringify([fn.identity.schema ?? null, fn.name])),
+      ),
+      procedures,
+    });
     // Transforms (ADR 0073 Decisions 2.5 and 6.9): written with the functions, dropped with them.
     const transforms = transformOperations({ after, procedures });
     {
@@ -4909,6 +4925,8 @@ export const lowerMigration = (
       }
     }
     drop([...identityDrops, ...earlyColumnDrops]);
+    // A conversion goes before its function and its schema.
+    operations.push(...conversions.drops);
     // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
     // created after phase 12 creates them (`lateFunctionKeys`).
     const lateFunctions = lateFunctionKeys(beforeFunctions);
@@ -5285,7 +5303,7 @@ export const lowerMigration = (
     }
     pendingLanguages.clear();
     // An added access method follows its handler function and precedes the work that uses it.
-    early.push(...methods.creates);
+    early.push(...methods.creates, ...conversions.creates);
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
@@ -5631,6 +5649,7 @@ export const lowerMigration = (
             ...[...languages.writes.values()].flat(),
             ...[...transforms.writes.values()].map(({ operation }) => operation),
             ...methods.creates,
+            ...conversions.creates,
             ...[...methods.recreates.values()].map((item) => item.create),
           ],
           writtenTriggers: triggerCreates,

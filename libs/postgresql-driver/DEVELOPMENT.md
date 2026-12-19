@@ -479,7 +479,7 @@ enum is refused instead (see Enums).
 In managed schemas, objects the model does not cover and no extension owns are refused as
 `Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
 `operator class`, `operator family`, `text search configuration`, `text search dictionary`,
-`text search parser`, `text search template` and `conversion`. Extended statistics are modelled (see "Statistics").
+`text search parser` and `text search template`. Extended statistics are modelled (see "Statistics").
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
@@ -676,7 +676,7 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
   `with polymorphic type anyarray`, `with argument type t` or `with result type t` (outside the
   column type list; `record` needs two `OUT` or `TABLE` columns), `with an empty or unreadable
   search_path` or `with an argument default reading a sequence`. See Routines (PGO-06-8) for what
-  is read. A routine's `TRANSFORM FOR TYPE` is read from `protrftypes` into `postgresql:transforms`, and the `pg_transform` rows that no extension owns into the model's `transforms`; the fingerprint has a `transforms` entry and a `transforms` attribute on functions (ADR 0073 Decisions 2.1 and 6.7, PGC-02-9).
+  is read. A routine's `TRANSFORM FOR TYPE` is read from `protrftypes` into `postgresql:transforms`, and the `pg_transform` rows that no extension owns into the model's `transforms`; the fingerprint has a `transforms` entry and a `transforms` attribute on functions (ADR 0073 Decisions 2.1 and 6.7, PGC-02-9). The `pg_conversion` rows of managed schemas that no extension owns are read into the model's `conversions`, with a `conversions` fingerprint entry (ADR 0073 Decision 2.1, PGC-02-9-c).
 - Extension-owned functions are excluded (see Managed scope).
 - `proconfig` is the model's `set` object, each parameter's text as stored (PGO-06-1); a `search_path` is checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`

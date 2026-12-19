@@ -163,6 +163,11 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     attributes: sameNames("kind", "handler"),
     kind: () => "access method",
   },
+  conversions: {
+    ...columns("schema", "name"),
+    attributes: { for: "source", to: "destination", ...sameNames("default", "function", "role") },
+    kind: () => "conversion",
+  },
   transforms: {
     ...columns("type", "language"),
     attributes: { "FROM SQL": "fromSql", "TO SQL": "toSql" },

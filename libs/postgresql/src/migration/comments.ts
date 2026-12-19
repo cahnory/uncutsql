@@ -273,6 +273,17 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateAccessMethod":
         created.add(slot("accessMethod", operation.definition.name));
         break;
+      case "CreateConversion":
+        created.add(
+          slot(
+            "conversion",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+          ),
+        );
+        break;
       case "CreateTransform":
         // `CREATE OR REPLACE TRANSFORM` keeps the comment of the transform it replaces.
         if (operation.definition.orReplace !== true) {

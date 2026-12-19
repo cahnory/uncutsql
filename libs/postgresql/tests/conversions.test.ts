@@ -341,14 +341,9 @@ test("ALTER FUNCTION RENAME and SET SCHEMA of the function follow into the conve
   );
 });
 
-test("a conversion is not written until PGC-02-9: a model that holds one is refused", () => {
-  assert.ok(
-    Result.isFailure(
-      Effect.runSync(
-        Effect.result(fromDatabaseSchema(JSON.parse(JSON.stringify(model(conversion))))),
-      ),
-    ),
-  );
+test("a model that holds a conversion is written and replays to itself", () => {
+  const written = Effect.runSync(fromDatabaseSchema(JSON.parse(JSON.stringify(model(conversion)))));
+  assert.ok(written.some((statement) => statement._tag === "CreateConversion"));
   assert.ok(
     Result.isSuccess(
       Effect.runSync(Effect.result(fromDatabaseSchema(JSON.parse(JSON.stringify(model(fn)))))),

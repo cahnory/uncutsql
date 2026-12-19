@@ -26,6 +26,7 @@ import { accessMethodStatements } from "../model/access-method-statements.ts";
 import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
+import { conversionStatements, orderConversions } from "../model/conversions.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -1292,6 +1293,15 @@ export const canonicalDatabaseSchema = (
     const accessMethods = [...(model.accessMethods ?? [])].toSorted((left, right) =>
       compareCodePoints(left.name, right.name),
     );
+    // Checks the shape of every conversion before it is read; the owner is not state.
+    const conversionWritten = conversionStatements(model.conversions ?? []);
+    if ("error" in conversionWritten) {
+      return yield* refuse(conversionWritten.error);
+    }
+    const conversions = orderConversions(model.conversions ?? []).map((item) => ({
+      ...item,
+      definition: withoutOwner(item.definition),
+    }));
     // Checks the shape of every transform before it is read.
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -1325,6 +1335,7 @@ export const canonicalDatabaseSchema = (
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
+      ...(conversions.length ? { conversions } : {}),
       ...(transforms.length ? { transforms } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),

@@ -301,6 +301,7 @@ import {
   conversionFunctionShape,
   conversionModel,
   conversionSource,
+  conversionStatements,
   hasDefaultConversion,
   movedConversion,
   orderConversions,
@@ -12002,7 +12003,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
       [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
     ) &&
-    // Conversions are not written yet (PGC-02-9): a model that holds one is refused, not dropped.
+    // Conversions are written by schema and name.
     schemaValueEqual(
       orderConversions(model.conversions ?? []) as unknown as SchemaValue,
       orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
@@ -12080,6 +12081,10 @@ export const fromDatabaseSchema = (
     const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
     if ("error" in accessMethodWritten) {
       return yield* refuse(accessMethodWritten.error);
+    }
+    const conversionWritten = conversionStatements(model.conversions ?? []);
+    if ("error" in conversionWritten) {
+      return yield* refuse(conversionWritten.error);
     }
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
@@ -12490,6 +12495,8 @@ export const fromDatabaseSchema = (
       ...functions.flat(),
       // An access method follows its handler function and precedes the relations that use it.
       ...accessMethodWritten.statements,
+      // A conversion follows its function and its schema.
+      ...conversionWritten.statements,
       ...domainSplit.deferred
         .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),

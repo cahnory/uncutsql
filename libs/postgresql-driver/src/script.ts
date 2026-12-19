@@ -309,6 +309,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         createsLanguage(tokens) ||
         // ADR 0073 Decision 6.3: `CREATE ACCESS METHOD`.
         (second === "access" && third === "method") ||
+        // ADR 0073 Decision 5.4: `CREATE [DEFAULT] CONVERSION`.
+        second === "conversion" ||
+        (second === "default" && third === "conversion") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -335,6 +338,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "language" ||
         (second === "procedural" && third === "language") ||
         (second === "access" && third === "method") ||
+        second === "conversion" ||
         second === "transform" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
@@ -369,7 +373,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "statistics" ||
         // ADR 0073 Decision 6.1: `ALTER [PROCEDURAL] LANGUAGE`.
         second === "language" ||
-        (second === "procedural" && third === "language")
+        (second === "procedural" && third === "language") ||
+        // ADR 0073 Decision 5.4: `ALTER CONVERSION`.
+        second === "conversion"
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":

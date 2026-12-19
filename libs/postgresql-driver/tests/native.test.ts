@@ -335,10 +335,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE TEXT SEARCH TEMPLATE my_template (LEXIZE = dsimple_lexize)",
     "text search template public.my_template",
   ],
-  [
-    "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
-    "conversion public.my_conversion",
-  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
 

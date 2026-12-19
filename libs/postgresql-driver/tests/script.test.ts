@@ -199,6 +199,11 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE ACCESS METHOD am TYPE INDEX HANDLER pg_catalog.bthandler",
     "DROP ACCESS METHOD am",
     "DROP ACCESS METHOD IF EXISTS am",
+    // ADR 0073 Decision 5.4: conversions, created, owned and dropped.
+    "CREATE CONVERSION app.cv FOR 'LATIN1' TO 'UTF8' FROM app.f",
+    "CREATE DEFAULT CONVERSION app.cv FOR 'LATIN1' TO 'UTF8' FROM app.f",
+    "ALTER CONVERSION app.cv OWNER TO CURRENT_USER",
+    "DROP CONVERSION app.cv",
     // ADR 0073 Decision 6.4: transforms, created, replaced and dropped.
     "CREATE TRANSFORM FOR integer LANGUAGE plpgsql (FROM SQL WITH FUNCTION app.f(internal))",
     "CREATE OR REPLACE TRANSFORM FOR integer LANGUAGE plpgsql (TO SQL WITH FUNCTION app.g(internal))",

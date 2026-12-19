@@ -107,6 +107,15 @@ const language: Row = {
   validator: null,
 };
 const accessMethod: Row = { handler: "pg_catalog.bthandler", kind: "i", name: "am" };
+const conversion: Row = {
+  default: false,
+  destination: "UTF8",
+  function: "app.f",
+  name: "cv",
+  role: null,
+  schema: "s",
+  source: "LATIN1",
+};
 const transform: Row = {
   fromSql: "app.f",
   language: "plpgsql",
@@ -247,6 +256,15 @@ const cases: readonly Case[] = [
     entry: "accessMethods",
     object: "access method am",
     row: accessMethod,
+  },
+  {
+    changed: {
+      line: "for LATIN2 instead of LATIN1; default true instead of false; function app.g instead of app.f; role owner instead of none",
+      row: { ...conversion, default: true, function: "app.g", role: "owner", source: "LATIN2" },
+    },
+    entry: "conversions",
+    object: "conversion s.cv",
+    row: conversion,
   },
   {
     changed: {
@@ -427,6 +445,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "function s.f(x integer)",
       "language pl",
       "access method am",
+      "conversion s.cv",
       "transform for integer language plpgsql",
       "statistics s.st",
       "trigger s.t.g",

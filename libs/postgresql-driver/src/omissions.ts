@@ -78,6 +78,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
   const {
     accessMethods,
     collations,
+    conversions,
     domains,
     enums,
     extensions,
@@ -120,6 +121,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("triggers", triggers),
     ...optional("statistics", statistics),
     ...optional("accessMethods", accessMethods),
+    ...optional("conversions", conversions),
     ...optional("transforms", transforms),
     ...optional("languages", languages),
   };
@@ -165,6 +167,7 @@ export const unitAddresses = (): string => {
     own("pg_statistic_ext"),
     own("pg_language"),
     own("pg_am"),
+    own("pg_conversion"),
     own("pg_transform"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];

@@ -432,6 +432,16 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           _tag: "DropAccessMethod",
           name: operation.name,
         });
+      case "CreateConversion":
+        return yield* grammar.createConversion.encode(operation.definition);
+      case "AlterConversion":
+        return yield* grammar.alterConversion.encode(operation.statement);
+      case "DropConversion":
+        return yield* grammar.dropConversion.encode({
+          _tag: "DropConversion",
+          name: operation.name,
+          schema: operation.schema,
+        });
       case "CreateLanguage":
         return yield* grammar.createLanguage.encode(operation.definition);
       case "AlterLanguage":

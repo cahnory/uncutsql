@@ -2,6 +2,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DatabaseConversion, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
+import type { Statement } from "../codecs/schema.ts";
 import { builtinConversions, encodingName } from "./builtin-catalog.ts";
 import type { LanguageFunctionShape } from "./function-calls.ts";
 import { ownerOption, relationIdentity } from "./identity.ts";
@@ -174,3 +175,49 @@ export const orderConversions = (
   conversions.toSorted((left, right) =>
     compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
   );
+
+/**
+ * The statements that write `items`, in model order (ADR 0073 Decision 2.5): `CREATE [DEFAULT]
+ * CONVERSION`, then its owner when it has one; `byKey` holds each conversion's own, by `tableKey`.
+ * A definition that is not the model of this dialect is `{ error }`.
+ */
+export const conversionStatements = (
+  items: readonly DatabaseConversion[],
+):
+  | { readonly error: string }
+  | {
+      readonly byKey: ReadonlyMap<string, readonly Statement[]>;
+      readonly statements: readonly Statement[];
+    } => {
+  const byKey = new Map<string, Statement[]>();
+  for (const item of orderConversions(items)) {
+    const { definition, identity } = item;
+    const pair = conversionPair(item);
+    const fn = conversionFunction(item);
+    const owner = definition[ownerOption];
+    if (
+      pair === undefined ||
+      fn === undefined ||
+      identity.schema === undefined ||
+      (definition[defaultKey] !== undefined && definition[defaultKey] !== true) ||
+      (owner !== undefined && typeof owner !== "string")
+    ) {
+      return { error: `Conversion ${item.name} has a definition PostgreSQL does not represent` };
+    }
+    const target = { name: identity.name, schema: identity.schema };
+    byKey.set(tableKey(identity), [
+      {
+        _tag: "CreateConversion",
+        ...(pair.default ? { default: true as const } : {}),
+        destination: pair.destination,
+        function: { name: fn.name, schema: fn.schema },
+        ...target,
+        source: pair.source,
+      },
+      ...(typeof owner === "string"
+        ? [{ _tag: "AlterConversionOwner" as const, ...target, role: owner }]
+        : []),
+    ]);
+  }
+  return { byKey, statements: [...byKey.values()].flat() };
+};

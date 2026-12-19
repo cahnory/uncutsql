@@ -9,6 +9,7 @@ import type {
   DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
@@ -156,7 +157,6 @@ export const unmodeledCatalogs = [
   ["text search dictionary", "pg_ts_dict", "dictnamespace", "dictname"],
   ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
   ["text search template", "pg_ts_template", "tmplnamespace", "tmplname"],
-  ["conversion", "pg_conversion", "connamespace", "conname"],
 ] as const;
 
 /**
@@ -383,6 +383,21 @@ const queries = (scope: readonly string[]) => ({
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0073 Decision 2.1: the user conversions, the `pg_conversion` rows of managed schemas that
+  // are not extension members: the canonical encoding names, the default flag and the function
+  // named by schema and name.
+  conversions: `
+    SELECT ${unitAddress("pg_conversion", "co.oid")} AS unit, n.nspname AS schema,
+      co.conname AS name, pg_encoding_to_char(co.conforencoding) AS source,
+      pg_encoding_to_char(co.contoencoding) AS destination, co.condefault AS "default",
+      (SELECT json_build_object('schema', fn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+        WHERE p.oid = co.conproc) AS function,
+      ${description("pg_conversion", "co.oid")} AS comment
+    FROM pg_conversion co
+    JOIN pg_namespace n ON n.oid = co.connamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
+    ORDER BY n.nspname COLLATE "C", co.conname COLLATE "C"`,
   // ADR 0057 Decision 5.10: a domain has its base type, an optional collation of its own, its
   // default and its constraints. `NOT NULL` is a `pg_constraint` row of kind `n`.
   domains: `
@@ -2494,6 +2509,22 @@ const accessMethodModel = (row: Row): DatabaseAccessMethod => {
   };
 };
 
+/** The model of a live user conversion (ADR 0073 Decision 2.1): its encodings, function and default flag. */
+const conversionModel = (row: Row): DatabaseConversion => {
+  const { name, schema } = row["function"] as { name: string; schema: string };
+  return {
+    ...commentOf(row),
+    definition: {
+      "postgresql:for": text(row["source"]),
+      "postgresql:function": { name, schema },
+      "postgresql:to": text(row["destination"]),
+      ...(row["default"] === true ? { "postgresql:default": true } : {}),
+    },
+    identity: { name: text(row["name"]), schema: text(row["schema"]) },
+    name: text(row["name"]),
+  };
+};
+
 /** The model of a live user transform (ADR 0073 Decision 2.1): its type, language and the functions it names. */
 const transformModel = (row: Row): DatabaseTransform | undefined => {
   const type = liveType(text(row["type"]), 0, row["extensionType"], row["enumType"]);
@@ -2937,6 +2968,11 @@ const buildModel = (
     const accessMethods = rows.accessMethods
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "access method", accessMethodModel(row), row["name"]));
+    const conversions = rows.conversions
+      .filter((row) => row["function"] !== null && !isOmitted(collection, row))
+      .map((row) =>
+        unitOf(collection, row, "conversion", conversionModel(row), row["schema"], row["name"]),
+      );
     const transforms = rows.transforms
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3029,6 +3065,7 @@ const buildModel = (
       ...(statistics.length ? { statistics } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
+      ...(conversions.length ? { conversions } : {}),
       ...(transforms.length ? { transforms } : {}),
     };
   });
