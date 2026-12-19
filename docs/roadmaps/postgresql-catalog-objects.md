@@ -123,7 +123,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-02 — Core lists, name codes, extension catalog; languages, transforms, access methods, conversions
 
-**Status (2026-12-19): in progress.** PGC-02-1 adds the core lists and refusals for these four kinds (`libs/core/DEVELOPMENT.md`, "Languages" to "Conversions"). Planner decision: PGC-02 adds only these four lists; `operators`, `operatorFamilies`, `casts`, `textSearch`, `foreignData`, `publications`, `subscriptions` and `securityLabels` join core with the milestone that models them.
+**Status (2026-12-19): in progress.** PGC-02-1 adds the core lists and refusals for these four kinds (`libs/core/DEVELOPMENT.md`, "Languages" to "Conversions"). Planner decision: PGC-02 adds only these four lists; `operators`, `operatorFamilies`, `casts`, `textSearch`, `foreignData`, `publications`, `subscriptions` and `securityLabels` join core with the milestone that models them. Planner decision (PGC-02-3 rescope): extensions whose control file fixes their schema (the five procedural languages) follow the `plpgsql` rule (ADR 0073 Decision 15.3).
 
 - [x] Core: the lists of ADR 0073 Decision 2.1 (absent when empty), `CommentTarget` kinds for them; `diff` compares each list. SQLite refuses a model that holds any of them.
 - [ ] The `Undeclared…` and `Duplicate…` codes of Decision 14.2 in `MigrationDiagnosticCode` and replay; the built-in object lists of Decision 14.1, generated from PostgreSQL 18.7 and checked by a native test. _Status (2026-12-19): the built-in lists are done (languages, access methods, conversions, encodings; `encodingName`); the `Undeclared…` codes are not registered yet, so this item stays open._

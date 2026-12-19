@@ -953,6 +953,8 @@ Declarations (`declarations.ts`; ADR 0026 Decisions 1 and 2):
 - Fixtures with extensions are left out of the native migration oracle. Language service support:
   see [Language service](#language-service).
 
+Fixed schema (ADR 0073 Decision 15.3): `plperl`, `plperlu`, `plpython3u`, `pltcl` and `pltclu` have `schema = pg_catalog` in their control files, as `plpgsql` has. Their entries record no schema, so `CREATE EXTENSION` without `SCHEMA` is generated and `SCHEMA s` naming another schema is refused with PostgreSQL's message (`IncompatibleChange`). The driver reads and checks them in `pg_catalog`.
+
 Migration phases (ADR 0026 Decision 5; `extensionOperations` in `migration/lower.ts`):
 
 - 2b, right after `CREATE SCHEMA`: `CREATE EXTENSION` and `ALTER EXTENSION … UPDATE TO` in one
