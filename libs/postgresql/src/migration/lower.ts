@@ -96,6 +96,8 @@ import { attachedToOf } from "../model/partition-indexes.ts";
 import { isPartitioned } from "../model/partitioning.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
+  accessMethodOf,
+  accessMethodOption,
   knownKeys,
   partitionByOption,
   propertyActionsOf,
@@ -123,6 +125,7 @@ import {
   viewDefaultStatements,
   viewSyntax,
 } from "../model/views.ts";
+import { accessMethodOperations, splitMethodSettings } from "./access-methods.ts";
 import {
   applyRenames,
   identitySequence,
@@ -2040,6 +2043,17 @@ export const lowerMigration = (
         answer,
       ]),
     );
+    // Access methods (ADR 0073 Decisions 2.5 and 6.8). A recreated table method moves the relations
+    // that use it to heap and back; a relation that takes the method in this migration waits for it.
+    const methods = accessMethodOperations({
+      after: after.accessMethods ?? [],
+      procedures,
+    });
+    const recreatedMethods: ReadonlySet<string> = new Set(methods.recreates.keys());
+    /** `SET ACCESS METHOD heap` of the relations that use a recreated method before and after. */
+    const methodReleases: MigrationOperation[] = [];
+    /** `SET ACCESS METHOD m` of the relations that use a recreated method after. */
+    const methodRestores: MigrationOperation[] = [];
     for (const { after: afterTable, before: beforeTable, changes, renamed } of surviving) {
       const oldId = resolvedIdentity(beforeTable.identity);
       const newId = resolvedIdentity(afterTable.identity);
@@ -3343,6 +3357,14 @@ export const lowerMigration = (
           storageProperties.push(on(newId, { _tag: "Of", type: will }));
         }
       }
+      const methodBefore = accessMethodOf(beforeTable.options);
+      if (
+        recreatedMethods.has(methodBefore) &&
+        methodBefore === accessMethodOf(afterTable.options)
+      ) {
+        methodReleases.push(on(newId, { _tag: "SetAccessMethod", method: "heap" }));
+        methodRestores.push(on(newId, { _tag: "SetAccessMethod", method: methodBefore }));
+      }
       releasedProperties.push(...found.released.map((action) => on(oldId, action)));
       storageProperties.push(...found.storage.map((action) => on(newId, action)));
       indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
@@ -4141,6 +4163,31 @@ export const lowerMigration = (
       }
     }
 
+    // A materialized view that stays and uses a recreated method before and after.
+    for (const [key, view] of afterViews) {
+      const old = beforeViews.get(key);
+      const method = view.options?.[accessMethodOption];
+      if (
+        old !== undefined &&
+        isMaterialized(view) &&
+        typeof method === "string" &&
+        recreatedMethods.has(method) &&
+        old.options?.[accessMethodOption] === method &&
+        !viewDrops.includes(key) &&
+        !viewCreates.has(key)
+      ) {
+        const identity = resolvedIdentity(view.identity);
+        const statement = (name: string): MaterializedStatement => ({
+          _tag: "AlterMaterializedView",
+          actions: [{ _tag: "SetAccessMethod", method: name }],
+          name: identity.name,
+          ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+        });
+        methodReleases.push(alterOf(statement("heap")));
+        methodRestores.push(alterOf(statement(method)));
+      }
+    }
+
     // Triggers (ADR 0027 Decision 4): what phase 2c drops, in model order, and what phase 12a
     // creates. A kept trigger that something later in the plan blocks or would drop is in both.
     const triggerDrops: MigrationOperation[] = [];
@@ -4323,6 +4370,32 @@ export const lowerMigration = (
           });
         }
       }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    {
+      // The drop of a method runs after phase 7c, which drops the recreated handler functions.
+      const handlers = new Set(
+        (before.accessMethods ?? []).flatMap((item) => {
+          const handler = item.definition["postgresql:handler"] as
+            | { readonly name: string; readonly schema: string }
+            | undefined;
+          return handler === undefined ? [] : [JSON.stringify([handler.schema, handler.name])];
+        }),
+      );
+      const refused = beforeFunctions
+        .filter(
+          (fn) =>
+            earlyFunctionDrops.has(functionKey(fn)) &&
+            fn.signature.length <= 1 &&
+            handlers.has(JSON.stringify([fn.identity.schema ?? null, fn.name])),
+        )
+        .map((fn): MigrationDiagnostic => ({
+          code: "UnsupportedFunction",
+          message: `Function ${functionText(fn)} is the handler of an access method, and this migration recreates it before it can change the method; change them in separate migrations`,
+          table: resolvedIdentity(fn.identity),
+        }));
       if (refused.length) {
         return yield* fail(refused);
       }
@@ -5052,11 +5125,23 @@ export const lowerMigration = (
       target.push(...written);
     }
     pendingLanguages.clear();
+    // An added access method follows its handler function and precedes the work that uses it.
+    early.push(...methods.creates);
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
     // Phase 9d: table properties, persistence first (ordered by the foreign keys above).
-    operations.push(...persistenceOps, ...sequencePersistenceOps, ...storageProperties);
+    const methodSettings = splitMethodSettings(storageProperties, recreatedMethods);
+    operations.push(...persistenceOps, ...sequencePersistenceOps, ...methodSettings.kept);
+    // Decision 6.8: a recreated table method is dropped once its relations are on heap, created
+    // again, and taken back; a removed method is dropped once its relations changed or went.
+    operations.push(
+      ...methodReleases,
+      ...[...methods.recreates.values()].flatMap((item) => [item.drop, item.create]),
+      ...methodSettings.moved,
+      ...methodRestores,
+      ...methods.drops,
+    );
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
@@ -5382,6 +5467,8 @@ export const lowerMigration = (
             ...statistics.writes,
             ...eventTriggers.writes,
             ...[...languages.writes.values()].flat(),
+            ...methods.creates,
+            ...[...methods.recreates.values()].map((item) => item.create),
           ],
           writtenTriggers: triggerCreates,
           writtenViews: viewCreates,

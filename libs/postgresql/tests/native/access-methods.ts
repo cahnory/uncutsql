@@ -3,6 +3,10 @@
 // fallback, each with the engine's SQLSTATE and message. Registered by `native.test.ts`.
 import assert from "node:assert/strict";
 
+import { Effect } from "effect";
+
+import { downMigration, modelOf, script, upMigration } from "../workflow.ts";
+import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
 import { values } from "./expand-contract.ts";
 import { diagnosticsOf, outcome } from "./function-languages.ts";
@@ -266,6 +270,7 @@ const indexMethodOf = async (
   )[0]?.[0];
 
 export const accessMethodTests = (native: Native, server: NativeServer): void => {
+  accessMethodMigrationTests(native, server);
   native("access methods: acceptance and messages match the engine", async () => {
     for (const item of cases) {
       const before = item.before === undefined ? "" : `${item.before};`;
@@ -303,6 +308,88 @@ export const accessMethodTests = (native: Native, server: NativeServer): void =>
       assert.equal(await indexMethodOf(client, "x"), "gist");
       await client.query("ALTER TABLE t ADD CONSTRAINT y EXCLUDE USING rtree (r WITH &&)");
       assert.equal(await indexMethodOf(client, "y"), "gist");
+    });
+  });
+};
+
+const recreateBefore = `
+  CREATE FUNCTION am_handler1(internal) RETURNS table_am_handler LANGUAGE internal AS 'heap_tableam_handler';
+  CREATE ACCESS METHOD my_table TYPE TABLE HANDLER am_handler1;
+  CREATE TABLE kept (id integer) USING my_table;
+  CREATE TABLE leaves (id integer) USING my_table;
+  CREATE TABLE joins (id integer);
+  CREATE MATERIALIZED VIEW kept_view USING my_table AS SELECT 1 AS id;`;
+const recreateAfter = `
+  CREATE FUNCTION am_handler1(internal) RETURNS table_am_handler LANGUAGE internal AS 'heap_tableam_handler';
+  CREATE FUNCTION am_handler2(internal) RETURNS table_am_handler LANGUAGE internal AS 'heap_tableam_handler';
+  CREATE ACCESS METHOD my_table TYPE TABLE HANDLER am_handler2;
+  CREATE TABLE kept (id integer) USING my_table;
+  CREATE TABLE leaves (id integer);
+  CREATE TABLE joins (id integer) USING my_table;
+  CREATE TABLE added (id integer) USING my_table;
+  CREATE MATERIALIZED VIEW kept_view USING my_table AS SELECT 1 AS id;`;
+
+/** The migration script from the model of `before` to that of `after`, or of its inverse. */
+const scriptOf = (before: string, after: string, down = false): string => {
+  const [b, a] = [modelOf(before), modelOf(after)];
+  const up = upMigration(b, a);
+  assert.ok(typeof up !== "string");
+  const migration = down ? downMigration(up) : up;
+  assert.ok(typeof migration !== "string");
+  return Effect.runSync(down ? script(migration, a, b) : script(migration, b, a));
+};
+
+/** The catalog of a database set up with `sql` alone. */
+const catalogOf = (server: NativeServer, sql: string) =>
+  server.withDatabase(async (client) => {
+    await client.query(sql);
+    return catalogSnapshot(client);
+  });
+
+export const accessMethodMigrationTests = (native: Native, server: NativeServer): void => {
+  native(
+    "a table method whose handler changes is recreated through heap and keeps its rows",
+    async () => {
+      const up = scriptOf(recreateBefore, recreateAfter);
+      assert.match(
+        up,
+        /SET ACCESS METHOD heap;[\s\S]*DROP ACCESS METHOD my_table;[\s\S]*CREATE ACCESS METHOD/,
+      );
+      await server.withDatabase(async (client) => {
+        await client.query(recreateBefore);
+        await client.query(
+          "INSERT INTO kept VALUES (1), (2); INSERT INTO leaves VALUES (3); INSERT INTO joins VALUES (4); REFRESH MATERIALIZED VIEW kept_view",
+        );
+        await client.query(up);
+        const rows = async (name: string) =>
+          (await client.query(`SELECT id FROM ${name} ORDER BY id`)).rows.map(({ id }) => id);
+        assert.deepEqual(await rows("kept"), [1, 2]);
+        assert.deepEqual(await rows("leaves"), [3]);
+        assert.deepEqual(await rows("joins"), [4]);
+        assert.deepEqual(await rows("kept_view"), [1]);
+        assert.deepEqual(await catalogSnapshot(client), await catalogOf(server, recreateAfter));
+        // Back: the rows are kept again.
+        await client.query(scriptOf(recreateBefore, recreateAfter, true));
+        assert.deepEqual(await rows("kept"), [1, 2]);
+        assert.deepEqual(await catalogSnapshot(client), await catalogOf(server, recreateBefore));
+      });
+    },
+  );
+
+  native("methods are created and dropped, and the pg_am rows match", async () => {
+    const before = "CREATE TABLE t (a integer)";
+    const after = `${before};
+      CREATE ACCESS METHOD my_index TYPE INDEX HANDLER bthandler;
+      CREATE ACCESS METHOD my_table TYPE TABLE HANDLER heap_tableam_handler;
+      CREATE TABLE u (b integer) USING my_table`;
+    await server.withDatabase(async (client) => {
+      await client.query(before);
+      await client.query(scriptOf(before, after));
+      assert.deepEqual(await catalogSnapshot(client), await catalogOf(server, after));
+      assert.equal((await catalogSnapshot(client)).accessMethods.length, 2);
+      await client.query(scriptOf(before, after, true));
+      assert.deepEqual(await catalogSnapshot(client), await catalogOf(server, before));
+      assert.deepEqual((await catalogSnapshot(client)).accessMethods, []);
     });
   });
 };

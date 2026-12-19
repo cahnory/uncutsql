@@ -6,6 +6,7 @@ import { Data, Effect } from "effect";
 import { functionKey, tableKey as identityKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
   DatabaseDomain,
@@ -237,6 +238,18 @@ export const constraintIndexTable = (
   WHERE x.indexrelid = ${relation}.oid LIMIT 1)`;
 
 const queries = (scope: readonly string[]) => ({
+  // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
+  // OID below `FirstNormalObjectId`) nor members of an extension. `kind` is `amtype`; the handler is
+  // named by schema and name.
+  accessMethods: `
+    SELECT ${unitAddress("pg_am", "am.oid")} AS unit, am.amname AS name,
+      CASE am.amtype WHEN 'i' THEN 'index' ELSE 'table' END AS kind,
+      (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = am.amhandler::oid) AS handler
+    FROM pg_am am
+    WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+    ORDER BY am.amname COLLATE "C"`,
   // ADR 0057 Decision 5.10: the canonical form keeps a collation's identity and comment only.
   collations: `
     SELECT ${unitAddress("pg_collation", "co.oid")} AS unit, n.nspname AS schema,
@@ -607,6 +620,9 @@ const queries = (scope: readonly string[]) => ({
       c.relpersistence AS persistence, c.relispartition AS partition,
       -- The options of a view (ADR 0061 Decision 3.1).
       c.reloptions AS reloptions,
+      -- ADR 0073 Decision 6.3: the access method of a table, absent for heap.
+      CASE WHEN c.relkind IN ('r', 'p') THEN (SELECT am.amname FROM pg_am am
+        WHERE am.oid = c.relam AND am.oid >= 16384) END AS "tableMethod",
       -- ADR 0061 Decision 5, Keys: the properties of a materialized view.
       CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
         AS "viewMethod",
@@ -2430,6 +2446,16 @@ const statisticsModel = (row: Row): Effect.Effect<DatabaseStatistics, RefusalErr
     };
   });
 
+/** The model of a live user access method (ADR 0073 Decision 2.1): its kind and handler function. */
+const accessMethodModel = (row: Row): DatabaseAccessMethod => {
+  const { name, schema } = row["handler"] as { name: string; schema: string };
+  return {
+    definition: { "postgresql:handler": { name, schema } },
+    kind: row["kind"] === "index" ? "index" : "table",
+    name: text(row["name"]),
+  };
+};
+
 /** The model of a live user language (ADR 0073 Decision 2.1): its functions and `postgresql:trusted` when true. */
 const languageModel = (row: Row): DatabaseLanguage => {
   const reference = (value: unknown) => {
@@ -2765,6 +2791,9 @@ const buildModel = (
                 }
               : {}),
             ...partitioning.get(key),
+            ...(typeof row["tableMethod"] === "string"
+              ? { "postgresql:accessMethod": row["tableMethod"] }
+              : {}),
             ...(row["ofType"] === null
               ? {}
               : {
@@ -2846,6 +2875,9 @@ const buildModel = (
     statistics.sort((left, right) =>
       compareCodePoints(identityKey(left.identity), identityKey(right.identity)),
     );
+    const accessMethods = rows.accessMethods
+      .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
+      .map((row) => unitOf(collection, row, "access method", accessMethodModel(row), row["name"]));
     const languages = rows.languages
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "language", languageModel(row), row["name"]));
@@ -2921,6 +2953,7 @@ const buildModel = (
       ...(triggers.length ? { triggers } : {}),
       ...(statistics.length ? { statistics } : {}),
       ...(languages.length ? { languages } : {}),
+      ...(accessMethods.length ? { accessMethods } : {}),
     };
   });
 

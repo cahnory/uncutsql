@@ -270,6 +270,9 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateEventTrigger":
         created.add(slot("eventTrigger", operation.definition.name));
         break;
+      case "CreateAccessMethod":
+        created.add(slot("accessMethod", operation.definition.name));
+        break;
       case "CreateLanguage":
         // `CREATE OR REPLACE LANGUAGE` keeps the comment of the language it replaces.
         if (operation.definition.orReplace !== true) {

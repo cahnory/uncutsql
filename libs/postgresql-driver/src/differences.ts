@@ -92,7 +92,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   enums: { ...columns("schema", "name"), attributes: sameNames("labels"), kind: () => "type" },
   relations: {
     ...columns("schema", "name"),
-    attributes: sameNames("persistence"),
+    attributes: sameNames("persistence", "method"),
     key: (row) => [row["kind"] ?? null, row["schema"] ?? null, row["name"] ?? null],
     kind: (row) => relationKinds[String(row["kind"])] ?? "relation",
   },
@@ -157,6 +157,11 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("name"),
     attributes: sameNames("handler", "inline", "validator", "trusted", "role"),
     kind: () => "language",
+  },
+  accessMethods: {
+    ...columns("name"),
+    attributes: sameNames("kind", "handler"),
+    kind: () => "access method",
   },
   statistics: {
     ...columns("schema", "name"),

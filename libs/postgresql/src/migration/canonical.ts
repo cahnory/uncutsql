@@ -22,6 +22,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { accessMethodStatements } from "../model/access-method-statements.ts";
 import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
@@ -1281,6 +1282,14 @@ export const canonicalDatabaseSchema = (
     const languages = (model.languages ?? [])
       .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    // Checks the shape of every access method before it is read.
+    const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
+    if ("error" in accessMethodWritten) {
+      return yield* refuse(accessMethodWritten.error);
+    }
+    const accessMethods = [...(model.accessMethods ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
     // Checks the shape of every rule before it is read.
     yield* ruleStatements(model);
     const rules = [...(model.rules ?? [])].toSorted(byRule);
@@ -1305,6 +1314,7 @@ export const canonicalDatabaseSchema = (
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(languages.length ? { languages } : {}),
+      ...(accessMethods.length ? { accessMethods } : {}),
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),

@@ -181,6 +181,7 @@ native("a database without domains and collations has no row for them in its fin
       ["c"],
     );
     assert.deepEqual(Object.keys(fingerprint).toSorted(), [
+      "accessMethods",
       "columns",
       "comments",
       "constraints",

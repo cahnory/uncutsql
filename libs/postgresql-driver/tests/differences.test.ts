@@ -106,6 +106,7 @@ const language: Row = {
   trusted: false,
   validator: null,
 };
+const accessMethod: Row = { handler: "pg_catalog.bthandler", kind: "i", name: "am" };
 const statistics: Row = {
   kinds: "dfm",
   name: "st",
@@ -231,6 +232,15 @@ const cases: readonly Case[] = [
     entry: "languages",
     object: "language pl",
     row: language,
+  },
+  {
+    changed: {
+      line: "kind t instead of i; handler pg_catalog.heap_tableam_handler instead of pg_catalog.bthandler",
+      row: { ...accessMethod, handler: "pg_catalog.heap_tableam_handler", kind: "t" },
+    },
+    entry: "accessMethods",
+    object: "access method am",
+    row: accessMethod,
   },
   {
     changed: {
@@ -401,6 +411,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "sequence s.q",
       "function s.f(x integer)",
       "language pl",
+      "access method am",
       "statistics s.st",
       "trigger s.t.g",
       "view s.v",

@@ -194,6 +194,11 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "ALTER PROCEDURAL LANGUAGE pl OWNER TO owner",
     "DROP LANGUAGE pl",
     "DROP PROCEDURAL LANGUAGE IF EXISTS pl",
+    // ADR 0073 Decision 6.3: access methods, created and dropped.
+    "CREATE ACCESS METHOD am TYPE TABLE HANDLER app.h",
+    "CREATE ACCESS METHOD am TYPE INDEX HANDLER pg_catalog.bthandler",
+    "DROP ACCESS METHOD am",
+    "DROP ACCESS METHOD IF EXISTS am",
     // ADR 0026 Decision 6: extensions, a contract change of the script format.
     "CREATE EXTENSION citext SCHEMA public VERSION '1.6'",
     "ALTER EXTENSION citext UPDATE TO '1.8'",

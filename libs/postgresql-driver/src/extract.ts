@@ -209,6 +209,7 @@ const entriesOf = (
   add("trigger", model.triggers, triggerKey, triggered);
   add("statistics", model.statistics, identified, qualified);
   add("language", model.languages, named, named);
+  add("access method", model.accessMethods, named, named);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

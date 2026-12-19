@@ -76,6 +76,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
   const kept = <A extends object>(items: readonly A[]) =>
     items.filter((item) => !omitted.has(item));
   const {
+    accessMethods,
     collations,
     domains,
     enums,
@@ -117,6 +118,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("views", views),
     ...optional("triggers", triggers),
     ...optional("statistics", statistics),
+    ...optional("accessMethods", accessMethods),
     ...optional("languages", languages),
   };
 };
@@ -160,6 +162,7 @@ export const unitAddresses = (): string => {
     own("pg_collation"),
     own("pg_statistic_ext"),
     own("pg_language"),
+    own("pg_am"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
   ];
   return addresses.join("\n    UNION ALL ");

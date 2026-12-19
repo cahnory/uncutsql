@@ -8,6 +8,16 @@ const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
 const queries = {
+  // User access methods (ADR 0073 Decision 2.1): not built in, not extension members; the kind and
+  // the handler as `schema.name`.
+  accessMethods: `
+    SELECT am.amname AS name, am.amtype AS kind,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = am.amhandler::oid) AS handler
+    FROM pg_am am
+    WHERE am.oid >= 16384 AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_am'::regclass AND d.objid = am.oid AND d.deptype = 'e')
+    ORDER BY 1`,
   // Aggregates (ADR 0061 Decision 9): the signature, kind, support functions, state type and
   // initial values of `pg_aggregate`, whatever the syntax that created them.
   aggregates: `

@@ -307,6 +307,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         createsReplaceable(tokens) ||
         // ADR 0073 Decision 6.1: `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE`.
         createsLanguage(tokens) ||
+        // ADR 0073 Decision 6.3: `CREATE ACCESS METHOD`.
+        (second === "access" && third === "method") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -332,6 +334,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "statistics" ||
         second === "language" ||
         (second === "procedural" && third === "language") ||
+        (second === "access" && third === "method") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
       );

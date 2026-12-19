@@ -176,6 +176,7 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import { accessMethodStatements } from "./model/access-method-statements.ts";
 import {
   accessMethodModel,
   accessMethodSource,
@@ -11988,7 +11989,7 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
       [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
     ) &&
-    // Access methods are not written yet (PGC-02-8): a model that holds one is refused, not dropped.
+    // Access methods are written by name.
     schemaValueEqual(
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
       [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
@@ -12067,6 +12068,10 @@ export const fromDatabaseSchema = (
     const languageWritten = languageStatements(model.languages ?? []);
     if ("error" in languageWritten) {
       return yield* refuse(languageWritten.error);
+    }
+    const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
+    if ("error" in accessMethodWritten) {
+      return yield* refuse(accessMethodWritten.error);
     }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
@@ -12416,6 +12421,8 @@ export const fromDatabaseSchema = (
       ...lateOrdered.flatMap(typeOrDomain),
       ...sequences.flat(),
       ...functions.flat(),
+      // An access method follows its handler function and precedes the relations that use it.
+      ...accessMethodWritten.statements,
       ...domainSplit.deferred
         .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),

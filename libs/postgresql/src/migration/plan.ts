@@ -3,6 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { CreateAccessMethod } from "../codecs/access-method.ts";
 import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type {
@@ -234,6 +235,10 @@ export type MigrationOperation =
     }
   /** Never `IF EXISTS` or `CASCADE`; the first statement of the migration. */
   | { readonly _tag: "DropEventTrigger"; readonly name: string }
+  /** `CREATE ACCESS METHOD`, after its handler function and before the relations that use it (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateAccessMethod"; readonly definition: CreateAccessMethod }
+  /** Never `IF EXISTS` or `CASCADE`; once no relation uses the method. */
+  | { readonly _tag: "DropAccessMethod"; readonly name: string }
   /** `CREATE LANGUAGE`, or `CREATE OR REPLACE LANGUAGE` when `definition.orReplace` (ADR 0073 Decision 6.1). */
   | { readonly _tag: "CreateLanguage"; readonly definition: CreateLanguage }
   /** `ALTER LANGUAGE … OWNER TO`. */

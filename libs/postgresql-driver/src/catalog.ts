@@ -23,6 +23,15 @@ import {
 } from "./inspect.ts";
 
 const queries = (scope: readonly string[]) => ({
+  // ADR 0073 Decision 2.1: user access methods (neither built in nor owned by an extension) with
+  // their kind and handler as `schema.name`.
+  accessMethods: `
+    SELECT am.amname AS name, am.amtype AS kind,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = am.amhandler::oid) AS handler
+    FROM pg_am am
+    WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+    ORDER BY 1`,
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
@@ -238,7 +247,10 @@ const queries = (scope: readonly string[]) => ({
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
-      c.relpersistence AS persistence
+      c.relpersistence AS persistence,
+      -- ADR 0073 Decision 6.3: the access method of a table, absent for heap.
+      CASE WHEN c.relkind IN ('r', 'p') THEN (SELECT am.amname FROM pg_am am
+        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
