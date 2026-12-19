@@ -1,5 +1,18 @@
 # @uncutsql/duckdb
 
+## 0.7.0
+
+### Minor Changes
+
+- 5311ad9: **Breaking:** `fromDatabaseSchema` and lowering refuse the core lists that DuckDB does not model, rules, policies, event triggers and statistics, with `UnsupportedRule`, `UnsupportedPolicy`, `UnsupportedEventTrigger` and `UnsupportedStatistics`.
+
+  Breaking: `MigrationDiagnosticCode` gains those four codes. Breaking for exhaustive consumers.
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.6.2
 
 ### Patch Changes

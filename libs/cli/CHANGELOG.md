@@ -1,5 +1,12 @@
 # @uncutsql/cli
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [5311ad9]
+  - @uncutsql/core@0.19.0
+
 ## 0.14.0
 
 ### Minor Changes
