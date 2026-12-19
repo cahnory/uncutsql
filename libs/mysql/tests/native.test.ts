@@ -38,6 +38,7 @@ import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
+import { registerFoundationProbes } from "./native/foundations.ts";
 import {
   caseModel,
   catalogNames,
@@ -1409,3 +1410,6 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
     });
   assert.deepEqual(await catalog(`SET FOREIGN_KEY_CHECKS = 0; ${replayed}`), await catalog(script));
 });
+
+// Keep the version and settings check first and share this file's one native server.
+registerFoundationProbes(server, defaultSqlMode);

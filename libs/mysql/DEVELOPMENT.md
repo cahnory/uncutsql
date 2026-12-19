@@ -489,7 +489,18 @@ Measured 2026-12-18 on darwin arm64 (Apple M5 Pro, 18 logical cores), Node 24.22
 | `parse`            |    23.172 | 24.473 |         571.3 |             2589 |
 | `toDatabaseSchema` |     0.300 |  0.417 |       44062.7 |           199695 |
 
-MSC changes no parser, so its budget is **unchanged**. MYF-01 sets the first MySQL parser budget from this baseline.
+MSC changes no parser, so its budget is **unchanged**. This remains the historical MSC-01 baseline; MYF-01 records a fresh baseline and the first MySQL parser budget below.
+
+### Parser speed budget (MYF-01)
+
+Baseline of the [MySQL foundations roadmap](../../docs/roadmaps/mysql-foundations.md), measured 2026-12-19 on darwin 27.2.0 arm64 (Apple M5 Pro, 18 logical cores), Node 24.22.2, at base `883de196` with the MYF-01 test/documentation working-tree change. The benchmark reported the tree as dirty; parser source is unchanged from that base. Command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --mysql-tables 25 --postgresql-tables 25` (the default parameters), exit 0. Demo iterations are 5 warm-up + 30 samples. The deterministic MySQL synthetic schema has 25 tables, 60 statements and 13,239 bytes.
+
+| Operation          | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |
+| ------------------ | --------: | -----: | ------------: | ---------------: |
+| `parse`            |    22.618 | 23.596 |         585.3 |             2653 |
+| `toDatabaseSchema` |     0.290 |  0.370 |       45645.1 |           206867 |
+
+Budget: at MYF-13, run `pnpm bench:dialects` with default parameters on the MYF-01 close commit and on the final commit, on the same machine, in the same session. Using the same MySQL synthetic input and iteration counts at both commits, the MySQL synthetic (25 tables) `parse` median and `toDatabaseSchema` median may each be at most 25% higher on the final commit (ratio at most 1.25). Record the baseline and final medians and ratios here, with the command, commits, Node version, OS and CPU. Above budget, MYF-13 does not close until the measurements are brought back within it. A later milestone that adds a MySQL benchmark row, such as `languageService.analyze`, amends this budget explicitly before using that row.
 
 ## Static replay: databases (ADR 0036 S6-1)
 
