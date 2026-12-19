@@ -4,6 +4,7 @@ import type {
   DatabaseColumn,
   DatabaseIndex,
   DatabaseTable,
+  MissingObject,
   SchemaValue,
 } from "@uncutsql/core";
 
@@ -29,7 +30,13 @@ import type { Report } from "./tables.ts";
  * a key makes it an ordinary index.
  */
 
-type Fail = (action: AlterTableAction, code: string, message: string, column?: string) => void;
+type Fail = (
+  action: AlterTableAction,
+  code: string,
+  message: string,
+  column?: string,
+  missing?: MissingObject,
+) => void;
 
 const columnsOf = (item: Constraint, key: "columns" | "referencedColumns"): readonly string[] =>
   item.properties[key] as readonly string[];
@@ -491,13 +498,18 @@ export const checkReference = (
       : tables.find((item) => tableKey(item.identity) === key);
   const label = relationLabel(target);
   if (parent === undefined) {
-    report("UndeclaredTable", `table ${label} is not declared by an earlier statement`);
+    report("UndeclaredTable", `table ${label} is not declared by an earlier statement`, undefined, {
+      table: target,
+    });
     return;
   }
   const referenced = columnsOf(constraint, "referencedColumns");
   const absent = referenced.find((name) => !parent.columns.some((column) => column.key === name));
   if (absent !== undefined) {
-    report("UndeclaredColumn", `${absent} is not a column of ${label}`, absent);
+    report("UndeclaredColumn", `${absent} is not a column of ${label}`, absent, {
+      column: absent,
+      table: target,
+    });
   } else if (referenced.length !== columnsOf(constraint, "columns").length) {
     report("IncompatibleChange", "the foreign key and its reference differ in column count");
   } else if (!hasReferencedKey(parent, referenced)) {

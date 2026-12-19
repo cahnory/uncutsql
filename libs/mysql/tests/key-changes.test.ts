@@ -188,6 +188,46 @@ test("a foreign key name is not re-created in the statement that drops it", () =
   assert.equal(first!.code, "DuplicateConstraintName");
 });
 
+test("a missing foreign-key parent is identified by the diagnostic's missing field, additively", () => {
+  const full = (text: string) => {
+    const result = run(Effect.result(dialect.toDatabaseSchema(parse(text))));
+    assert.ok(Result.isFailure(result), `${text} is accepted`);
+    return (result.failure as SchemaDiffError).diagnostics;
+  };
+  const start = `${parent} CREATE TABLE t (a INT PRIMARY KEY, b INT)`;
+  // The owner, code, message and folded column are unchanged; `missing` names the parent the
+  // statement refers to from its own table (ADR 0037 Decision 3).
+  assert.deepEqual(full(`${start}; ALTER TABLE t ADD FOREIGN KEY (b) REFERENCES missing (id)`), [
+    {
+      code: "UndeclaredTable",
+      message:
+        "ALTER TABLE t ADD FOREIGN KEY: table missing is not declared by an earlier statement",
+      missing: { table: { name: "missing" } },
+      side: "after",
+      statement: 2,
+      table: { name: "t" },
+    },
+  ]);
+  assert.deepEqual(full(`${start}; ALTER TABLE t ADD FOREIGN KEY (b) REFERENCES p (z)`), [
+    {
+      code: "UndeclaredColumn",
+      column: "z",
+      message: "ALTER TABLE t ADD FOREIGN KEY: z is not a column of p",
+      missing: { column: "z", table: { name: "p" } },
+      side: "after",
+      statement: 2,
+      table: { name: "t" },
+    },
+  ]);
+  // A qualified parent keeps its database in the identity.
+  assert.deepEqual(
+    full(
+      `CREATE DATABASE db; ${parent.replace("CREATE TABLE p", "CREATE TABLE db.p")} CREATE TABLE db.t (a INT PRIMARY KEY, b INT); ALTER TABLE db.t ADD FOREIGN KEY (b) REFERENCES p (z)`,
+    )[0]?.missing,
+    { column: "z", table: { name: "p", schema: "db" } },
+  );
+});
+
 test("the normal form folds names and forms, and nothing else", () => {
   const written = `${parent} CREATE TABLE t (a INT CHECK (a > 0), KEY ix (a),
     CONSTRAINT t_ibfk_1 FOREIGN KEY (a) REFERENCES p (id))`;

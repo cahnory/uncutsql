@@ -6,6 +6,7 @@ import type {
   DatabaseColumn,
   DatabaseIndex,
   DatabaseTable,
+  MissingObject,
   SchemaValue,
 } from "@uncutsql/core";
 
@@ -215,12 +216,28 @@ export const alterTableModel = (
 ): AlteredTable | undefined => {
   const label = relationLabel(original.identity);
   let refused = false;
-  const fail = (what: string, code: string, message: string, column?: string) => {
+  const fail = (
+    what: string,
+    code: string,
+    message: string,
+    column?: string,
+    missing?: MissingObject,
+  ) => {
     refused = true;
-    report(code, `ALTER TABLE ${label}${what === "" ? "" : ` ${what}`}: ${message}`, column);
+    report(
+      code,
+      `ALTER TABLE ${label}${what === "" ? "" : ` ${what}`}: ${message}`,
+      column,
+      missing,
+    );
   };
-  const refuse = (action: AlterTableAction, code: string, message: string, column?: string) =>
-    fail(describeAction(action), code, message, column);
+  const refuse = (
+    action: AlterTableAction,
+    code: string,
+    message: string,
+    column?: string,
+    missing?: MissingObject,
+  ) => fail(describeAction(action), code, message, column, missing);
 
   const pruned = dropKeys(original, held, actions, refuse, rules);
   const { live, table } = pruned;
@@ -886,8 +903,8 @@ export const alterTableModel = (
       );
     }
     const item = newConstraints.filter((entry) => entry.kind === "ForeignKey")[index]!;
-    checkReference(item, after.table, tables, (code, message, column) =>
-      refuse(action, code, message, column),
+    checkReference(item, after.table, tables, (code, message, column, missing) =>
+      refuse(action, code, message, column, missing),
     );
   }
   const keyDrop = actions.find(

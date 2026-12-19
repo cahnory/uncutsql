@@ -18,6 +18,7 @@ import type {
   DatabaseTable,
   DatabaseView,
   DiffDiagnostic,
+  MissingObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
@@ -133,14 +134,27 @@ const toSchema = (
     // The relations that a refused ALTER, DROP or RENAME names: nothing more is reported on their
     // existence (ADR 0036 Decision 3).
     const failed = new Set<string>();
-    const report = (table: TableIdentity, code: string, message: string, column?: string) => {
+    const report = (
+      table: TableIdentity,
+      code: string,
+      message: string,
+      column?: string,
+      missing?: MissingObject,
+    ) => {
       if (table.schema !== undefined && kept.has(table.schema) && collisions.has(code)) {
         return;
       }
       if (failed.has(tableKey(table)) && (collisions.has(code) || absences.has(code))) {
         return;
       }
-      diagnostics.push({ code, message, side, table, ...(column === undefined ? {} : { column }) });
+      diagnostics.push({
+        code,
+        message,
+        side,
+        table,
+        ...(column === undefined ? {} : { column }),
+        ...(missing === undefined ? {} : { missing }),
+      });
     };
     const namespaces = new Map<
       string,
@@ -662,7 +676,7 @@ const toSchema = (
         generated.get(key) ?? [],
         statement.actions,
         [...relations.values()],
-        (code, message, column) => report(identity, code, message, column),
+        (code, message, column, missing) => report(identity, code, message, column, missing),
         rules,
       );
       if (altered === undefined) {
