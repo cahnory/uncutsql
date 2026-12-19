@@ -118,7 +118,7 @@ Where the sections draw lines:
 Not in the catalog:
 
 - `DELIMITER` and the other `mysql` client commands: client syntax, not server grammar (as `DECLARE EXTERNAL` has no probes). MYO decides what the dialect does with `DELIMITER`.
-- Forms that need NDB Cluster, which the pinned community build does not include: `CREATE | ALTER | DROP LOGFILE GROUP`, `ALTER TABLESPACE … ADD | DROP DATAFILE` and the other NDB-only tablespace options. ADR 0064 Decision 1.1 excludes forms the pinned server refuses to run. MSC-05 confirms natively that 8.4.13.1 refuses each one and records the list in `apps/syntax-coverage/DEVELOPMENT.md`; a form the server runs after all joins the catalog.
+- Forms that need NDB Cluster, which the pinned community build does not include: `CREATE | ALTER | DROP LOGFILE GROUP`, `ALTER TABLESPACE … ADD | DROP DATAFILE`, the other NDB-only tablespace options, and `ENGINE_ATTRIBUTE` in the five table/index contexts where MSC-03 encountered it (column definition, CREATE TABLE option, CREATE TABLE index option, ALTER TABLE option and CREATE INDEX option). On the pinned 8.4.13.1 server with InnoDB, those five `ENGINE_ATTRIBUTE` forms fail with `Storage engine 'InnoDB' does not support ENGINE_ATTRIBUTE`; they are excluded rather than kept as skipped positive coverage. Their invalid-JSON variants were not proven natively and are not catalogued as validated rejection probes. ADR 0064 Decision 1.1 excludes forms the pinned server refuses to run. MSC-05 confirms natively that 8.4.13.1 refuses each remaining NDB-only form and records the list in `apps/syntax-coverage/DEVELOPMENT.md`; a form the server runs after all joins the catalog.
 - Syntax removed before 8.4 (`SHOW MASTER STATUS`, `CHANGE MASTER TO`, `START SLAVE`, `RESET MASTER`, `SQL_CACHE`, `GROUP BY … ASC`): the engine refuses it, so it becomes rejection probes where a dialect could keep it by mistake (to confirm natively at MSC-05 that 8.4.13.1 refuses each one). Deprecated syntax the engine still runs (`ZEROFILL`, display widths, `FLOAT(M,D)`, `&&`, `SQL_CALC_FOUND_ROWS`) is in the catalog.
 
 ### Where probes are measured
@@ -159,7 +159,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 | ------ | ------------- | ---------- | ------------------------------------------------------------------------ | --------------- | ------- |
 | MSC-01 | Docs          | —          | ADR 0064 accepted, time budget, MySQL in `bench:dialects`                | Low             | ✅ Done |
 | MSC-02 | Harness       | MSC-01     | Third engine: dialect key, MySQL native check, isolation, CLI            | Medium          | ✅ Done |
-| MSC-03 | Catalog       | MSC-02     | Catalog: tables, types and expressions (MYT, MYE modules)                | High            | ⬜ Todo |
+| MSC-03 | Catalog       | MSC-02     | Catalog: tables, types and expressions (MYT, MYE modules)                | High            | ✅ Done |
 | MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ⬜ Todo |
 | MSC-05 | Catalog       | MSC-02     | Catalog: server objects, accounts, operational (MYC, MYP, MYS modules)   | High            | ⬜ Todo |
 | MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ⬜ Todo |
@@ -177,7 +177,7 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2 done
+    class C1,C2,C3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -223,10 +223,12 @@ Reuses the whole harness: `catalogProblems`, `analyzeCatalog` (the memoised pars
 
 Reuses the PostgreSQL catalog's conventions: the `doc(page, anchor)` and `item(form, reference, probes, extra)` helpers, one shared setup per module (`catalogs/mysql/setup.ts`, as `catalogs/sqlite/setup.ts`), forms named after the manual's synopsis, one probe per variant.
 
-- [ ] `catalogs/mysql/index.ts` and `setup.ts`; `tables.ts` with the eleven MYT sections of the table above, from `create-table.html`, `create-table-*.html`, `alter-table.html`, `alter-table-partition-operations.html`, `partitioning-*.html`, `rename-table.html`, `drop-table.html`, `create-index.html`, `drop-index.html`, `innodb-*` pages for the table options.
-- [ ] `expressions.ts` and `types.ts` with the seventeen MYE sections, from the Language Structure chapter (`identifiers.html`, `keywords.html`, `comments.html`, `literals.html`, `user-variables.html`), the Data Types chapter and the Functions and Operators chapter. Ordinary function calls are one form (`Value expressions: function call`), as in the PostgreSQL catalog; functions get forms of their own only where their syntax is special (`TRIM … FROM`, `EXTRACT(unit FROM …)`, `DATE_ADD(… INTERVAL …)`, `CHAR(… USING …)`, `GROUP_CONCAT(… SEPARATOR …)`, `CAST(… AT TIME ZONE …)`, `JSON_VALUE(… RETURNING …)`, `WEIGHT_STRING(… AS …)`, `GET_FORMAT`, `TIMESTAMPADD`).
-- [ ] Rejection probes where a rule is easy to get too loose: reserved words of 8.4 as bare names; `"x"` as an identifier (no `ANSI_QUOTES`); a space between a built-in function name and its parenthesis (no `IGNORE_SPACE`: `COUNT (*)`, to confirm natively); `||` read as concatenation (no `PIPES_AS_CONCAT`); option combinations the manual forbids (partitioning on a foreign-keyed table, `AUTO_INCREMENT` on a non-key column).
-- [ ] Each module checked with `node src/validate.ts mysql catalogs/mysql/<module>.ts` on 8.4.13.1; names are lower case only, so `lower_case_table_names` (0 on Linux, 2 on macOS, ADR 0009 Decision 3) cannot change an outcome.
+- [x] `catalogs/mysql/index.ts` and `setup.ts`; `tables.ts` with the eleven MYT sections of the table above, from `create-table.html`, `create-table-*.html`, `alter-table.html`, `alter-table-partition-operations.html`, `partitioning-*.html`, `rename-table.html`, `drop-table.html`, `create-index.html`, `drop-index.html`, `innodb-*` pages for the table options.
+- [x] `expressions.ts` and `types.ts` with the seventeen MYE sections, from the Language Structure chapter (`identifiers.html`, `keywords.html`, `comments.html`, `literals.html`, `user-variables.html`), the Data Types chapter and the Functions and Operators chapter. Ordinary function calls are one form (`Value expressions: function call`), as in the PostgreSQL catalog; functions get forms of their own only where their syntax is special (`TRIM … FROM`, `EXTRACT(unit FROM …)`, `DATE_ADD(… INTERVAL …)`, `CHAR(… USING …)`, `GROUP_CONCAT(… SEPARATOR …)`, `CAST(… AT TIME ZONE …)`, `JSON_VALUE(… RETURNING …)`, `WEIGHT_STRING(… AS …)`, `GET_FORMAT`, `TIMESTAMPADD`).
+- [x] Rejection probes where a rule is easy to get too loose: reserved words of 8.4 as bare names; `"x"` as an identifier (no `ANSI_QUOTES`); a space between a built-in function name and its parenthesis (no `IGNORE_SPACE`: `COUNT (*)`, to confirm natively); `||` read as concatenation (no `PIPES_AS_CONCAT`); option combinations the manual forbids (partitioning on a foreign-keyed table, `AUTO_INCREMENT` on a non-key column).
+- [x] Each module checked with `node src/validate.ts mysql catalogs/mysql/<module>.ts` on 8.4.13.1; names are lower case only, so `lower_case_table_names` (0 on Linux, 2 on macOS, ADR 0009 Decision 3) cannot change an outcome.
+
+Close-out: the MSC-03 catalog has 28 sections, 417 forms, 879 positive probes and 122 rejection probes; 8 items (12 probes) carry `skipNative` with a reason. All three modules pass `validate.ts` with zero engine failures, the assembled `catalogProblems` is empty, every form links a MySQL 8.4 manual URL, and independent review approved the result. The SQLite and PostgreSQL reports remain byte-identical; three `pnpm coverage:syntax --check` runs took 2.075 s, 2.283 s and 2.073 s, within the 4 s budget.
 
 **Acceptance:** the MYT and MYE modules pass `validate.ts` on 8.4.13.1 with no failure; every form links the manual page it comes from.
 **Depends on:** MSC-02

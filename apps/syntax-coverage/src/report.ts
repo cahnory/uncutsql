@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { postgresqlCatalog } from "../catalogs/postgresql/index.ts";
 import { sqliteCatalog } from "../catalogs/sqlite/index.ts";
 import { analyzeCatalog } from "./analyze.ts";
@@ -79,8 +80,8 @@ const { values } = parseArgs({
 });
 
 const catalogs = [sqliteCatalog, postgresqlCatalog];
-// MSC-03 registers the real MySQL catalog here; MSC-07 adds it to the report catalogs above.
-const nativeCatalogs = [postgresqlCatalog];
+// MSC-07 adds mysqlCatalog to the report catalogs above.
+const nativeCatalogs = [postgresqlCatalog, mysqlCatalog];
 const problems = catalogs.flatMap((catalog) =>
   catalogProblems(catalog).map((problem) => `${catalog.dialect}: ${problem}`),
 );
