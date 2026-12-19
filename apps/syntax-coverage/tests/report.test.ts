@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
+import { mysqlCatalog } from "../catalogs/mysql/index.ts";
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
 import type { ItemResult, ProbeModel } from "../src/analyze.ts";
 import type { Catalog, Item } from "../src/catalog.ts";
@@ -71,6 +72,10 @@ test("catalog mistakes name the form", () => {
     "duplicate form S / A",
     "probe of S / B repeats one of S / A: VACUUM;",
   ]);
+});
+
+test("the assembled MySQL catalog passes catalogProblems", () => {
+  assert.deepEqual(catalogProblems(mysqlCatalog), []);
 });
 
 test("SQLite probes run after their setup, and engine failures name the form", () => {

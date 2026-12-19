@@ -163,7 +163,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 | MSC-03 | Catalog       | MSC-02     | Catalog: tables, types and expressions (MYT, MYE modules)                | High            | ✅ Done |
 | MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ✅ Done |
 | MSC-05 | Catalog       | MSC-02     | Catalog: server objects, accounts, operational (MYC, MYP, MYS modules)   | High            | ✅ Done |
-| MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ⬜ Todo |
+| MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ✅ Done |
 | MSC-07 | Harness       | MSC-06     | `docs/syntax-coverage/mysql.md` with Parsed and Modelled, counted owners | Low–medium      | ⬜ Todo |
 | MSC-08 | Harness / all | MSC-07     | `--check` and tests, documentation, README link, release                 | Low             | ⬜ Todo |
 
@@ -178,7 +178,7 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5 done
+    class C1,C2,C3,C4,C5,C6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -277,11 +277,13 @@ Close-out: MSC-05 adds 31 sections, 285 forms, 892 positive probes and 105 rejec
 
 ### MSC-06 — Whole-catalog native proof, rejection probes, digest, native time budget
 
-- [ ] `catalogs/mysql/index.ts` assembles the modules in this order: tables, schema objects, server objects, accounts, queries and data statements, session, administration, expressions, types (the PostgreSQL report's order: structure, objects, statements, expressions).
-- [ ] `catalogProblems` passes: no duplicate section, form or probe text across the catalog.
-- [ ] `pnpm coverage:syntax --native --dialect mysql` passes on darwin arm64 and writes `catalogs/mysql/native.json` (`{ "digest": …, "server": "8.4.13.1" }`, the same shape and digest function as PostgreSQL's).
-- [ ] Run it once on linux x64 too (the other pinned platform), to catch platform differences (`lower_case_table_names`, file paths). It is not run in CI, as PostgreSQL's is not.
-- [ ] Record the native run's duration in `apps/syntax-coverage/DEVELOPMENT.md` and set its budget (target: under 10 minutes on darwin arm64, `ownServer` items included; to confirm). If over, the first lever is server start options that trade durability for speed (`innodb_flush_log_at_trx_commit`, `sync_binlog`), never fewer probes.
+- [x] `catalogs/mysql/index.ts` assembles the modules in this order: tables, schema objects, server objects, accounts, queries and data statements, session, administration, expressions, types (the PostgreSQL report's order: structure, objects, statements, expressions).
+- [x] `catalogProblems` passes: no duplicate section, form or probe text across the catalog.
+- [x] `pnpm coverage:syntax --native --dialect mysql` passes on darwin arm64 and writes `catalogs/mysql/native.json` (`{ "digest": …, "server": "8.4.13.1" }`, the same shape and digest function as PostgreSQL's).
+- [x] Run it once on linux x64 too (the other pinned platform), to catch platform differences (`lower_case_table_names`, file paths). It is not run in CI, as PostgreSQL's is not.
+- [x] Record the native run's duration in `apps/syntax-coverage/DEVELOPMENT.md` and set its budget (confirmed: 129 s on darwin arm64 with `ownServer` items included; budget: 10 minutes). If over, the first lever is server start options that trade durability for speed (`innodb_flush_log_at_trx_commit`, `sync_binlog`), never fewer probes.
+
+Close-out: `report.ts` now validates `mysqlCatalog` with `catalogProblems` before its native run, even before MSC-07 registers the MySQL report, and a regression test asserts the assembled catalog is clean. The assembly audit proves the required nine-module order and empty catalog problems and exact/whitespace duplicates. Both native runs traversed all 978 forms and passed every non-skipped check with no engine failure or sweep difference: darwin arm64 in 129 s (budget: 10 minutes) and Linux x86_64 in 1 890 s on an Ubuntu 24.04 QEMU VM with an x86_64 kernel, Node 24.22.2 `linux-x64`, x86-64 ELF `mysqld` and local ext4 storage. The 29 `skipNative` items covering 60 positive probes stayed skipped for their documented reasons on both platforms. The Linux `native.json` is byte-identical to darwin's (`c8f5d5892dfe66d344bd50331caca1ad4392ecc1dfaf8bc92cfce48d1ffa7442`, server `8.4.13.1`); no platform-specific probe change was needed. The digest covers only catalog JSON, so this byte identity proves catalog consistency, while the separate kernel, Node, ELF, `ldd` and run-log evidence establishes platform provenance. SQLite and PostgreSQL reports remain byte-identical.
 
 **Acceptance:** the whole MySQL catalog passes `--native` with no failure and no sweep difference; `native.json` is committed; the native duration and its budget are recorded.
 **Depends on:** MSC-03, MSC-04, MSC-05
