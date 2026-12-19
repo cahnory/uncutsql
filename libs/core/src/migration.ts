@@ -11,13 +11,16 @@ import type {
 import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
+  DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseFunction,
+  DatabaseLanguage,
   DatabaseNamespace,
   DatabasePolicy,
   DatabaseRule,
@@ -25,6 +28,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -80,6 +84,36 @@ export type MigrationProcedure =
       readonly _tag: "AlterEventTrigger";
       readonly after: DatabaseEventTrigger;
       readonly before: DatabaseEventTrigger;
+    }
+  | { readonly _tag: "CreateLanguage" | "DropLanguage"; readonly language: DatabaseLanguage }
+  | {
+      readonly _tag: "AlterLanguage";
+      readonly after: DatabaseLanguage;
+      readonly before: DatabaseLanguage;
+    }
+  | { readonly _tag: "CreateTransform" | "DropTransform"; readonly transform: DatabaseTransform }
+  | {
+      readonly _tag: "AlterTransform";
+      readonly after: DatabaseTransform;
+      readonly before: DatabaseTransform;
+    }
+  | {
+      readonly _tag: "CreateAccessMethod" | "DropAccessMethod";
+      readonly accessMethod: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "AlterAccessMethod";
+      readonly after: DatabaseAccessMethod;
+      readonly before: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "CreateConversion" | "DropConversion";
+      readonly conversion: DatabaseConversion;
+    }
+  | {
+      readonly _tag: "AlterConversion";
+      readonly after: DatabaseConversion;
+      readonly before: DatabaseConversion;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -231,6 +265,38 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "EventTriggerChanged":
         return { _tag: "AlterEventTrigger", after: change.after, before: change.before };
+      case "LanguageAdded":
+      case "LanguageRemoved":
+        return {
+          _tag: change._tag === "LanguageAdded" ? "CreateLanguage" : "DropLanguage",
+          language: change.language,
+        };
+      case "LanguageChanged":
+        return { _tag: "AlterLanguage", after: change.after, before: change.before };
+      case "TransformAdded":
+      case "TransformRemoved":
+        return {
+          _tag: change._tag === "TransformAdded" ? "CreateTransform" : "DropTransform",
+          transform: change.transform,
+        };
+      case "TransformChanged":
+        return { _tag: "AlterTransform", after: change.after, before: change.before };
+      case "AccessMethodAdded":
+      case "AccessMethodRemoved":
+        return {
+          _tag: change._tag === "AccessMethodAdded" ? "CreateAccessMethod" : "DropAccessMethod",
+          accessMethod: change.accessMethod,
+        };
+      case "AccessMethodChanged":
+        return { _tag: "AlterAccessMethod", after: change.after, before: change.before };
+      case "ConversionAdded":
+      case "ConversionRemoved":
+        return {
+          _tag: change._tag === "ConversionAdded" ? "CreateConversion" : "DropConversion",
+          conversion: change.conversion,
+        };
+      case "ConversionChanged":
+        return { _tag: "AlterConversion", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -523,6 +589,46 @@ export const planDownMigration = (
         });
         break;
       case "AlterEventTrigger":
+        procedures.push(swap(step));
+        break;
+      case "CreateLanguage":
+      case "DropLanguage":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateLanguage" ? "DropLanguage" : "CreateLanguage",
+        });
+        break;
+      case "AlterLanguage":
+        procedures.push(swap(step));
+        break;
+      case "CreateTransform":
+      case "DropTransform":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateTransform" ? "DropTransform" : "CreateTransform",
+        });
+        break;
+      case "AlterTransform":
+        procedures.push(swap(step));
+        break;
+      case "CreateAccessMethod":
+      case "DropAccessMethod":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateAccessMethod" ? "DropAccessMethod" : "CreateAccessMethod",
+        });
+        break;
+      case "AlterAccessMethod":
+        procedures.push(swap(step));
+        break;
+      case "CreateConversion":
+      case "DropConversion":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateConversion" ? "DropConversion" : "CreateConversion",
+        });
+        break;
+      case "AlterConversion":
         procedures.push(swap(step));
         break;
       case "CreateExtension":

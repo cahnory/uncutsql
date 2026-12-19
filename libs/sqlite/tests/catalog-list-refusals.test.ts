@@ -1,0 +1,66 @@
+// ADR 0073 Decision 2.1: SQLite refuses languages, transforms, access methods and conversions by name.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import type { DatabaseSchema } from "@uncutsql/core";
+
+import { fromDatabaseSchema, lowerMigration } from "../src/index.ts";
+
+const refuses = (model: DatabaseSchema, message: string, code: string) => {
+  const written = Effect.runSync(Effect.result(fromDatabaseSchema(model)));
+  assert.ok(Result.isFailure(written));
+  assert.equal((written.failure as Error).message, message);
+  const lowered = Effect.runSync(
+    Effect.result(lowerMigration({ procedures: [] }, { tables: [] }, model)),
+  );
+  assert.ok(Result.isFailure(lowered));
+  const error = lowered.failure as Error & { diagnostics?: { code: string; message: string }[] };
+  assert.equal(error.diagnostics?.[0]?.code, code);
+  assert.ok(error.diagnostics?.[0]?.message.includes(message.split(" cannot be written")[0] ?? ""));
+};
+
+test("SQLite refuses a language by name", () => {
+  refuses(
+    { languages: [{ definition: { trusted: true }, name: "plv8" }], tables: [] },
+    "Language plv8 cannot be written: the SQLite subset has no procedural languages",
+    "UnsupportedLanguage",
+  );
+});
+
+test("SQLite refuses a transform by type and language", () => {
+  refuses(
+    {
+      tables: [],
+      transforms: [{ definition: {}, language: "plpgsql", type: { name: "int" } }],
+    },
+    'Transform for {"name":"int"} language plpgsql cannot be written: the SQLite subset has no transforms',
+    "UnsupportedTransform",
+  );
+});
+
+test("SQLite refuses an access method by name", () => {
+  refuses(
+    { accessMethods: [{ definition: {}, kind: "table", name: "columnar" }], tables: [] },
+    "Access method columnar cannot be written: the SQLite subset has no access methods",
+    "UnsupportedAccessMethod",
+  );
+});
+
+test("SQLite refuses a conversion by name", () => {
+  refuses(
+    {
+      conversions: [
+        {
+          definition: {},
+          identity: { name: "latin", schema: "public" },
+          name: "latin",
+        },
+      ],
+      tables: [],
+    },
+    "Conversion latin cannot be written: the SQLite subset has no conversions",
+    "UnsupportedConversion",
+  );
+});

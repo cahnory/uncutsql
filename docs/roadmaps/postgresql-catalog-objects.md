@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ⏳ Pending |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ⏳ Pending |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | 🚧 In progress |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ⏳ Pending     |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ⏳ Pending     |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending     |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending     |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending     |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -94,6 +94,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class C1 done
+    class C2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -122,7 +123,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-02 — Core lists, name codes, extension catalog; languages, transforms, access methods, conversions
 
-- [ ] Core: the lists of ADR 0073 Decision 2.1 (absent when empty), `CommentTarget` kinds for them; `diff` compares each list. SQLite refuses a model that holds any of them.
+**Status (2026-12-19): in progress.** PGC-02-1 adds the core lists and refusals for these four kinds (`libs/core/DEVELOPMENT.md`, "Languages" to "Conversions"). Planner decision: PGC-02 adds only these four lists; `operators`, `operatorFamilies`, `casts`, `textSearch`, `foreignData`, `publications`, `subscriptions` and `securityLabels` join core with the milestone that models them.
+
+- [x] Core: the lists of ADR 0073 Decision 2.1 (absent when empty), `CommentTarget` kinds for them; `diff` compares each list. SQLite refuses a model that holds any of them.
 - [ ] The `Undeclared…` and `Duplicate…` codes of Decision 14.2 in `MigrationDiagnosticCode` and replay; the built-in object lists of Decision 14.1, generated from PostgreSQL 18.7 and checked by a native test.
 - [ ] Extension catalog: entries list the kinds of Decision 15.1; the extensions ADR 0073 open question 1 settles join the catalog (proposed: `file_fdw`, `postgres_fdw`, `dblink`, and the languages and dictionaries the embedded server ships); names that resolve nowhere when an unlisted extension is declared are recorded as written, if open question 1 keeps (b).
 - [ ] Languages: `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` with `HANDLER`, `INLINE`, `VALIDATOR`, the form without handler as `CREATE EXTENSION`; `ALTER [PROCEDURAL] LANGUAGE`, `DROP [PROCEDURAL] LANGUAGE` with options (Decision 6.1). Routine languages are checked (`UndeclaredLanguage`; ADR 0061 Decision 7.4 amended).

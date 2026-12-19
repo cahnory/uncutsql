@@ -895,5 +895,25 @@ export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
     ...list(model.eventTriggers).flatMap((item) =>
       commentStatements(item.comment, () => ({ kind: "EVENT TRIGGER", name: item.name })),
     ),
+    ...list(model.languages).flatMap((item) =>
+      commentStatements(item.comment, () => ({ kind: "LANGUAGE", name: item.name })),
+    ),
+    ...list(model.transforms).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "TRANSFORM",
+        language: item.language,
+        type: typeSyntax(item.type) as TypeName,
+      })),
+    ),
+    ...list(model.accessMethods).flatMap((item) =>
+      commentStatements(item.comment, () => ({ kind: "ACCESS METHOD", name: item.name })),
+    ),
+    ...list(model.conversions).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: "CONVERSION",
+        name: item.name,
+        schema: item.identity.schema!,
+      })),
+    ),
   ];
 };

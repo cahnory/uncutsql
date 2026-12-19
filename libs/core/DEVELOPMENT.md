@@ -174,6 +174,69 @@ optional (see Comments).
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
 
+### Languages
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.languages` holds `DatabaseLanguage { name, definition, comment? }`; `definition`
+holds the handler, inline and validator functions and trust, dialect-normalized and never read by
+core. Absent and `[]` are the same value; `languageKey` is the name.
+
+- `validateDatabase`: `DuplicateLanguage` (`language "x" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `LanguageAdded`, `LanguageRemoved` and
+  `LanguageChanged`. Comments: `CommentTarget` `{ kind: "language", name }`, labelled `language x`.
+- Procedures: `CreateLanguage`, `DropLanguage` and `AlterLanguage`; `planDownMigration` swaps them.
+  `languageObjects(...models)` lists languages once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedLanguage`).
+
+### Transforms
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.transforms` holds `DatabaseTransform { language, type, definition, comment? }`:
+`type` is the dialect-normalized type and `language` the language name. Absent and `[]` are the same
+value; `transformKey` is `[type, language]`, as `functionKey` stringifies its signature.
+
+- `validateDatabase`: `DuplicateTransform` (`transform for type <type> language "x" already exists`).
+- `diffDatabases` pairs by key and compares definitions: `TransformAdded`, `TransformRemoved` and
+  `TransformChanged`. Comments: `CommentTarget` `{ kind: "transform", language, type }`, labelled
+  `transform for <JSON of type> language x`.
+- Procedures: `CreateTransform`, `DropTransform` and `AlterTransform`; `planDownMigration` swaps
+  them. `transformObjects(...models)` lists transforms once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedTransform`).
+
+### Access methods
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.accessMethods` holds `DatabaseAccessMethod { name, kind, definition, comment? }`,
+`kind` `"index"` or `"table"`. Absent and `[]` are the same value; names are unique per database.
+
+- `validateDatabase`: `DuplicateAccessMethod` (`access method "x" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `AccessMethodAdded`, `AccessMethodRemoved`
+  and `AccessMethodChanged`. A different `kind` under the same name is a removal and an addition, and
+  its comment is not compared. Comments: `CommentTarget` `{ kind: "accessMethod", name }`, labelled
+  `access method x`.
+- Procedures: `CreateAccessMethod`, `DropAccessMethod` and `AlterAccessMethod`; `planDownMigration`
+  swaps them. `accessMethodObjects(...models)` lists them once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedAccessMethod`).
+
+### Conversions
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.conversions` holds `DatabaseConversion { identity, name, definition, comment? }`;
+`identity` is the schema and the name. Absent and `[]` are the same value; `conversionKey` is the
+identity.
+
+- `validateDatabase`: `DuplicateConversion` (`conversion "s.n" already exists`).
+- `diffDatabases` pairs by identity and compares definitions: `ConversionAdded`, `ConversionRemoved`
+  and `ConversionChanged`. Comments: `CommentTarget` `{ kind: "conversion", identity }`, labelled
+  `conversion s.n`.
+- Procedures: `CreateConversion`, `DropConversion` and `AlterConversion`; `planDownMigration` swaps
+  them. `conversionObjects(...models)` lists conversions once by identity.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedConversion`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

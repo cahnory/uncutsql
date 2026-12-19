@@ -167,6 +167,60 @@ export interface DatabaseEventTrigger {
   readonly name: string;
 }
 
+/** A procedural language. Names are unique per database. */
+export interface DatabaseLanguage {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized handler, inline and validator functions, and trust. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly name: string;
+}
+
+/** A transform: one per type and language. */
+export interface DatabaseTransform {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized `FROM SQL` and `TO SQL` functions. Core compares it with `schemaValueEqual`
+   * and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The name of the language the transform is for. */
+  readonly language: string;
+  /** The type the transform converts, as the dialect normalizes it. */
+  readonly type: SchemaValue;
+}
+
+/** An access method. Names are unique per database. */
+export interface DatabaseAccessMethod {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized handler. Core compares it with `schemaValueEqual` and never interprets its
+   * keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly kind: "index" | "table";
+  readonly name: string;
+}
+
+/** A conversion between character encodings (PostgreSQL). Names are unique per schema. */
+export interface DatabaseConversion {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized encodings, default flag and function. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema and the name of the conversion. */
+  readonly identity: TableIdentity;
+  readonly name: string;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -284,12 +338,15 @@ export interface DatabaseExternals {
 
 export interface DatabaseSchema {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly accessMethods?: readonly DatabaseAccessMethod[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly collations?: readonly DatabaseCollation[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly conversions?: readonly DatabaseConversion[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
-  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly eventTriggers?: readonly DatabaseEventTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -301,6 +358,8 @@ export interface DatabaseSchema {
   readonly externals?: DatabaseExternals;
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly functions?: readonly DatabaseFunction[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly languages?: readonly DatabaseLanguage[];
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -312,11 +371,21 @@ export interface DatabaseSchema {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly statistics?: readonly DatabaseStatistics[];
   readonly tables: readonly DatabaseTable[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly transforms?: readonly DatabaseTransform[];
   readonly triggers?: readonly DatabaseTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly types?: readonly DatabaseType[];
   readonly views?: readonly DatabaseView[];
 }
+
+export const languageKey = (language: Pick<DatabaseLanguage, "name">): string => language.name;
+
+export const transformKey = (transform: Pick<DatabaseTransform, "language" | "type">): string =>
+  JSON.stringify([transform.type, transform.language]);
+
+export const conversionKey = (conversion: Pick<DatabaseConversion, "identity">): string =>
+  tableKey(conversion.identity);
 
 export const tableKey = (table: TableIdentity): string =>
   JSON.stringify([table.catalog ?? null, table.schema ?? null, table.name]);
@@ -417,6 +486,48 @@ export const eventTriggerObjects = (
   ).values(),
 ];
 
+/** The languages of the models, each listed once by its key. */
+export const languageObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseLanguage[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.languages ?? [])
+      .map((item) => [languageKey(item), item]),
+  ).values(),
+];
+
+/** The transforms of the models, each listed once by its key. */
+export const transformObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseTransform[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.transforms ?? [])
+      .map((item) => [transformKey(item), item]),
+  ).values(),
+];
+
+/** The access methods of the models, each listed once by its name. */
+export const accessMethodObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseAccessMethod[] => [
+  ...new Map(
+    databases.flatMap((database) => database.accessMethods ?? []).map((item) => [item.name, item]),
+  ).values(),
+];
+
+/** The conversions of the models, each listed once by its key. */
+export const conversionObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseConversion[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.conversions ?? [])
+      .map((item) => [conversionKey(item), item]),
+  ).values(),
+];
+
 /** The rules of the models, each listed once by its key. */
 export const ruleObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseRule[] => [
   ...new Map(
@@ -478,6 +589,9 @@ export type CommentTarget =
     }
   | { readonly kind: "trigger"; readonly name: string; readonly target: TableIdentity }
   | { readonly kind: "eventTrigger"; readonly name: string }
+  | { readonly kind: "accessMethod" | "language"; readonly name: string }
+  | { readonly kind: "transform"; readonly language: string; readonly type: SchemaValue }
+  | { readonly identity: TableIdentity; readonly kind: "conversion" }
   | { readonly kind: "policy" | "rule"; readonly name: string; readonly target: TableIdentity }
   | { readonly identity: TableIdentity; readonly kind: "statistics" }
   | { readonly identity: NamespaceIdentity; readonly kind: "namespace" }
@@ -518,6 +632,17 @@ const commentObject = (target: CommentTarget): CommentObject => {
       return on(target.target, `trigger ${target.name} on ${dotted(target.target)}`);
     case "eventTrigger":
       return on({ name: target.name }, `event trigger ${target.name}`);
+    case "accessMethod":
+      return on({ name: target.name }, `access method ${target.name}`);
+    case "language":
+      return on({ name: target.name }, `language ${target.name}`);
+    case "transform":
+      return on(
+        { name: target.language },
+        `transform for ${JSON.stringify(target.type)} language ${target.language}`,
+      );
+    case "conversion":
+      return on(target.identity, `conversion ${dotted(target.identity)}`);
     case "rule":
     case "policy":
       return on(target.target, `${target.kind} ${target.name} on ${dotted(target.target)}`);
@@ -582,6 +707,18 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.eventTriggers ?? []) {
     add(item, () => ({ kind: "eventTrigger", name: item.name }));
+  }
+  for (const item of database.languages ?? []) {
+    add(item, () => ({ kind: "language", name: item.name }));
+  }
+  for (const item of database.transforms ?? []) {
+    add(item, () => ({ kind: "transform", language: item.language, type: item.type }));
+  }
+  for (const item of database.accessMethods ?? []) {
+    add(item, () => ({ kind: "accessMethod", name: item.name }));
+  }
+  for (const item of database.conversions ?? []) {
+    add(item, () => ({ identity: item.identity, kind: "conversion" }));
   }
   for (const item of database.rules ?? []) {
     add(item, () => ({ kind: "rule", name: item.name, target: item.target }));

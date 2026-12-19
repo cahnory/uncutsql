@@ -174,6 +174,7 @@ const definitionObject =
 const databaseType = definitionObject(["base", "composite", "range", "shell"]);
 const databaseDomain = definitionObject();
 const databaseCollation = definitionObject();
+const databaseConversion = definitionObject();
 const databaseFunction = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -268,6 +269,37 @@ const eventTrigger = (value: unknown, path: string): Check =>
     yield* semanticValue(item.definition, `${path}.definition`);
   });
 
+const language = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.name, `${path}.name`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const transform = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["language", "type", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.language, `${path}.language`);
+    yield* semanticValue(item.type, `${path}.type`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const accessMethod = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "kind", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.name, `${path}.name`);
+    if (item.kind !== "index" && item.kind !== "table") {
+      yield* fail(`${path}.kind`, '"index" or "table"');
+    }
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const rule = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -337,6 +369,10 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "externals",
         "extensions",
         "eventTriggers",
+        "languages",
+        "transforms",
+        "accessMethods",
+        "conversions",
         "rules",
         "policies",
         "statistics",
@@ -347,6 +383,18 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
       ],
       "$database",
     );
+    if (Object.hasOwn(database, "languages")) {
+      yield* array(database.languages, "$database.languages", language);
+    }
+    if (Object.hasOwn(database, "transforms")) {
+      yield* array(database.transforms, "$database.transforms", transform);
+    }
+    if (Object.hasOwn(database, "accessMethods")) {
+      yield* array(database.accessMethods, "$database.accessMethods", accessMethod);
+    }
+    if (Object.hasOwn(database, "conversions")) {
+      yield* array(database.conversions, "$database.conversions", databaseConversion);
+    }
     if (Object.hasOwn(database, "types")) {
       yield* array(database.types, "$database.types", databaseType);
     }

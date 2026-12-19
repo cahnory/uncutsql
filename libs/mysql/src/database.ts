@@ -1004,6 +1004,47 @@ const fromSchema = (
           .join("; "),
       );
     }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (model.languages?.length) {
+      return yield* refuse(
+        model.languages
+          .map(
+            (item) =>
+              `Language ${item.name} cannot be written: the ${rules.subsetName} subset has no procedural languages`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.transforms?.length) {
+      return yield* refuse(
+        model.transforms
+          .map(
+            (item) =>
+              `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the ${rules.subsetName} subset has no transforms`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.accessMethods?.length) {
+      return yield* refuse(
+        model.accessMethods
+          .map(
+            (item) =>
+              `Access method ${item.name} cannot be written: the ${rules.subsetName} subset has no access methods`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.conversions?.length) {
+      return yield* refuse(
+        model.conversions
+          .map(
+            (item) =>
+              `Conversion ${item.name} cannot be written: the ${rules.subsetName} subset has no conversions`,
+          )
+          .join("; "),
+      );
+    }
     // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
     if (model.rules?.length) {
       return yield* refuse(

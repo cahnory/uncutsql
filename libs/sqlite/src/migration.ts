@@ -2,17 +2,21 @@ import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  accessMethodObjects,
   commentObjects,
+  conversionObjects,
   tableKey as databaseTableKey,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
+  languageObjects,
   pairedColumns,
   policyObjects,
   ruleObjects,
   statisticsObjects,
+  transformObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -107,6 +111,10 @@ export interface MigrationDiagnostic {
     | "UnsupportedComment"
     | "UnsupportedEnum"
     | "UnsupportedEventTrigger"
+    | "UnsupportedLanguage"
+    | "UnsupportedTransform"
+    | "UnsupportedAccessMethod"
+    | "UnsupportedConversion"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -529,6 +537,28 @@ const lowerMigrationOf = (
         code: "UnsupportedEventTrigger" as const,
         message: `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers yet; remove the event trigger`,
         table: { name: item.name, schema: "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...languageObjects(previous, next).map((item) => ({
+        code: "UnsupportedLanguage" as const,
+        message: `Language ${item.name} cannot be written: the SQLite subset has no procedural languages yet; remove the language`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...transformObjects(previous, next).map((item) => ({
+        code: "UnsupportedTransform" as const,
+        message: `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the SQLite subset has no transforms yet; remove the transform`,
+        table: { name: item.language, schema: "main" },
+      })),
+      ...accessMethodObjects(previous, next).map((item) => ({
+        code: "UnsupportedAccessMethod" as const,
+        message: `Access method ${item.name} cannot be written: the SQLite subset has no access methods yet; remove the access method`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...conversionObjects(previous, next).map((item) => ({
+        code: "UnsupportedConversion" as const,
+        message: `Conversion ${item.name} cannot be written: the SQLite subset has no conversions yet; remove the conversion`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
       })),
     );
     sequenceDiagnostics.push(
@@ -1040,6 +1070,14 @@ const lowerMigrationOf = (
         "extension" in procedure ||
         "eventTrigger" in procedure ||
         procedure._tag === "AlterEventTrigger" ||
+        "language" in procedure ||
+        procedure._tag === "AlterLanguage" ||
+        "transform" in procedure ||
+        procedure._tag === "AlterTransform" ||
+        "accessMethod" in procedure ||
+        procedure._tag === "AlterAccessMethod" ||
+        "conversion" in procedure ||
+        procedure._tag === "AlterConversion" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

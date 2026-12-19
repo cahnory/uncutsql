@@ -3,8 +3,10 @@ import { Data, Effect } from "effect";
 import type { TypeChangeClassification } from "./dialect.ts";
 import {
   commentObjects,
+  conversionKey,
   functionKey,
   functionLabel,
+  languageKey,
   namespaceKey,
   namespaceOf,
   policyKey,
@@ -12,19 +14,23 @@ import {
   schemaValueEqual,
   statisticsKey,
   tableKey,
+  transformKey,
   triggerKey,
 } from "./model.ts";
 import type {
   CommentTarget,
   Constraint,
+  DatabaseAccessMethod,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
   DatabasePolicy,
   DatabaseRule,
@@ -32,6 +38,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -437,6 +444,45 @@ export type EventTriggerChange =
       readonly before: DatabaseEventTrigger;
     };
 
+export type LanguageChange =
+  | { readonly _tag: "LanguageAdded" | "LanguageRemoved"; readonly language: DatabaseLanguage }
+  | {
+      readonly _tag: "LanguageChanged";
+      readonly after: DatabaseLanguage;
+      readonly before: DatabaseLanguage;
+    };
+
+export type TransformChange =
+  | { readonly _tag: "TransformAdded" | "TransformRemoved"; readonly transform: DatabaseTransform }
+  | {
+      readonly _tag: "TransformChanged";
+      readonly after: DatabaseTransform;
+      readonly before: DatabaseTransform;
+    };
+
+/** An access method whose kind changes is removed and added under the same name. */
+export type AccessMethodChange =
+  | {
+      readonly _tag: "AccessMethodAdded" | "AccessMethodRemoved";
+      readonly accessMethod: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "AccessMethodChanged";
+      readonly after: DatabaseAccessMethod;
+      readonly before: DatabaseAccessMethod;
+    };
+
+export type ConversionChange =
+  | {
+      readonly _tag: "ConversionAdded" | "ConversionRemoved";
+      readonly conversion: DatabaseConversion;
+    }
+  | {
+      readonly _tag: "ConversionChanged";
+      readonly after: DatabaseConversion;
+      readonly before: DatabaseConversion;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -499,6 +545,10 @@ export interface DatabaseDiff {
     | CollationChange
     | ExtensionChange
     | EventTriggerChange
+    | LanguageChange
+    | TransformChange
+    | AccessMethodChange
+    | ConversionChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -550,9 +600,25 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                                   ? { name: change.extension.name }
                                   : "eventTrigger" in change
                                     ? { name: change.eventTrigger.name }
-                                    : "identity" in change.after
-                                      ? change.after.identity
-                                      : { name: change.after.name };
+                                    : "language" in change
+                                      ? { name: change.language.name }
+                                      : "transform" in change
+                                        ? {
+                                            language: change.transform.language,
+                                            type: change.transform.type,
+                                          }
+                                        : "accessMethod" in change
+                                          ? { name: change.accessMethod.name }
+                                          : "conversion" in change
+                                            ? change.conversion.identity
+                                            : "language" in change.after
+                                              ? {
+                                                  language: change.after.language,
+                                                  type: change.after.type,
+                                                }
+                                              : "identity" in change.after
+                                                ? change.after.identity
+                                                : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -852,6 +918,56 @@ export const validateDatabase = (
       });
     }
     eventTriggers.add(name);
+  }
+  const languages = new Set<string>();
+  for (const { name } of database.languages ?? []) {
+    if (languages.has(name)) {
+      diagnostics.push({
+        code: "DuplicateLanguage",
+        message: `language "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    languages.add(name);
+  }
+  const transforms = new Set<string>();
+  for (const item of database.transforms ?? []) {
+    const id = transformKey(item);
+    if (transforms.has(id)) {
+      diagnostics.push({
+        code: "DuplicateTransform",
+        message: `transform for type ${JSON.stringify(item.type)} language "${item.language}" already exists`,
+        side,
+        table: { name: item.language },
+      });
+    }
+    transforms.add(id);
+  }
+  const accessMethods = new Set<string>();
+  for (const { name } of database.accessMethods ?? []) {
+    if (accessMethods.has(name)) {
+      diagnostics.push({
+        code: "DuplicateAccessMethod",
+        message: `access method "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    accessMethods.add(name);
+  }
+  const conversions = new Set<string>();
+  for (const { identity } of database.conversions ?? []) {
+    const id = tableKey(identity);
+    if (conversions.has(id)) {
+      diagnostics.push({
+        code: "DuplicateConversion",
+        message: `conversion "${[identity.catalog, identity.schema, identity.name].filter((part) => part !== undefined).join(".")}" already exists`,
+        side,
+        table: identity,
+      });
+    }
+    conversions.add(id);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1524,6 +1640,123 @@ const diffExtensions = (
   return changes;
 };
 
+/** Items are paired by key; a pair is changed when its definitions differ. */
+const diffDefinitions = <T extends { readonly definition: SchemaValue }>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  key: (item: T) => string,
+) => {
+  const old = new Map((before ?? []).map((item) => [key(item), item]));
+  const next = new Map((after ?? []).map((item) => [key(item), item]));
+  const removed: T[] = [];
+  const added: T[] = [];
+  const changed: (readonly [T, T])[] = [];
+  for (const [id, item] of old) {
+    if (!next.has(id)) {
+      removed.push(item);
+    }
+  }
+  for (const [id, item] of next) {
+    const was = old.get(id);
+    if (!was) {
+      added.push(item);
+    } else if (!schemaValueEqual(was.definition, item.definition)) {
+      changed.push([was, item]);
+    }
+  }
+  return { added, changed, removed };
+};
+
+/** Languages are compared by name, then by definition. */
+const diffLanguages = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly LanguageChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.languages,
+    after.languages,
+    languageKey,
+  );
+  return [
+    ...removed.map((language): LanguageChange => ({ _tag: "LanguageRemoved", language })),
+    ...added.map((language): LanguageChange => ({ _tag: "LanguageAdded", language })),
+    ...changed.map(([old, item]): LanguageChange => ({
+      _tag: "LanguageChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Transforms are compared by type and language, then by definition. */
+const diffTransforms = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly TransformChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.transforms,
+    after.transforms,
+    transformKey,
+  );
+  return [
+    ...removed.map((transform): TransformChange => ({ _tag: "TransformRemoved", transform })),
+    ...added.map((transform): TransformChange => ({ _tag: "TransformAdded", transform })),
+    ...changed.map(([old, item]): TransformChange => ({
+      _tag: "TransformChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Access methods are compared by name; a changed kind is a removal and an addition. */
+const diffAccessMethods = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly AccessMethodChange[] => {
+  const changes: AccessMethodChange[] = [];
+  const old = new Map((before.accessMethods ?? []).map((item) => [item.name, item]));
+  const next = new Map((after.accessMethods ?? []).map((item) => [item.name, item]));
+  for (const [name, accessMethod] of old) {
+    if (!next.has(name)) {
+      changes.push({ _tag: "AccessMethodRemoved", accessMethod });
+    }
+  }
+  for (const [name, accessMethod] of next) {
+    const was = old.get(name);
+    if (!was) {
+      changes.push({ _tag: "AccessMethodAdded", accessMethod });
+    } else if (was.kind !== accessMethod.kind) {
+      changes.push({ _tag: "AccessMethodRemoved", accessMethod: was });
+      changes.push({ _tag: "AccessMethodAdded", accessMethod });
+    } else if (!schemaValueEqual(was.definition, accessMethod.definition)) {
+      changes.push({ _tag: "AccessMethodChanged", after: accessMethod, before: was });
+    }
+  }
+  return changes;
+};
+
+/** Conversions are compared by schema and name, then by definition. */
+const diffConversions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly ConversionChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.conversions,
+    after.conversions,
+    conversionKey,
+  );
+  return [
+    ...removed.map((conversion): ConversionChange => ({ _tag: "ConversionRemoved", conversion })),
+    ...added.map((conversion): ConversionChange => ({ _tag: "ConversionAdded", conversion })),
+    ...changed.map(([old, item]): ConversionChange => ({
+      _tag: "ConversionChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
 /** Event triggers are compared by name, then by definition. */
 const diffEventTriggers = (
   before: DatabaseSchema,
@@ -1717,6 +1950,25 @@ export const diffComments = (
   for (const [old, item] of pairs(before.eventTriggers, after.eventTriggers, (item) => item.name)) {
     compare(old.comment, item.comment, { kind: "eventTrigger", name: item.name });
   }
+  for (const [old, item] of pairs(before.languages, after.languages, languageKey)) {
+    compare(old.comment, item.comment, { kind: "language", name: item.name });
+  }
+  for (const [old, item] of pairs(before.transforms, after.transforms, transformKey)) {
+    compare(old.comment, item.comment, {
+      kind: "transform",
+      language: item.language,
+      type: item.type,
+    });
+  }
+  for (const [old, item] of pairs(before.accessMethods, after.accessMethods, (item) => item.name)) {
+    // A changed kind is a removal and an addition: its comment is not compared.
+    if (old.kind === item.kind) {
+      compare(old.comment, item.comment, { kind: "accessMethod", name: item.name });
+    }
+  }
+  for (const [old, item] of pairs(before.conversions, after.conversions, conversionKey)) {
+    compare(old.comment, item.comment, { identity: item.identity, kind: "conversion" });
+  }
   for (const kind of ["rule", "policy"] as const) {
     const key = kind === "rule" ? ruleKey : policyKey;
     const { old } = followTargets(kind === "rule" ? before.rules : before.policies, renames, key);
@@ -1782,6 +2034,10 @@ export const diffDatabases = (
     }
     changes.push(...diffExtensions(before, after));
     changes.push(...diffEventTriggers(before, after));
+    changes.push(...diffLanguages(before, after));
+    changes.push(...diffTransforms(before, after));
+    changes.push(...diffAccessMethods(before, after));
+    changes.push(...diffConversions(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

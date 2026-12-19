@@ -2,16 +2,20 @@ import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
 import {
+  accessMethodObjects,
   commentObjects,
+  conversionObjects,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
+  languageObjects,
   policyObjects,
   ruleObjects,
   statisticsObjects,
   tableKey,
+  transformObjects,
 } from "@uncutsql/core";
 import type {
   DatabaseMigration,
@@ -444,6 +448,26 @@ export const lowerMigration = (
       ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedEventTrigger",
         message: `Event trigger ${item.name} cannot be written: the DuckDB subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name },
+      })),
+      ...languageObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedLanguage",
+        message: `Language ${item.name} cannot be written: the DuckDB subset has no procedural languages yet; remove the language`,
+        table: { name: item.name },
+      })),
+      ...transformObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedTransform",
+        message: `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the DuckDB subset has no transforms yet; remove the transform`,
+        table: { name: item.language },
+      })),
+      ...accessMethodObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedAccessMethod",
+        message: `Access method ${item.name} cannot be written: the DuckDB subset has no access methods yet; remove the access method`,
+        table: { name: item.name },
+      })),
+      ...conversionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedConversion",
+        message: `Conversion ${item.name} cannot be written: the DuckDB subset has no conversions yet; remove the conversion`,
         table: { name: item.name },
       })),
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({

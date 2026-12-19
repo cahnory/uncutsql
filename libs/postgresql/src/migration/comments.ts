@@ -13,8 +13,10 @@ import type {
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentTarget } from "../codecs/comment.ts";
+import type { TypeName } from "../codecs/type-name.ts";
 import { defaultComment, functionComments } from "../model/comments.ts";
 import { domainChecks, notNullOf } from "../model/domains.ts";
+import { typeSyntax } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { viewColumns } from "../model/triggers.ts";
 import { isMaterialized } from "../model/views.ts";
@@ -98,6 +100,14 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("trigger", resolvedTableKey(target.target), target.name);
       case "eventTrigger":
         return slot("eventTrigger", target.name);
+      case "language":
+        return slot("language", target.name);
+      case "accessMethod":
+        return slot("accessMethod", target.name);
+      case "transform":
+        return slot("transform", JSON.stringify(target.type), target.language);
+      case "conversion":
+        return slot("conversion", resolvedTableKey(target.identity));
       case "policy":
       case "rule":
         return slot(target.kind, resolvedTableKey(target.target), target.name);
@@ -520,6 +530,29 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
     write(slot("eventTrigger", item.name), item.comment, () => ({
       kind: "EVENT TRIGGER",
       name: item.name,
+    }));
+  }
+  for (const item of after.languages ?? []) {
+    write(slot("language", item.name), item.comment, () => ({ kind: "LANGUAGE", name: item.name }));
+  }
+  for (const item of after.transforms ?? []) {
+    write(slot("transform", JSON.stringify(item.type), item.language), item.comment, () => ({
+      kind: "TRANSFORM",
+      language: item.language,
+      type: typeSyntax(item.type) as TypeName,
+    }));
+  }
+  for (const item of after.accessMethods ?? []) {
+    write(slot("accessMethod", item.name), item.comment, () => ({
+      kind: "ACCESS METHOD",
+      name: item.name,
+    }));
+  }
+  for (const item of after.conversions ?? []) {
+    write(slot("conversion", resolvedTableKey(item.identity)), item.comment, () => ({
+      kind: "CONVERSION",
+      name: item.name,
+      schema: item.identity.schema ?? defaultNamespace,
     }));
   }
   return operations;

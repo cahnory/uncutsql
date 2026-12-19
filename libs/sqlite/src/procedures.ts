@@ -72,6 +72,14 @@ export const resolveProcedures = (
         "extension" in procedure ||
         "eventTrigger" in procedure ||
         procedure._tag === "AlterEventTrigger" ||
+        "language" in procedure ||
+        procedure._tag === "AlterLanguage" ||
+        "transform" in procedure ||
+        procedure._tag === "AlterTransform" ||
+        "accessMethod" in procedure ||
+        procedure._tag === "AlterAccessMethod" ||
+        "conversion" in procedure ||
+        procedure._tag === "AlterConversion" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

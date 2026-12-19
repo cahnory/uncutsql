@@ -2351,6 +2351,55 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (database.languages?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.languages
+            .map(
+              (item) =>
+                `Language ${item.name} cannot be written: the SQLite subset has no procedural languages`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.transforms?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.transforms
+            .map(
+              (item) =>
+                `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the SQLite subset has no transforms`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.accessMethods?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.accessMethods
+            .map(
+              (item) =>
+                `Access method ${item.name} cannot be written: the SQLite subset has no access methods`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.conversions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.conversions
+            .map(
+              (item) =>
+                `Conversion ${item.name} cannot be written: the SQLite subset has no conversions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0061 Decision 2.1: rules are refused by name, never written without them.
     if (database.rules?.length) {
       return yield* Effect.fail(
