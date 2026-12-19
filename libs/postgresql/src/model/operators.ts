@@ -137,7 +137,8 @@ export interface ResolvedOperatorFunction {
   readonly result?: string | undefined;
 }
 
-const matchesTypes = (found: readonly string[], wanted: readonly string[]): boolean =>
+/** Whether the types a catalog writes (`format_type`) are the resolution types `wanted`. */
+export const sameTypes = (found: readonly string[], wanted: readonly string[]): boolean =>
   found.length === wanted.length &&
   found.every((type, at) => type === wanted[at] || type === resolutionLabel(wanted[at]!));
 
@@ -157,14 +158,14 @@ export const resolveOperatorFunction = (
   for (const schema of schemas) {
     if (schema === "pg_catalog") {
       const builtin = builtinFunctions().find(
-        (fn) => fn.name === name && fn.kind === "function" && matchesTypes(fn.argumentTypes, types),
+        (fn) => fn.name === name && fn.kind === "function" && sameTypes(fn.argumentTypes, types),
       );
       if (builtin !== undefined) {
         return { function: { name, schema }, result: normalResult(builtin.result) };
       }
     }
     const provided = extensionOverloads(schema, name, scope.extensions).filter((fn) =>
-      matchesTypes(fn.arguments, types),
+      sameTypes(fn.arguments, types),
     );
     if (provided.length > 0) {
       useExtensions(schema, name, provided, scope.extensions);
@@ -268,6 +269,23 @@ export const operatorSource = (
   }
   return undefined;
 };
+
+/**
+ * The declared operators a call of `written.name` with `arity` operands can resolve to, without
+ * typing the operands (sound before exact): those of the written schema, or of the default one.
+ * `pg_catalog` and the extensions' operators are not declared.
+ */
+export const visibleOperators = (
+  operators: Iterable<DatabaseOperator> | undefined,
+  written: { readonly name: string; readonly schema?: string },
+  arity: 1 | 2,
+): readonly DatabaseOperator[] =>
+  [...(operators ?? [])].filter(
+    (operator) =>
+      operator.identity.name === written.name &&
+      operator.identity.schema === (written.schema ?? defaultNamespace) &&
+      (operator.left === undefined) === (arity === 1),
+  );
 
 /** The key of the operator `ref` names with the operand types `operands` (a link target). */
 const linkedKey = (

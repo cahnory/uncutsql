@@ -183,7 +183,11 @@ const implicit = (from: Ty, to: Ty): boolean => {
 
 /** A refusal PostgreSQL makes when it resolves a call, an operator or a cast (ADR 0057 Decision 2.5). */
 export interface Refusal {
-  readonly code: "AmbiguousFunctionCall" | "IncompatibleChange" | "UndeclaredFunction";
+  readonly code:
+    | "AmbiguousFunctionCall"
+    | "IncompatibleChange"
+    | "UndeclaredFunction"
+    | "UndeclaredOperator";
   readonly message: string;
 }
 
@@ -621,6 +625,8 @@ const resultTy = (result: string, fixed: Fixed | undefined): Ty | undefined => {
 interface Resolved<Value> {
   readonly candidate: Candidate<Value>;
   readonly fixed: Fixed | undefined;
+  /** Whether the candidate is the one PostgreSQL picks, not one the viable ones agree on. */
+  readonly picked: boolean;
   readonly type: Ty | undefined;
 }
 
@@ -651,39 +657,76 @@ const resolve = <Value>(
     );
   if (chosen !== undefined) {
     const fixed = fixedOf(chosen);
-    return { candidate: chosen, fixed, type: resultTy(chosen.result, fixed) };
+    return { candidate: chosen, fixed, picked: true, type: resultTy(chosen.result, fixed) };
   }
   // Whichever candidate PostgreSQL picks, they agree on the type.
   const results = survivors.map((candidate) => resultTy(candidate.result, undefined));
   const [first] = results;
   return survivors.length > 0 && first !== undefined && results.every((result) => result === first)
-    ? { candidate: survivors[0]!, fixed: undefined, type: first }
+    ? { candidate: survivors[0]!, fixed: undefined, picked: false, type: first }
     : undefined;
 };
 
 const argTys = (args: readonly Typed[]): (Ty | "?")[] =>
   args.map((arg) => (arg === undefined ? "?" : arg === literal ? unknown : tyOf(arg)));
 
+/**
+ * An operator the model holds (declared, or an extension's), as a candidate of a call: its operand
+ * resolution types (`resolutionType`; one for a prefix operator, `"any"` for one the model cannot
+ * give) and the result of its function, `undefined` when unknown. A shell has no function.
+ */
+export interface OperatorCandidate {
+  readonly params: readonly string[];
+  readonly result: string | undefined;
+  readonly shell?: true;
+}
+
+/** Where an operator call looks: `pg_catalog` or not, and the model's operators it can reach. */
+export interface OperatorExtras {
+  /** Whether `pg_catalog`'s operators are visible (no schema, or `pg_catalog`). */
+  readonly catalog: boolean;
+  readonly declared: readonly OperatorCandidate[];
+  /** The schema as written, for the message of a refusal. */
+  readonly schema?: string;
+}
+
 const operatorCall = (
   name: string,
   left: Typed | "none",
   right: Typed,
   refuse?: (refusal: Refusal) => void,
-): Resolved<undefined> | undefined => {
+  extras?: OperatorExtras,
+): Resolved<OperatorCandidate | undefined> | undefined => {
   const prefix = left === "none";
-  const candidates = builtinOperators()
-    .filter((operator) => operator.name === name && (operator.left === undefined) === prefix)
-    .flatMap((operator): Candidate<undefined>[] =>
-      operator.right === undefined
-        ? []
-        : [
-            {
-              params: prefix ? [operator.right] : [operator.left!, operator.right],
-              result: operator.result,
-              value: undefined,
-            },
-          ],
-    );
+  const builtin =
+    extras?.catalog === false
+      ? []
+      : builtinOperators()
+          .filter((operator) => operator.name === name && (operator.left === undefined) === prefix)
+          .flatMap((operator): Candidate<OperatorCandidate | undefined>[] =>
+            operator.right === undefined
+              ? []
+              : [
+                  {
+                    params: prefix ? [operator.right] : [operator.left!, operator.right],
+                    result: operator.result,
+                    value: undefined,
+                  },
+                ],
+          );
+  // An operator of the same signature in an earlier schema of the search path hides the later one.
+  const modelled = (extras?.declared ?? [])
+    .filter(
+      (operator) =>
+        operator.params.length === (prefix ? 1 : 2) &&
+        !builtin.some((item) => item.params.every((param, at) => param === operator.params[at])),
+    )
+    .map((operator): Candidate<OperatorCandidate | undefined> => ({
+      params: operator.params,
+      result: operator.result ?? "unknown",
+      value: operator,
+    }));
+  const candidates = [...builtin, ...modelled];
   const args = argTys(prefix ? [right] : [left, right]);
   // An unknown operand of a binary operator is first taken to be of the other operand's type.
   const exact = args.map((arg, at) => (arg === unknown && args.length === 2 ? args[1 - at]! : arg));
@@ -692,17 +735,33 @@ const operatorCall = (
     args,
     exact.filter((arg): arg is Ty => arg !== "?"),
   );
-  if (found === undefined && refuse !== undefined) {
+  const written = `${extras?.schema === undefined || extras.schema === "pg_catalog" ? "" : `${extras.schema}.`}${name}`;
+  // A declared parameter of a type the dialect does not know may accept more than it says.
+  const known = modelled.every((operator) =>
+    operator.params.every((param) => param === "any" || polymorphic.has(param) || certain(param)),
+  );
+  if (found === undefined && refuse !== undefined && known) {
     const shown = args.map((arg) => (arg === "?" ? arg : showTy(arg)));
     const refusal = refusalOf(
       candidates,
       args,
       "operator",
-      prefix ? `${name} ${shown[0]}` : `${shown[0]} ${name} ${shown[1]}`,
+      prefix ? `${written} ${shown[0]}` : `${shown[0]} ${written} ${shown[1]}`,
     );
     if (refusal !== undefined) {
       refuse(refusal);
     }
+  }
+  if (found?.candidate.value?.shell === true) {
+    // A shell is a candidate like another (`OpernameGetCandidates`); `make_op` refuses the one picked.
+    if (found.picked) {
+      const shown = found.candidate.params.map((param) => showTy(param));
+      refuse?.({
+        code: "UndeclaredOperator",
+        message: `operator is only a shell: ${prefix ? `${written} ${shown[0]}` : `${shown[0]} ${written} ${shown[1]}`}`,
+      });
+    }
+    return undefined;
   }
   return found;
 };
@@ -716,8 +775,9 @@ export const operatorResult = (
   left: Typed | "none",
   right: Typed,
   refuse?: (refusal: Refusal) => void,
+  extras?: OperatorExtras,
 ): Typed => {
-  const found = operatorCall(name, left, right, refuse);
+  const found = operatorCall(name, left, right, refuse, extras);
   return found?.type === undefined ? undefined : dataTypeOf(found.type);
 };
 
@@ -725,11 +785,11 @@ export const operatorResult = (
  * What `NULLIF(left, right)` is: the type `=` takes its left operand to, as PostgreSQL coerces the
  * first argument to the operator's. `undefined` where `=` does not resolve.
  */
-export const nullifResult = (left: Typed, right: Typed): Typed => {
+export const nullifResult = (left: Typed, right: Typed, extras?: OperatorExtras): Typed => {
   if (left === literal && right === literal) {
     return literal;
   }
-  const found = operatorCall("=", left, right);
+  const found = operatorCall("=", left, right, undefined, extras);
   const param = found?.candidate.params[0];
   if (found === undefined || param === undefined) {
     return undefined;

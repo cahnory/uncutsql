@@ -187,10 +187,17 @@ const constraintOf = (column: DatabaseColumn, kind: string) =>
   column.constraints.find((item) => item.kind === kind);
 
 /** The enums and domains at the statement, as a schema. */
-const enumSchema = ({ domains, enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+const enumSchema = ({
+  domains,
+  enums,
+  externalEnums,
+  operators,
+}: TypeStructure): DatabaseSchema => ({
   domains: [...domains.values()],
   enums: [...enums.values()],
   externals: { enums: externalEnums },
+  // The declared operators: a condition or value that uses one is opaque (ADR 0073 Decision 3.4).
+  ...(operators?.size ? { operators: [...operators.values()] } : {}),
   tables: [],
 });
 

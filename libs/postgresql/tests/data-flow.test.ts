@@ -760,6 +760,51 @@ test("a volatile call reached through a default, a view, a CHECK, a domain or an
   );
 });
 
+// ADR 0073 Decisions 3.3 and 3.4: a declared operator is a call of its function.
+test("a declared operator runs its function: volatile gives side writes, its condition is opaque", () => {
+  const declared = (volatility: string) =>
+    `CREATE FUNCTION same(a integer, b integer) RETURNS boolean LANGUAGE sql ${volatility} AS 'SELECT a = b';
+     CREATE OPERATOR === (FUNCTION = same, LEFTARG = integer, RIGHTARG = integer);
+     CREATE FUNCTION same(a text, b integer) RETURNS boolean LANGUAGE sql ${volatility} AS 'SELECT true';
+     CREATE OPERATOR = (FUNCTION = same, LEFTARG = text, RIGHTARG = integer);
+     CREATE TABLE t (a integer, c text);`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const select = (volatility: string) => last(`${declared(volatility)} SELECT a === 1 FROM t;`);
+  assert.equal(select("VOLATILE").sideWrites, "every table");
+  assert.deepEqual(select("STABLE"), { ...select("VOLATILE"), sideWrites: [] });
+  // The same rule for the condition of a write and for `OPERATOR(schema.op)`.
+  assert.equal(
+    last(`${declared("VOLATILE")} DELETE FROM t WHERE a OPERATOR(public.===) 1;`).sideWrites,
+    "every table",
+  );
+  const shape = last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a === 1;`).rows.shape;
+  assert.deepEqual(shape, {
+    _tag: "Filtered",
+    condition: {
+      _tag: "OpaqueCondition",
+      reads: [{ column: "a", table: { name: "t", schema: "public" } }],
+    },
+  });
+  // A declared `=` for other operands makes every `=` opaque: sound before exact.
+  assert.equal(
+    (
+      last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a = 1;`).rows.shape as {
+        condition: { _tag: string };
+      }
+    ).condition._tag,
+    "OpaqueCondition",
+  );
+  // Without a declared operator of the name, the comparison keeps its lowering.
+  assert.equal(
+    (
+      last(`${declared("IMMUTABLE")} DELETE FROM t WHERE a <> 1;`).rows.shape as {
+        condition: { _tag: string };
+      }
+    ).condition._tag,
+    "Compare",
+  );
+});
+
 test("a volatile call under a foreign-key action", () => {
   const routine = (volatility: string) =>
     `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;

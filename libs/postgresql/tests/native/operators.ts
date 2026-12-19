@@ -520,6 +520,25 @@ const cases: readonly Case[] = [
     before: `CREATE SCHEMA s; ${beq} CREATE OPERATOR s.=== (FUNCTION = beq, LEFTARG = int, RIGHTARG = int);`,
     sql: "ALTER SCHEMA s RENAME TO r; DROP OPERATOR r.===(integer, integer)",
   },
+  // PGC-03-3: a call that resolves to a shell (`make_op`), also through an implicit cast and
+  // `OPERATOR(schema.op)`; a declared operator resolves as a built-in one does.
+  ...[
+    "SELECT a ==== a AS x FROM t",
+    "SELECT s ==== s AS x FROM t",
+    "SELECT a OPERATOR(public.====) a AS x FROM t",
+  ].map((select): Case => ({
+    before: `${create(", COMMUTATOR = ====")}; CREATE TABLE t (a integer, s smallint);`,
+    code: "UndeclaredOperator",
+    refused: [
+      "42883",
+      `operator is only a shell: integer ${select.includes("OPERATOR") ? "public." : ""}==== integer`,
+    ],
+    sql: `CREATE VIEW v AS ${select}`,
+  })),
+  {
+    before: `${create(", COMMUTATOR = ====")}; ${create("", "====")}; CREATE TABLE t (a integer, s smallint);`,
+    sql: "CREATE VIEW v AS SELECT a ==== a AS x, s === s AS y, a OPERATOR(public.===) s AS z FROM t",
+  },
 ];
 
 /** The operators of the catalog: schema, name, operand types, result, flags and links by name. */

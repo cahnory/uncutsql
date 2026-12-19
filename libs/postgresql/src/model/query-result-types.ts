@@ -5,7 +5,12 @@
 import { Result } from "effect";
 
 import { extensionObjects, tableKey } from "@uncutsql/core";
-import type { DatabaseDomain, DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
+import type {
+  DatabaseDomain,
+  DatabaseFunction,
+  DatabaseOperator,
+  DatabaseSchema,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateTableAs } from "../codecs/create-table/types.ts";
@@ -32,10 +37,23 @@ import type { DataType } from "./data-type.ts";
 import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
-import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
+import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
+import {
+  declaresUnlistedExtension,
+  defaultExtension,
+  extensionSchema,
+} from "./extensions/declarations.ts";
 import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import {
+  isOperatorFunction,
+  isShellOperator,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorOperands,
+  operatorReference,
+  sameTypes,
+} from "./operators.ts";
 import { rangeConstructors } from "./range-types.ts";
 import { specialCall } from "./special-calls.ts";
 import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
@@ -50,10 +68,11 @@ import {
   literal,
   nullifResult,
   operatorResult,
+  resolutionType,
   typeLabel,
   typeNamed,
 } from "./type-resolution.ts";
-import type { ArgumentLabel, CallCandidate, Typed } from "./type-resolution.ts";
+import type { ArgumentLabel, CallCandidate, OperatorCandidate, Typed } from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
@@ -315,7 +334,8 @@ export interface ExpressionProblem {
     | "AmbiguousFunctionCall"
     | "IncompatibleChange"
     | "UndeclaredColumn"
-    | "UndeclaredFunction";
+    | "UndeclaredFunction"
+    | "UndeclaredOperator";
   readonly message: string;
 }
 
@@ -540,22 +560,95 @@ const resultRules = (
     );
   };
 
-  // A declared extension may define operators the catalog does not hold.
-  const operatorProblem = declaredExtensions.size === 0 ? problem : undefined;
+  // An unlisted extension may define operators the model does not hold (ADR 0073 Decision 15.1).
+  const operatorProblem = declaresUnlistedExtension([...declaredExtensions.values()])
+    ? undefined
+    : problem;
+
+  /** The result of the function `operator` runs, as a resolution type; `undefined` when unknown. */
+  const operatorFunctionResult = (operator: DatabaseOperator): string | undefined => {
+    const ref = operatorReference(operator, operatorFunctionKey);
+    if (ref === undefined) {
+      return undefined;
+    }
+    const wanted = operatorFunctionTypes(operator, operatorFunctionKey);
+    if (ref.schema === "pg_catalog") {
+      const builtin = builtinFunctions().find(
+        (fn) =>
+          fn.name === ref.name && fn.kind === "function" && sameTypes(fn.argumentTypes, wanted),
+      );
+      if (builtin !== undefined) {
+        return builtin.result;
+      }
+    }
+    const provided = extensionFunctions(ref.name).find(({ extension, value }) => {
+      const found = declaredExtensions.get(extension.name);
+      return (
+        found !== undefined &&
+        extensionSchema(found) === ref.schema &&
+        sameTypes(value.arguments, wanted)
+      );
+    });
+    if (provided !== undefined) {
+      const type = extensionTypeOf(provided.value.result, ref.schema);
+      return type === undefined ? undefined : resolutionType(type);
+    }
+    const declared = functions.find((fn) => isOperatorFunction(fn, ref, wanted));
+    const result = declared === undefined ? undefined : declaredResult(declared, structure.domains);
+    return result === undefined ? undefined : resolutionType(result);
+  };
+
+  /** The operators of `schema` named `name` the model holds, declared or an extension's, as candidates. */
+  const operatorCandidates = (schema: string, name: string): readonly OperatorCandidate[] => [
+    ...(structure.operators ?? [])
+      .filter((operator) => operator.identity.schema === schema && operator.identity.name === name)
+      .map((operator): OperatorCandidate => {
+        const { left, right } = operatorOperands(operator);
+        return {
+          params: left === undefined ? [right] : [left, right],
+          result: operatorFunctionResult(operator),
+          ...(isShellOperator(operator) ? { shell: true as const } : {}),
+        };
+      }),
+    ...[...declaredExtensions.values()].flatMap((found) =>
+      extensionSchema(found) === schema
+        ? (extensionByName(found.name)?.operators ?? [])
+            .filter((operator) => operator.name === name)
+            .map((operator): OperatorCandidate => {
+              const operand = (written: string): string => {
+                const type = extensionTypeOf(written, schema);
+                return type === undefined ? "any" : resolutionType(type);
+              };
+              const result = extensionTypeOf(operator.result, schema);
+              return {
+                params:
+                  operator.left === null
+                    ? [operand(operator.right)]
+                    : [operand(operator.left), operand(operator.right)],
+                result: result === undefined ? undefined : resolutionType(result),
+              };
+            })
+        : [],
+    ),
+  ];
 
   /**
-   * What an operator call is. `OPERATOR(schema.op)` names the schema of the operator: the catalog
-   * holds `pg_catalog`'s, so an operator of another schema (an extension's, which the model does
-   * not list) is untyped, and never refused.
+   * What an operator call is. An unqualified operator is searched in `pg_catalog` and then in the
+   * default schema; `OPERATOR(schema.op)` in that schema alone (ADR 0073 Decision 3.3).
    */
   const operatorType = (
     use: { readonly explicit?: true; readonly operator: string; readonly schema?: string },
     left: Typed | "none",
     right: Typed,
   ): Typed =>
-    use.schema !== undefined && use.schema !== "pg_catalog"
-      ? undefined
-      : operatorResult(use.operator, left, right, operatorProblem);
+    operatorResult(use.operator, left, right, operatorProblem, {
+      catalog: use.schema === undefined || use.schema === "pg_catalog",
+      declared:
+        use.schema === "pg_catalog"
+          ? []
+          : operatorCandidates(use.schema ?? defaultNamespace, use.operator),
+      ...(use.schema === undefined ? {} : { schema: use.schema }),
+    });
 
   /**
    * The types of the operands of a comparison. Two row constructors have as many entries each, and
@@ -805,7 +898,10 @@ const resultRules = (
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
         if (expression.function === "NULLIF") {
-          return nullifResult(types[0], types[1]);
+          return nullifResult(types[0], types[1], {
+            catalog: true,
+            declared: operatorCandidates(defaultNamespace, "="),
+          });
         }
         if (expression.function === "COALESCE") {
           // A `NULL` argument is dropped before the types are resolved.

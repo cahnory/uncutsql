@@ -35,6 +35,12 @@ CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION named(a integer, b integer DEFAULT 1) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION dtext(integer) RETURNS text LANGUAGE sql AS 'SELECT $1::text';
+CREATE FUNCTION dadd(integer, integer) RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+CREATE FUNCTION dcat(text, integer) RETURNS text LANGUAGE sql AS 'SELECT $1';
+CREATE FUNCTION dneg(integer) RETURNS numeric LANGUAGE sql AS 'SELECT 1::numeric';
+CREATE OPERATOR @+@ (FUNCTION = dadd, LEFTARG = integer, RIGHTARG = integer);
+CREATE OPERATOR @+@ (FUNCTION = dcat, LEFTARG = text, RIGHTARG = integer);
+CREATE OPERATOR @#@ (FUNCTION = dneg, RIGHTARG = integer);
 CREATE AGGREGATE dsum(integer) (SFUNC = int4pl, STYPE = integer);
 CREATE AGGREGATE dstar(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');
 CREATE AGGREGATE dfinal(integer) (SFUNC = int4pl, STYPE = integer, FINALFUNC = dtext);
@@ -54,6 +60,24 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  // ADR 0073 Decision 3.3: the result of a declared operator is its function's, resolved as a
+  // built-in operator is, through implicit casts and with `OPERATOR(schema.op)`.
+  ...group("declared operators", [
+    [
+      "SELECT i @+@ i AS a, t @+@ i AS b, si @+@ i AS c, i @+@ 1 AS d FROM s",
+      "a:bigint",
+      "b:text",
+      "c:bigint",
+      "d:bigint",
+    ],
+    ["SELECT @#@ i AS a, @#@ si AS b FROM s", "a:numeric", "b:numeric"],
+    [
+      "SELECT i OPERATOR(public.@+@) i AS a, OPERATOR(public.@#@) i AS b, i OPERATOR(pg_catalog.+) i AS c FROM s",
+      "a:bigint",
+      "b:numeric",
+      "c:integer",
+    ],
+  ]),
   ...group("calls of declared aggregates", [
     [
       "SELECT dsum(i) AS a, dstar(*) AS b, dfinal(i) AS c, dsum(DISTINCT i) AS d, dsum(i) FILTER (WHERE i > 0) AS e FROM s",

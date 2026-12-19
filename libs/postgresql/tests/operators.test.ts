@@ -445,3 +445,64 @@ test("schema dependencies: an operator needs its schema and declares the shells 
     ["operator"],
   );
 });
+
+// ADR 0073 Decisions 3.3 and 3.4 (PGC-03-3): declared and extension operators type like built-in ones.
+test("declared operators are resolved where an expression is typed", () => {
+  const table = "CREATE TABLE t (a integer, b bigint);";
+  const view = (expression: string) =>
+    `${table} CREATE VIEW v AS SELECT ${expression} AS x FROM t;`;
+  accepted(
+    `${eq}; ${table} CREATE VIEW v AS SELECT a === a AS x FROM t; ALTER TABLE t ADD CHECK (a === 1)`,
+  );
+  // An operator no declaration holds is refused, as PostgreSQL does.
+  refused(
+    `${eq}; ${view("a ==== a")}`,
+    "UndeclaredFunction",
+    "operator does not exist: integer ==== integer",
+  );
+  // `OPERATOR(schema.op)` resolves in that schema.
+  accepted(`${eq}; ${view("a OPERATOR(public.===) a")}`);
+  accepted(`CREATE SCHEMA s; ${eq.replace("=== (", "s.=== (")}; ${view("a OPERATOR(s.===) a")}`);
+  refused(`${eq}; ${view("a OPERATOR(s.===) a")}`, "UndeclaredFunction", "operator does not exist");
+  refused(
+    `${eq}; ${view("a OPERATOR(public.====) a")}`,
+    "UndeclaredFunction",
+    "operator does not exist",
+  );
+  // An operator of another schema is not on the search path.
+  refused(
+    `CREATE SCHEMA s; ${eq.replace("=== (", "s.=== (")}; ${view("a === a")}`,
+    "UndeclaredFunction",
+    "operator does not exist: integer === integer",
+  );
+  // A built-in operator of the same signature hides a declared one.
+  accepted(
+    `CREATE OPERATOR + (FUNCTION = int4pl, LEFTARG = int, RIGHTARG = int); ${view("a + a")}`,
+  );
+});
+
+test("a call that resolves to a shell is refused with PostgreSQL's message", () => {
+  const shell = `${eq.replace(")", ", COMMUTATOR = ====)")}; CREATE TABLE t (a integer);`;
+  refused(
+    `${shell} CREATE VIEW v AS SELECT a ==== a AS x FROM t`,
+    "UndeclaredOperator",
+    "operator is only a shell: integer ==== integer",
+  );
+  refused(
+    `${shell} CREATE VIEW v AS SELECT a OPERATOR(public.====) a AS x FROM t`,
+    "UndeclaredOperator",
+    "operator is only a shell: integer public.==== integer",
+  );
+});
+
+test("a declared extension that the catalog does not list leaves unresolved operators unrefused", () => {
+  const view = "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a ==== a AS x FROM t;";
+  refused(view, "UndeclaredFunction", "operator does not exist");
+  // The operator is not refused: its column is untyped, which a view reports as not modelled yet.
+  refused(`CREATE EXTENSION some_unlisted_ext; ${view}`, "NotModelledYet", "cannot infer");
+  // A catalog extension's operators are known: pgvector's distance is a double precision.
+  const vector = "CREATE EXTENSION vector; CREATE TABLE e (v vector(3));";
+  accepted(
+    `${vector} CREATE VIEW d AS SELECT v <-> v AS x FROM e; CREATE TABLE r (c double precision); INSERT INTO r SELECT v <-> v FROM e`,
+  );
+});

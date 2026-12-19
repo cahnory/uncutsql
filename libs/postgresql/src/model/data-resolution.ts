@@ -11,7 +11,7 @@ import type {
   FiringWrite,
   TableIdentity,
 } from "@uncutsql/core";
-import { taggedNodes } from "@uncutsql/core/utils";
+import { isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type {
@@ -52,6 +52,13 @@ import { isAggregate } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { treeDescendantKeys } from "./inheritance.ts";
+import {
+  isOperatorFunction,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorReference,
+  visibleOperators,
+} from "./operators.ts";
 import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -255,20 +262,109 @@ export const qualified = <Node>(
     ctes,
   );
 
-/** The declared and declared external functions `node` calls, matched by name and schema. */
-const declaredCalled = (node: unknown, structure: Structure) => {
+/** The operators PostgreSQL makes of the keyword forms of a comparison. */
+const keywordOperators: Readonly<Record<string, string>> = {
+  ILIKE: "~~*",
+  LIKE: "~~",
+  "NOT ILIKE": "!~~*",
+  "NOT LIKE": "!~~",
+};
+
+/** An operator a node runs: its name, schema when written, and operand count. */
+interface OperatorUse {
+  readonly arity: 1 | 2;
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** The operators `node` can run, in every expression it holds (the comparison forms included). */
+const operatorUses = (node: unknown): readonly OperatorUse[] => {
+  if (Array.isArray(node)) {
+    return node.flatMap(operatorUses);
+  }
+  if (!isRecord(node)) {
+    return [];
+  }
+  const binary = (name: string, schema?: unknown): OperatorUse => ({
+    arity: 2,
+    name,
+    ...(typeof schema === "string" ? { schema } : {}),
+  });
+  const own = ((): readonly OperatorUse[] => {
+    const operator = node["operator"];
+    switch (node["_tag"]) {
+      case "BinaryExpression":
+      case "QuantifiedComparison":
+      case "QuantifiedSubquery": {
+        return typeof operator === "string"
+          ? [binary(keywordOperators[operator] ?? operator, node["schema"])]
+          : [];
+      }
+      case "UnaryExpression": {
+        return typeof operator === "string"
+          ? [
+              {
+                arity: 1,
+                name: operator,
+                ...(typeof node["schema"] === "string" ? { schema: node["schema"] } : {}),
+              },
+            ]
+          : [];
+      }
+      case "DistinctExpression":
+      case "InExpression":
+      case "InSubquery": {
+        return [binary("="), binary("<>")];
+      }
+      case "BetweenExpression": {
+        return [binary(">="), binary("<=")];
+      }
+      case "PatternExpression": {
+        return node["operator"] === "SIMILAR TO"
+          ? []
+          : node["operator"] === "ILIKE"
+            ? [binary("~~*"), binary("!~~*")]
+            : [binary("~~"), binary("!~~")];
+      }
+      default: {
+        return [];
+      }
+    }
+  })();
+  return [...own, ...Object.values(node).flatMap(operatorUses)];
+};
+
+/**
+ * The declared and declared external functions `node` calls, matched by name and schema, and with
+ * `operators` those of the declared operators it can run (ADR 0073 Decision 3.4: an operator call
+ * is a call of its function; sound before exact, every visible operator of the name and arity
+ * counts). Only the volatile-call rule reads the operators: a condition with one is opaque instead.
+ */
+const declaredCalled = (node: unknown, structure: Structure, operators: boolean) => {
   const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
-  return taggedNodes(node, "FunctionCall").flatMap((call) =>
-    declared.filter(
-      ({ identity }) =>
-        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
-    ),
+  const operated = (operators && structure.operators?.size ? operatorUses(node) : []).flatMap(
+    (use) =>
+      visibleOperators(structure.operators?.values(), use, use.arity).flatMap((operator) => {
+        const ref = operatorReference(operator, operatorFunctionKey);
+        const types = operatorFunctionTypes(operator, operatorFunctionKey);
+        return ref === undefined ? [] : declared.filter((fn) => isOperatorFunction(fn, ref, types));
+      }),
   );
+  return [
+    ...taggedNodes(node, "FunctionCall").flatMap((call) =>
+      declared.filter(
+        ({ identity }) =>
+          identity.name === call["name"] &&
+          identity.schema === (call["schema"] ?? defaultNamespace),
+      ),
+    ),
+    ...operated,
+  ];
 };
 
 /** Whether `node` calls a function the document declares, whose body is not modeled. */
 export const callsDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).length > 0;
+  declaredCalled(node, structure, false).length > 0;
 
 /**
  * Whether a support function of an aggregate may write: a declared one, by the rule of any
@@ -304,7 +400,7 @@ const supportVolatile = (
  * functions (ADR 0061 Decision 8.2).
  */
 export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).some((fn) =>
+  declaredCalled(node, structure, true).some((fn) =>
     isAggregate(fn)
       ? aggregateSupports(fn).some((support) => supportVolatile(support, structure))
       : fn.definition["volatility"] === undefined,

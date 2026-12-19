@@ -172,10 +172,8 @@ test("every operator is resolved by the catalog: no match is refused", () => {
   ]) {
     assert.deepEqual(outcome(view(select)), [], select);
   }
-  // The model does not hold the operators of other schemas: the column is untyped, not refused.
-  assert.deepEqual(outcome(view("a OPERATOR(other.+) c")), [
-    "NotModelledYet: CREATE VIEW public.v column x has a type UncutSQL cannot infer (add a cast, such as x::text); this is not supported yet",
-  ]);
+  // `OPERATOR(schema.op)` resolves in that schema alone (ADR 0073 Decision 3.3).
+  assert.deepEqual(outcome(view("a OPERATOR(other.+) c")), missing("integer other.+ text"));
 });
 
 test("a RETURN body needs an assignment cast to the declared result", () => {

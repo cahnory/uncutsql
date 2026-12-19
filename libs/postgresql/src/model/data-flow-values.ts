@@ -29,6 +29,7 @@ import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
 import { baseOf, domainChecks, notNullOf, throughDomains } from "./domains.ts";
+import { visibleOperators } from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { emptyScope, fromLevel, lookupColumn, originsOf } from "./scopes.ts";
 import type { Entry, Scope } from "./scopes.ts";
@@ -278,6 +279,18 @@ const comparisons: Readonly<Record<string, Comparison>> = {
   ">=": ">=",
 };
 
+/** Whether a declared operator of the written name and `arity` is visible: the call may be its. */
+const declaresOperator = (
+  schema: DatabaseSchema,
+  written: { readonly operator: string; readonly schema?: string },
+  arity: 1 | 2,
+): boolean =>
+  visibleOperators(
+    schema.operators,
+    { name: written.operator, ...(written.schema === undefined ? {} : { schema: written.schema }) },
+    arity,
+  ).length > 0;
+
 /** The operands of nested `operator` expressions. */
 const operands = (value: Expression, operator: "AND" | "OR"): readonly Expression[] =>
   value._tag === "LogicalExpression" && value.operator === operator
@@ -310,8 +323,12 @@ export const loweredCondition = (
       };
     }
     case "BinaryExpression": {
-      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison.
-      const op = value.explicit === undefined ? comparisons[value.operator] : undefined;
+      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison. Nor is
+      // an operator a declared one may be (ADR 0073 Decision 3.4).
+      const op =
+        value.explicit === undefined && !declaresOperator(scoped.schema, value, 2)
+          ? comparisons[value.operator]
+          : undefined;
       const columns = [bind(value.left, scope), bind(value.right, scope)] as const;
       const target = columns[0] ?? columns[1];
       // Collations are not modeled: a nondeterministic one equates different values.
@@ -819,7 +836,9 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       return jsonLiteralValue(value);
     }
     case "BinaryExpression": {
-      return value.operator === "||" && value.explicit === undefined
+      return value.operator === "||" &&
+        value.explicit === undefined &&
+        !declaresOperator(context.schema, value, 2)
         ? call(
             "concat",
             [value.left, value.right].map((item) => textArgument(item, context)?.value),
@@ -931,6 +950,7 @@ const comparesAsKey = (
       return (
         node.explicit === undefined &&
         Object.hasOwn(binaryPrecedence, node.operator) &&
+        !scope.some((item) => declaresOperator(item.schema, node, 2)) &&
         (node.operator !== "^" || typed({ name: "double precision" })) &&
         within(converted)
       );
