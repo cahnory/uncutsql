@@ -15,96 +15,112 @@ It changes no dialect code. It is the first step of ADR 0064's order (MSC, then 
 
 ### Report sections and owners
 
-The section list follows the MySQL 8.4 manual: the SQL Statements chapter (data definition, data manipulation, transactional and locking, replication, prepared statements, compound statements, database administration, utility statements), the Language Structure chapter, the Data Types chapter and the Functions and Operators chapter. Forms and probes are **estimates**, made from the manual's synopses before the catalog exists; MSC-07 replaces them with the counted figures, and each later roadmap's first milestone reads its own counts from the report.
+The section list follows the MySQL 8.4 manual: the SQL Statements chapter (data definition, data manipulation, transactional and locking, replication, prepared statements, compound statements, database administration, utility statements), the Language Structure chapter, the Data Types chapter and the Functions and Operators chapter. The figures below are the MSC-07 counts from `analyzeCatalog(mysqlCatalog)` and the generated report, not estimates. `Probes` counts positive probes; rejection probes are separate. `Parsed` and `Modelled` are the report's form-weighted shares: each form contributes the share of its positive probes that parse, or that replay models or refuses by design. The probe columns are raw counts. Each later roadmap's first milestone reads its own counts from the report.
 
-| Section                                               | Catalog module      | Owner | Forms (est.) |
-| ----------------------------------------------------- | ------------------- | ----- | ------------ |
-| `CREATE TABLE`                                        | `tables.ts`         | MYT   | ~25          |
-| `CREATE TABLE: column definitions`                    | `tables.ts`         | MYT   | ~30          |
-| `CREATE TABLE: constraints and indexes`               | `tables.ts`         | MYT   | ~25          |
-| `CREATE TABLE: table options`                         | `tables.ts`         | MYT   | ~35          |
-| `CREATE TABLE: partitioning`                          | `tables.ts`         | MYT   | ~25          |
-| `ALTER TABLE: columns`                                | `tables.ts`         | MYT   | ~25          |
-| `ALTER TABLE: indexes and constraints`                | `tables.ts`         | MYT   | ~20          |
-| `ALTER TABLE: options, ALGORITHM and LOCK`            | `tables.ts`         | MYT   | ~20          |
-| `ALTER TABLE: partitions`                             | `tables.ts`         | MYT   | ~20          |
-| `RENAME TABLE and DROP TABLE`                         | `tables.ts`         | MYT   | ~8           |
-| `CREATE INDEX and DROP INDEX`                         | `tables.ts`         | MYT   | ~20          |
-| `Databases`                                           | `objects.ts`        | MYO   | ~12          |
-| `Views`                                               | `objects.ts`        | MYO   | ~15          |
-| `Triggers`                                            | `objects.ts`        | MYO   | ~10          |
-| `Stored procedures and functions`                     | `objects.ts`        | MYO   | ~25          |
-| `Events`                                              | `objects.ts`        | MYO   | ~15          |
-| `Compound statements: blocks and declarations`        | `objects.ts`        | MYO   | ~15          |
-| `Compound statements: flow control and cursors`       | `objects.ts`        | MYO   | ~15          |
-| `Conditions and diagnostics`                          | `objects.ts`        | MYO   | ~12          |
-| `Tablespaces`                                         | `server-objects.ts` | MYC   | ~15          |
-| `Spatial reference systems`                           | `server-objects.ts` | MYC   | ~5           |
-| `Resource groups`                                     | `server-objects.ts` | MYC   | ~8           |
-| `Servers`                                             | `server-objects.ts` | MYC   | ~4           |
-| `Loadable functions, plugins and components`          | `server-objects.ts` | MYC   | ~8           |
-| `CREATE USER`                                         | `accounts.ts`       | MYP   | ~30          |
-| `ALTER USER`                                          | `accounts.ts`       | MYP   | ~25          |
-| `DROP USER and RENAME USER`                           | `accounts.ts`       | MYP   | ~4           |
-| `Roles`                                               | `accounts.ts`       | MYP   | ~10          |
-| `GRANT`                                               | `accounts.ts`       | MYP   | ~20          |
-| `REVOKE`                                              | `accounts.ts`       | MYP   | ~12          |
-| `SET PASSWORD`                                        | `accounts.ts`       | MYP   | ~5           |
-| `Query statements`                                    | `queries.ts`        | MYQ   | ~12          |
-| `Query: select list and modifiers`                    | `queries.ts`        | MYQ   | ~15          |
-| `Query: FROM items`                                   | `queries.ts`        | MYQ   | ~20          |
-| `Query: joins`                                        | `queries.ts`        | MYQ   | ~12          |
-| `Query: WHERE, GROUP BY, HAVING, WINDOW`              | `queries.ts`        | MYQ   | ~10          |
-| `Query: set operations`                               | `queries.ts`        | MYQ   | ~10          |
-| `Query: ORDER BY and LIMIT`                           | `queries.ts`        | MYQ   | ~8           |
-| `Query: locking clauses`                              | `queries.ts`        | MYQ   | ~8           |
-| `Query: WITH`                                         | `queries.ts`        | MYQ   | ~6           |
-| `Query: SELECT … INTO variables`                      | `queries.ts`        | MYQ   | ~4           |
-| `Optimizer hints`                                     | `queries.ts`        | MYQ   | ~40          |
-| `INSERT`                                              | `queries.ts`        | MYQ   | ~20          |
-| `REPLACE`                                             | `queries.ts`        | MYQ   | ~8           |
-| `UPDATE`                                              | `queries.ts`        | MYQ   | ~12          |
-| `DELETE`                                              | `queries.ts`        | MYQ   | ~12          |
-| `TRUNCATE`                                            | `queries.ts`        | MYQ   | ~2           |
-| `CREATE TABLE … SELECT`                               | `queries.ts`        | MYQ   | ~8           |
-| `Transactions`                                        | `session.ts`        | MYS   | ~18          |
-| `XA transactions`                                     | `session.ts`        | MYS   | ~10          |
-| `LOCK TABLES and LOCK INSTANCE`                       | `session.ts`        | MYS   | ~8           |
-| `Session: SET and USE`                                | `session.ts`        | MYS   | ~20          |
-| `Prepared statements`                                 | `session.ts`        | MYS   | ~5           |
-| `HANDLER`                                             | `session.ts`        | MYS   | ~8           |
-| `DO and CALL`                                         | `session.ts`        | MYS   | ~3           |
-| `SHOW: objects and metadata`                          | `administration.ts` | MYS   | ~25          |
-| `SHOW: server status, logs and replication`           | `administration.ts` | MYS   | ~25          |
-| `DESCRIBE, EXPLAIN and HELP`                          | `administration.ts` | MYS   | ~13          |
-| `LOAD DATA, LOAD XML and INTO OUTFILE`                | `administration.ts` | MYS   | ~18          |
-| `Table maintenance`                                   | `administration.ts` | MYS   | ~15          |
-| `Key cache`                                           | `administration.ts` | MYS   | ~4           |
-| `Server administration: FLUSH, RESET, KILL, SHUTDOWN` | `administration.ts` | MYS   | ~25          |
-| `CLONE`                                               | `administration.ts` | MYS   | ~3           |
-| `Replication: source`                                 | `administration.ts` | MYS   | ~6           |
-| `Replication: replica`                                | `administration.ts` | MYS   | ~45          |
-| `Group replication`                                   | `administration.ts` | MYS   | ~4           |
-| `ALTER INSTANCE and IMPORT TABLE`                     | `administration.ts` | MYS   | ~10          |
-| `Lexical structure`                                   | `expressions.ts`    | MYE   | ~20          |
-| `Literals`                                            | `expressions.ts`    | MYE   | ~20          |
-| `Variables in expressions`                            | `expressions.ts`    | MYE   | ~8           |
-| `Value expressions`                                   | `expressions.ts`    | MYE   | ~15          |
-| `Comparison and logical operators`                    | `expressions.ts`    | MYE   | ~25          |
-| `Arithmetic and bit operators`                        | `expressions.ts`    | MYE   | ~12          |
-| `String and pattern-matching operators`               | `expressions.ts`    | MYE   | ~10          |
-| `Casts and type conversion`                           | `expressions.ts`    | MYE   | ~15          |
-| `Special-syntax functions`                            | `expressions.ts`    | MYE   | ~35          |
-| `Aggregate and window functions`                      | `expressions.ts`    | MYE   | ~20          |
-| `Subquery and row comparisons`                        | `expressions.ts`    | MYE   | ~12          |
-| `JSON operators and JSON_TABLE`                       | `expressions.ts`    | MYE   | ~20          |
-| `Full-text search`                                    | `expressions.ts`    | MYE   | ~6           |
-| `Data types: numeric`                                 | `types.ts`          | MYE   | ~20          |
-| `Data types: date and time`                           | `types.ts`          | MYE   | ~8           |
-| `Data types: string, ENUM and SET`                    | `types.ts`          | MYE   | ~22          |
-| `Data types: spatial and JSON`                        | `types.ts`          | MYE   | ~10          |
+| Section                                               | Catalog module      | Owner | Forms   | Probes   | Rejection probes | Parsed probes | Modelled probes | Parsed    | Modelled  |
+| ----------------------------------------------------- | ------------------- | ----- | ------- | -------- | ---------------- | ------------- | --------------- | --------- | --------- |
+| `CREATE TABLE`                                        | `tables.ts`         | MYT   | 4       | 8        | 5                | 4             | 3               | 50.0%     | 37.5%     |
+| `CREATE TABLE: column definitions`                    | `tables.ts`         | MYT   | 20      | 43       | 12               | 27            | 27              | 58.3%     | 58.3%     |
+| `CREATE TABLE: constraints and indexes`               | `tables.ts`         | MYT   | 15      | 54       | 8                | 23            | 23              | 29.3%     | 29.3%     |
+| `CREATE TABLE: table options`                         | `tables.ts`         | MYT   | 30      | 63       | 4                | 6             | 6               | 7.5%      | 7.5%      |
+| `CREATE TABLE: partitioning`                          | `tables.ts`         | MYT   | 14      | 28       | 13               | 0             | 0               | 0.0%      | 0.0%      |
+| `ALTER TABLE: columns`                                | `tables.ts`         | MYT   | 9       | 24       | 6                | 14            | 14              | 53.7%     | 53.7%     |
+| `ALTER TABLE: indexes and constraints`                | `tables.ts`         | MYT   | 14      | 33       | 8                | 19            | 19              | 61.2%     | 61.2%     |
+| `ALTER TABLE: options, ALGORITHM and LOCK`            | `tables.ts`         | MYT   | 32      | 69       | 5                | 2             | 0               | 3.1%      | 0.0%      |
+| `ALTER TABLE: partitions`                             | `tables.ts`         | MYT   | 15      | 33       | 8                | 0             | 0               | 0.0%      | 0.0%      |
+| `RENAME TABLE and DROP TABLE`                         | `tables.ts`         | MYT   | 7       | 13       | 3                | 5             | 5               | 42.9%     | 42.9%     |
+| `CREATE INDEX and DROP INDEX`                         | `tables.ts`         | MYT   | 15      | 35       | 7                | 10            | 8               | 16.7%     | 13.3%     |
+| `Databases`                                           | `objects.ts`        | MYO   | 15      | 44       | 4                | 19            | 19              | 53.3%     | 53.3%     |
+| `Views`                                               | `objects.ts`        | MYO   | 12      | 43       | 7                | 8             | 7               | 29.2%     | 25.0%     |
+| `Triggers`                                            | `objects.ts`        | MYO   | 7       | 22       | 11               | 0             | 0               | 0.0%      | 0.0%      |
+| `Stored procedures and functions`                     | `objects.ts`        | MYO   | 16      | 66       | 9                | 0             | 0               | 0.0%      | 0.0%      |
+| `Events`                                              | `objects.ts`        | MYO   | 15      | 62       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `Compound statements: blocks and declarations`        | `objects.ts`        | MYO   | 9       | 27       | 7                | 0             | 0               | 0.0%      | 0.0%      |
+| `Compound statements: flow control and cursors`       | `objects.ts`        | MYO   | 13      | 35       | 8                | 0             | 0               | 0.0%      | 0.0%      |
+| `Conditions and diagnostics`                          | `objects.ts`        | MYO   | 9       | 36       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Tablespaces`                                         | `server-objects.ts` | MYC   | 22      | 40       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Spatial reference systems`                           | `server-objects.ts` | MYC   | 4       | 11       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `Resource groups`                                     | `server-objects.ts` | MYC   | 7       | 22       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Servers`                                             | `server-objects.ts` | MYC   | 3       | 8        | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `Loadable functions, plugins and components`          | `server-objects.ts` | MYC   | 12      | 24       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `CREATE USER`                                         | `accounts.ts`       | MYP   | 25      | 61       | 6                | 0             | 0               | 0.0%      | 0.0%      |
+| `ALTER USER`                                          | `accounts.ts`       | MYP   | 24      | 47       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `DROP USER and RENAME USER`                           | `accounts.ts`       | MYP   | 3       | 9        | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Roles`                                               | `accounts.ts`       | MYP   | 8       | 20       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `GRANT`                                               | `accounts.ts`       | MYP   | 10      | 42       | 10               | 0             | 0               | 0.0%      | 0.0%      |
+| `REVOKE`                                              | `accounts.ts`       | MYP   | 9       | 22       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `SET PASSWORD`                                        | `accounts.ts`       | MYP   | 4       | 8        | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query statements`                                    | `queries.ts`        | MYQ   | 6       | 16       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: select list and modifiers`                    | `queries.ts`        | MYQ   | 13      | 17       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: FROM items`                                   | `queries.ts`        | MYQ   | 12      | 40       | 7                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: joins`                                        | `queries.ts`        | MYQ   | 8       | 22       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: WHERE, GROUP BY, HAVING, WINDOW`              | `queries.ts`        | MYQ   | 7       | 14       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: set operations`                               | `queries.ts`        | MYQ   | 7       | 19       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: ORDER BY and LIMIT`                           | `queries.ts`        | MYQ   | 6       | 13       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: locking clauses`                              | `queries.ts`        | MYQ   | 8       | 15       | 5                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: WITH`                                         | `queries.ts`        | MYQ   | 9       | 12       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `Query: SELECT … INTO variables`                      | `queries.ts`        | MYQ   | 7       | 13       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `Optimizer hints`                                     | `queries.ts`        | MYQ   | 38      | 52       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `INSERT`                                              | `queries.ts`        | MYQ   | 16      | 33       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `REPLACE`                                             | `queries.ts`        | MYQ   | 10      | 16       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `UPDATE`                                              | `queries.ts`        | MYQ   | 10      | 22       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `DELETE`                                              | `queries.ts`        | MYQ   | 11      | 26       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `TRUNCATE`                                            | `queries.ts`        | MYQ   | 2       | 3        | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `CREATE TABLE … SELECT`                               | `queries.ts`        | MYQ   | 10      | 19       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `Transactions`                                        | `session.ts`        | MYS   | 12      | 46       | 14               | 0             | 0               | 0.0%      | 0.0%      |
+| `XA transactions`                                     | `session.ts`        | MYS   | 9       | 20       | 14               | 0             | 0               | 0.0%      | 0.0%      |
+| `LOCK TABLES and LOCK INSTANCE`                       | `session.ts`        | MYS   | 4       | 11       | 6                | 0             | 0               | 0.0%      | 0.0%      |
+| `Session: SET and USE`                                | `session.ts`        | MYS   | 12      | 46       | 8                | 0             | 0               | 0.0%      | 0.0%      |
+| `Prepared statements`                                 | `session.ts`        | MYS   | 5       | 11       | 5                | 0             | 0               | 0.0%      | 0.0%      |
+| `HANDLER`                                             | `session.ts`        | MYS   | 5       | 24       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `DO and CALL`                                         | `session.ts`        | MYS   | 3       | 11       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `SHOW: objects and metadata`                          | `administration.ts` | MYS   | 25      | 86       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `SHOW: server status, logs and replication`           | `administration.ts` | MYS   | 18      | 54       | 5                | 0             | 0               | 0.0%      | 0.0%      |
+| `DESCRIBE, EXPLAIN and HELP`                          | `administration.ts` | MYS   | 7       | 34       | 6                | 0             | 0               | 0.0%      | 0.0%      |
+| `LOAD DATA, LOAD XML and INTO OUTFILE`                | `administration.ts` | MYS   | 6       | 41       | 3                | 0             | 0               | 0.0%      | 0.0%      |
+| `Table maintenance`                                   | `administration.ts` | MYS   | 8       | 39       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Key cache`                                           | `administration.ts` | MYS   | 2       | 9        | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Server administration: FLUSH, RESET, KILL, SHUTDOWN` | `administration.ts` | MYS   | 15      | 41       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `CLONE`                                               | `administration.ts` | MYS   | 2       | 6        | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Replication: source`                                 | `administration.ts` | MYS   | 7       | 56       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Replication: replica`                                | `administration.ts` | MYS   | 5       | 25       | 4                | 0             | 0               | 0.0%      | 0.0%      |
+| `Group replication`                                   | `administration.ts` | MYS   | 2       | 5        | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `ALTER INSTANCE and IMPORT TABLE`                     | `administration.ts` | MYS   | 7       | 13       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Lexical structure`                                   | `expressions.ts`    | MYE   | 13      | 23       | 8                | 17            | 16              | 79.5%     | 71.8%     |
+| `Literals`                                            | `expressions.ts`    | MYE   | 21      | 44       | 6                | 20            | 20              | 47.6%     | 47.6%     |
+| `Variables in expressions`                            | `expressions.ts`    | MYE   | 6       | 12       | 2                | 0             | 0               | 0.0%      | 0.0%      |
+| `Value expressions`                                   | `expressions.ts`    | MYE   | 7       | 19       | 0                | 19            | 19              | 100.0%    | 100.0%    |
+| `Comparison and logical operators`                    | `expressions.ts`    | MYE   | 19      | 29       | 2                | 26            | 26              | 92.1%     | 92.1%     |
+| `Arithmetic and bit operators`                        | `expressions.ts`    | MYE   | 13      | 15       | 0                | 9             | 9               | 53.8%     | 53.8%     |
+| `String and pattern-matching operators`               | `expressions.ts`    | MYE   | 8       | 9        | 0                | 4             | 4               | 37.5%     | 37.5%     |
+| `Casts and type conversion`                           | `expressions.ts`    | MYE   | 20      | 38       | 3                | 22            | 22              | 62.0%     | 62.0%     |
+| `Special-syntax functions`                            | `expressions.ts`    | MYE   | 25      | 86       | 5                | 62            | 62              | 64.9%     | 64.9%     |
+| `Aggregate and window functions`                      | `expressions.ts`    | MYE   | 19      | 52       | 2                | 23            | 23              | 34.2%     | 34.2%     |
+| `Subquery and row comparisons`                        | `expressions.ts`    | MYE   | 12      | 19       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `JSON operators and JSON_TABLE`                       | `expressions.ts`    | MYE   | 10      | 19       | 1                | 0             | 0               | 0.0%      | 0.0%      |
+| `Full-text search`                                    | `expressions.ts`    | MYE   | 5       | 10       | 0                | 0             | 0               | 0.0%      | 0.0%      |
+| `Data types: numeric`                                 | `types.ts`          | MYE   | 22      | 38       | 3                | 23            | 23              | 68.2%     | 68.2%     |
+| `Data types: date and time`                           | `types.ts`          | MYE   | 9       | 12       | 4                | 11            | 11              | 88.9%     | 88.9%     |
+| `Data types: string, ENUM and SET`                    | `types.ts`          | MYE   | 23      | 40       | 5                | 27            | 25              | 69.6%     | 65.2%     |
+| `Data types: spatial and JSON`                        | `types.ts`          | MYE   | 10      | 11       | 1                | 1             | 1               | 10.0%     | 10.0%     |
+| **All**                                               | —                   | —     | **978** | **2458** | **325**          | **401**       | **392**         | **18.6%** | **18.1%** |
 
-Estimated total: about 1 270 forms and 2 700 probes (about two probes a form, as in the PostgreSQL catalog), plus rejection probes. Per owner, about: MYT 250 forms, MYO 120, MYC 40, MYP 105, MYQ 210, MYS 265, MYE 280. MYF owns no section: it gives MySQL the capabilities the others rely on (ADR 0064 Decision 6).
+The first report has 166 covered forms, 31 partial and 781 missing. Of its 2 458 positive probes, 401 parse and 392 are modelled; none is refused by design or not modelled yet, 3 are blocked by setup and 6 are defects, and 2 057 do not parse. It refuses 289 of the 325 rejection probes; 36 are accepted and listed in the report.
+
+| Owner   | Sections | Forms   | Probes   | Rejection probes | Parsed probes | Modelled probes | Parsed    | Modelled  | Defects | Accepted rejection probes |
+| ------- | -------- | ------- | -------- | ---------------- | ------------- | --------------- | --------- | --------- | ------- | ------------------------- |
+| MYC     | 5        | 48      | 105      | 6                | 0             | 0               | 0.0%      | 0.0%      | 0       | 0                         |
+| MYE     | 17       | 242     | 476      | 43               | 264           | 261             | 53.7%     | 52.9%     | 3       | 7                         |
+| MYO     | 8        | 96      | 335      | 52               | 27            | 26              | 12.0%     | 11.5%     | 0       | 4                         |
+| MYP     | 7        | 83      | 209      | 21               | 0             | 0               | 0.0%      | 0.0%      | 0       | 0                         |
+| MYQ     | 17       | 180     | 352      | 46               | 0             | 0               | 0.0%      | 0.0%      | 0       | 0                         |
+| MYS     | 19       | 154     | 578      | 78               | 0             | 0               | 0.0%      | 0.0%      | 0       | 0                         |
+| MYT     | 11       | 175     | 403      | 79               | 110           | 105             | 23.0%     | 21.8%     | 3       | 25                        |
+| **All** | **84**   | **978** | **2458** | **325**          | **401**       | **392**         | **18.6%** | **18.1%** | **6**   | **36**                    |
+
+MYF owns no section: it gives MySQL the capabilities the others rely on (ADR 0064 Decision 6). Owner percentages use the same form weighting over that owner's sections, not the raw probe ratio.
+
+**First measurement versus the estimate.** Parsed is **18.6%**, above the roughly 10–15% expected before the catalog existed; Modelled is **18.1%**, slightly below Parsed as expected. The estimate also assumed about 1 270 forms, whereas the catalog counts 978. Of the 181.68 parsed form-equivalents, MYE contributes 129.97, or 13.29 percentage points of the 978-form total; MYT contributes 40.22 (4.11 points) and MYO 11.50 (1.18 points). MYE alone parses 53.7% of its 242 forms (124 covered and 13 partial), including `Value expressions` at 100.0%, `Comparison and logical operators` at 92.1%, `Data types: date and time` at 88.9% and `Lexical structure` at 79.5%. The existing expression and type parsing measured inside `CREATE VIEW` and `CREATE TABLE` therefore weighs more in the real catalog than the rough code-size estimate allowed. The zero-coverage expectation holds elsewhere: every MYQ, MYC, MYP and MYS section is at 0.0%, and within MYO only `Databases` and `Views` have parsed probes.
 
 Where the sections draw lines:
 
@@ -164,7 +180,7 @@ Decided 2026-12-18 (Claude, open to the user's review):
 | MSC-04 | Catalog       | MSC-02     | Catalog: queries, data statements and schema objects (MYQ, MYO modules)  | High            | ✅ Done |
 | MSC-05 | Catalog       | MSC-02     | Catalog: server objects, accounts, operational (MYC, MYP, MYS modules)   | High            | ✅ Done |
 | MSC-06 | Harness       | MSC-03..05 | Whole-catalog native proof, rejection probes, digest, native time budget | Medium          | ✅ Done |
-| MSC-07 | Harness       | MSC-06     | `docs/syntax-coverage/mysql.md` with Parsed and Modelled, counted owners | Low–medium      | ⬜ Todo |
+| MSC-07 | Harness       | MSC-06     | `docs/syntax-coverage/mysql.md` with Parsed and Modelled, counted owners | Low–medium      | ✅ Done |
 | MSC-08 | Harness / all | MSC-07     | `--check` and tests, documentation, README link, release                 | Low             | ⬜ Todo |
 
 ```mermaid
@@ -178,7 +194,8 @@ flowchart TD
     C7 --> C8[MSC-08 Check, tests, docs, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5,C6 done
+    class C1,C2,C3,C4,C5,C6,C7 done
+    class C8 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -293,10 +310,23 @@ Close-out: `report.ts` now validates `mysqlCatalog` with `catalogProblems` befor
 
 Reuses `renderReport` unchanged: the MySQL report has the PostgreSQL report's layout, summary and per-section Parsed and Modelled columns, defects, not-modelled and blocked-by-setup lists, and rejection probes (ADR 0055 Decision 3).
 
-- [ ] `report.ts` adds `mysqlCatalog` to `catalogs`; `pnpm coverage:syntax` writes `docs/syntax-coverage/mysql.md` ("MySQL 8.4 syntax coverage", "The probes were checked on MySQL 8.4.13.1…").
-- [ ] Replace the estimates of [Report sections and owners](#report-sections-and-owners) with the counted forms and probes, and the parsed and modelled figures per section, as `postgresql-operational.md`'s scope table does. Check the first measurement against [what was expected](#what-the-first-measurement-is-expected-to-show); a large gap is explained here.
-- [ ] List the model defects the first report shows, grouped by owning roadmap, in this roadmap's status for MSC-07, so MYF and the area roadmaps start from them.
-- [ ] Time budget: `pnpm coverage:syntax --check`, three runs, within the MSC-01 budget; record the median in `DEVELOPMENT.md`.
+- [x] `report.ts` adds `mysqlCatalog` to `catalogs`; `pnpm coverage:syntax` writes `docs/syntax-coverage/mysql.md` ("MySQL 8.4 syntax coverage", "The probes were checked on MySQL 8.4.13.1…").
+- [x] Replace the estimates of [Report sections and owners](#report-sections-and-owners) with the counted forms and probes, and the parsed and modelled figures per section, as `postgresql-operational.md`'s scope table does. Check the first measurement against [what was expected](#what-the-first-measurement-is-expected-to-show); a large gap is explained here.
+- [x] List the model defects the first report shows, grouped by owning roadmap, in this roadmap's status for MSC-07, so MYF and the area roadmaps start from them.
+- [x] Time budget: `pnpm coverage:syntax --check`, three runs, within the MSC-01 budget; record the median in `DEVELOPMENT.md`.
+
+Close-out: `report.ts` registers `mysqlCatalog` and the generated report has the required title, native sentence and Parsed/Modelled tables for all 84 sections. The counted section and owner tables above replace the estimates and distinguish raw probe counts from form-weighted shares; the 18.6% Parsed result versus the 10–15% estimate is explained above. The named `postgresql-operational.md` scope table is not present on this branch, so the replacement follows the same counted scope-table purpose and the area roadmaps' table style. Three `pnpm coverage:syntax --check` runs took 2.447 s, 2.351 s and 2.502 s; the 2.447 s median is recorded in `DEVELOPMENT.md`, within the 4 s budget. Node 24 format, lint and types pass; the app suite with `UNCUTSQL_MYSQL=off` passes 56 tests and skips 12; the final coverage check, nine-module assembly order, catalog problems, exact/whitespace duplicate and MySQL 8.4 reference audits pass. The catalog digest remains `c8f5d5892dfe66d344bd50331caca1ad4392ecc1dfaf8bc92cfce48d1ffa7442`; scoped fallow is clean and full fallow exits 0 with only the two pre-existing stale suppressions at `libs/codec/src/model.ts:43` and `:114`. SQLite and PostgreSQL reports and the MySQL native record stay byte-identical. No catalog or native-harness behavior changed, so the MSC-06 native proof remains current and no native rerun was needed. Independent review approved the result with no findings.
+
+**First-report hand-over.** MSC-07 records these outcomes but does not fix them (ADR 0055 Decision 1). The six model defects are grouped by the roadmap that owns the form:
+
+- **MYT — 3 defects.**
+  - `CREATE TABLE`, form `CREATE TABLE tbl_name (create_definition, ...)`: `CREATE TABLE cov_db.cov_ct (a INT)` gets `UndeclaredNamespace` because no earlier `CREATE DATABASE` declares `cov_db`. The native harness creates `cov_db` before every probe, but static replay does not yet declare it. MYT owns the form; MYF-03 owns the shared managed-database, qualified-name dependency and seeded-external context needed by the fix.
+  - `ALTER TABLE: options, ALGORITHM and LOCK`, form `ALTER TABLE ... [DEFAULT] CHARACTER SET [=] charset_name [COLLATE [=] collation_name]`: `ALTER TABLE cov_t CHARACTER SET=utf8mb4` and `ALTER TABLE cov_t DEFAULT CHARACTER SET utf8mb4 COLLATE=utf8mb4_bin` get `IncompatibleChange`: column `b` has no known CHARACTER SET and must be redefined in the same statement. This is the local default-charset alteration in `libs/mysql/src/model/alterations.ts`; MYT owns it.
+- **MYE — 3 defects.**
+  - `Lexical structure`, form `Reserved word after a qualifier period`: `CREATE TABLE cov_db.interval (a INT);` gets the same `UndeclaredNamespace` and has the same MYF-03 shared-context dependency; MYE owns the lexical form.
+  - `Data types: string, ENUM and SET`, form `CHARACTER SET binary`: `CREATE TABLE cov_t (c VARCHAR(10) CHARACTER SET binary);` and `CREATE TABLE cov_t (c TEXT CHARACTER SET binary);` get `InvalidDataType` and are told to use BINARY, VARBINARY or BLOB. ADR 0068 Decision 6.4 explicitly assigns their decoding to MYE.
+
+No other roadmap owns a model defect. Two further probes are blocked by setup in MYT's `CREATE INDEX and DROP INDEX`: their setup creates a MEMORY table, which the dialect does not parse yet. One probe in MYO's `Views` is blocked by its `CREATE TEMPORARY TABLE` setup; MYT owns that setup form and MYO owns the view probe. The report also lists 36 accepted rejection probes, owned by MYT (25), MYE (7) and MYO (4); they are parse coverage work for those roadmaps, not model defects.
 
 **Acceptance:** the committed MySQL report shows both columns for every section; the section table here carries the counted figures; the run is within budget.
 **Depends on:** MSC-06

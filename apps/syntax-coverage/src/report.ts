@@ -79,8 +79,7 @@ const { values } = parseArgs({
   },
 });
 
-const catalogs = [sqliteCatalog, postgresqlCatalog];
-// MSC-07 adds mysqlCatalog to the report catalogs above.
+const catalogs = [sqliteCatalog, postgresqlCatalog, mysqlCatalog];
 const nativeCatalogs = [postgresqlCatalog, mysqlCatalog];
 const problems = [sqliteCatalog, postgresqlCatalog, mysqlCatalog].flatMap((catalog) =>
   catalogProblems(catalog).map((problem) => `${catalog.dialect}: ${problem}`),
