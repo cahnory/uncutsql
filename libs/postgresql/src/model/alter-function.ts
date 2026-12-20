@@ -33,6 +33,7 @@ import {
 import type { Properties } from "./functions.ts";
 import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
+import { followFunction } from "./operator-family-members.ts";
 import {
   builtinOperatorNamed,
   isOperatorFunction,
@@ -350,6 +351,11 @@ const followStored = (
         return next;
       },
     );
+  }
+  if (move !== undefined && state.operatorFamilies !== undefined) {
+    // The support functions of families and classes run the overload by OID.
+    const { families } = { families: state.operatorFamilies };
+    commits.push(() => followFunction(families, move.from, move.to));
   }
   if (move !== undefined && state.transforms !== undefined) {
     const { from, to } = move;

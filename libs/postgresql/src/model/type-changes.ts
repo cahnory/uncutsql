@@ -1,10 +1,19 @@
 // `DROP TYPE` and the `ALTER TYPE` renames over the structure that the statements before them give
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
-import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSchema,
@@ -24,6 +33,8 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { dropLooseMembers, removeClass } from "./operator-family-members.ts";
+import { storageKey, typeKey } from "./operator-family-writing.ts";
 import { removeOperator } from "./operators.ts";
 import { policyParts } from "./policies.ts";
 import {
@@ -79,6 +90,11 @@ export type TypeUser =
   | { readonly key: string; readonly kind: "function" }
   | { readonly cast: string; readonly kind: "cast" }
   | { readonly kind: "operator"; readonly operator: string }
+  | {
+      readonly class: DatabaseOperatorClass;
+      readonly family: DatabaseOperatorFamily;
+      readonly kind: "operatorClass";
+    }
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "policy"; readonly policy: DatabasePolicy }
   | { readonly kind: "rule"; readonly rule: DatabaseRule }
@@ -184,6 +200,17 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       { kind: "operator", operator: key },
     ];
   }
+  for (const family of state.operatorFamilies?.values() ?? []) {
+    // A class uses its input and storage types; the members of a family alone go with a type.
+    for (const item of family.classes ?? []) {
+      const where = item.identity.schema === "public" ? "" : `${item.identity.schema}.`;
+      yield [
+        `operator class ${where}${item.identity.name} for access method ${family.method}`,
+        [{ type: item.definition[typeKey] }, { type: item.definition[storageKey] }],
+        { class: item, family, kind: "operatorClass" },
+      ];
+    }
+  }
   for (const transform of state.transforms?.values() ?? []) {
     yield [transformText(transform), transform.type, { kind: "transform", transform }];
   }
@@ -247,6 +274,10 @@ export const dropTypes = (
   const transforms: DatabaseTransform[] = [];
   const operators = new Set<string>();
   const casts = new Set<string>();
+  const classes: {
+    readonly class: DatabaseOperatorClass;
+    readonly family: DatabaseOperatorFamily;
+  }[] = [];
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -282,6 +313,9 @@ export const dropTypes = (
       } else if (owner?.kind === "operator") {
         // The engine drops the operator that has the type as an operand.
         operators.add(owner.operator);
+      } else if (owner?.kind === "operatorClass") {
+        // The engine drops the class with its members; the members of the family alone stay.
+        classes.push(owner);
       } else if (owner?.kind === "transform") {
         // The engine drops the transform, and the routines that use it.
         transforms.push(owner.transform);
@@ -308,6 +342,14 @@ export const dropTypes = (
       operators.forEach((key) => removeOperator(state.operators!, key));
     }
     casts.forEach((key) => state.casts?.delete(key));
+    for (const { class: item, family } of classes) {
+      removeClass(
+        state.operatorFamilies,
+        state.accessMethods ?? new Map(),
+        operatorFamilyKey(family),
+        item.identity,
+      );
+    }
     for (const transform of transforms) {
       state.transforms?.delete(transformId(transform.type, transform.language));
       for (const fn of transformUsers(state.functions.values(), transform)) {
@@ -358,6 +400,13 @@ export const dropTypes = (
       }
     }
   }
+  // A member of a family alone goes with the types it names, with or without `cascade`.
+  const names = (member: { readonly left?: unknown; readonly right?: unknown }) =>
+    keys.some((key) => usesType(member.left, key) || usesType(member.right, key));
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    function: names,
+    operator: names,
+  });
   for (const key of keys) {
     state.enums.delete(key);
     state.types.delete(key);
@@ -396,6 +445,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
       },
       functions: [...state.functions.values()],
       ...(state.casts === undefined ? {} : { casts: [...state.casts.values()] }),
+      operatorFamilies: [...(state.operatorFamilies?.values() ?? [])],
       policies: [...(state.policies?.values() ?? [])],
       rules: [...(state.rules?.values() ?? [])],
       statistics: [...(state.statistics?.values() ?? [])],
@@ -414,6 +464,14 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     const renamed = model.casts ?? [];
     state.casts.clear();
     renamed.forEach((item) => state.casts!.set(castKey(item), item));
+  }
+  if (state.operatorFamilies !== undefined) {
+    // The types of the members and classes follow; the families keep their keys.
+    const familyKeys = [...state.operatorFamilies.keys()];
+    refill(
+      state.operatorFamilies,
+      (model.operatorFamilies ?? []).map((family, at) => [familyKeys[at]!, family]),
+    );
   }
   if (state.rules !== undefined) {
     const ruleKeys = [...state.rules.keys()];

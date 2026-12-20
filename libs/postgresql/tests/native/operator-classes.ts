@@ -46,6 +46,27 @@ const loose = `${fam} ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 < (int,
 const gistFam = "CREATE OPERATOR FAMILY f USING gist;";
 const gistLoose = `${gistFam} ALTER OPERATOR FAMILY f USING gist ADD OPERATOR 1 << (point, point);`;
 
+const cmp = "CREATE FUNCTION cmp(int, int) RETURNS int LANGUAGE sql AS 'select 0';";
+const lt = `CREATE FUNCTION lt(int, int) RETURNS bool LANGUAGE sql AS 'select true';
+  CREATE OPERATOR <<< (LEFTARG = int, RIGHTARG = int, FUNCTION = lt);`;
+const withFunction = `${cmp} ${opc("OPERATOR 1 <, FUNCTION 1 cmp(int, int)")};`;
+const withOperator = `${lt} ${opc("OPERATOR 1 <<<")};`;
+const looseFunction = `${cmp} ${fam} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (int, int) cmp(int, int);`;
+const looseOperator = `${lt} ${fam} ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 <<< (int, int);`;
+const enumClass = "CREATE TYPE t AS ENUM ('a');";
+const enumMember = `${enumClass} CREATE OPERATOR CLASS c DEFAULT FOR TYPE t USING btree AS OPERATOR 1 = (anyenum, anyenum), FUNCTION 1 (t, t) btint4cmp(int, int);`;
+const storageType = `${enumClass} CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 1 <<, STORAGE t;`;
+const inSchema =
+  "CREATE SCHEMA s; CREATE OPERATOR FAMILY s.f USING btree; CREATE OPERATOR CLASS s.c FOR TYPE int USING btree AS OPERATOR 1 <;";
+const method =
+  "CREATE ACCESS METHOD am TYPE INDEX HANDLER bthandler; CREATE OPERATOR FAMILY f USING am; CREATE OPERATOR CLASS c FOR TYPE int USING am AS OPERATOR 1 <;";
+const sortFamily =
+  "CREATE OPERATOR FAMILY s USING btree; CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 15 <-> (point, point) FOR ORDER BY s;";
+
+const citextClass =
+  "CREATE EXTENSION citext; CREATE OPERATOR CLASS c FOR TYPE citext USING btree AS FUNCTION 1 citext_cmp(citext, citext);";
+const citextLoose = `CREATE EXTENSION citext; ${fam} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (int, int) citext_cmp(citext, citext);`;
+
 const cases: readonly Case[] = [
   // Accepted.
   { sql: opc("OPERATOR 1 <") },
@@ -412,6 +433,87 @@ const cases: readonly Case[] = [
     ],
     sql: "DROP OPERATOR FAMILY gist_int4_ops USING gist",
   },
+  // What other statements do to classes and families (Decision 2.6): a class owns the members it
+  // creates for its own type, and the other members of a family go with what they name.
+  {
+    before: withFunction,
+    code: "DependentObject",
+    ours: "operator class c for access method btree depends on function",
+    refused: [
+      "2BP01",
+      "cannot drop function cmp(integer,integer) because other objects depend on it. operator class c for access method btree depends on function cmp(integer,integer)",
+    ],
+    sql: "DROP FUNCTION cmp(int, int)",
+  },
+  { before: withFunction, sql: "DROP FUNCTION cmp(int, int) CASCADE" },
+  { before: looseFunction, sql: "DROP FUNCTION cmp(int, int)" },
+  { before: looseFunction, sql: "DROP FUNCTION cmp(int, int) CASCADE" },
+  {
+    before: withOperator,
+    code: "DependentObject",
+    ours: "operator class c for access method btree depends on operator",
+    refused: [
+      "2BP01",
+      "cannot drop operator <<<(integer,integer) because other objects depend on it. operator class c for access method btree depends on operator <<<(integer,integer)",
+    ],
+    sql: "DROP OPERATOR <<< (int, int)",
+  },
+  { before: withOperator, sql: "DROP OPERATOR <<< (int, int) CASCADE" },
+  { before: looseOperator, sql: "DROP OPERATOR <<< (int, int)" },
+  { before: looseOperator, sql: "DROP OPERATOR <<< (int, int) CASCADE" },
+  { before: sortFamily, sql: "DROP OPERATOR FAMILY s USING btree" },
+  { before: sortFamily, sql: "DROP OPERATOR FAMILY s USING btree CASCADE" },
+  {
+    before: enumMember,
+    code: "DependentObject",
+    ours: "operator class c for access method btree depends on type",
+    refused: [
+      "2BP01",
+      "cannot drop type t because other objects depend on it. operator class c for access method btree depends on type t",
+    ],
+    sql: "DROP TYPE t",
+  },
+  { before: enumMember, sql: "DROP TYPE t CASCADE" },
+  {
+    before: storageType,
+    code: "DependentObject",
+    ours: "operator class c for access method gist depends on type",
+    refused: [
+      "2BP01",
+      "cannot drop type t because other objects depend on it. operator class c for access method gist depends on type t",
+    ],
+    sql: "DROP TYPE t",
+  },
+  { before: storageType, sql: "DROP TYPE t CASCADE" },
+  {
+    before: `${enumClass} ${fam} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (t, t) btint4cmp(int, int);`,
+    sql: "DROP TYPE t",
+  },
+  {
+    before: inSchema,
+    code: "DependentObject",
+    ours: "operator family s.f for access method btree depends on schema s",
+    refused: [
+      "2BP01",
+      "cannot drop schema s because other objects depend on it. operator family s.f for access method btree depends on schema s",
+    ],
+    sql: "DROP SCHEMA s",
+  },
+  { before: inSchema, sql: "DROP SCHEMA s CASCADE" },
+  { before: method, sql: "DROP ACCESS METHOD am" },
+  { before: method, sql: "DROP ACCESS METHOD am CASCADE" },
+  {
+    before: citextClass,
+    code: "DependentObject",
+    ours: "operator class c for access method btree",
+    refused: [
+      "2BP01",
+      "cannot drop extension citext because other objects depend on it. operator class c for access method btree depends on",
+    ],
+    sql: "DROP EXTENSION citext",
+  },
+  { before: citextClass, sql: "DROP EXTENSION citext CASCADE" },
+  { before: citextLoose, sql: "DROP EXTENSION citext" },
   // PostgreSQL accepts the changes of built-in and extension objects: a stated limit.
   {
     code: "UndeclaredOperatorClass",
@@ -449,6 +551,30 @@ const cases: readonly Case[] = [
 ];
 
 const sequences: readonly string[] = [
+  // What other statements leave of classes, families and members.
+  `${withFunction} DROP FUNCTION cmp(int, int) CASCADE`,
+  `${cmp} ${fam} ${opc("OPERATOR 1 <, FUNCTION 1 cmp(int, int)", "btree", "int", "f")}; ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 < (int, bigint); DROP FUNCTION cmp(int, int) CASCADE`,
+  `${withOperator} DROP OPERATOR <<< (int, int) CASCADE`,
+  `${withOperator} DROP FUNCTION lt(int, int) CASCADE`,
+  `${looseFunction} DROP FUNCTION cmp(int, int)`,
+  `${looseOperator} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (int, int) btint4cmp; DROP OPERATOR <<< (int, int)`,
+  `${fam} ${opc("OPERATOR 1 <, OPERATOR 1 < (int, bigint), FUNCTION 1 btint4cmp(int, int), FUNCTION 1 (int, bigint) btint48cmp(int, bigint)", "btree", "int", "f")}; DROP OPERATOR CLASS c USING btree`,
+  `${opc("OPERATOR 1 << FOR SEARCH, FUNCTION 1 gist_point_consistent(internal, point, smallint, oid, internal)", "gist", "point")}; DROP OPERATOR CLASS c USING gist`,
+  `${sortFamily} DROP OPERATOR FAMILY s USING btree`,
+  `${sortFamily} DROP OPERATOR FAMILY s USING btree CASCADE`,
+  `${enumMember} DROP TYPE t CASCADE`,
+  `${storageType} DROP TYPE t CASCADE`,
+  `${enumClass} ${fam} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (t, t) btint4cmp(int, int); DROP TYPE t`,
+  `${inSchema} DROP SCHEMA s CASCADE`,
+  `CREATE SCHEMA s; ${fam} CREATE OPERATOR CLASS s.c FOR TYPE int USING btree FAMILY f AS OPERATOR 1 <, OPERATOR 1 < (int, bigint); DROP SCHEMA s CASCADE`,
+  `${method} DROP ACCESS METHOD am`,
+  `${enumMember} ALTER TYPE t RENAME TO u`,
+  `${withFunction} ALTER FUNCTION cmp(int, int) RENAME TO cmp2`,
+  `CREATE SCHEMA s; ${withFunction} ALTER FUNCTION cmp(int, int) SET SCHEMA s`,
+  `CREATE SCHEMA s; ${withOperator} ALTER OPERATOR <<< (int, int) SET SCHEMA s`,
+  `${inSchema} ALTER SCHEMA s RENAME TO r`,
+  `${citextClass} DROP EXTENSION citext CASCADE`,
+  `${citextLoose} DROP EXTENSION citext`,
   opc(
     "OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 btint4cmp(int, int)",
   ),

@@ -5,6 +5,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DocumentDependencies, SchemaKey, SchemaNeed, TableIdentity } from "@uncutsql/core";
 
 import type { CreateRangeType } from "./codecs/create-type.ts";
+import type { ClassItem } from "./codecs/operator-class.ts";
 import type { OperandType } from "./codecs/operator.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
@@ -124,6 +125,31 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
     const needSchema = (name: string | undefined) => {
       if (name !== undefined && name !== defaultNamespace) {
         need("schema", name, `schema ${name}`);
+      }
+    };
+    // The operators and sort families the members of a class or family name (ADR 0073 Decision 2.6).
+    const needMembers = (items: readonly ClassItem[], classType: OperandType | undefined) => {
+      for (const item of items) {
+        if (item.kind !== "operator") {
+          continue;
+        }
+        needSchema(item.operator.schema);
+        const left = item.types?.[0] ?? classType;
+        if (left !== undefined) {
+          need(
+            "operator",
+            operatorSchemaKey(item.operator, left, item.types?.[1] ?? left),
+            `operator ${item.operator.name}`,
+          );
+        }
+        if (item.orderBy !== undefined) {
+          needSchema(item.orderBy.schema);
+          need(
+            "operatorFamily",
+            familySchemaKey({ ...item.orderBy, method: "btree" }),
+            `operator family ${item.orderBy.name}`,
+          );
+        }
       }
     };
     const declare = (kind: Kind, key: string) => {
@@ -287,8 +313,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               `operator family ${current.family.name}`,
             );
           }
+          needMembers(current.items, current.type);
           break;
         case "AlterOperatorFamilyAdd":
+          needSchema(current.schema);
+          needMembers(current.items, undefined);
+          need("operatorFamily", familySchemaKey(current), `operator family ${current.name}`);
+          break;
         case "AlterOperatorFamilyDrop":
         case "AlterOperatorFamilyOwner":
         case "AlterOperatorFamilyRename":

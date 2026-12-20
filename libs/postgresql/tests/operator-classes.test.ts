@@ -304,3 +304,221 @@ test("built-in and extension classes and families are no objects of a schema fil
     "operator family gist_int4_ops is provided by extension btree_gist, which no schema file declares",
   );
 });
+
+// What other statements do to families and classes (ADR 0073 Decision 2.6, PGC-04-4). The engine's
+// messages and the catalog rows left are compared in `native/operator-classes.ts`.
+const cmp = "CREATE FUNCTION cmp(integer, integer) RETURNS integer LANGUAGE sql AS 'SELECT 0';";
+const lt = `CREATE FUNCTION lt(integer, integer) RETURNS boolean LANGUAGE sql AS 'SELECT true';
+  CREATE OPERATOR <<< (LEFTARG = integer, RIGHTARG = integer, FUNCTION = lt);`;
+const names = (sql: string) =>
+  (model(sql).operatorFamilies ?? []).map((family) => [
+    family.identity.name,
+    (family.classes ?? []).map((item) => item.identity.name),
+  ]);
+const members = (sql: string, key: "postgresql:functions" | "postgresql:operators") =>
+  (model(sql).operatorFamilies ?? []).flatMap((family) =>
+    [family.definition, ...(family.classes ?? []).map((item) => item.definition)].flatMap(
+      (definition) => (definition[key] as readonly unknown[] | undefined) ?? [],
+    ),
+  ).length;
+
+test("a member function of a class refuses DROP FUNCTION, and CASCADE drops the class", () => {
+  const setup = `${cmp} CREATE OPERATOR FAMILY f USING btree;
+    CREATE OPERATOR CLASS c FOR TYPE integer USING btree FAMILY f AS OPERATOR 1 <, FUNCTION 1 cmp(integer, integer);`;
+  refused(
+    `${setup} DROP FUNCTION cmp(integer, integer)`,
+    "DependentObject",
+    "operator class c for access method btree depends on function",
+  );
+  assert.deepEqual(names(`${setup} DROP FUNCTION cmp(integer, integer) CASCADE`), [["f", []]]);
+  assert.equal(
+    members(`${setup} DROP FUNCTION cmp(integer, integer) CASCADE`, "postgresql:operators"),
+    0,
+  );
+});
+
+test("a member operator of a class refuses DROP OPERATOR, and CASCADE drops the class", () => {
+  const setup = `${lt} CREATE OPERATOR CLASS c FOR TYPE integer USING btree AS OPERATOR 1 <<<;`;
+  refused(
+    `${setup} DROP OPERATOR <<< (integer, integer)`,
+    "DependentObject",
+    "operator class c for access method btree depends on operator",
+  );
+  assert.deepEqual(names(`${setup} DROP OPERATOR <<< (integer, integer) CASCADE`), [["c", []]]);
+  // A function that the operator runs goes with the operator and its class.
+  assert.deepEqual(names(`${setup} DROP FUNCTION lt(integer, integer) CASCADE`), [["c", []]]);
+});
+
+test("a member of a family alone goes with its function or operator, with or without CASCADE", () => {
+  const loose = `${cmp} ${lt} CREATE OPERATOR FAMILY f USING btree;
+    ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 <<< (integer, integer), FUNCTION 1 (integer, integer) cmp(integer, integer);`;
+  assert.equal(members(loose, "postgresql:operators"), 1);
+  for (const drop of [
+    "DROP FUNCTION cmp(integer, integer)",
+    "DROP FUNCTION cmp(integer, integer) CASCADE",
+  ]) {
+    assert.equal(members(`${loose} ${drop}`, "postgresql:functions"), 0, drop);
+    assert.equal(members(`${loose} ${drop}`, "postgresql:operators"), 1, drop);
+  }
+  for (const drop of [
+    "DROP OPERATOR <<< (integer, integer)",
+    "DROP OPERATOR <<< (integer, integer) CASCADE",
+  ]) {
+    assert.equal(members(`${loose} ${drop}`, "postgresql:operators"), 0, drop);
+    assert.equal(members(`${loose} ${drop}`, "postgresql:functions"), 1, drop);
+  }
+  // A cross-type member of a class and the operators of a GiST class are members of the family.
+  const cross = `${cmp} CREATE OPERATOR CLASS c FOR TYPE integer USING btree AS OPERATOR 1 <, FUNCTION 1 (integer, bigint) cmp(integer, integer);`;
+  accepted(`${cross} DROP FUNCTION cmp(integer, integer)`);
+  assert.equal(members(`${cross} DROP FUNCTION cmp(integer, integer)`, "postgresql:functions"), 0);
+  assert.equal(
+    members(
+      `${lt} CREATE OPERATOR CLASS c FOR TYPE integer USING gist AS OPERATOR 1 <<<; DROP OPERATOR <<< (integer, integer)`,
+      "postgresql:operators",
+    ),
+    0,
+  );
+});
+
+test("DROP OPERATOR CLASS leaves the members of the family alone in the family", () => {
+  const sql =
+    "CREATE OPERATOR FAMILY f USING btree; CREATE OPERATOR CLASS c FOR TYPE integer USING btree FAMILY f AS OPERATOR 1 <, OPERATOR 1 < (integer, bigint); DROP OPERATOR CLASS c USING btree;";
+  assert.deepEqual(names(sql), [["f", []]]);
+  assert.equal(members(sql, "postgresql:operators"), 1);
+});
+
+test("a sort family goes with DROP OPERATOR FAMILY, and its members with it", () => {
+  const setup = `CREATE OPERATOR FAMILY s USING btree;
+    CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 15 <-> (point, point) FOR ORDER BY s;`;
+  assert.equal(members(setup, "postgresql:operators"), 1);
+  const dropped = `${setup} DROP OPERATOR FAMILY s USING btree`;
+  accepted(dropped);
+  assert.deepEqual(names(dropped), [["c", ["c"]]]);
+  assert.equal(members(dropped, "postgresql:operators"), 0);
+  assert.equal(members(`${dropped} CASCADE`, "postgresql:operators"), 0);
+});
+
+test("a type refuses DROP TYPE while a class has it, and CASCADE drops the class", () => {
+  const input =
+    "CREATE TYPE t AS ENUM ('a'); CREATE OPERATOR CLASS c FOR TYPE t USING btree AS OPERATOR 1 =(anyenum, anyenum);";
+  refused(
+    `${input} DROP TYPE t`,
+    "DependentObject",
+    "operator class c for access method btree depends on type",
+  );
+  assert.deepEqual(names(`${input} DROP TYPE t CASCADE`), [["c", []]]);
+  const storage =
+    "CREATE TYPE t AS ENUM ('a'); CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 1 <<, STORAGE t;";
+  refused(
+    `${storage} DROP TYPE t`,
+    "DependentObject",
+    "operator class c for access method gist depends on type",
+  );
+  assert.deepEqual(names(`${storage} DROP TYPE t CASCADE`), [["c", []]]);
+  // The members of a family alone that name the type go with it.
+  const loose =
+    "CREATE TYPE t AS ENUM ('a'); CREATE OPERATOR FAMILY f USING btree; ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (t, t) btint4cmp(integer, integer);";
+  assert.equal(members(loose, "postgresql:functions"), 1);
+  assert.equal(members(`${loose} DROP TYPE t`, "postgresql:functions"), 0);
+});
+
+test("ALTER TYPE and ALTER FUNCTION carry the families and classes", () => {
+  const enumClass =
+    "CREATE SCHEMA s; CREATE TYPE t AS ENUM ('a'); CREATE OPERATOR CLASS c FOR TYPE t USING btree AS OPERATOR 1 =(anyenum, anyenum), FUNCTION 1 (t, t) btint4cmp(integer, integer);";
+  for (const change of ["ALTER TYPE t RENAME TO u", "ALTER TYPE t SET SCHEMA s"]) {
+    const [family] = model(`${enumClass} ${change}`).operatorFamilies ?? [];
+    const [item] = family?.classes ?? [];
+    const type = item?.definition["postgresql:type"] as { name: string; schema?: string };
+    assert.equal(type.name, change.includes("RENAME") ? "u" : "t", change);
+    assert.equal(type.schema, change.includes("SET SCHEMA") ? "s" : "public", change);
+  }
+  const fn = `CREATE SCHEMA s; ${cmp} CREATE OPERATOR CLASS c FOR TYPE integer USING btree AS OPERATOR 1 <, FUNCTION 1 cmp(integer, integer);`;
+  for (const [change, name, schema] of [
+    ["ALTER FUNCTION cmp(integer, integer) RENAME TO cmp2", "cmp2", "public"],
+    ["ALTER FUNCTION cmp(integer, integer) SET SCHEMA s", "cmp", "s"],
+  ] as const) {
+    const [family] = model(`${fn} ${change}`).operatorFamilies ?? [];
+    const [item] = family?.classes ?? [];
+    const [member] = (item?.definition["postgresql:functions"] ?? []) as readonly {
+      function: { name: string; schema: string };
+    }[];
+    assert.deepEqual([member?.function.name, member?.function.schema], [name, schema], change);
+    // The renamed function is still the one the class depends on.
+    refused(
+      `${fn} ${change}; DROP FUNCTION ${schema}.${name}(integer, integer)`,
+      "DependentObject",
+      "operator class c for access method btree depends on function",
+    );
+  }
+  const op = `CREATE SCHEMA s; ${lt} CREATE OPERATOR CLASS c FOR TYPE integer USING btree AS OPERATOR 1 <<<;
+    ALTER OPERATOR <<< (integer, integer) SET SCHEMA s;`;
+  const [family] = model(op).operatorFamilies ?? [];
+  const [item] = family?.classes ?? [];
+  const [member] = (item?.definition["postgresql:operators"] ?? []) as readonly {
+    operator: { schema: string };
+  }[];
+  assert.equal(member?.operator.schema, "s");
+});
+
+test("a declared index method takes its families and classes with it", () => {
+  const setup =
+    "CREATE ACCESS METHOD am TYPE INDEX HANDLER bthandler; CREATE OPERATOR FAMILY f USING am; CREATE OPERATOR CLASS c FOR TYPE integer USING am AS OPERATOR 1 <;";
+  assert.equal((model(setup).operatorFamilies ?? []).length, 2);
+  for (const drop of ["DROP ACCESS METHOD am", "DROP ACCESS METHOD am CASCADE"]) {
+    accepted(`${setup} ${drop}`);
+    assert.equal(model(`${setup} ${drop}`).operatorFamilies, undefined, drop);
+  }
+});
+
+test("a schema refuses DROP SCHEMA while it holds a family or class, and CASCADE drops them", () => {
+  const setup =
+    "CREATE SCHEMA s; CREATE OPERATOR FAMILY s.f USING btree; CREATE OPERATOR CLASS s.c FOR TYPE integer USING btree AS OPERATOR 1 <;";
+  refused(
+    `${setup} DROP SCHEMA s`,
+    "DependentObject",
+    "operator family s.f for access method btree depends on schema s",
+  );
+  assert.equal(model(`${setup} DROP SCHEMA s CASCADE`).operatorFamilies, undefined);
+  // A class of another schema goes with its schema; the members of the family alone stay.
+  const apart =
+    "CREATE SCHEMA s; CREATE OPERATOR FAMILY f USING btree; CREATE OPERATOR CLASS s.c FOR TYPE integer USING btree FAMILY f AS OPERATOR 1 <, OPERATOR 1 < (integer, bigint);";
+  refused(
+    `${apart} DROP SCHEMA s`,
+    "DependentObject",
+    "operator class s.c for access method btree depends on schema s",
+  );
+  assert.deepEqual(names(`${apart} DROP SCHEMA s CASCADE`), [["f", []]]);
+  assert.equal(members(`${apart} DROP SCHEMA s CASCADE`, "postgresql:operators"), 1);
+});
+
+test("ALTER SCHEMA … RENAME requalifies families, classes and what they name", () => {
+  const sql = `CREATE SCHEMA s; CREATE FUNCTION s.cmp(integer, integer) RETURNS integer LANGUAGE sql AS 'SELECT 0';
+    CREATE OPERATOR FAMILY s.sort USING btree;
+    CREATE OPERATOR FAMILY s.f USING gist;
+    ALTER OPERATOR FAMILY s.f USING gist ADD OPERATOR 15 <-> (point, point) FOR ORDER BY s.sort;
+    CREATE OPERATOR CLASS s.c FOR TYPE integer USING btree AS OPERATOR 1 <, FUNCTION 1 s.cmp(integer, integer);
+    ALTER SCHEMA s RENAME TO r;`;
+  const found = model(sql).operatorFamilies ?? [];
+  assert.deepEqual(
+    found.map((family) => [family.identity.schema, family.identity.name]),
+    [
+      ["r", "c"],
+      ["r", "f"],
+      ["r", "sort"],
+    ],
+  );
+  const text = JSON.stringify(found);
+  assert.ok(!text.includes('"s"'), text);
+  refused(`${sql} DROP FUNCTION r.cmp(integer, integer)`, "DependentObject", "operator class r.c");
+});
+
+test("a catalog extension's function or type used by a member refuses DROP EXTENSION", () => {
+  const setup =
+    "CREATE EXTENSION citext; CREATE OPERATOR CLASS c FOR TYPE citext USING btree AS FUNCTION 1 citext_cmp(citext, citext);";
+  refused(
+    `${setup} DROP EXTENSION citext`,
+    "DependentObject",
+    "operator class c for access method btree",
+  );
+  assert.deepEqual(names(`${setup} DROP EXTENSION citext CASCADE`), [["c", []]]);
+});

@@ -226,3 +226,25 @@ test("a schema created with its element is ordered before a document altering th
   assert.ok(Result.isSuccess(order));
   assert.deepEqual(order.success, [1, 0]);
 });
+
+test("a class and a family need the operators and sort families their members name", () => {
+  assert.deepEqual(
+    needed(
+      "CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 15 <-> (point, point) FOR ORDER BY sort;",
+    ).map(([item, text]) => [item.kind, text]),
+    [
+      ["operator", "operator <->"],
+      ["operatorFamily", "operator family sort"],
+    ],
+  );
+  assert.deepEqual(
+    needed("ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 s.<<< (int, int);").map(
+      ([item, text]) => [item.kind, text],
+    ),
+    [
+      ["schema", "schema s"],
+      ["operator", "operator <<<"],
+      ["operatorFamily", "operator family f"],
+    ],
+  );
+});

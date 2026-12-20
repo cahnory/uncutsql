@@ -11,6 +11,7 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
   DatabaseCast,
   DatabaseColumn,
   DatabaseConversion,
@@ -20,6 +21,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseOperator,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabaseRule,
   DatabaseSequence,
@@ -103,6 +105,12 @@ import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } fr
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
+import {
+  dropLooseMembers,
+  isMemberFunction,
+  isMemberOperator,
+  removeClass,
+} from "./operator-family-members.ts";
 import { operatorDescription, operatorOperands, removeOperator } from "./operators.ts";
 import {
   cloneFamily,
@@ -166,6 +174,8 @@ import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
 export interface Structure {
+  /** The declared access methods, by name, for what the members of a class belong to. */
+  readonly accessMethods?: ReadonlyMap<string, DatabaseAccessMethod>;
   /** The casts, by `castKey` (ADR 0073 Decision 5.1). */
   readonly casts?: Map<string, DatabaseCast>;
   /** By slot, as `resolveComment` writes them. */
@@ -183,6 +193,8 @@ export interface Structure {
   readonly externalTables: readonly DatabaseTable[];
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  /** The operator families with their classes, by `operatorFamilyKey` (ADR 0073 Decision 4). */
+  readonly operatorFamilies?: Map<string, DatabaseOperatorFamily>;
   /** The operators, by `operatorKey` (ADR 0073 Decision 3). */
   readonly operators?: Map<string, DatabaseOperator>;
   /** The policies, by `policyKey` (ADR 0061 Decision 12). */
@@ -1551,6 +1563,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "operator":
       return `operator ${dependent.identity.name}`;
+    case "operator class":
+      return `operator class ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name} for access method ${dependent.method}`;
     case "partition key":
       return `the partition key of table ${of}`;
     case "transform":
@@ -1662,6 +1676,16 @@ const removeCaller = (
             new Map([[caller.operator!, describedOperator(state.operators.get(caller.operator!))]]),
             true,
           );
+    case "operator class": {
+      // The class goes with its members; the members of the family alone stay.
+      removeClass(
+        state.operatorFamilies,
+        state.accessMethods ?? new Map(),
+        caller.family!,
+        caller.identity,
+      );
+      return undefined;
+    }
     case "transform": {
       // The routines that use the transform go with it.
       const found = state.transforms?.get(caller.transform!);
@@ -1716,12 +1740,14 @@ const removeCaller = (
 
 /** The structure as the model the dependents are found in. */
 const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFunction> }) => ({
+  accessMethods: [...(state.accessMethods?.values() ?? [])],
   casts: [...(state.casts?.values() ?? [])],
   conversions: [...(state.conversions?.values() ?? [])],
   domains: [...(state.domains?.values() ?? [])],
   eventTriggers: [...(state.eventTriggers?.values() ?? [])],
   functions: [...state.functions.values()],
   namespaces: [],
+  operatorFamilies: [...(state.operatorFamilies?.values() ?? [])],
   operators: [...(state.operators?.values() ?? [])],
   policies: [...(state.policies?.values() ?? [])],
   rules: [...(state.rules?.values() ?? [])],
@@ -1793,6 +1819,11 @@ export const dropOperators = (
       }
     }
   }
+  // A member of a family alone goes with its operator, with or without `cascade`.
+  const gone = [...keys].flatMap((key) => operators.get(key) ?? []);
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    operator: (member) => gone.some((item) => isMemberOperator(item, member)),
+  });
   keys.forEach((key) => removeOperator(operators, key));
   return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
 };
@@ -1858,6 +1889,11 @@ export const dropFunctions = (
       }
     }
   }
+  // A member of a family alone goes with its function, with or without `cascade`.
+  const gone = [...targets.keys()].flatMap((key) => state.functions.get(key) ?? []);
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    function: (member) => gone.some((fn) => isMemberFunction(fn, member.function)),
+  });
   targets.forEach((_, key) => state.functions.delete(key));
   moveComments(state, (kind, owner, name) =>
     kind === "function" && targets.has(owner) ? undefined : slot(kind, owner, name),

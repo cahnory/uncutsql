@@ -1,7 +1,14 @@
 // `ALTER EXTENSION … UPDATE`, `SET SCHEMA` and `DROP EXTENSION` (ADR 0036 slice S5-5, ADR 0061
 // Decision 13), and what uses an extension: its types, functions, index access methods and operator
 // classes (ADR 0026).
-import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseExtension,
   DatabaseFunction,
@@ -48,6 +55,9 @@ import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
 import { viewExtensions } from "./materialized-views.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
+import { classesOwning, dropLooseMembers, removeClass } from "./operator-family-members.ts";
+import type { OwnedUse } from "./operator-family-members.ts";
+import type { ModelFunctionMember, ModelOperatorMember } from "./operator-family-writing.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { typeUsers } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
@@ -324,6 +334,33 @@ const languageUsers = (
   );
 };
 
+/**
+ * What the members of operator families and classes name of the extension: its functions, its
+ * operators, its families as sort families and its types.
+ */
+const memberTests = (state: ExtensionStructure, provision: Provision) => {
+  const { entry, schema } = provision;
+  const typed = (member: { readonly left?: unknown; readonly right?: unknown }) =>
+    isTypeOf(provision, member.left) || isTypeOf(provision, member.right);
+  return {
+    function: (member: ModelFunctionMember) =>
+      typed(member) ||
+      isCallOf(state, provision, {
+        arguments: member.function.arguments,
+        name: member.function.name,
+        schema: member.function.schema,
+      }),
+    operator: (member: ModelOperatorMember) =>
+      typed(member) ||
+      (member.operator.schema === schema &&
+        entry.operators.some((item) => item.name === member.operator.name)) ||
+      (member.orderFamily?.schema === schema &&
+        entry.operatorFamilies.some(
+          (item) => item.method === "btree" && item.name === member.orderFamily?.name,
+        )),
+  };
+};
+
 /** The first object that uses the extension, as messages write it. */
 const userOf = (
   state: ExtensionStructure,
@@ -361,6 +398,14 @@ const userOf = (
       return user;
     }
   }
+  const [owning] = classesOwning(
+    state.operatorFamilies?.values(),
+    state.accessMethods ?? new Map(),
+    memberTests(state, provision),
+  );
+  if (owning !== undefined) {
+    return `operator class ${owning.class.identity.schema}.${owning.class.identity.name} for access method ${owning.family.method}`;
+  }
   for (const [what, functions] of [
     ["function", [...state.functions.values()]],
     ["external function", state.declaredExternalFunctions],
@@ -375,6 +420,7 @@ const userOf = (
 
 /** What `DROP EXTENSION … CASCADE` drops besides the extension, found before anything changes. */
 interface Dependents {
+  readonly classes: readonly OwnedUse[];
   readonly columns: readonly { readonly column: string; readonly table: string }[];
   readonly functions: ReadonlyMap<string, string>;
   readonly indexes: readonly TableIdentity[];
@@ -398,6 +444,7 @@ const dependentsOf = (
 ): Dependents | Refusal => {
   const entry = extensionByName(extension.name);
   const found = {
+    classes: [] as OwnedUse[],
     columns: [] as { column: string; table: string }[],
     functions: new Map<string, string>(),
     indexes: [...indexes],
@@ -425,6 +472,13 @@ const dependentsOf = (
     }
   }
   const dropped = new Set(found.indexes.map((identity) => label(identity)));
+  for (const use of classesOwning(
+    state.operatorFamilies?.values(),
+    state.accessMethods ?? new Map(),
+    memberTests(state, provision),
+  )) {
+    found.classes.push(use);
+  }
   for (const [user, value, owner] of typeUsers(state)) {
     if (user.startsWith("index ") && dropped.has(user.slice("index ".length))) {
       continue;
@@ -440,6 +494,8 @@ const dependentsOf = (
       found.columns.push(owner);
     } else if (owner?.kind === "function") {
       found.functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
+    } else if (owner?.kind === "operatorClass") {
+      found.classes.push(owner);
     } else if (owner?.kind === "view") {
       found.views.push(owner.key);
     } else if (owner?.kind === "policy") {
@@ -501,6 +557,7 @@ const dropOne = (
   };
   const user = userOf(without, extension, dropping);
   let dependents: Dependents = {
+    classes: [],
     columns: [],
     functions: new Map(),
     indexes: plain,
@@ -526,6 +583,14 @@ const dropOne = (
       );
     }
     dependents = found;
+  }
+  for (const { class: item, family } of dependents.classes) {
+    removeClass(
+      state.operatorFamilies,
+      state.accessMethods ?? new Map(),
+      operatorFamilyKey(family),
+      item.identity,
+    );
   }
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
@@ -569,6 +634,15 @@ const dropOne = (
     if (viewDrop !== undefined) {
       return viewDrop;
     }
+  }
+  // A member of a family alone goes with what it names of the extension (`AUTO`, checked natively).
+  const entry = extensionByName(name);
+  if (entry !== undefined) {
+    dropLooseMembers(
+      state.operatorFamilies,
+      state.accessMethods ?? new Map(),
+      memberTests(state, { entry, schema: extensionSchema(extension) }),
+    );
   }
   for (let at = state.extensions.length - 1; at >= 0; at -= 1) {
     if (state.extensions[at]!.name === name) {

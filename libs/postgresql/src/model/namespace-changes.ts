@@ -1,6 +1,7 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
 import {
   functionKey,
+  operatorFamilyKey,
   operatorKey,
   policyKey,
   ruleKey,
@@ -11,13 +12,16 @@ import type {
   DatabaseCollation,
   DatabaseExtension,
   DatabaseNamespace,
+  DatabaseOperatorFamily,
   TableIdentity,
 } from "@uncutsql/core";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import {
   bodyReadersOf,
+  describedOperator,
   dropFunctions,
+  dropOperators,
   dropTables,
   moveComments,
   moveTable,
@@ -34,7 +38,7 @@ import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
-import { removeOperator } from "./operators.ts";
+import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -81,6 +85,21 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.operators?.values() ?? []) {
     yield named("operator", item.identity);
+  }
+  for (const family of state.operatorFamilies?.values() ?? []) {
+    yield [
+      `operator family ${family.identity.schema}.${family.identity.name} for access method ${family.method}`,
+      family.identity.schema,
+    ];
+    // A class in the schema of its family depends on the family, which PostgreSQL reports.
+    for (const item of family.classes ?? []) {
+      if (item.identity.schema !== family.identity.schema) {
+        yield [
+          `operator class ${item.identity.schema}.${item.identity.name} for access method ${family.method}`,
+          item.identity.schema,
+        ];
+      }
+    }
   }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
@@ -129,8 +148,34 @@ const dropHeld = (
   if (state.conversions !== undefined) {
     keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
   }
+  // The families and classes of the schemas go with the members that name them as a sort family.
+  const methods = state.accessMethods ?? new Map();
+  for (const [key, family] of state.operatorFamilies ?? []) {
+    if (schemas.has(family.identity.schema!)) {
+      state.operatorFamilies!.delete(key);
+      withoutSortFamily(state.operatorFamilies!, methods, family);
+      continue;
+    }
+    const kept = (family.classes ?? []).reduce<DatabaseOperatorFamily>(
+      (current, item) =>
+        schemas.has(item.identity.schema!) ? withoutClass(current, item, methods) : current,
+      family,
+    );
+    state.operatorFamilies!.set(key, kept);
+  }
   if (state.operators !== undefined) {
-    keysIn(state.operators, schemas).forEach((key) => removeOperator(state.operators!, key));
+    const gone = keysIn(state.operators, schemas);
+    const refused =
+      gone.length === 0
+        ? undefined
+        : dropOperators(
+            state,
+            new Map(gone.map((key) => [key, describedOperator(state.operators!.get(key))])),
+            true,
+          );
+    if (refused !== undefined) {
+      return refused;
+    }
   }
   for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
     const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
@@ -352,6 +397,12 @@ const moveResidents = (
     rekey(state.operators, (_key, item) => {
       const next = value(item);
       return [operatorKey(next), next];
+    });
+  }
+  if (state.operatorFamilies !== undefined) {
+    rekey(state.operatorFamilies, (_key, item) => {
+      const next = value(item);
+      return [operatorFamilyKey(next), next];
     });
   }
   rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);

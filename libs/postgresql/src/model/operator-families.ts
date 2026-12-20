@@ -21,6 +21,7 @@ import type { ExtensionScope } from "./extensions/types.ts";
 import type { CallScope } from "./function-calls.ts";
 import { defaultNamespace, ownerOption, relationIdentity } from "./identity.ts";
 import { isOperatorClassOf, operatorClasses } from "./operator-classes.ts";
+import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
 import {
   classDefaultKey,
   functionsKey,
@@ -1057,16 +1058,17 @@ export const dropOperatorClass = (
   }
   const out = new Map(scope.families);
   if (isFamily) {
-    out.delete(operatorFamilyKey(found.value as DatabaseOperatorFamily));
+    // The members that name the family as their sort family go with it (`AUTO`, checked natively).
+    const dropped = found.value as DatabaseOperatorFamily;
+    out.delete(operatorFamilyKey(dropped));
+    withoutSortFamily(out, scope.methods.accessMethods, dropped);
   } else {
+    // The members of the family alone stay in it, as PostgreSQL leaves them.
     const { class: dropped, family } = found.value as {
       class: DatabaseOperatorClass;
       family: DatabaseOperatorFamily;
     };
-    out.set(operatorFamilyKey(family), {
-      ...family,
-      classes: (family.classes ?? []).filter((item) => item !== dropped),
-    });
+    out.set(operatorFamilyKey(family), withoutClass(family, dropped, scope.methods.accessMethods));
   }
   return { families: out };
 };

@@ -535,6 +535,7 @@ import {
   dropOperatorClass,
 } from "./model/operator-families.ts";
 import type { FamilyScope, Outcome } from "./model/operator-families.ts";
+import { followOperator } from "./model/operator-family-members.ts";
 import {
   operatorFamilyStatements,
   orderOperatorFamilies,
@@ -2452,9 +2453,7 @@ const replayWalk = (
     // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
     const operators = new Map<string, DatabaseOperator>(from?.operators);
     // Declared operator families by `operatorFamilyKey`, with their classes (ADR 0073 Decision 4).
-    let operatorFamilies: ReadonlyMap<string, DatabaseOperatorFamily> = new Map(
-      from?.operatorFamilies,
-    );
+    const operatorFamilies = new Map<string, DatabaseOperatorFamily>(from?.operatorFamilies);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -8334,6 +8333,7 @@ const replayWalk = (
           return;
         }
         followers.commit();
+        followOperator(operatorFamilies, found, statement.target);
         moveOperator(operators, key, statement.target);
         return;
       }
@@ -8456,7 +8456,8 @@ const replayWalk = (
     });
     const settleFamilies = (statement: Statement, outcome: Outcome) => {
       if ("families" in outcome) {
-        operatorFamilies = outcome.families;
+        operatorFamilies.clear();
+        outcome.families.forEach((family, key) => operatorFamilies.set(key, family));
       } else if ("problem" in outcome) {
         report(statementIdentity(statement), outcome.problem.code, outcome.problem.message);
       }
@@ -11535,6 +11536,7 @@ const replayWalk = (
       },
     );
     const structure: TypeStructure = {
+      accessMethods,
       casts,
       comments,
       conversions,
@@ -11547,6 +11549,7 @@ const replayWalk = (
       externalTables: documentTables,
       functions,
       indexes,
+      operatorFamilies,
       operators,
       policies,
       relations,

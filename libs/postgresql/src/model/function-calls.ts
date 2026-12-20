@@ -1,6 +1,6 @@
 import { Result } from "effect";
 
-import { functionKey, operatorKey, tableKey } from "@uncutsql/core";
+import { functionKey, operatorFamilyKey, operatorKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseCast,
   DatabaseEventTrigger,
@@ -44,6 +44,8 @@ import {
   sqlBody,
 } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
+import { classesOwning, isMemberFunction, isMemberOperator } from "./operator-family-members.ts";
+import type { OwnedUse } from "./operator-family-members.ts";
 import { isOperatorFunction, operatorFunctions, visibleOperators } from "./operators.ts";
 import { policyParts } from "./policies.ts";
 import { transformId, transformText } from "./routine-transforms.ts";
@@ -800,6 +802,7 @@ export type FunctionDependentKind =
   | "domain default"
   | "event trigger"
   | "operator"
+  | "operator class"
   | "partition key"
   | "function argument default"
   | "function body"
@@ -828,6 +831,8 @@ export interface FunctionDependent {
   readonly conversion?: string;
   /** The name of an event trigger, which `identity` names too. */
   readonly eventTrigger?: string;
+  /** The key of the family (`operatorFamilyKey`) of an `operator class`. */
+  readonly family?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
   /** The table, view, domain or function that holds the reference; the target of a trigger. */
@@ -835,6 +840,8 @@ export interface FunctionDependent {
   /** The name of an index. */
   readonly index?: string;
   readonly kind: FunctionDependentKind;
+  /** The access method of an `operator class`. */
+  readonly method?: string;
   /** What a `rule` is on, as messages write it. */
   readonly on?: "table" | "view";
   /** The key of an operator (`operatorKey`), which `identity` names. */
@@ -1057,6 +1064,18 @@ export const calledOperatorKeys = (
   return keys;
 };
 
+/** The declared index methods of the model, by name. */
+const accessMethodsOf = (model: DatabaseSchema) =>
+  new Map((model.accessMethods ?? []).map((method) => [method.name, method]));
+
+/** The dependent an operator class is, for the function or operator its members use. */
+const classDependent = ({ class: item, family }: OwnedUse): FunctionDependent => ({
+  family: operatorFamilyKey(family),
+  identity: item.identity,
+  kind: "operator class",
+  method: family.method,
+});
+
 /**
  * The objects that use each declared operator, by operator key: the stored expressions of
  * {@link storedExpressions}, whose operator uses reach every declared operator of their name and
@@ -1072,6 +1091,14 @@ export const operatorDependents = (
       result.set(key, [...(result.get(key) ?? []), dependent]);
     }
   });
+  for (const item of operators) {
+    for (const use of classesOwning(model.operatorFamilies, accessMethodsOf(model), {
+      operator: (member) => isMemberOperator(item, member),
+    })) {
+      const key = operatorKey(item);
+      result.set(key, [...(result.get(key) ?? []), classDependent(use)]);
+    }
+  }
   return result;
 };
 
@@ -1198,6 +1225,14 @@ export const functionDependents = (
         identity: { name: castText(item.source, item.target) },
         kind: "cast",
       });
+    }
+  }
+  for (const fn of functions) {
+    // A class owns the support functions it creates, with the class's input type on both sides.
+    for (const use of classesOwning(model.operatorFamilies, accessMethodsOf(model), {
+      function: (member) => isMemberFunction(fn, member.function),
+    })) {
+      addKeys([functionKey(fn)], classDependent(use));
     }
   }
   for (const item of model.operators ?? []) {

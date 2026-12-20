@@ -326,6 +326,24 @@ export const dropAccessMethodDependents = (
   method: DatabaseAccessMethod,
   cascade: boolean,
 ): Refusal | undefined => {
+  const refused = dropDependents(state, method, cascade);
+  if (refused === undefined) {
+    // Its operator families go with it, and their classes and members, with or without `cascade`:
+    // a family depends on its access method with `AUTO` (checked natively).
+    for (const [key, family] of state.operatorFamilies ?? []) {
+      if (family.method === method.name) {
+        state.operatorFamilies?.delete(key);
+      }
+    }
+  }
+  return refused;
+};
+
+const dropDependents = (
+  state: Structure,
+  method: DatabaseAccessMethod,
+  cascade: boolean,
+): Refusal | undefined => {
   const found = dependentsOf(state, method.name, method.kind);
   const first = firstDependent(state, found, method.name);
   if (first === undefined) {
