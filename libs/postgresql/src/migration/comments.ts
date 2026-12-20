@@ -1,5 +1,5 @@
 // Phase 12c of ADR 0029 Decision 3: the `COMMENT ON` statements of a migration.
-import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, textSearchTargetKind, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseDomain,
@@ -14,7 +14,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { TypeName } from "../codecs/type-name.ts";
-import { defaultComment, functionComments } from "../model/comments.ts";
+import { defaultComment, functionComments, textSearchCommentKind } from "../model/comments.ts";
 import { domainChecks, notNullOf } from "../model/domains.ts";
 import { typeSyntax, typeValue } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
@@ -120,6 +120,11 @@ const commentSlots = (phase: CommentPhase) => {
       case "operatorFamily":
       case "operatorClass":
         return slot(target.kind, resolvedTableKey(target.identity), target.method);
+      case "textSearchConfiguration":
+      case "textSearchDictionary":
+      case "textSearchParser":
+      case "textSearchTemplate":
+        return slot(target.kind, resolvedTableKey(target.identity));
       case "policy":
       case "rule":
         return slot(target.kind, resolvedTableKey(target.target), target.name);
@@ -664,6 +669,17 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
         kind: "CAST",
         source: typeSyntax(item.source) as TypeName,
         target: typeSyntax(item.target) as TypeName,
+      }),
+    );
+  }
+  for (const item of after.textSearch ?? []) {
+    write(
+      slot(textSearchTargetKind[item.kind], resolvedTableKey(item.identity)),
+      item.comment,
+      () => ({
+        kind: textSearchCommentKind[item.kind],
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
       }),
     );
   }

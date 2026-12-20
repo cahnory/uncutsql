@@ -26,6 +26,10 @@ export {
   statisticsKey,
   statisticsObjects,
   tableKey,
+  textSearchKey,
+  textSearchLabel,
+  textSearchObjects,
+  textSearchTargetKind,
   transformObjects,
   triggerKey,
 } from "./model.ts";
@@ -60,6 +64,7 @@ export type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,

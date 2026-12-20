@@ -296,6 +296,25 @@ the method and the class identity. `operatorFamilyLabel` and `operatorClassLabel
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedOperatorFamily`).
 
+### Text search
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.textSearch` holds `DatabaseTextSearchObject { kind, identity, definition, comment? }`,
+where `kind` is `parser`, `template`, `dictionary` or `configuration`. Absent and `[]` are the same
+value. `textSearchKey` is the kind and the identity; `textSearchLabel` is `text search <kind> s.name`.
+
+- `validateDatabase`: `DuplicateTextSearchParser`, `DuplicateTextSearchTemplate`,
+  `DuplicateTextSearchDictionary` and `DuplicateTextSearchConfiguration`, worded `text search <kind>
+  "<name>" already exists in schema "<schema>"`.
+- `diffDatabases` pairs by key and compares definitions: `TextSearchObjectAdded`,
+  `TextSearchObjectRemoved` and `TextSearchObjectChanged`. Comments: `CommentTarget` `{ kind:
+  "textSearchParser" | "textSearchTemplate" | "textSearchDictionary" | "textSearchConfiguration",
+  identity }` (`textSearchTargetKind` maps a kind to its target), labelled `text search <kind> <label>`.
+- Procedures: `CreateTextSearchObject`, `DropTextSearchObject` and `AlterTextSearchObject`;
+  `planDownMigration` swaps them. `textSearchObjects(...models)` lists each object once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedTextSearch`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

@@ -840,6 +840,14 @@ export const functionComments = (fn: DatabaseFunction): readonly CommentOn[] => 
  * event triggers, collations, domains and the constraints of domains. They follow every statement
  * that creates one of these objects.
  */
+/** The `COMMENT ON` kind of each text search kind. */
+export const textSearchCommentKind = {
+  configuration: "TEXT SEARCH CONFIGURATION",
+  dictionary: "TEXT SEARCH DICTIONARY",
+  parser: "TEXT SEARCH PARSER",
+  template: "TEXT SEARCH TEMPLATE",
+} as const;
+
 export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
   const list = <T>(items: readonly T[] | undefined): readonly T[] =>
     Array.isArray(items) ? items : [];
@@ -913,6 +921,13 @@ export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
         kind: "CONVERSION",
         name: item.name,
         schema: item.identity.schema!,
+      })),
+    ),
+    ...list(model.textSearch).flatMap((item) =>
+      commentStatements(item.comment, () => ({
+        kind: textSearchCommentKind[item.kind],
+        name: item.identity.name,
+        ...(item.identity.schema === undefined ? {} : { schema: item.identity.schema }),
       })),
     ),
     ...list(model.operators).flatMap((item) =>

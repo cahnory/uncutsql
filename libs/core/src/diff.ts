@@ -19,6 +19,8 @@ import {
   schemaValueEqual,
   statisticsKey,
   tableKey,
+  textSearchKey,
+  textSearchTargetKind,
   transformKey,
   triggerKey,
 } from "./model.ts";
@@ -47,6 +49,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
@@ -534,6 +537,18 @@ export type OperatorClassChange =
       readonly family: { readonly identity: TableIdentity; readonly method: string };
     };
 
+/** A text search object is compared by kind and identity, then by definition. */
+export type TextSearchObjectChange =
+  | {
+      readonly _tag: "TextSearchObjectAdded" | "TextSearchObjectRemoved";
+      readonly textSearch: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "TextSearchObjectChanged";
+      readonly after: DatabaseTextSearchObject;
+      readonly before: DatabaseTextSearchObject;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -604,6 +619,7 @@ export interface DatabaseDiff {
     | CastChange
     | OperatorFamilyChange
     | OperatorClassChange
+    | TextSearchObjectChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -628,6 +644,11 @@ const operatorDescription = (operator: DatabaseOperator) => ({
 });
 
 const castDescription = (cast: DatabaseCast) => ({ source: cast.source, target: cast.target });
+
+const textSearchDescription = (item: DatabaseTextSearchObject) => ({
+  identity: item.identity,
+  kind: item.kind,
+});
 
 const operatorFamilyDescription = (
   family: Pick<DatabaseOperatorFamily, "identity" | "method">,
@@ -686,38 +707,43 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                                           ? { name: change.accessMethod.name }
                                           : "conversion" in change
                                             ? change.conversion.identity
-                                            : "operator" in change
-                                              ? operatorDescription(change.operator)
-                                              : "cast" in change
-                                                ? castDescription(change.cast)
-                                                : "operatorClass" in change
-                                                  ? operatorClassDescription(
-                                                      change.family,
-                                                      change.operatorClass,
-                                                    )
-                                                  : "before" in change && "family" in change
-                                                    ? operatorClassDescription(
-                                                        change.family,
-                                                        change.after,
-                                                      )
-                                                    : "family" in change
-                                                      ? operatorFamilyDescription(change.family)
-                                                      : "right" in change.after
-                                                        ? operatorDescription(change.after)
-                                                        : "source" in change.after
-                                                          ? castDescription(change.after)
-                                                          : "method" in change.after
-                                                            ? operatorFamilyDescription(
-                                                                change.after,
-                                                              )
-                                                            : "language" in change.after
-                                                              ? {
-                                                                  language: change.after.language,
-                                                                  type: change.after.type,
-                                                                }
-                                                              : "identity" in change.after
-                                                                ? change.after.identity
-                                                                : { name: change.after.name };
+                                            : "textSearch" in change
+                                              ? textSearchDescription(change.textSearch)
+                                              : change._tag === "TextSearchObjectChanged"
+                                                ? textSearchDescription(change.after)
+                                                : "operator" in change
+                                                  ? operatorDescription(change.operator)
+                                                  : "cast" in change
+                                                    ? castDescription(change.cast)
+                                                    : "operatorClass" in change
+                                                      ? operatorClassDescription(
+                                                          change.family,
+                                                          change.operatorClass,
+                                                        )
+                                                      : "before" in change && "family" in change
+                                                        ? operatorClassDescription(
+                                                            change.family,
+                                                            change.after,
+                                                          )
+                                                        : "family" in change
+                                                          ? operatorFamilyDescription(change.family)
+                                                          : "right" in change.after
+                                                            ? operatorDescription(change.after)
+                                                            : "source" in change.after
+                                                              ? castDescription(change.after)
+                                                              : "method" in change.after
+                                                                ? operatorFamilyDescription(
+                                                                    change.after,
+                                                                  )
+                                                                : "language" in change.after
+                                                                  ? {
+                                                                      language:
+                                                                        change.after.language,
+                                                                      type: change.after.type,
+                                                                    }
+                                                                  : "identity" in change.after
+                                                                    ? change.after.identity
+                                                                    : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -1119,6 +1145,19 @@ export const validateDatabase = (
       }
       classes.add(classId);
     }
+  }
+  const textSearch = new Set<string>();
+  for (const item of database.textSearch ?? []) {
+    const id = textSearchKey(item);
+    if (textSearch.has(id)) {
+      diagnostics.push({
+        code: duplicateTextSearchCode[item.kind],
+        message: `text search ${item.kind} "${item.identity.name}" already exists in schema "${item.identity.schema ?? ""}"`,
+        side,
+        table: item.identity,
+      });
+    }
+    textSearch.add(id);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1929,6 +1968,41 @@ const diffOperators = (
   ];
 };
 
+/** `validateDatabase` code of a duplicate text search object, by kind. */
+const duplicateTextSearchCode = {
+  configuration: "DuplicateTextSearchConfiguration",
+  dictionary: "DuplicateTextSearchDictionary",
+  parser: "DuplicateTextSearchParser",
+  template: "DuplicateTextSearchTemplate",
+} as const;
+
+/** Text search objects are compared by kind and identity, then by definition. */
+const diffTextSearch = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly TextSearchObjectChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.textSearch,
+    after.textSearch,
+    textSearchKey,
+  );
+  return [
+    ...removed.map((textSearch): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectRemoved",
+      textSearch,
+    })),
+    ...added.map((textSearch): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectAdded",
+      textSearch,
+    })),
+    ...changed.map(([old, item]): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
 /** Casts are compared by source and target types, then by definition. */
 const diffCasts = (before: DatabaseSchema, after: DatabaseSchema): readonly CastChange[] => {
   const { added, changed, removed } = diffDefinitions(before.casts, after.casts, castKey);
@@ -2232,6 +2306,12 @@ export const diffComments = (
   for (const [old, item] of pairs(before.casts, after.casts, castKey)) {
     compare(old.comment, item.comment, { kind: "cast", source: item.source, target: item.target });
   }
+  for (const [old, item] of pairs(before.textSearch, after.textSearch, textSearchKey)) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: textSearchTargetKind[item.kind],
+    });
+  }
   for (const [old, item] of pairs(
     before.operatorFamilies,
     after.operatorFamilies,
@@ -2330,6 +2410,7 @@ export const diffDatabases = (
     changes.push(...diffOperators(before, after));
     changes.push(...diffCasts(before, after));
     changes.push(...diffOperatorFamilies(before, after));
+    changes.push(...diffTextSearch(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

@@ -335,6 +335,23 @@ const operatorFamily = (value: unknown, path: string): Check =>
     }
   });
 
+const textSearchObject = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "kind", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    if (
+      item.kind !== "configuration" &&
+      item.kind !== "dictionary" &&
+      item.kind !== "parser" &&
+      item.kind !== "template"
+    ) {
+      yield* fail(`${path}.kind`, '"configuration", "dictionary", "parser" or "template"');
+    }
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const cast = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -428,11 +445,15 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "casts",
         "operators",
         "operatorFamilies",
+        "textSearch",
       ],
       "$database",
     );
     if (Object.hasOwn(database, "casts")) {
       yield* array(database.casts, "$database.casts", cast);
+    }
+    if (Object.hasOwn(database, "textSearch")) {
+      yield* array(database.textSearch, "$database.textSearch", textSearchObject);
     }
     if (Object.hasOwn(database, "operators")) {
       yield* array(database.operators, "$database.operators", operator);

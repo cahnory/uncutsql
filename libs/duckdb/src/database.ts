@@ -12,6 +12,7 @@ import {
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
+  textSearchLabel,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
@@ -1173,6 +1174,17 @@ export const fromDatabaseSchema = (
           .map(
             (item) =>
               `Operator family ${operatorFamilyLabel(item)} cannot be written: the DuckDB subset has no operator families`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (model.textSearch?.length) {
+      return yield* refuse(
+        model.textSearch
+          .map(
+            (item) =>
+              `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the DuckDB subset has no text search objects yet; remove it`,
           )
           .join("; "),
       );

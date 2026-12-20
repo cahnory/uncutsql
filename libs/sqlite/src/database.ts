@@ -13,6 +13,7 @@ import {
   operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
+  textSearchLabel,
   UnmatchedTransaction,
   validateDatabase,
 } from "@uncutsql/core";
@@ -2435,6 +2436,19 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (database.textSearch?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.textSearch
+            .map(
+              (item) =>
+                `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
             )
             .join("; "),
         }),

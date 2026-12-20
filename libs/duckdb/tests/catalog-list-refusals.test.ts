@@ -100,6 +100,19 @@ test("DuckDB refuses an operator family by its label", () => {
   );
 });
 
+test("DuckDB refuses a text search object by its label", () => {
+  refuses(
+    {
+      tables: [],
+      textSearch: [
+        { definition: {}, identity: { name: "english", schema: "public" }, kind: "configuration" },
+      ],
+    },
+    "Text search configuration public.english cannot be written: the DuckDB subset has no text search objects yet; remove it",
+    "UnsupportedTextSearch",
+  );
+});
+
 test("DuckDB refuses a cast by its source and target types", () => {
   refuses(
     {

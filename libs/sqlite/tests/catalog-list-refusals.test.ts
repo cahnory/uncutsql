@@ -96,6 +96,19 @@ test("SQLite refuses an operator family by its label", () => {
   );
 });
 
+test("SQLite refuses a text search object by its label", () => {
+  refuses(
+    {
+      tables: [],
+      textSearch: [
+        { definition: {}, identity: { name: "english", schema: "public" }, kind: "configuration" },
+      ],
+    },
+    "Text search configuration public.english cannot be written: the SQLite subset has no text search objects yet; remove it",
+    "UnsupportedTextSearch",
+  );
+});
+
 test("SQLite refuses a cast by its source and target types", () => {
   refuses(
     {

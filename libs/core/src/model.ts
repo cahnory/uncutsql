@@ -289,6 +289,22 @@ export interface DatabaseOperatorClass {
   readonly identity: TableIdentity;
 }
 
+/**
+ * A text search object (PostgreSQL): one parser, template, dictionary or configuration per kind,
+ * schema and name.
+ */
+export interface DatabaseTextSearchObject {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized functions, template, options, parser, mappings and owner. Core compares it
+   * with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly kind: "configuration" | "dictionary" | "parser" | "template";
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -446,6 +462,8 @@ export interface DatabaseSchema {
   readonly statistics?: readonly DatabaseStatistics[];
   readonly tables: readonly DatabaseTable[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly textSearch?: readonly DatabaseTextSearchObject[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly transforms?: readonly DatabaseTransform[];
   readonly triggers?: readonly DatabaseTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -472,6 +490,15 @@ export const operatorKey = (
 
 export const castKey = (cast: Pick<DatabaseCast, "source" | "target">): string =>
   JSON.stringify([cast.source, cast.target]);
+
+/** A text search object is its kind and identity: a parser and a dictionary may share a name. */
+export const textSearchKey = (item: Pick<DatabaseTextSearchObject, "identity" | "kind">): string =>
+  JSON.stringify([item.kind, tableKey(item.identity)]);
+
+/** `text search <kind> schema.name` for diagnostics. */
+export const textSearchLabel = (
+  item: Pick<DatabaseTextSearchObject, "identity" | "kind">,
+): string => `text search ${item.kind} ${dotted(item.identity)}`;
 
 /** `schema.name(left, right)` for diagnostics; `NONE` is a missing left type. Types print as JSON. */
 export const operatorLabel = (
@@ -663,6 +690,17 @@ export const operatorFamilyObjects = (
   ).values(),
 ];
 
+/** The text search objects of the models, each listed once by its kind and identity. */
+export const textSearchObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseTextSearchObject[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.textSearch ?? [])
+      .map((item) => [textSearchKey(item), item]),
+  ).values(),
+];
+
 /** The casts of the models, each listed once by its key. */
 export const castObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseCast[] => [
   ...new Map(
@@ -713,6 +751,14 @@ export const extensionObjects = (
   return [...found.values()];
 };
 
+/** The comment target kind of each text search kind. */
+export const textSearchTargetKind = {
+  configuration: "textSearchConfiguration",
+  dictionary: "textSearchDictionary",
+  parser: "textSearchParser",
+  template: "textSearchTemplate",
+} as const;
+
 /** The object a comment belongs to. Table, column and other names are those of the after model. */
 export type CommentTarget =
   | { readonly identity: TableIdentity; readonly kind: "enum" | "sequence" | "table" | "view" }
@@ -742,6 +788,14 @@ export type CommentTarget =
       readonly right: SchemaValue;
     }
   | { readonly kind: "cast"; readonly source: SchemaValue; readonly target: SchemaValue }
+  | {
+      readonly identity: TableIdentity;
+      readonly kind:
+        | "textSearchConfiguration"
+        | "textSearchDictionary"
+        | "textSearchParser"
+        | "textSearchTemplate";
+    }
   /** `identity` is the family's or the class's own identity; `method` is its access method. */
   | {
       readonly identity: TableIdentity;
@@ -806,6 +860,14 @@ const commentObject = (target: CommentTarget): CommentObject => {
         { name: JSON.stringify(target.source) },
         `cast (${JSON.stringify(target.source)} AS ${JSON.stringify(target.target)})`,
       );
+    case "textSearchConfiguration":
+      return on(target.identity, `text search configuration ${dotted(target.identity)}`);
+    case "textSearchDictionary":
+      return on(target.identity, `text search dictionary ${dotted(target.identity)}`);
+    case "textSearchParser":
+      return on(target.identity, `text search parser ${dotted(target.identity)}`);
+    case "textSearchTemplate":
+      return on(target.identity, `text search template ${dotted(target.identity)}`);
     case "operatorFamily":
       return on(target.identity, `operator family ${operatorFamilyLabel(target)}`);
     case "operatorClass":
@@ -897,6 +959,9 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.casts ?? []) {
     add(item, () => ({ kind: "cast", source: item.source, target: item.target }));
+  }
+  for (const item of database.textSearch ?? []) {
+    add(item, () => ({ identity: item.identity, kind: textSearchTargetKind[item.kind] }));
   }
   for (const family of database.operatorFamilies ?? []) {
     add(family, () => ({

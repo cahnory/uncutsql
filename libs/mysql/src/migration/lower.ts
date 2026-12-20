@@ -21,6 +21,8 @@ import {
   schemaValueEqual,
   statisticsObjects,
   tableKey,
+  textSearchLabel,
+  textSearchObjects,
   transformObjects,
 } from "@uncutsql/core";
 import type {
@@ -600,6 +602,11 @@ export const lowerMigrationOf = (
       ...operatorFamilyObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedOperatorFamily",
         message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the ${rules.model.subsetName} subset has no operator families yet; remove the operator family`,
+        table: item.identity,
+      })),
+      ...textSearchObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedTextSearch",
+        message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the ${rules.model.subsetName} subset has no text search objects yet; remove it`,
         table: item.identity,
       })),
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({

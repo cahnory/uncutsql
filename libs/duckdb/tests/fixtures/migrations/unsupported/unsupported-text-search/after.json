@@ -1,0 +1,12 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": {
+    "textSearch": [
+      {
+        "definition": {},
+        "identity": { "name": "english", "schema": "public" },
+        "kind": "configuration"
+      }
+    ]
+  }
+}

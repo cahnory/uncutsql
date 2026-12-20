@@ -21,6 +21,8 @@ import {
   policyObjects,
   ruleObjects,
   statisticsObjects,
+  textSearchLabel,
+  textSearchObjects,
   transformObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
@@ -123,6 +125,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedOperator"
     | "UnsupportedCast"
     | "UnsupportedOperatorFamily"
+    | "UnsupportedTextSearch"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -581,6 +584,11 @@ const lowerMigrationOf = (
       ...operatorFamilyObjects(previous, next).map((item) => ({
         code: "UnsupportedOperatorFamily" as const,
         message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families yet; remove the operator family`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...textSearchObjects(previous, next).map((item) => ({
+        code: "UnsupportedTextSearch" as const,
+        message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
       })),
     );
@@ -1107,6 +1115,8 @@ const lowerMigrationOf = (
         procedure._tag === "AlterCast" ||
         "family" in procedure ||
         procedure._tag === "AlterOperatorFamily" ||
+        "textSearch" in procedure ||
+        procedure._tag === "AlterTextSearchObject" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

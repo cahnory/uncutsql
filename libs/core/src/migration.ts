@@ -32,6 +32,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
@@ -152,6 +153,15 @@ export type MigrationProcedure =
       readonly after: DatabaseOperatorClass;
       readonly before: DatabaseOperatorClass;
       readonly family: { readonly identity: TableIdentity; readonly method: string };
+    }
+  | {
+      readonly _tag: "CreateTextSearchObject" | "DropTextSearchObject";
+      readonly textSearch: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "AlterTextSearchObject";
+      readonly after: DatabaseTextSearchObject;
+      readonly before: DatabaseTextSearchObject;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -374,6 +384,17 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           before: change.before,
           family: change.family,
         };
+      case "TextSearchObjectAdded":
+      case "TextSearchObjectRemoved":
+        return {
+          _tag:
+            change._tag === "TextSearchObjectAdded"
+              ? "CreateTextSearchObject"
+              : "DropTextSearchObject",
+          textSearch: change.textSearch,
+        };
+      case "TextSearchObjectChanged":
+        return { _tag: "AlterTextSearchObject", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -747,6 +768,19 @@ export const planDownMigration = (
         });
         break;
       case "AlterOperatorClass":
+        procedures.push(swap(step));
+        break;
+      case "CreateTextSearchObject":
+      case "DropTextSearchObject":
+        procedures.push({
+          ...step,
+          _tag:
+            step._tag === "CreateTextSearchObject"
+              ? "DropTextSearchObject"
+              : "CreateTextSearchObject",
+        });
+        break;
+      case "AlterTextSearchObject":
         procedures.push(swap(step));
         break;
       case "CreateExtension":
