@@ -148,7 +148,7 @@ By default the extension uses the UncutSQL it bundles. **UncutSQL: Select Versio
 
 The workspace version runs code from your project, so `uncutsql.sdk` is used only after you choose it with the command or the prompt: a value copied from elsewhere is ignored until then.
 
-The extension supports `@uncutsql/cli` from the bundled version up to the end of its caret range (same major, and for `0.x` the same minor). Another version is refused with a warning naming both versions, and the bundled copy is used.
+The extension supports `@uncutsql/cli` from the bundled version up to the end of its caret range (same major, and for `0.x` the same minor), and requires the configuration-validation capability: `configValidationCapability === 1` with a `resolveStructuralConfig` function. A version outside the range, or one without the capability, is refused with a warning naming both versions, and the bundled copy is used.
 
 ## Troubleshooting
 

@@ -24,7 +24,10 @@ export const loadConfiguredDialect = (settings: {
     Effect.flatMap((dialect) => checkManagedSchemas(dialect, settings.config.managedSchemas)),
   );
 
-/** Converts schema files to the desired model, checked against an explicit list of managed schemas. */
+/**
+ * Converts schema files to the desired model, checked against an explicit list of managed schemas
+ * under the dialect's `managedSchemaRules` (which default to the PostgreSQL scope).
+ */
 export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   ast: Ast,
@@ -32,7 +35,9 @@ export const toDesiredSchema = <Ast, Plan, E extends Error, R>(
 ) =>
   Effect.tap(dialect.toDatabaseSchema(ast, "after"), (model) => {
     const diagnostics =
-      managedSchemas === undefined ? [] : checkManagedScope(model, managedSchemas);
+      managedSchemas === undefined
+        ? []
+        : checkManagedScope(model, managedSchemas, dialect.managedSchemaRules);
     return diagnostics.length ? Effect.fail(new SchemaDiffError({ diagnostics })) : Effect.void;
   });
 

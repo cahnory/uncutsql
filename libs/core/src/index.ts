@@ -139,7 +139,7 @@ export type {
   LossAnswer,
   StatementRisk,
 } from "./data-checks.ts";
-export { StatementEditError } from "./dialect.ts";
+export { normalizeManagedSchemaRules, StatementEditError } from "./dialect.ts";
 export { orderSchemaDocuments, SchemaFileCycle } from "./schema-order.ts";
 export type { SchemaCycleStep } from "./schema-order.ts";
 export { fillPoint, statementCarrier, statementEditor, temporaryName } from "./statement-edits.ts";
@@ -155,6 +155,7 @@ export type {
   FitGuardAnswer,
   FitGuardRequest,
   InPlaceCarry,
+  ManagedSchemaRules,
   SchemaKey,
   SchemaNeed,
   StatementEdit,

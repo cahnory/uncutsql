@@ -8,6 +8,7 @@ import { dialect as bundledDialect } from "@uncutsql/sqlite";
 // Read at build time: the bundled dialect's version is the one the extension ships.
 import bundledPackage from "@uncutsql/sqlite/package.json" with { type: "json" };
 
+import { dialectErrorOf, dialectOf } from "./providers.ts";
 import { installationFor, versionOf } from "./uncutsql.ts";
 
 /** What the extension knows about the project of a schema document (ADR 0044, Decision 3). */
@@ -130,10 +131,9 @@ export function createStatus(
       dialect.text = `${bundledDialect.name} ${bundledPackage.version}`;
       return;
     }
-    const loaded = found.module && "dialect" in found.module ? found.module.dialect : undefined;
+    const loaded = dialectOf(found.module);
     if (!loaded) {
-      const error =
-        found.module && "dialectError" in found.module ? found.module.dialectError : undefined;
+      const error = dialectErrorOf(found.module);
       dialect.text = selection.specifier;
       dialect.detail = error?.message ?? found.failure ?? "The dialect failed to load";
       dialect.severity = vscode.LanguageStatusSeverity.Error;

@@ -25,6 +25,8 @@ import { createIndex } from "./index.ts";
 import type { IndexEntry } from "./index.ts";
 import { createMapping } from "./mapping.ts";
 import type { MapperProblem } from "./mapping.ts";
+import { findProjectConfig } from "./projectConfig.ts";
+import { dialectOf, languageServiceOf } from "./providers.ts";
 import { createStatus } from "./status.ts";
 import type { Inspection } from "./status.ts";
 import {
@@ -104,7 +106,7 @@ function moduleFor(installation: UncutSQL, settings: Parameters<UncutSQL["loadDi
 const serviceFor = async (
   installation: UncutSQL,
   settings: Parameters<UncutSQL["loadDialectModule"]>[0],
-) => (await moduleFor(installation, settings))?.languageService;
+) => languageServiceOf(await moduleFor(installation, settings));
 
 /** The names of migration downs: numbered, draft and baseline. Other down files are left alone. */
 const migrationDown = /^(?:baseline-.*|\d+|draft)\.down\.sql$/;
@@ -132,11 +134,15 @@ async function downFor(doc: vscode.TextDocument): Promise<Down | undefined> {
   if (config.dialect) {
     const settings = { config: config.config, dialect: config.dialect };
     const module = await moduleFor(installation, settings);
-    if (!module || !("dialect" in module) || !module.languageService) {
+    // The providers.ts selectors: a dialectError keeps the exact languageService for regular
+    // providers, but down analysis requires the loaded dialect and stays disabled without it.
+    const loaded = dialectOf(module);
+    const loadedService = languageServiceOf(module);
+    if (!loaded || !loadedService) {
       return undefined;
     }
-    dialect = module.dialect;
-    service = module.languageService;
+    dialect = loaded;
+    service = loadedService;
   }
   const context = await installation.runPromise(
     installation.downContext(dialect, path, doc.getText()),
@@ -195,17 +201,15 @@ async function findConfig(doc: vscode.TextDocument): Promise<ResolvedConfig | un
   if (!root) {
     return undefined;
   }
-  for (let directory = dirname(doc.uri.fsPath); ; directory = dirname(directory)) {
-    const installation = await installationFor(directory);
-    const config = await installation.runPromise(installation.resolveConfig({}, directory));
-    if (config.configured) {
-      await status?.known(config);
-      return config;
-    }
-    if (directory === root || directory === dirname(directory)) {
-      return undefined;
-    }
+  // findProjectConfig resolves structurally (the editor exception): the walk itself validates no
+  // managedSchemas list. Validation happens only where a path consumes the dialect through
+  // loadDialectModule (moduleFor/serviceFor), which keeps the exact languageService on
+  // { dialectError, languageService }; status.known runs only on a configured resolution.
+  const config = await findProjectConfig(installationFor, dirname(doc.uri.fsPath), root);
+  if (config) {
+    await status?.known(config);
   }
+  return config;
 }
 
 /** What the status items show for a document; a failure to resolve is reported, not thrown. */

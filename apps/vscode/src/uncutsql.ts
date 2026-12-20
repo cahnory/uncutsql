@@ -8,6 +8,14 @@ import * as bundledCli from "@uncutsql/cli";
 // Read at build time: the bundled version is the one the extension ships and calls the API of.
 import cliPackage from "@uncutsql/cli/package.json" with { type: "json" };
 
+import {
+  createInstallationFallback,
+  loadedModule,
+  unloadable,
+  versionOfLoad,
+} from "./installation.ts";
+import type { Loaded, VersionInfo } from "./installation.ts";
+
 /**
  * An UncutSQL installation: the `@uncutsql/cli` public API is the only contract between the
  * extension and UncutSQL (ADR 0044, Decision 4). Core functions come from its re-exports and
@@ -16,13 +24,21 @@ import cliPackage from "@uncutsql/cli/package.json" with { type: "json" };
 export type UncutSQL = typeof import("@uncutsql/cli");
 
 const bundled: UncutSQL = bundledCli;
+
+/** The one-warning-per-directory fallback to the bundled installation (see installation.ts). */
+const fallback = createInstallationFallback(bundled, (problem) => {
+  void vscode.window.showWarningMessage(problem);
+});
 const bundledVersion: string = cliPackage.version;
 
 const parse = (version: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number);
 
 /**
- * The `@uncutsql/cli` versions whose API the extension calls: the bundled version's caret range.
- * Same major, and for 0.x the same minor, and not lower than the bundled version.
+ * The `@uncutsql/cli` versions whose API the extension calls: the bundled version's caret range,
+ * PLUS the atomic capability check in `load()` (`configCapabilityProblem`: marker
+ * `configValidationCapability === 1` with a `resolveStructuralConfig` function). Same major, and
+ * for 0.x the same minor, and not lower than the bundled version; a module inside the range but
+ * without the capability is refused like an unloadable one, before any configuration API call.
  */
 // fallow-ignore-next-line unused-export
 export const supportedRange = `^${bundledVersion}`;
@@ -39,15 +55,8 @@ function inSupportedRange(version: string): boolean {
     : found[1]! > base[1]! || (found[1] === base[1] && found[2]! >= base[2]!);
 }
 
-type Loaded =
-  | { readonly installation: UncutSQL; readonly version: string }
-  | { readonly problem: string };
-
 // Workspace installations by resolved package directory, like language services by configuration.
 const loaded = new Map<string, Promise<Loaded>>();
-const refused = new Set<string>();
-/** Every refusal message shown, for the extension-host tests. */
-const refusals: string[] = [];
 
 async function load(directory: string): Promise<Loaded> {
   let version: string | undefined;
@@ -62,19 +71,20 @@ async function load(directory: string): Promise<Loaded> {
     const root = manifest.exports?.["."];
     const entry = typeof root === "string" ? root : (root?.import ?? root?.default);
     if (typeof entry !== "string") {
-      return unloadable(directory, version, "package.json has no exports entry");
+      return unloadable(directory, version, "package.json has no exports entry", bundledVersion);
     }
-    const module = await import(pathToFileURL(resolve(directory, entry)).href);
-    return { installation: module as UncutSQL, version };
+    const module: unknown = await import(pathToFileURL(resolve(directory, entry)).href);
+    // The capability gate runs before the module is returned as an installation, so an older
+    // configuration API is refused before any configuration API is called on it.
+    return loadedModule(module, directory, version, bundledVersion);
   } catch (error) {
-    return unloadable(directory, version, error instanceof Error ? error.message : String(error));
+    return unloadable(
+      directory,
+      version,
+      error instanceof Error ? error.message : String(error),
+      bundledVersion,
+    );
   }
-}
-
-function unloadable(directory: string, version: string | undefined, message: string): Loaded {
-  return {
-    problem: `The workspace's @uncutsql/cli${version ? ` ${version}` : ""} (${directory}) could not be loaded: ${message}; using the bundled version ${bundledVersion}.`,
-  };
 }
 
 function loadOnce(directory: string) {
@@ -122,15 +132,7 @@ export async function installationFor(directory: string): Promise<UncutSQL> {
     return bundled;
   }
   const found = await loadOnce(chosen);
-  if ("installation" in found) {
-    return found.installation;
-  }
-  if (!refused.has(chosen)) {
-    refused.add(chosen);
-    refusals.push(found.problem);
-    void vscode.window.showWarningMessage(found.problem);
-  }
-  return bundled;
+  return fallback.installationFor(found, chosen);
 }
 
 /**
@@ -153,29 +155,15 @@ async function workspaceInstall(directory: string) {
   }
 }
 
-interface VersionInfo {
-  readonly kind: "bundled" | "workspace";
-  /** The workspace version when the bundled copy is in use and the workspace installs another one. */
-  readonly mismatch: string | undefined;
-  readonly version: string;
-}
-
 /** Which installation serves the configuration in `directory`, for the Version item. */
 export async function versionOf(directory: string): Promise<VersionInfo> {
   const folder = folderOf(directory);
   const chosen = folder && chosenDirectory(folder);
-  if (chosen) {
-    const found = await loadOnce(chosen);
-    if ("installation" in found) {
-      return { kind: "workspace", mismatch: undefined, version: found.version };
-    }
-  }
-  const installed = await workspaceInstall(directory);
-  return {
-    kind: "bundled",
-    mismatch: installed && installed.version !== bundledVersion ? installed.version : undefined,
-    version: bundledVersion,
-  };
+  const found = chosen ? await loadOnce(chosen) : undefined;
+  // The same load result installationFor uses: an API-less in-range module reports bundled.
+  const installed =
+    found !== undefined && "installation" in found ? undefined : await workspaceInstall(directory);
+  return versionOfLoad(found, installed, bundledVersion);
 }
 
 /** Runs the selection: records the acceptance and writes `uncutsql.sdk`, or removes the setting. */
@@ -257,4 +245,4 @@ export async function offerWorkspaceVersion(directory: string) {
 }
 
 /** The refusal messages shown so far; for the extension-host tests only. */
-export const shownRefusals = () => [...refusals];
+export const shownRefusals = () => fallback.refusals();

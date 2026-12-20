@@ -733,6 +733,27 @@ test("init lists available configs and displays all six steps for the selected f
   }
 });
 
+test("init resolves structurally: a defined managedSchemas list neither refuses nor loads the dialect", () => {
+  const f = fixture();
+  try {
+    // The configured dialect module does not exist. init deliberately resolves structurally
+    // through resolveStructuralConfig (prompts/init.ts): setup must work before plugins are
+    // installed, so the defined list is neither refused nor validated here — the default public
+    // resolveConfig validates it on command and API paths instead.
+    f.put(
+      "reporting.json",
+      JSON.stringify({ dialect: "./missing.mjs", managedSchemas: [], schema: "report.sql" }),
+    );
+    const result = f.run(["init"], "1\n\n\ny\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /2\/6 Use dialect \.\/missing\.mjs \(already set in config\)/);
+    assert.ok(!result.stderr.includes("managedSchemas"), result.stderr);
+    assert.ok(!result.stderr.includes("Cannot load dialect"), result.stderr);
+  } finally {
+    f.close();
+  }
+});
+
 test("registered commands show help before config discovery", () => {
   const f = fixture();
   try {
@@ -932,6 +953,69 @@ test("loadDialectModule preserves the service when dialect settings are refused"
     unsupported.dialectError.message,
     "managedSchemas is not supported by the fixture dialect yet",
   );
+});
+
+test("loadDialectModule validates managedSchemas against the loaded dialect's rules", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  f.put(
+    "schema-rules.mjs",
+    `import base from "./dialect.mjs";
+    export const dialect = { ...base, supportsManagedSchemas: true,
+      managedSchemaRules: { noun: "Schema", predefined: ["public"] } };`,
+  );
+  f.put(
+    "database-rules.mjs",
+    `import base from "./dialect.mjs";
+    export const dialect = { ...base, supportsManagedSchemas: true,
+      managedSchemaRules: { noun: "Database", predefined: [] } };`,
+  );
+  const load = (specifier: string, managedSchemas: readonly string[] | undefined) =>
+    Effect.runPromise(
+      loadDialectModule({
+        config: managedSchemas === undefined ? {} : { managedSchemas },
+        dialect: { directory: f.cwd, specifier },
+      }),
+    );
+  /** The refusal message, or undefined when the module loads with its dialect. */
+  const refused = async (specifier: string, managedSchemas: readonly string[] | undefined) => {
+    const loaded = await load(specifier, managedSchemas);
+    if ("dialect" in loaded) {
+      return undefined;
+    }
+    assert.ok(loaded.dialectError instanceof ConfigurationError);
+    return loaded.dialectError.message;
+  };
+  const nonempty = "Configuration: managedSchemas must be a nonempty list of nonempty schema names";
+  const noPublic =
+    'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet';
+  const duplicate = 'Configuration: managedSchemas lists "app" more than once';
+  const unsupported = "managedSchemas is not supported by the fixture dialect yet";
+  // An absent list is not validated, whatever the rules.
+  assert.ok("dialect" in (await load("./schema-rules.mjs", undefined)));
+  // Schema rules: the PostgreSQL shape is required post-load, with the old messages.
+  assert.equal(await refused("./schema-rules.mjs", ["public"]), undefined);
+  assert.equal(await refused("./schema-rules.mjs", ["public", "app"]), undefined);
+  assert.equal(await refused("./schema-rules.mjs", []), nonempty);
+  assert.equal(await refused("./schema-rules.mjs", ["app"]), noPublic);
+  // Names are case-sensitive: "Public" is not the predefined "public".
+  assert.equal(await refused("./schema-rules.mjs", ["Public"]), noPublic);
+  // The structure is re-checked for direct callers before the dialect-required shape. These
+  // lists also lack `public`, so only the precedence distinguishes the two errors.
+  assert.equal(await refused("./schema-rules.mjs", [""]), nonempty);
+  assert.equal(await refused("./schema-rules.mjs", ["app", "app"]), duplicate);
+  // Database rules: no predefined names, so [] and any list pass the post-load validation.
+  for (const managedSchemas of [[], ["app"], ["Public"]]) {
+    assert.equal(await refused("./database-rules.mjs", managedSchemas), undefined);
+  }
+  // A dialect without support refuses by name after the structure but before the
+  // dialect-required shape: [] and ["app"] would fail the default shape, while [""] and a
+  // duplicate fail the structure that runs first.
+  assert.equal(await refused("./dialect.mjs", ["public"]), unsupported);
+  assert.equal(await refused("./dialect.mjs", []), unsupported);
+  assert.equal(await refused("./dialect.mjs", ["app"]), unsupported);
+  assert.equal(await refused("./dialect.mjs", [""]), nonempty);
+  assert.equal(await refused("./dialect.mjs", ["app", "app"]), duplicate);
 });
 
 test("pluginPackage names the package or the relative file of a plugin", async (t) => {

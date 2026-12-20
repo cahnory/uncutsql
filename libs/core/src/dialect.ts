@@ -214,6 +214,35 @@ export interface DocumentDependencies {
   readonly needs: readonly SchemaNeed[];
 }
 
+/**
+ * The managed-scope rules of a dialect (ADR 0024 Decision 1), declared as
+ * `Dialect.managedSchemaRules` and honored by `checkManagedScope` and by the CLI's post-load
+ * validation of an explicit `managedSchemas` list.
+ */
+export interface ManagedSchemaRules {
+  /** The noun of the scope diagnostics and of the post-load list validation. Defaults to `"Schema"`. */
+  readonly noun?: "Schema" | "Database";
+  /**
+   * Catalog names that exist and are managed without a schema file creating them: exempt from
+   * the `ManagedSchemaNotCreated` diagnostic, and required in an explicit `managedSchemas` list.
+   * Defaults to `["public"]`. A dialect whose always-managed database has no static catalog name
+   * (MySQL's connection database) declares `[]`.
+   */
+  readonly predefined?: readonly string[];
+}
+
+/**
+ * The managed-scope rules with their defaults applied (ADR 0024 Decision 1): `noun` defaults to
+ * `"Schema"` and `predefined` to `["public"]`, the PostgreSQL scope. Shared by `checkManagedScope`
+ * and the CLI's post-load validation of `managedSchemas`, so the defaults live in one place.
+ */
+export const normalizeManagedSchemaRules = (
+  rules?: ManagedSchemaRules,
+): Required<ManagedSchemaRules> => ({
+  noun: rules?.noun ?? "Schema",
+  predefined: rules?.predefined ?? ["public"],
+});
+
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
   Ast,
@@ -270,6 +299,12 @@ export interface Dialect<
     before: DatabaseSchema,
     after: DatabaseSchema,
   ) => Effect.Effect<PhysicalPlan, E, R>;
+  /**
+   * The managed-scope rules of a dialect with `supportsManagedSchemas` (ADR 0024 Decision 1):
+   * the catalog names that exist and are managed without a schema file creating them, and the
+   * noun of the scope diagnostics. Absent: `{ predefined: ["public"], noun: "Schema" }`.
+   */
+  readonly managedSchemaRules?: ManagedSchemaRules;
   readonly name: string;
   /**
    * The normal form used to compare structures (`diffStructures`). It folds only distinctions

@@ -30,6 +30,7 @@
   "main": "./dist/extension.cjs",
   "scripts": {
     "build": "tsdown",
+    "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "vscode:prepublish": "pnpm build",
     "check:editor": "pnpm build && node tests/run.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"

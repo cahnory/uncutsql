@@ -9,6 +9,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { IndexEntry } from "./index.ts";
+import { dialectErrorOf, dialectOf } from "./providers.ts";
 import type { UncutSQL } from "./uncutsql.ts";
 
 /** What the extension knows about a mapping; a mapper's output is never read. */
@@ -146,15 +147,19 @@ export function createMapping(options: {
       return;
     }
     const loaded = await options.moduleFor(project);
-    if (!loaded) {
+    // The providers.ts selectors: a dialectError is reported once and disables mapping, which
+    // requires the loaded dialect.
+    const error = dialectErrorOf(loaded);
+    if (error !== undefined) {
+      options.warnOnce(
+        config.directory + "\0" + config.dialect.specifier + "\0dialect",
+        error.message,
+      );
       state.result = undefined;
       return;
     }
-    if ("dialectError" in loaded) {
-      options.warnOnce(
-        config.directory + "\0" + config.dialect.specifier + "\0dialect",
-        loaded.dialectError.message,
-      );
+    const dialect = dialectOf(loaded);
+    if (!loaded || !dialect) {
       state.result = undefined;
       return;
     }
@@ -175,7 +180,6 @@ export function createMapping(options: {
       keep();
       return;
     }
-    const { dialect } = loaded;
     try {
       const { installation } = project;
       const run = installation.runPromise;

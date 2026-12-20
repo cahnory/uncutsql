@@ -8,6 +8,14 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { hasCode, tryFileSystem } from "./file-system.ts";
 import { parseJsonc } from "./json.ts";
+import { checkManagedSchemas, loadDialect } from "./plugins.ts";
+import { ConfigurationError, invalid, validateManagedSchemas } from "./shared-config.ts";
+import type { PluginSelection } from "./shared-config.ts";
+
+// The single definitions live in shared-config.ts, so plugins.ts never imports this module and
+// this module may import the plugin loader without a runtime cycle. Re-exported for compatibility.
+export { ConfigurationError, validateManagedSchemas };
+export type { PluginSelection };
 
 interface MapperConfig {
   readonly options?: unknown;
@@ -35,8 +43,10 @@ export interface UncutConfig {
   readonly experimentalDriver?: string;
   readonly generators?: Readonly<Record<string, GeneratorConfig>>;
   /**
-   * Catalog names of the schemas UncutSQL manages, case-sensitive; must include `public`. Without
-   * it: `public` and the schemas the schema files create. PostgreSQL only.
+   * Catalog names of the schemas UncutSQL manages, case-sensitive; an explicit list is
+   * authoritative. Without it: the dialect's predefined names plus the schemas the schema files
+   * create. Only the structure (a list of nonempty, unique names) is validated at config time;
+   * the dialect validates the list after load: PostgreSQL requires `public`. PostgreSQL only.
    */
   readonly managedSchemas?: readonly string[];
   readonly mappers?: Readonly<Record<string, MapperConfig>>;
@@ -46,9 +56,6 @@ export interface UncutConfig {
   readonly schema?: string;
 }
 export const defineConfig = <T extends UncutConfig>(config: T): T => config;
-export class ConfigurationError extends Data.TaggedError("ConfigurationError")<{
-  readonly message: string;
-}> {}
 export class UsageError extends Data.TaggedError("UsageError")<{
   readonly message: string;
   readonly usage?: string | undefined;
@@ -70,9 +77,6 @@ const codegenFields = {
   generators: ["plugin", "mapper", "output"],
   mappers: ["plugin"],
 } as const;
-
-const invalid = (message: string) =>
-  Effect.fail(new ConfigurationError({ message: `Configuration: ${message}` }));
 
 const validateCodegenEntries = <K extends keyof typeof codegenFields>(key: K, value: unknown) =>
   Effect.gen(function* () {
@@ -104,26 +108,6 @@ const validateCodegenEntries = <K extends keyof typeof codegenFields>(key: K, va
     }
     return value as NonNullable<UncutConfig[K]>;
   });
-
-const validateManagedSchemas = (value: unknown) => {
-  if (
-    !Array.isArray(value) ||
-    !value.length ||
-    !value.every((name) => typeof name === "string" && name.length > 0)
-  ) {
-    return invalid("managedSchemas must be a nonempty list of nonempty schema names");
-  }
-  const duplicate = value.find((name, index) => value.indexOf(name) !== index);
-  if (duplicate !== undefined) {
-    return invalid(`managedSchemas lists ${JSON.stringify(duplicate)} more than once`);
-  }
-  if (!value.includes("public")) {
-    return invalid(
-      'managedSchemas must include "public": an unmanaged public schema is not supported yet',
-    );
-  }
-  return Effect.void;
-};
 
 const stringFields = [
   "$schema",
@@ -174,12 +158,6 @@ const validate = (value: unknown) =>
 
 export type DecisionWriterFlag = "--write-decisions" | "--rewrite-decisions" | "--merge-decisions";
 
-export interface PluginSelection {
-  readonly directory: string;
-  /** The experimental plugin name the project accepts (ADR 0040). */
-  readonly experimental?: string | undefined;
-  readonly specifier: string;
-}
 export interface ConfigSource {
   manifest: boolean;
   path: string;
@@ -261,7 +239,13 @@ export const discoverInitConfigs = (cwd: string) =>
     return found;
   });
 
-export const resolveConfig = (
+/**
+ * Structural resolution only: reads and shape-checks the configuration, without loading any
+ * plugin. The dialect-required `managedSchemas` shape is not validated here. Init and editor
+ * discovery resolve structurally on purpose (see prompts/init.ts and the editor's
+ * projectConfig.ts); every other path uses the validated default `resolveConfig`.
+ */
+export const resolveStructuralConfig = (
   options: {
     config?: string | undefined;
     decisions?: string | undefined;
@@ -386,4 +370,38 @@ export const resolveConfig = (
             : resolve(cwd, options.schema),
       source,
     };
+  });
+
+/**
+ * The atomic capability marker of this configuration API. `1` means all three hold together:
+ * structural resolution works (`resolveStructuralConfig`), the default `resolveConfig` is
+ * validated (it loads the selected dialect and runs `checkManagedSchemas` when `managedSchemas`
+ * is defined), and `loadDialectModule` has rules-aware managed-schema validation. Editors gate a
+ * workspace installation on this marker plus a `resolveStructuralConfig` function before calling
+ * any configuration API, so an older module is refused atomically instead of partially used.
+ */
+export const configValidationCapability = 1;
+
+/**
+ * Resolves the configuration, validated by default. When `managedSchemas` is defined, loads the
+ * selected dialect plugin and runs `checkManagedSchemas` before returning, so every command and
+ * API path that resolves the configuration validates the list before its own early returns.
+ * Without a list no plugin runs and resolution stays structural. A defined list with no selected
+ * dialect fails with the loader's `PluginError`. The error union therefore includes `PluginError`
+ * from plugin execution, and resolving a defined list executes plugin code; the success shape is
+ * unchanged. Use `resolveStructuralConfig` for structural-only resolution (init, editor
+ * discovery).
+ */
+export const resolveConfig = (
+  options: Parameters<typeof resolveStructuralConfig>[0],
+  cwd: string,
+  allowNewConfig = false,
+) =>
+  Effect.gen(function* () {
+    const settings = yield* resolveStructuralConfig(options, cwd, allowNewConfig);
+    if (settings.config.managedSchemas !== undefined) {
+      const dialect = yield* loadDialect(settings.dialect);
+      yield* checkManagedSchemas(dialect, settings.config.managedSchemas);
+    }
+    return settings;
   });

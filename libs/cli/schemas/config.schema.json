@@ -45,11 +45,9 @@
     },
     "managedSchemas": {
       "type": "array",
-      "description": "Catalog names of the schemas UncutSQL manages, case-sensitive. Must include public. Defaults to public and the schemas the schema files create. PostgreSQL only.",
+      "description": "Catalog names of the schemas UncutSQL manages, case-sensitive. An explicit list is authoritative; without it, the dialect's predefined names and the schemas the schema files create. Only the structure is validated here: the dialect validates the list after load (PostgreSQL requires public). PostgreSQL only.",
       "items": { "type": "string", "minLength": 1 },
-      "minItems": 1,
-      "uniqueItems": true,
-      "contains": { "const": "public" }
+      "uniqueItems": true
     },
     "mappers": {
       "type": "object",

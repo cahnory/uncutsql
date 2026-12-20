@@ -14,6 +14,7 @@ import { hashMigrationPair } from "@uncutsql/core";
 
 import { applyGenerated } from "../src/apply.ts";
 import type { ApplyOptions } from "../src/apply.ts";
+import { resolveConfig } from "../src/config.ts";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 // The CLI does not depend on the dialects, so this one is loaded from its source.
@@ -41,7 +42,7 @@ const project = (t: TestContext) => {
   const directory = join(cwd, "migrations");
   const writer = join(directory, ".uncutsql-generation.lock");
   /** Selects a fake driver whose `checkpoint` and runs execute the given effect bodies. */
-  const driver = (checkpoint: string, execute: string) => {
+  const driver = (checkpoint: string, execute: string, config: object = {}) => {
     put(
       "driver.mjs",
       `import { Effect } from ${effect};
@@ -60,7 +61,7 @@ export const executor = {
 };
 `,
     );
-    configure({ driver: "./driver.mjs", schema: "schema.sql" });
+    configure({ driver: "./driver.mjs", schema: "schema.sql", ...config });
   };
   return { cwd, directory, driver, generate, put, run, writer };
 };
@@ -239,5 +240,64 @@ for (const waiting of ["checkpoint", "apply"]) {
     child.kill("SIGINT");
     assert.equal(await exit, "SIGINT");
     assert.ok(!existsSync(writer));
+  });
+}
+
+// A defined managedSchemas list is validated when the configuration resolves, before
+// applyGenerated can return early: with a checkpoint matching the lock and no lock externals,
+// readProject never evaluates the lazy dialect option, so without the resolution-time validation
+// these commands would reach the driver and report success instead of the configuration error.
+for (const [managedSchemas, message] of [
+  [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+  [
+    ["app"],
+    'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
+  ],
+] as const) {
+  for (const command of ["apply", "up", "down"]) {
+    test(`${command} with managedSchemas ${JSON.stringify(managedSchemas)} refuses before the driver runs on a matching lock without externals`, (t) => {
+      const { directory, driver, run } = project(t);
+      driver(
+        `return ${JSON.stringify(tipOf(directory))};`,
+        `return { appliedIds: [], lastAppliedId: 1 };`,
+        { managedSchemas },
+      );
+      const result = run(command, "target");
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(result.stderr.includes(message), result.stderr);
+      assert.ok(!result.stderr.includes("Database is up to date"), result.stderr);
+      assert.ok(!result.stderr.includes("No applied migrations"), result.stderr);
+      assert.ok(!result.stderr.includes("Rolled back"), result.stderr);
+    });
+  }
+}
+
+// The public resolveConfig is validated by default, so composing it with applyGenerated refuses
+// a defined invalid list before applyGenerated (and its lazy dialect option) can reach the
+// driver, even on a matching lock without externals.
+for (const [managedSchemas, message] of [
+  [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+  [
+    ["app"],
+    'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
+  ],
+] as const) {
+  test(`resolveConfig composed with applyGenerated refuses managedSchemas ${JSON.stringify(managedSchemas)} before the driver runs`, async (t) => {
+    const { cwd, directory, put } = project(t);
+    put(
+      "uncutsql.config.json",
+      JSON.stringify({ dialect: dialectUrl, managedSchemas, schema: "schema.sql" }),
+    );
+    const { calls, executor } = recorder(false);
+    const result = await Effect.runPromise(
+      Effect.result(
+        resolveConfig({}, cwd).pipe(
+          Effect.flatMap(() => applyGenerated(executor, "target", directory)),
+        ),
+      ),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure.message, message);
+    assert.deepEqual(calls, []);
   });
 }

@@ -1,6 +1,7 @@
 import { Data, Effect } from "effect";
 
-import type { TypeChangeClassification } from "./dialect.ts";
+import { normalizeManagedSchemaRules } from "./dialect.ts";
+import type { ManagedSchemaRules, TypeChangeClassification } from "./dialect.ts";
 import {
   commentObjects,
   functionKey,
@@ -840,13 +841,18 @@ export const validateDatabase = (
 };
 /**
  * Checks an explicit list of managed schemas against the namespaces of a model built from schema
- * files. Names are compared as catalog names, case-sensitively. The shape of the list (non-empty,
- * unique, including `public`) is the caller's to validate.
+ * files. Names are compared as catalog names, case-sensitively. The structure of the list (a list
+ * of nonempty, unique names) is the caller's to validate; the dialect-required shape is validated
+ * after the dialect loads: nonempty when the dialect predefines names, and including every
+ * predefined name. `rules` defaults to `{ predefined: ["public"], noun: "Schema" }`, the
+ * PostgreSQL scope of ADR 0024 Decision 1, via `normalizeManagedSchemaRules`.
  */
 export const checkManagedScope = (
   model: DatabaseSchema,
   managedSchemas: readonly string[],
+  rules?: ManagedSchemaRules,
 ): readonly DiffDiagnostic[] => {
+  const { noun, predefined } = normalizeManagedSchemaRules(rules);
   const managed = new Set(managedSchemas);
   const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
   const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
@@ -862,16 +868,16 @@ export const checkManagedScope = (
         diagnostic(
           "UnmanagedSchema",
           name,
-          `Schema ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
+          `${noun} ${name} is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external`,
         ),
       ),
     ...[...managed]
-      .filter((name) => name !== "public" && !created.has(name))
+      .filter((name) => !predefined.includes(name) && !created.has(name))
       .map((name) =>
         diagnostic(
           "ManagedSchemaNotCreated",
           name,
-          `Schema ${name} is in managedSchemas but no schema file creates it`,
+          `${noun} ${name} is in managedSchemas but no schema file creates it`,
         ),
       ),
   ];

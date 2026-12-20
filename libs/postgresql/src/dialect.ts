@@ -44,6 +44,8 @@ export const dialect: Dialect<
   fitGuard,
   format: schemaDocument.encode,
   lowerMigration,
+  // The predefined namespace every PostgreSQL database has, managed without a schema file.
+  managedSchemaRules: { noun: "Schema", predefined: ["public"] },
   name: "postgresql",
   normalizeSchema,
   parse: schemaDocument.decode,

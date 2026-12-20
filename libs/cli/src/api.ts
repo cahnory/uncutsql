@@ -17,7 +17,7 @@ export type { GenerationFailure, MappedProfile, MappingFailure } from "@uncutsql
 export { compareSchemas, renderMigration } from "./workflow.ts";
 export { defineConfig } from "./config.ts";
 export type { ConfigurationError, PluginSelection, UncutConfig } from "./config.ts";
-export { resolveConfig } from "./config.ts";
+export { configValidationCapability, resolveConfig, resolveStructuralConfig } from "./config.ts";
 export { schemaFiles } from "./schema-files.ts";
 export { generateCode, resolveConfiguredSchema } from "./codegen.ts";
 export { loadDialectModule, loadMapper, pluginPackage } from "./plugins.ts";
