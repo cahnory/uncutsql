@@ -6,7 +6,11 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { prepareMigrationDecisions } from "@uncutsql/core";
+
+import { dialect } from "../src/index.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const generated = (before: string, after: string): string[] => {
   const up = upMigration(modelOf(before), modelOf(after));
@@ -141,14 +145,15 @@ test("a server change is a drop and a create that rebuilds the view, trigger and
 
 test("a table that becomes foreign, and the reverse, is recreated; the warning names a table only", () => {
   const model = (first: string, second: string) => `${servers} ${first} ${second}`;
-  const sql = (before: string, after: string) => {
-    const up = upMigration(modelOf(before), modelOf(after));
+  const sql = (before: string, after: string, resolutions?: Resolutions) => {
+    const up = upMigration(modelOf(before), modelOf(after), resolutions);
     assert.ok(typeof up !== "string");
     return Effect.runSync(script(up, modelOf(before), modelOf(after)));
   };
   const toForeign = sql(
     model("CREATE TABLE t (a integer);", ""),
     model("CREATE FOREIGN TABLE t (a integer) SERVER s;", ""),
+    { "public.t": { action: "drop" } },
   );
   assert.match(toForeign, /^-- WARNING: Dropping table public\.t removes all its data\.$/m);
   assert.match(toForeign, /^DROP TABLE public\.t;$/m);
@@ -179,4 +184,41 @@ test("unchanged foreign tables and models without them write nothing foreign", (
     ),
     [],
   );
+});
+
+test("a table that becomes foreign is a removed table: asked, guarded, and never renamed to a foreign one (Decision 9.6)", () => {
+  const local = `${servers} CREATE TABLE t (a integer);`;
+  const foreign = `${servers} CREATE FOREIGN TABLE t (a integer) SERVER s;`;
+  const asked = (before: string, after: string) =>
+    Effect.runSync(
+      prepareMigrationDecisions(modelOf(before), modelOf(after), dialect.typeChange),
+    ).decisions.map((item) => ("kind" in item ? item.kind : item.question));
+  assert.deepEqual(asked(local, foreign), ['Drop table [null,"public","t"] and its data?']);
+  assert.deepEqual(asked(foreign, local), []);
+  // A local table removed next to a foreign table added is no rename, and the reverse.
+  assert.deepEqual(
+    asked(
+      `${servers} CREATE TABLE old (a integer);`,
+      `${servers} CREATE FOREIGN TABLE nu (a integer) SERVER s;`,
+    ),
+    ['Drop table [null,"public","old"] and its data?'],
+  );
+  assert.deepEqual(
+    asked(
+      `${servers} CREATE FOREIGN TABLE old (a integer) SERVER s;`,
+      `${servers} CREATE TABLE nu (a integer);`,
+    ),
+    [],
+  );
+  const guarded = Effect.runSync(
+    script(
+      upMigration(modelOf(local), modelOf(foreign), { "public.t": { action: "drop_if_empty" } }),
+      modelOf(local),
+      modelOf(foreign),
+    ),
+  );
+  assert.match(guarded, /^LOCK TABLE public\.t IN ACCESS EXCLUSIVE MODE;$/m);
+  assert.match(guarded, /drop_if_empty: public\.t contains data/);
+  assert.ok(guarded.indexOf("drop_if_empty") < guarded.indexOf("DROP TABLE public.t;"));
+  assert.match(guarded, /^\) SERVER s;$/m);
 });

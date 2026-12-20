@@ -76,6 +76,7 @@ and an optional typed `owner { table, column }`.
   `UnsupportedTableOption` ("Table t has option k, which a PostgreSQL table does not have; remove the
   option or use a table property (…)", `optionDiagnostics` in `migration/lower.ts`), for created and
   changed tables alike. MySQL and DuckDB keep refusing every table option by name.
+- A table that holds data and becomes one that holds none (`TypeChangeSupport.holdsNoData`, a PostgreSQL foreign table) is split by `splitDataLoss` into `TableRemoved` and `TableAdded` in every diff the decisions review (prepare, merge, resolve, and down's inverted diff): it asks the removed-table question, and a removed and an added table are rename candidates only when `holdsNoData` gives the same answer for both. `planDownMigration` guards the table drop of an up that made a local table from a data-less one.
 - Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
   compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
   with `diffSequences(before, after, sequenceRenames(changes))`.

@@ -1030,6 +1030,9 @@ test("no loss or fit question for dropping, recreating or retyping a foreign tab
     ask(`${head} ${table("integer")}`, `${head} CREATE FOREIGN TABLE ft (id integer) SERVER s;`),
     [],
   );
-  // A local table still asks.
+  // A local table still asks, also when it becomes foreign (Decision 9.6); the reverse asks nothing.
   assert.notDeepEqual(ask("CREATE TABLE t (id integer);", ""), []);
+  const foreign = `${head} CREATE FOREIGN TABLE t (id integer) SERVER s;`;
+  assert.equal(ask(`${head} CREATE TABLE t (id integer);`, foreign).length, 1);
+  assert.deepEqual(ask(foreign, `${head} CREATE TABLE t (id integer);`), []);
 });

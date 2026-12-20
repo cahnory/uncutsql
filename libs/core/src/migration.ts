@@ -950,6 +950,11 @@ export const planDownMigration = (
       case "AlterTable":
       case "RenameTable": {
         const changes: TableAlteration[] = [];
+        const holdsNoData = conversions?.typeChange.holdsNoData;
+        // Up made a local table from a foreign one: down turns it foreign again and drops its rows.
+        if (holdsNoData?.(step.before) === true && holdsNoData(step.after) !== true) {
+          dropGuards.push({ table: step.after.identity });
+        }
         for (const change of step.changes) {
           switch (change._tag) {
             case "ColumnRemoved":
