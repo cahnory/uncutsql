@@ -19,6 +19,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
   DatabaseTrigger,
   DatabaseType,
@@ -73,6 +74,7 @@ export interface CommentState {
   readonly schemas: ReadonlySet<string>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
+  readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tables: ReadonlyMap<string, DatabaseTable>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
@@ -367,6 +369,15 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
             `publication ${JSON.stringify(target.name)} does not exist, or no earlier CREATE PUBLICATION declares it`,
           );
     }
+    case "SUBSCRIPTION": {
+      label = target.name;
+      return state.subscriptions.has(target.name)
+        ? found("subscription", target.name)
+        : fail(
+            "UndeclaredSubscription",
+            `subscription ${JSON.stringify(target.name)} does not exist, or no earlier CREATE SUBSCRIPTION declares it`,
+          );
+    }
     case "POLICY":
     case "RULE": {
       const identity = relationIdentity(target.schema, target.table);
@@ -468,7 +479,6 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     case "LANGUAGE":
     case "ROLE":
     case "SERVER":
-    case "SUBSCRIPTION":
     case "TABLESPACE":
     case "TEXT SEARCH CONFIGURATION":
     case "TEXT SEARCH DICTIONARY":

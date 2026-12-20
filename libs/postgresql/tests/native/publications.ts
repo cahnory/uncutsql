@@ -464,7 +464,7 @@ const cases: readonly Case[] = [
   { before: withX("FOR ALL TABLES"), sql: "ALTER TABLE t SET UNLOGGED" },
 ];
 
-const effects = (sql: string) => {
+export const effects = (sql: string) => {
   const parsed = Effect.runSync(Effect.result(schemaDocument.decode(sql)));
   if (Result.isFailure(parsed)) {
     return { model: undefined, refusals: [["ParseError", String(parsed.failure)]] };

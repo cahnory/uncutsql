@@ -1302,6 +1302,16 @@ const assignment = (
       case "AlterPublicationRename":
       case "CreatePublication":
       case "DropPublication":
+      case "AlterSubscriptionConnection":
+      case "AlterSubscriptionOwner":
+      case "AlterSubscriptionParameters":
+      case "AlterSubscriptionPublications":
+      case "AlterSubscriptionRefresh":
+      case "AlterSubscriptionRename":
+      case "AlterSubscriptionSkip":
+      case "AlterSubscriptionState":
+      case "CreateSubscription":
+      case "DropSubscription":
         return category("9-late-functions");
       case "CreateAccessMethod":
       case "DropAccessMethod":

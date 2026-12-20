@@ -429,6 +429,20 @@ export type {
   PublishAction,
 } from "./codecs/publication.ts";
 export type {
+  AlterSubscription,
+  AlterSubscriptionConnection,
+  AlterSubscriptionOwner,
+  AlterSubscriptionParameters,
+  AlterSubscriptionPublications,
+  AlterSubscriptionRefresh,
+  AlterSubscriptionRename,
+  AlterSubscriptionSkip,
+  AlterSubscriptionState,
+  CreateSubscription,
+  DropSubscription,
+  SubscriptionParameters,
+} from "./codecs/subscription.ts";
+export type {
   AlterStatistics,
   AlterStatisticsOwner,
   AlterStatisticsRename,

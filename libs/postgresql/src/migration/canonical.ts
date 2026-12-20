@@ -62,6 +62,7 @@ import {
   sequenceSyntax,
 } from "../model/sequences.ts";
 import { byStatistics, statisticsStatements } from "../model/statistics.ts";
+import { bySubscription, subscriptionStatements } from "../model/subscriptions.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
 import { orderTextSearch, textSearchStatements } from "../model/text-search.ts";
@@ -1313,6 +1314,16 @@ export const canonicalDatabaseSchema = (
     const publications = (model.publications ?? [])
       .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
       .toSorted(byPublication);
+    if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
+      return yield* refuse("Database model contains malformed subscriptions");
+    }
+    const subscriptionWritten = subscriptionStatements(model.subscriptions ?? []);
+    if ("error" in subscriptionWritten) {
+      return yield* refuse(subscriptionWritten.error);
+    }
+    const subscriptions = (model.subscriptions ?? [])
+      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .toSorted(bySubscription);
     // Checks the shape of every language before it is read; the owner is not state (as for functions).
     const languageWritten = languageStatements(model.languages ?? []);
     if ("error" in languageWritten) {
@@ -1420,6 +1431,7 @@ export const canonicalDatabaseSchema = (
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(publications.length ? { publications } : {}),
+      ...(subscriptions.length ? { subscriptions } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),

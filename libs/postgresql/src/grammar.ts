@@ -234,6 +234,16 @@ import {
 } from "./codecs/statistics.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import {
+  alterSubscriptionRule,
+  createSubscriptionRule,
+  dropSubscriptionRule,
+} from "./codecs/subscription.ts";
+import type {
+  AlterSubscription,
+  CreateSubscription,
+  DropSubscription,
+} from "./codecs/subscription.ts";
+import {
   alterTextSearchRule,
   createTextSearchRule,
   dropTextSearchRule,
@@ -280,6 +290,7 @@ export interface PostgresqlGrammar {
   readonly alterServer: Codec<AlterServerStatement>;
   /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
   readonly alterStatistics: Codec<AlterStatistics>;
+  readonly alterSubscription: Codec<AlterSubscription>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
   /** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name` with one action. */
@@ -345,6 +356,7 @@ export interface PostgresqlGrammar {
   readonly createServer: Codec<CreateServer>;
   /** `CREATE STATISTICS [IF NOT EXISTS] [name] [(kinds)] ON terms FROM table`. */
   readonly createStatistics: Codec<CreateStatistics>;
+  readonly createSubscription: Codec<CreateSubscription>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
@@ -414,6 +426,7 @@ export interface PostgresqlGrammar {
   readonly dropServer: Codec<DropServer>;
   /** `DROP STATISTICS [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropStatistics: Codec<DropStatistics>;
+  readonly dropSubscription: Codec<DropSubscription>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
   /** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
@@ -693,6 +706,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterPublication = alterPublicationRule(names, expression);
   const createPublication = createPublicationRule(names, expression);
   const dropPublication = dropPublicationRule(names);
+  const alterSubscription = alterSubscriptionRule(names);
+  const createSubscription = createSubscriptionRule(names);
+  const dropSubscription = dropSubscriptionRule(names);
   const alterStatistics = alterStatisticsRule(names);
   const createStatistics = createStatisticsRule(names, expression);
   const dropStatistics = dropStatisticsRule(names);
@@ -831,6 +847,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterSequence,
       alterServer,
       alterStatistics,
+      alterSubscription,
       alterTable,
       alterTableMoveAll,
       alterTextSearch,
@@ -862,6 +879,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSequence,
       createServer,
       createStatistics,
+      createSubscription,
       createTable,
       createTableAs,
       createTemporaryTable,
@@ -896,6 +914,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropSequence,
       dropServer,
       dropStatistics,
+      dropSubscription,
       dropTable,
       dropTextSearch,
       dropTransform,
@@ -935,6 +954,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterSequence,
     alterServer,
     alterStatistics,
+    alterSubscription,
     alterTable,
     alterTextSearch,
     alterTrigger,
@@ -968,6 +988,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSequence,
     createServer,
     createStatistics,
+    createSubscription,
     createTable,
     createTableAs,
     createTemporaryTable,
@@ -1003,6 +1024,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropSequence,
     dropServer,
     dropStatistics,
+    dropSubscription,
     dropTable,
     dropTextSearch,
     dropTransform,

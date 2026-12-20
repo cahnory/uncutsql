@@ -217,7 +217,6 @@ test("the kinds of later roadmaps are not modelled yet", () => {
     "OPERATOR FAMILY of USING btree",
     "ROLE r",
     "SERVER s",
-    "SUBSCRIPTION s",
     "TABLESPACE ts",
     "TEXT SEARCH CONFIGURATION cfg",
     "TEXT SEARCH DICTIONARY dict",

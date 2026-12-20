@@ -38,6 +38,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
   const publications = new Set<string>();
+  const subscriptions = new Set<string>();
   const languages = new Set<string>();
   const operators = new Set<string>();
   const casts = new Set<string>();
@@ -205,6 +206,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         publications.add(statement.to);
         break;
       }
+      case "CreateSubscription": {
+        subscriptions.add(statement.name);
+        break;
+      }
+      case "AlterSubscriptionRename": {
+        subscriptions.add(statement.to);
+        break;
+      }
       case "AlterEventTriggerRename": {
         eventTriggers.add(statement.to);
         break;
@@ -305,6 +314,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     relations,
     rules,
     servers,
+    subscriptions,
     textSearch,
     triggers,
     userMappings,
@@ -347,6 +357,12 @@ const external = (statements: readonly Statement[]) => {
         : "name" in statement &&
             typeof statement.name === "string" &&
             !names.publications.has(statement.name);
+    }
+    if (code === "UndeclaredSubscription") {
+      // The subscription may be declared by another document.
+      return "name" in statement && typeof statement.name === "string"
+        ? !names.subscriptions.has(statement.name)
+        : false;
     }
     if (code === "UndeclaredLanguage") {
       // The language may be declared by another document: a routine names it in its options.

@@ -38,6 +38,7 @@ import type {
   AlterSequence,
   AlterServerStatement,
   AlterStatistics,
+  AlterSubscription,
   AlterTable,
   AlterTableMoveAll,
   AlterTextSearch,
@@ -87,6 +88,7 @@ import type {
   CreateServer,
   CreateShellType,
   CreateStatistics,
+  CreateSubscription,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
@@ -122,6 +124,7 @@ import type {
   DropSequence,
   DropServer,
   DropStatistics,
+  DropSubscription,
   DropTable,
   DropTextSearch,
   DropTransform,
@@ -211,6 +214,7 @@ assertType<
     | AlterPolicyChange
     | AlterPolicyRename
     | AlterPublication
+    | AlterSubscription
     | AlterStatistics
     | AlterRuleRename
     | AlterTextSearch
@@ -270,6 +274,7 @@ assertType<
     | DropOperatorClass
     | CreatePolicy
     | CreatePublication
+    | CreateSubscription
     | CreateStatistics
     | CreateRule
     | CreateTrigger
@@ -291,6 +296,7 @@ assertType<
     | DropIndex
     | DropPolicy
     | DropPublication
+    | DropSubscription
     | DropStatistics
     | DropRule
     | DropSchema

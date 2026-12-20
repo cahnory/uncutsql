@@ -3381,20 +3381,22 @@ const altSub = (anchor: string) =>
   doc("altersubscription", `SQL-ALTERSUBSCRIPTION-PARAMS-${anchor}`);
 const subCreate = (options: string) =>
   `CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false${options})`;
-const subExisting = join(
+// The setups end with a semicolon: the probe is replayed in one document with them.
+const subOpen = join(
   "BEGIN",
   "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
 );
+const subExisting = `${subOpen};`;
 // An enabled subscription, so that a refresh runs; the transaction stays open and is rolled back.
-const subEnabled = join(
-  subExisting,
+const subEnabled = `${join(
+  subOpen,
   "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')",
   "ALTER SUBSCRIPTION obj_sub ENABLE",
-);
+)};`;
 const subOption = (form: string, anchor: string, probes: readonly string[]) =>
   item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, {
     openTransaction: true,
-    setup: "BEGIN",
+    setup: "BEGIN;",
   });
 
 const subscriptions: Section = {
@@ -3406,7 +3408,7 @@ const subscriptions: Section = {
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false)",
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
       ],
-      { openTransaction: true, setup: "BEGIN" },
+      { openTransaction: true, setup: "BEGIN;" },
     ),
     subOption("connect", "CONNECT", [
       "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
@@ -3482,7 +3484,7 @@ const subscriptions: Section = {
     ),
     item("ALTER SUBSCRIPTION … ENABLE", altSub("ENABLE"), ["ALTER SUBSCRIPTION obj_sub ENABLE"], {
       openTransaction: true,
-      setup: join(subExisting, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')"),
+      setup: `${join(subOpen, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')")};`,
     }),
     item(
       "ALTER SUBSCRIPTION … DISABLE",
@@ -3529,7 +3531,7 @@ const subscriptions: Section = {
       {
         cleanup: superOwner.cleanup,
         openTransaction: true,
-        setup: join(superOwner.setup, subExisting),
+        setup: `${join(superOwner.setup, subOpen)};`,
       },
     ),
     item(

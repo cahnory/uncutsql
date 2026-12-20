@@ -93,6 +93,7 @@ import type {
   SequencePositionCopy,
 } from "./session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
+import type { AlterSubscription, CreateSubscription, DropSubscription } from "./subscription.ts";
 import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./text-search.ts";
 import type { CreateTransform, DropTransform } from "./transform.ts";
 
@@ -151,6 +152,7 @@ export type Statement =
   | AlterEventTrigger
   | AlterPolicy
   | AlterPublication
+  | AlterSubscription
   | AlterStatistics
   | AlterRuleRename
   | AlterTextSearch
@@ -184,6 +186,7 @@ export type Statement =
   | CreateEventTrigger
   | CreatePolicy
   | CreatePublication
+  | CreateSubscription
   | CreateStatistics
   | CreateRule
   | CreateTrigger
@@ -204,6 +207,7 @@ export type Statement =
   | DropUserMapping
   | DropPolicy
   | DropPublication
+  | DropSubscription
   | DropStatistics
   | DropRule
   | DropSchema
@@ -284,6 +288,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SERVER: StatementMember<AlterServerStatement>;
   /** Under `ALTER_STATISTICS`, the key of the statements read after `ALTER STATISTICS`. */
   readonly ALTER_STATISTICS: StatementMember<AlterStatistics>;
+  /** Under `ALTER_SUBSCRIPTION`, the key of the statements read after `ALTER SUBSCRIPTION`. */
+  readonly ALTER_SUBSCRIPTION: StatementMember<AlterSubscription>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TEXT`, the key of the statements read after `ALTER TEXT`. */
@@ -358,6 +364,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_SERVER: StatementMember<DropServer>;
   /** Under `DROP_STATISTICS`, the key of the statements read after `DROP STATISTICS`. */
   readonly DROP_STATISTICS: StatementMember<DropStatistics>;
+  /** Under `DROP_SUBSCRIPTION`, the key of the statements read after `DROP SUBSCRIPTION`. */
+  readonly DROP_SUBSCRIPTION: StatementMember<DropSubscription>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
   /** Under `DROP_TEXT`, the key of the statements read after `DROP TEXT`. */
@@ -406,6 +414,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
   readonly STATISTICS: StatementMember<CreateStatistics>;
+  readonly SUBSCRIPTION: StatementMember<CreateSubscription>;
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   /** Under `TEXT`, the key of the statements read after `CREATE TEXT SEARCH`. */
@@ -598,6 +607,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterServer: Codec<AlterServerStatement>;
   readonly alterStatistics: Codec<AlterStatistics>;
+  readonly alterSubscription: Codec<AlterSubscription>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
   readonly alterTextSearch: Codec<AlterTextSearch>;
@@ -629,6 +639,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSequence: Codec<CreateSequence>;
   readonly createServer: Codec<CreateServer>;
   readonly createStatistics: Codec<CreateStatistics>;
+  readonly createSubscription: Codec<CreateSubscription>;
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
@@ -663,6 +674,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropSequence: Codec<DropSequence>;
   readonly dropServer: Codec<DropServer>;
   readonly dropStatistics: Codec<DropStatistics>;
+  readonly dropSubscription: Codec<DropSubscription>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTextSearch: Codec<DropTextSearch>;
   readonly dropTransform: Codec<DropTransform>;
@@ -855,6 +867,20 @@ export const postgresqlStatementMembers = (codecs: {
       AlterStatisticsSetTarget: true,
     },
   },
+  ALTER_SUBSCRIPTION: {
+    codec: codecs.alterSubscription,
+    modifiers: [],
+    tags: {
+      AlterSubscriptionConnection: true,
+      AlterSubscriptionOwner: true,
+      AlterSubscriptionParameters: true,
+      AlterSubscriptionPublications: true,
+      AlterSubscriptionRefresh: true,
+      AlterSubscriptionRename: true,
+      AlterSubscriptionSkip: true,
+      AlterSubscriptionState: true,
+    },
+  },
   ALTER_TABLE: {
     codec: anyAlterTableRule(codecs.alterTable, codecs.alterForeignTable, codecs.alterTableMoveAll),
     modifiers: [],
@@ -975,6 +1001,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DropStatistics: true },
   },
+  DROP_SUBSCRIPTION: {
+    codec: codecs.dropSubscription,
+    modifiers: [],
+    tags: { DropSubscription: true },
+  },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
   DROP_TEXT: { codec: codecs.dropTextSearch, modifiers: [], tags: { DropTextSearch: true } },
   DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
@@ -1062,6 +1093,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.createStatistics,
     modifiers: [],
     tags: { CreateStatistics: true },
+  },
+  SUBSCRIPTION: {
+    codec: codecs.createSubscription,
+    modifiers: [],
+    tags: { CreateSubscription: true },
   },
   TABLE: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),

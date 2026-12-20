@@ -1147,6 +1147,74 @@ const alterPublication = {
     "ALTER PUBLICATION IF EXISTS p RENAME TO q",
   ],
 };
+const createSubscription = {
+  accepted: [
+    "CREATE SUBSCRIPTION s CONNECTION 'dbname=x' PUBLICATION p",
+    "create subscription s connection 'c' publication p, q",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (connect = false, slot_name = NONE, binary, streaming = parallel, origin = 'none')",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (enabled = false, create_slot = false, copy_data = false, two_phase = 1)",
+  ],
+  rejected: [
+    "CREATE SUBSCRIPTION",
+    "CREATE SUBSCRIPTION s",
+    "CREATE SUBSCRIPTION s CONNECTION c PUBLICATION p",
+    "CREATE SUBSCRIPTION s CONNECTION 'c'",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH ()",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (bogus = 1)",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (binary, binary = false)",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (slot_name)",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (binary = yes)",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (connect = false, enabled = true)",
+    "CREATE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p WITH (slot_name = NONE)",
+    "CREATE OR REPLACE SUBSCRIPTION s CONNECTION 'c' PUBLICATION p",
+  ],
+};
+const alterSubscription = {
+  accepted: [
+    "ALTER SUBSCRIPTION s CONNECTION 'c'",
+    "alter subscription s set publication p, q with (refresh = false, copy_data = false)",
+    "ALTER SUBSCRIPTION s ADD PUBLICATION p",
+    "ALTER SUBSCRIPTION s DROP PUBLICATION p WITH (refresh = false)",
+    "ALTER SUBSCRIPTION s REFRESH PUBLICATION WITH (copy_data = false)",
+    "ALTER SUBSCRIPTION s ENABLE",
+    "ALTER SUBSCRIPTION s DISABLE",
+    "ALTER SUBSCRIPTION s SET (slot_name = NONE, failover, synchronous_commit = 'off')",
+    "ALTER SUBSCRIPTION s SKIP (lsn = '0/1')",
+    "ALTER SUBSCRIPTION s SKIP (lsn = NONE)",
+    "ALTER SUBSCRIPTION s OWNER TO CURRENT_ROLE",
+    "ALTER SUBSCRIPTION s RENAME TO q",
+  ],
+  rejected: [
+    "ALTER SUBSCRIPTION s",
+    "ALTER SUBSCRIPTION s CONNECTION c",
+    "ALTER SUBSCRIPTION s ADD",
+    "ALTER SUBSCRIPTION s SET PUBLICATION",
+    "ALTER SUBSCRIPTION s SET ()",
+    "ALTER SUBSCRIPTION s SET (connect = false)",
+    "ALTER SUBSCRIPTION s SET PUBLICATION p WITH (slot_name = 'x')",
+    "ALTER SUBSCRIPTION s REFRESH",
+    "ALTER SUBSCRIPTION s SKIP ()",
+    "ALTER SUBSCRIPTION s SKIP (lsn)",
+    "ALTER SUBSCRIPTION s OWNER",
+    "ALTER SUBSCRIPTION s RENAME q",
+    "ALTER SUBSCRIPTION IF EXISTS s RENAME TO q",
+  ],
+};
+const dropSubscription = {
+  accepted: [
+    "DROP SUBSCRIPTION s",
+    "drop subscription if exists s cascade",
+    "DROP SUBSCRIPTION s RESTRICT",
+  ],
+  rejected: [
+    "DROP SUBSCRIPTION",
+    "DROP SUBSCRIPTION s, t",
+    "DROP SUBSCRIPTION s CASCADE RESTRICT",
+    "DROP SUBSCRIPTION IF s",
+    "DROP SUBSCRIPTION s.t",
+  ],
+};
 const dropPublication = {
   accepted: [
     "DROP PUBLICATION p",
@@ -1502,6 +1570,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   alterServer,
   alterStatistics,
+  alterSubscription,
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -1859,6 +1928,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   createServer,
   createStatistics,
+  createSubscription,
   createTable: {
     accepted: [
       table,
@@ -1998,6 +2068,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropSequence,
   dropServer,
   dropStatistics,
+  dropSubscription,
   dropTable,
   dropTextSearch,
   dropTransform,
@@ -2162,6 +2233,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.ALTER_SERVER.codec": alterServer,
   "statements.ALTER_STATISTICS.codec": alterStatistics,
+  "statements.ALTER_SUBSCRIPTION.codec": alterSubscription,
   "statements.ALTER_TABLE.codec": {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
@@ -2229,6 +2301,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_SERVER.codec": dropServer,
   "statements.DROP_STATISTICS.codec": dropStatistics,
+  "statements.DROP_SUBSCRIPTION.codec": dropSubscription,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TEXT.codec": dropTextSearch,
   "statements.DROP_TRANSFORM.codec": dropTransform,
@@ -2304,6 +2377,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.STATISTICS.codec": createStatistics,
+  "statements.SUBSCRIPTION.codec": createSubscription,
   "statements.TABLE.codec": {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],

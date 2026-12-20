@@ -41,6 +41,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
   DatabaseTextSearchObject,
   DatabaseTransform,
@@ -206,6 +207,11 @@ import type {
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
+import type {
+  AlterSubscription,
+  CreateSubscription,
+  DropSubscription,
+} from "./codecs/subscription.ts";
 import type {
   AlterTextSearch,
   AlterTextSearchMapping,
@@ -910,6 +916,19 @@ import {
   withPublicationOwner,
 } from "./model/publications.ts";
 import type { PublicationMember, PublicationState, ResolvedObjects } from "./model/publications.ts";
+import {
+  bySubscription,
+  createdSubscription,
+  skipRefusal,
+  subscriptionDefinition,
+  subscriptionEnabled,
+  subscriptionPublications,
+  subscriptionRefreshed,
+  subscriptionState,
+  subscriptionStatements,
+  subscriptionWithParameters,
+  withSubscriptionOwner,
+} from "./model/subscriptions.ts";
 import { lacksAssignment, typeLabel, withDeclaredCasts } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
@@ -2099,6 +2118,16 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterPublicationParameters":
     case "AlterPublicationRename":
     case "CreatePublication":
+    case "AlterSubscriptionConnection":
+    case "AlterSubscriptionOwner":
+    case "AlterSubscriptionParameters":
+    case "AlterSubscriptionPublications":
+    case "AlterSubscriptionRefresh":
+    case "AlterSubscriptionRename":
+    case "AlterSubscriptionSkip":
+    case "AlterSubscriptionState":
+    case "CreateSubscription":
+    case "DropSubscription":
     case "AlterLanguageOwner":
     case "AlterLanguageRename":
     case "CreateAccessMethod":
@@ -2544,6 +2573,7 @@ interface ReplayCopy {
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
+  readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
@@ -8195,6 +8225,7 @@ const replayWalk = (
     // Event triggers, by name (ADR 0061 Decision 10.3). They fire nothing in replay (Decision 10.4).
     const eventTriggers = new Map<string, DatabaseEventTrigger>(from?.eventTriggers);
     const publications = new Map<string, DatabasePublication>(from?.publications);
+    const subscriptions = new Map<string, DatabaseSubscription>(from?.subscriptions);
     const createEventTrigger = (statement: CreateEventTrigger) => {
       const made = eventTriggerModel(statement, callScope, eventTriggers.has(statement.name));
       if ("refusal" in made) {
@@ -11263,6 +11294,140 @@ const replayWalk = (
         publications.delete(name);
       }
     };
+    // Subscriptions, by name (ADR 0073 Decision 12). Replay checks neither the connection nor the
+    // remote publications (Decision 16.3), and a subscription has no data-flow effect (Decision 12.3).
+    const missingSubscription = (name: string) =>
+      `subscription ${JSON.stringify(name)} does not exist`;
+    const createSubscription = (statement: CreateSubscription) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE SUBSCRIPTION ${statement.name}`;
+      tooLong(identity, `subscription ${statement.name}`, [statement.name]);
+      if (subscriptions.has(statement.name)) {
+        report(
+          identity,
+          "DuplicateSubscription",
+          `${verb}: subscription ${JSON.stringify(statement.name)} already exists`,
+        );
+        return;
+      }
+      const made = createdSubscription(
+        statement.name,
+        statement.connection,
+        statement.publications,
+        statement.parameters,
+      );
+      if ("refusal" in made) {
+        report(identity, made.refusal.code, `${verb}: ${made.refusal.message}`);
+        return;
+      }
+      subscriptions.set(statement.name, {
+        definition: subscriptionDefinition(statement.name, made.state),
+        name: statement.name,
+      });
+    };
+    const alterSubscription = (statement: AlterSubscription) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterSubscriptionRename"
+          ? `ALTER SUBSCRIPTION ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER SUBSCRIPTION ${statement.name}`;
+      const found = subscriptions.get(statement.name);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredSubscription",
+          `${verb}: ${missingSubscription(statement.name)}, or no earlier CREATE SUBSCRIPTION declares it`,
+        );
+        return;
+      }
+      const state = subscriptionState(statement.name, found.definition);
+      if (state === undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${verb}: the subscription has a definition UncutSQL cannot read`,
+        );
+        return;
+      }
+      const store = (made: ReturnType<typeof subscriptionEnabled>, name = statement.name) => {
+        if ("refusal" in made) {
+          report(identity, made.refusal.code, `${verb}: ${made.refusal.message}`);
+          return;
+        }
+        if (name !== statement.name) {
+          subscriptions.delete(statement.name);
+        }
+        subscriptions.set(name, {
+          ...found,
+          definition: subscriptionDefinition(name, made.state),
+          name,
+        });
+      };
+      switch (statement._tag) {
+        case "AlterSubscriptionRename": {
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (subscriptions.has(statement.to)) {
+            report(
+              identity,
+              "DuplicateSubscription",
+              `${verb}: subscription ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          tooLong(identity, `subscription ${statement.to}`, [statement.to]);
+          // The slot keeps its name: the state holds it resolved.
+          store({ state }, statement.to);
+          return;
+        }
+        case "AlterSubscriptionOwner":
+          store({
+            state: withSubscriptionOwner(
+              state,
+              isOwnerWord(statement.role) ? undefined : statement.role,
+            ),
+          });
+          return;
+        case "AlterSubscriptionConnection":
+          store({ state: { ...state, connection: statement.connection } });
+          return;
+        case "AlterSubscriptionParameters":
+          store(subscriptionWithParameters(state, statement.parameters));
+          return;
+        case "AlterSubscriptionState":
+          store(subscriptionEnabled(state, statement.enabled));
+          return;
+        case "AlterSubscriptionPublications":
+          store(
+            subscriptionPublications(
+              statement.name,
+              state,
+              statement.action,
+              statement.publications,
+              statement.refresh !== false,
+            ),
+          );
+          return;
+        case "AlterSubscriptionRefresh":
+          store(subscriptionRefreshed(state));
+          return;
+        case "AlterSubscriptionSkip": {
+          const refused = skipRefusal(statement.lsn);
+          if (refused !== undefined) {
+            report(identity, refused.code, `${verb}: ${refused.message}`);
+          }
+          return;
+        }
+      }
+    };
+    const dropSubscription = (statement: DropSubscription) => {
+      if (!subscriptions.delete(statement.name) && statement.ifExists !== true) {
+        report(
+          { name: statement.name },
+          "UndeclaredSubscription",
+          `DROP SUBSCRIPTION ${statement.name}: ${missingSubscription(statement.name)}, or no earlier CREATE SUBSCRIPTION declares it`,
+        );
+      }
+    };
     // Extended statistics, by schema and name (ADR 0061 Decision 14.2).
     const statistics = new Map<string, DatabaseStatistics>(from?.statistics);
     /**
@@ -12663,6 +12828,7 @@ const replayWalk = (
       schemas: enumTypes.namespaces,
       sequences,
       statistics,
+      subscriptions,
       tables: relations,
       triggers,
       types,
@@ -12718,6 +12884,8 @@ const replayWalk = (
           return update(eventTriggers);
         case "publication":
           return update(publications);
+        case "subscription":
+          return update(subscriptions);
         case "policy":
           return update(policies);
         case "rule":
@@ -13158,6 +13326,9 @@ const replayWalk = (
         : {}),
       ...(publications.size
         ? { publications: [...publications.values()].sort(byPublication) }
+        : {}),
+      ...(subscriptions.size
+        ? { subscriptions: [...subscriptions.values()].sort(bySubscription) }
         : {}),
       ...(accessMethods.size
         ? { accessMethods: [...accessMethods.values()].sort(byAccessMethod) }
@@ -13871,6 +14042,22 @@ const replayWalk = (
         case "DropPublication":
           dropPublication(statement);
           break;
+        case "CreateSubscription":
+          createSubscription(statement);
+          break;
+        case "AlterSubscriptionConnection":
+        case "AlterSubscriptionOwner":
+        case "AlterSubscriptionParameters":
+        case "AlterSubscriptionPublications":
+        case "AlterSubscriptionRefresh":
+        case "AlterSubscriptionRename":
+        case "AlterSubscriptionSkip":
+        case "AlterSubscriptionState":
+          alterSubscription(statement);
+          break;
+        case "DropSubscription":
+          dropSubscription(statement);
+          break;
         case "CreateStatistics":
           createStatistics(statement);
           break;
@@ -14168,6 +14355,7 @@ const replayWalk = (
       rules,
       sequences,
       statistics,
+      subscriptions,
       tableIndexes,
       temporaries,
       temporarySequences,
@@ -14545,6 +14733,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
       [...(restored.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
     ) &&
+    // Subscriptions are written by name.
+    schemaValueEqual(
+      [...(model.subscriptions ?? [])].sort(bySubscription) as unknown as SchemaValue,
+      [...(restored.subscriptions ?? [])].sort(bySubscription) as unknown as SchemaValue,
+    ) &&
     // Access methods are written by name.
     schemaValueEqual(
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
@@ -14688,6 +14881,13 @@ export const fromDatabaseSchema = (
     );
     if ("error" in publicationWritten) {
       return yield* refuse(publicationWritten.error);
+    }
+    if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
+      return yield* refuse("Database model contains malformed subscriptions");
+    }
+    const subscriptionWritten = subscriptionStatements(model.subscriptions ?? []);
+    if ("error" in subscriptionWritten) {
+      return yield* refuse(subscriptionWritten.error);
     }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
@@ -15164,6 +15364,8 @@ export const fromDatabaseSchema = (
       ...statisticsWritten,
       // Publications follow their tables and schemas (ADR 0073 Decision 11).
       ...publicationWritten.statements,
+      // A subscription writes into tables, which exist; it is created without connecting (Decision 12.4).
+      ...subscriptionWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // The comments of the objects that carry theirs, once all of them are created.
