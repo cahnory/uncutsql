@@ -152,8 +152,15 @@ export interface LanguageService<Ast = unknown> {
     offset: number,
     context?: SchemaContext,
   ) => SchemaCompletion | undefined;
-  /** Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it. */
-  readonly name?: (input: string) => SchemaName | undefined;
+  /**
+   * Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it.
+   * `previousNameKey` is the opaque key of the name being replaced — the target declaration's `nameKey`,
+   * forwarded unchanged by the extension. A dialect whose normalization of the new name needs that target
+   * context reads it and may fail closed when it is missing or unknown; a dialect that does not need it
+   * ignores it, so a one-argument implementation remains valid. The key is opaque and never parsed here,
+   * as everywhere else.
+   */
+  readonly name?: (input: string, previousNameKey?: string) => SchemaName | undefined;
 }
 
 /**

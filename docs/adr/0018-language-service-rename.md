@@ -82,8 +82,15 @@ export interface SchemaName {
 
 export interface LanguageService {
   readonly analyze: (source: string) => SchemaAnalysis;
-  /** Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it. */
-  readonly name?: (input: string) => SchemaName | undefined;
+  /**
+   * Reads a new table or column name. Pure, synchronous and total; `undefined` when no identifier denotes it.
+   * `previousNameKey` is the opaque key of the name being replaced — the target declaration's `nameKey`,
+   * forwarded unchanged by the extension (Decision 6). A dialect whose normalization of the new name needs
+   * that target context reads it and may fail closed when it is missing or unknown; a dialect that does not
+   * need it ignores it, so a one-argument implementation remains valid. The key is opaque and never parsed,
+   * as everywhere else.
+   */
+  readonly name?: (input: string, previousNameKey?: string) => SchemaName | undefined;
 }
 
 /** The span that rename replaces: `selection` when present, else the reference span. */
@@ -134,7 +141,7 @@ The SQLite index target needs no node: it is the only direct `Identifier` child 
 
 ## Decision 4 — Validating and quoting the new name
 
-`LanguageService.name(input)` reads what the user types in the rename box:
+`LanguageService.name(input, previousNameKey?)` reads what the user types in the rename box. `previousNameKey` is the opaque `nameKey` of the target declaration being renamed, forwarded unchanged by the extension (Decision 6); the rules below read only `input`. A dialect whose normalization of the new name needs that target context also reads `previousNameKey` and may fail closed — return `undefined` — when it is missing or unknown, while a dialect that does not need it, such as PostgreSQL and SQLite, ignores it, so their one-argument implementations remain valid and unchanged. The key is opaque and never parsed:
 
 1. Surrounding whitespace is ignored.
 2. If the input is exactly one complete identifier token that the dialect accepts at every site rename writes (the strictest of those name codecs: PostgreSQL `ColId`; SQLite the column-definition, table-name and key-column name codecs), `text` is the input as written and `nameKey` is built from its semantic name. In PostgreSQL `Users` gives `nameKey` of `users` and keeps the text `Users`; `"Users"` keeps its case.
@@ -174,7 +181,7 @@ Each service reports, as `SchemaNameUse`, every `Identifier` source node inside 
 
 It returns the name span and its current text as the placeholder.
 
-**`provideRenameEdits`** re-reads the index (open buffers win, invariant 3) and repeats the checks. It then calls `name(newName)` and refuses an invalid name, or a `nameKey` that another declaration with the same `scope` already has. The edit replaces, in every project file, the spans of `renameSpans(key, analysis)` with `text`. Closed files are edited through the `WorkspaceEdit`. Nothing is persisted.
+**`provideRenameEdits`** re-reads the index (open buffers win, invariant 3) and repeats the checks. It then calls `name(newName, declaration.nameKey)`, forwarding the target declaration's opaque `nameKey` as the previous-name context (Decision 4), and refuses an invalid name, or a `nameKey` that another declaration with the same `scope` already has. The edit replaces, in every project file, the spans of `renameSpans(key, analysis)` with `text`. Closed files are edited through the `WorkspaceEdit`. Nothing is persisted.
 
 **Table rename.** The edit covers the table declaration and every table reference and occurrence with the table key, name token only (Decision 3). Column declarations and column references are not edited: their keys contain the table name, and the service derives the new column keys from the renamed table when the files are re-analyzed. An index `ON` target, a foreign key target and its referenced columns therefore follow the table without separate edits.
 

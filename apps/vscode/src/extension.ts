@@ -27,6 +27,7 @@ import { createMapping } from "./mapping.ts";
 import type { MapperProblem } from "./mapping.ts";
 import { findProjectConfig } from "./projectConfig.ts";
 import { dialectOf, languageServiceOf } from "./providers.ts";
+import { renameTarget } from "./rename.ts";
 import { createStatus } from "./status.ts";
 import type { Inspection } from "./status.ts";
 import {
@@ -510,21 +511,16 @@ export function activate(context: vscode.ExtensionContext) {
     if (!site) {
       return { refusal: "Only a table or column name can be renamed" };
     }
-    const declared = entries.flatMap((entry) =>
-      entry.analysis.declarations.filter((declaration) => declaration.key === site.key),
+    const selected = renameTarget(
+      service,
+      entries.map((entry) => entry.analysis),
+      site.key,
+      newName ?? "",
     );
-    const declaration = declared[0];
-    if (declared.length !== 1 || declaration?.nameKey === undefined) {
-      return {
-        refusal:
-          declared.length === 0
-            ? "Cannot rename: this name is not declared in the project"
-            : declared.length > 1
-              ? "Cannot rename: this name is declared more than once in the project"
-              : "This name cannot be renamed",
-      };
+    if ("refusal" in selected) {
+      return { refusal: selected.refusal };
     }
-    const target = service.name(newName ?? "");
+    const { declaration, target } = selected;
     if (newName !== undefined && !target) {
       return { refusal: `${newName} is not a valid name` };
     }
