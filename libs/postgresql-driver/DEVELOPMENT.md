@@ -487,6 +487,18 @@ numeric option replays as a number and reads back as a string, a known limit), t
 SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (ADR 0073 Decisions 2.1 and 7, PGC-05-6;
 `tests/text-search.native.test.ts`). The four catalogs are own units for `pg_depend` (omissions).
 
+Foreign data is modelled too (ADR 0073 Decisions 2.1 and 8, PGC-06-4; `tests/foreign-data.native.test.ts`): the
+`pg_foreign_data_wrapper`, `pg_foreign_server` and `pg_user_mappings` rows that no extension owns are read into
+`foreignData` (the wrapper of `file_fdw` is the extension's, not the model's; owners are not state), the
+fingerprint has a `foreignData` entry (`laterEntries`) with the sorted options, and the script allowlist takes
+`CREATE`, `ALTER` and `DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`; `IMPORT FOREIGN SCHEMA` and foreign
+tables stay out. A mapping's role is `PUBLIC`, `CURRENT_USER` when it is the connected role (replay holds one
+identity, so a mapping written for a named role that is the migration role reads back as `CURRENT_USER`, a known
+limit) or the name. `pg_user_mappings` hides `umoptions` from a role that is neither a superuser, the owner of the
+server, nor the mapping's own role with `USAGE`: such a mapping is refused (`Unsupported live schema object user
+mapping <role>.<server> whose options the connected role cannot read`) instead of read as having no options. The
+three catalogs are own units for `pg_depend` (`pg_user_mapping` through its view, which any role can read).
+
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
 

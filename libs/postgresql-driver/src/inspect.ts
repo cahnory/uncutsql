@@ -20,6 +20,7 @@ import type {
   DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseLanguage,
@@ -279,6 +280,18 @@ const memberQueries = (owner: string, held: "class" | "family"): string => {
       FROM pg_amproc a WHERE ${owns("pg_amproc", "a")}))`;
 };
 
+/** The `OPTIONS` of `options` (a `text[]` of `name=value`) as a JSON list, in their stored order. */
+const optionRows = (
+  options: string,
+): string => `(SELECT json_agg(json_build_object('name', o.name, 'value', o.value) ORDER BY o.at)
+    FROM pg_options_to_table(${options}) WITH ORDINALITY o(name, value, at))`;
+
+/** The function `oid` as `{ schema, name }`; `NULL` for no function. */
+const functionRef = (
+  oid: string,
+): string => `(SELECT json_build_object('schema', n.nspname, 'name', p.proname)
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = ${oid})`;
+
 const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
   // OID below `FirstNormalObjectId`) nor members of an extension. `kind` is `amtype`; the handler is
@@ -519,6 +532,27 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = e.extnamespace
     WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ORDER BY e.extname`,
+  // ADR 0073 Decisions 2.1 and 8: the wrappers, servers and user mappings that no extension owns
+  // (the wrapper of `file_fdw` is the extension's). `pg_user_mappings` shows the options of a
+  // mapping to a superuser, the owner of its server and, for its own role, a role with `USAGE` on
+  // the server, and `NULL` to everyone else: `visible` says whether `NULL` is "no options".
+  foreignDataWrappers: `
+    SELECT ${unitAddress("pg_foreign_data_wrapper", "w.oid")} AS unit, w.fdwname AS name,
+      ${functionRef("w.fdwhandler")} AS handler, ${functionRef("w.fdwvalidator")} AS validator,
+      ${optionRows("w.fdwoptions")} AS options,
+      ${description("pg_foreign_data_wrapper", "w.oid")} AS comment
+    FROM pg_foreign_data_wrapper w
+    WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+    ORDER BY w.fdwname COLLATE "C"`,
+  foreignServers: `
+    SELECT ${unitAddress("pg_foreign_server", "s.oid")} AS unit, s.srvname AS name,
+      w.fdwname AS wrapper, s.srvtype AS type, s.srvversion AS version,
+      ${optionRows("s.srvoptions")} AS options,
+      ${description("pg_foreign_server", "s.oid")} AS comment
+    FROM pg_foreign_server s
+    JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    ORDER BY s.srvname COLLATE "C"`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
   // argument is IN.
@@ -1079,6 +1113,19 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND ${identityOwned("c")}
       AND ${notExtensionRelation("c")} AND ${description("pg_class", "c.oid")} IS NOT NULL
     ORDER BY 1, 3, 4, 5`,
+  userMappings: `
+    SELECT ${unitAddress("pg_user_mapping", "m.umid")} AS unit, m.srvname AS server,
+      CASE WHEN m.umuser = 0 THEN 'PUBLIC' WHEN m.usename = current_user THEN 'CURRENT_USER'
+        ELSE m.usename::text END AS role,
+      ${optionRows("m.umoptions")} AS options,
+      ((m.umuser <> 0 AND m.usename = current_user
+          AND (pg_has_role(s.srvowner, 'USAGE') OR has_server_privilege(s.oid, 'USAGE')))
+        OR (m.umuser = 0 AND pg_has_role(s.srvowner, 'USAGE'))
+        OR (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)) AS visible
+    FROM pg_user_mappings m
+    JOIN pg_foreign_server s ON s.oid = m.srvid
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    ORDER BY m.srvname COLLATE "C", 3`,
   // The commented columns of views and materialized views; those of tables are read with them.
   viewColumnComments: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
@@ -2700,6 +2747,50 @@ const statisticsModel = (row: Row): Effect.Effect<DatabaseStatistics, RefusalErr
     };
   });
 
+/** The options of a live wrapper, server or user mapping, in their stored order. */
+const foreignOptions = (row: Row): Pick<DatabaseForeignData, "options"> =>
+  Array.isArray(row["options"]) && row["options"].length > 0
+    ? {
+        options: (row["options"] as readonly { name: string; value: string }[]).map(
+          ({ name, value }) => ({ name, value }),
+        ),
+      }
+    : {};
+
+/** The model of a live user wrapper or server (ADR 0073 Decisions 2.1 and 8); the owner is not state. */
+const foreignDataModel = (kind: "foreignDataWrapper" | "server", row: Row): DatabaseForeignData => {
+  const named = (key: string, value: string) => {
+    const found = reference(row[key]);
+    return found === undefined ? {} : { [value]: found };
+  };
+  return {
+    ...commentOf(row),
+    definition:
+      kind === "foreignDataWrapper"
+        ? {
+            ...named("handler", "postgresql:handler"),
+            ...named("validator", "postgresql:validator"),
+          }
+        : {
+            "postgresql:wrapper": { name: text(row["wrapper"]) },
+            ...(row["type"] === null ? {} : { "postgresql:type": text(row["type"]) }),
+            ...(row["version"] === null ? {} : { "postgresql:version": text(row["version"]) }),
+          },
+    kind,
+    name: text(row["name"]),
+    ...foreignOptions(row),
+  };
+};
+
+/** The model of a live user mapping; the role of the connection is `CURRENT_USER`, as replay holds it. */
+const userMappingModel = (row: Row): DatabaseForeignData => ({
+  definition: {},
+  kind: "userMapping",
+  ...foreignOptions(row),
+  role: text(row["role"]),
+  server: text(row["server"]),
+});
+
 /** The model of a live user access method (ADR 0073 Decision 2.1): its kind and handler function. */
 const accessMethodModel = (row: Row): DatabaseAccessMethod => {
   const { name, schema } = row["handler"] as { name: string; schema: string };
@@ -3464,6 +3555,43 @@ const buildModel = (
           ),
         ),
     );
+    const foreignData: DatabaseForeignData[] = [
+      ...rows.foreignDataWrappers
+        .filter((row) => !isOmitted(collection, row))
+        .map((row) =>
+          unitOf(
+            collection,
+            row,
+            "foreign data wrapper",
+            foreignDataModel("foreignDataWrapper", row),
+            row["name"],
+          ),
+        ),
+      ...rows.foreignServers
+        .filter((row) => !isOmitted(collection, row))
+        .map((row) =>
+          unitOf(collection, row, "server", foreignDataModel("server", row), row["name"]),
+        ),
+    ];
+    for (const row of rows.userMappings.filter((row) => !isOmitted(collection, row))) {
+      const mapping = yield* attempt(collection, row, () =>
+        row["visible"] === true
+          ? Effect.succeed(userMappingModel(row))
+          : Effect.fail(
+              refused(
+                "user mapping",
+                "whose options the connected role cannot read",
+                row["role"],
+                row["server"],
+              ),
+            ),
+      );
+      if (mapping !== undefined) {
+        foreignData.push(
+          unitOf(collection, row, "user mapping", mapping, row["role"], row["server"]),
+        );
+      }
+    }
     const operators = rows.operators
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3648,6 +3776,7 @@ const buildModel = (
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
       ...(textSearch.length ? { textSearch } : {}),
+      ...(foreignData.length ? { foreignData } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),

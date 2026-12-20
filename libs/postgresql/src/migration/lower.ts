@@ -66,6 +66,7 @@ import {
   orderExtensions,
 } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
+import { wrapperReference } from "../model/foreign-data.ts";
 import {
   calledFunctionKeys,
   calledOperatorKeys,
@@ -195,6 +196,7 @@ import {
 import type { RebuiltEnum } from "./enum-changes.ts";
 import { eventTriggerOperations } from "./event-triggers.ts";
 import { planMembers } from "./extension-members.ts";
+import { foreignDataOperations } from "./foreign-data.ts";
 import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
@@ -4755,6 +4757,50 @@ export const lowerMigration = (
         return yield* fail(refused);
       }
     }
+    // Foreign data (ADR 0073 Decision 2.5): wrappers after the functions they name, servers after
+    // their wrapper, mappings after their server; dropped in reverse.
+    const foreignData = foreignDataOperations({
+      after: after.foreignData ?? [],
+      before: before.foreignData ?? [],
+    });
+    {
+      const refused: MigrationDiagnostic[] = [];
+      const readsRelations = lateFunctionKeys(beforeFunctions);
+      const kept = new Set(
+        (after.foreignData ?? []).flatMap((item) =>
+          item.kind === "foreignDataWrapper" ? [item.name] : [],
+        ),
+      );
+      for (const item of before.foreignData ?? []) {
+        if (item.kind !== "foreignDataWrapper" || !kept.has(item.name)) {
+          continue;
+        }
+        for (const role of ["handler", "validator"] as const) {
+          const reference = wrapperReference(item, role);
+          const named =
+            reference === undefined
+              ? undefined
+              : beforeFunctions.find(
+                  (fn) =>
+                    fn.name === reference.name &&
+                    (fn.identity.schema ?? defaultNamespace) === reference.schema &&
+                    fn.signature.length === (role === "handler" ? 0 : 2) &&
+                    (earlyFunctionDrops.has(functionKey(fn)) ||
+                      (goneFunctions.has(functionKey(fn)) && readsRelations.has(functionKey(fn)))),
+                );
+          if (named !== undefined) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Foreign data wrapper ${item.name} names function ${functionText(named)}, which this migration recreates before it can change the wrapper; change them in separate migrations`,
+              table: resolvedIdentity(named.identity),
+            });
+          }
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // Conversions (ADR 0073 Decision 2.5): created after their function, dropped before it.
     const conversions = conversionOperations({
       after: after.conversions ?? [],
@@ -5280,6 +5326,8 @@ export const lowerMigration = (
     operations.push(...conversions.drops);
     // A text search object goes after its dependents and before its functions.
     operations.push(...textSearch.drops);
+    // A user mapping goes before its server, a server before its wrapper, a wrapper before its functions.
+    operations.push(...foreignData.drops);
     // A family or class goes after its dependents and before its operators and functions.
     operations.push(...families.drops);
     // An operator goes after its dependents and before its functions and types.
@@ -5668,6 +5716,34 @@ export const lowerMigration = (
     operations.push(...conversions.creates);
     // A text search object follows the functions it names, and precedes what names it.
     operations.push(...textSearch.creates);
+    // A wrapper follows its functions, a server its wrapper, a mapping its server; one whose
+    // function reads a relation is written with the late creates.
+    {
+      const lateNames = new Set(
+        [...afterFunctions]
+          .filter(([key]) => lateAfter.has(key))
+          .map(([, fn]) => JSON.stringify([fn.identity.schema ?? defaultNamespace, fn.name])),
+      );
+      const lateWrappers = new Set(
+        (after.foreignData ?? []).flatMap((item) =>
+          item.kind === "foreignDataWrapper" &&
+          (["handler", "validator"] as const).some((role) => {
+            const reference = wrapperReference(item, role);
+            return (
+              reference !== undefined &&
+              lateNames.has(JSON.stringify([reference.schema, reference.name]))
+            );
+          })
+            ? [item.name]
+            : [],
+        ),
+      );
+      for (const { operation, wrapper } of foreignData.creates) {
+        (wrapper !== undefined && lateWrappers.has(wrapper) ? lateCreates : operations).push(
+          operation,
+        );
+      }
+    }
     // An operator follows the functions and types it names (a function that reads relations
     // is created last, so its operator is).
     {
@@ -6075,6 +6151,7 @@ export const lowerMigration = (
             ...methods.creates,
             ...conversions.creates,
             ...textSearch.creates,
+            ...foreignData.creates.map(({ operation }) => operation),
             ...operators.creates,
             ...families.creates,
             ...families.afterMethods,

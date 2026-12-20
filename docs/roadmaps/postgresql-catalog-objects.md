@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | 🔄 In progress |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending     |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done    |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,7 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5 done
-    class C6 active
+    class C1,C2,C3,C4,C5,C6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -193,13 +192,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-06 — Foreign data wrappers, servers and user mappings
 
-**Status (2026-12-20):** PGC-06-1 adds the core list `foreignData` (`libs/core/DEVELOPMENT.md`, "Foreign data"); SQLite, MySQL, MariaDB and DuckDB refuse it; PostgreSQL does not create it yet. Planner decision: Decision 14.4 applies to the wrappers of catalog extensions (`file_fdw`, `postgres_fdw`). PGC-06-2 (2026-12-20) parses and replays wrappers and servers, with the option actions and the function and extension dependencies; PGC-06-3 (2026-12-20) adds user mappings; `diff` and `generate` stay open ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Foreign data").
+**Status (2026-12-20): done.** Syntax coverage after PGC-06: `FOREIGN DATA WRAPPER, SERVER, USER MAPPING` is 100.0% covered (21 of 21 forms) and 76.2% modelled (16 of 21 forms, 43 of 64 probes): the five forms not modelled need a role setup (roles). Planner decisions of the milestone, in short: Decision 14.4 applies to the wrappers of catalog extensions (`file_fdw`, `postgres_fdw`), which are not objects of a schema file; a server's `TYPE` or wrapper and a mapping's role are another object (a drop and a create, with the mappings of a server that goes), while handler, validator, version, options and owner change in place. Details: core list `foreignData` ([libs/core/DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md), "Foreign data"); parse, replay and "Generate and driver" in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Foreign data".
 
 - [x] `CREATE FOREIGN DATA WRAPPER` with `[NO] HANDLER`, `[NO] VALIDATOR`, `OPTIONS`; `ALTER FOREIGN DATA WRAPPER` every form; `DROP FOREIGN DATA WRAPPER` with lists and options (ADR 0073 Decision 8.1). Done: PGC-06-2, checked natively; the validator is not run (known limit).
 - [x] `CREATE SERVER [IF NOT EXISTS]` with `TYPE`, `VERSION`, `OPTIONS`; `ALTER SERVER`; `DROP SERVER` with lists and options (Decision 8.2). Done: PGC-06-2; dropping a server hooks user mappings and foreign tables in `removeServer`.
 - [x] `CREATE USER MAPPING [IF NOT EXISTS]`, `ALTER USER MAPPING`, `DROP USER MAPPING [IF EXISTS]`, with the role identities of Decision 8.3. Done: PGC-06-3, checked natively against `pg_user_mappings`; `DROP SERVER` and `ALTER SERVER … RENAME` act on the mappings.
 - [x] Options recorded as written, `ADD`, `SET` and `DROP` checked as PostgreSQL does (Decision 8.4); the catalog's `file_fdw` and `postgres_fdw` wrappers and functions resolve (open question 1). Done: wrappers and servers in PGC-06-2, user mappings in PGC-06-3 (`codecs/options.ts` is the shared option list).
-- [ ] `diff` and `generate`: wrappers, servers and user mappings in dependency order, options with `OPTIONS (ADD | SET | DROP …)`. Migration fixtures applied natively.
+- [x] `diff` and `generate`: wrappers, servers and user mappings in dependency order, options with `OPTIONS (ADD | SET | DROP …)`. Migration fixtures applied natively. Done: PGC-06-4 (fixtures `foreign-data-{create,alter,drop}`, driver reads, fingerprints and extracts them).
 
 **Acceptance:** the coverage report shows `FOREIGN DATA WRAPPER, SERVER, USER MAPPING` covered, and modelled except the five forms with role setups (roles).
 **Depends on:** PGC-02

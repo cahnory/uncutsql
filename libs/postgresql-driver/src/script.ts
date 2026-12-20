@@ -318,6 +318,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "default" && third === "conversion") ||
         // ADR 0073 Decision 7: `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`.
         isTextSearchStatement(tokens) ||
+        // ADR 0073 Decision 8: `CREATE FOREIGN DATA WRAPPER | SERVER | USER MAPPING`.
+        isForeignDataStatement(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -347,6 +349,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "conversion" ||
         isOperatorStatement(tokens) ||
         isTextSearchStatement(tokens) ||
+        isForeignDataStatement(tokens) ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
         second === "cast" ||
         second === "transform" ||
@@ -389,7 +392,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decisions 3.1 and 4.2: `ALTER OPERATOR [CLASS | FAMILY]`.
         isOperatorStatement(tokens) ||
         // ADR 0073 Decision 7: `ALTER TEXT SEARCH …`.
-        isTextSearchStatement(tokens)
+        isTextSearchStatement(tokens) ||
+        // ADR 0073 Decision 8: `ALTER FOREIGN DATA WRAPPER | SERVER | USER MAPPING`.
+        isForeignDataStatement(tokens)
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -475,6 +480,17 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
  * FAMILY` (ADR 0073 Decisions 3.1, 4.1 and 4.2).
  */
 const isOperatorStatement = (tokens: readonly Token[]): boolean => wordAt(tokens, 1) === "operator";
+
+/**
+ * Whether the statement is `CREATE`, `ALTER` or `DROP` of a foreign data wrapper, a server or a user
+ * mapping (ADR 0073 Decision 8); foreign tables and `IMPORT FOREIGN SCHEMA` are not.
+ */
+const isForeignDataStatement = (tokens: readonly Token[]): boolean =>
+  (wordAt(tokens, 1) === "foreign" &&
+    wordAt(tokens, 2) === "data" &&
+    wordAt(tokens, 3) === "wrapper") ||
+  wordAt(tokens, 1) === "server" ||
+  (wordAt(tokens, 1) === "user" && wordAt(tokens, 2) === "mapping");
 
 /**
  * Whether the statement is `CREATE`, `ALTER` or `DROP TEXT SEARCH` of a parser, template, dictionary

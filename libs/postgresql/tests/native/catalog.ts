@@ -183,6 +183,22 @@ const queries = {
     JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
     WHERE d.deptype = 'e'
     ORDER BY 1, 2`,
+  // Foreign data (ADR 0073 Decisions 2.1 and 8): the wrappers, servers and user mappings that no
+  // extension owns, with the handler and validator as `schema.name`, the options sorted, the owner
+  // when it is not the connected role, and the comment.
+  foreignDataWrappers: `
+    SELECT w.fdwname AS name,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwhandler) AS handler,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwvalidator) AS validator,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(w.fdwoptions) o) AS options,
+      NULLIF(pg_get_userbyid(w.fdwowner), current_user) AS owner,
+      obj_description(w.oid, 'pg_foreign_data_wrapper') AS comment
+    FROM pg_foreign_data_wrapper w
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_foreign_data_wrapper'::regclass AND d.objid = w.oid AND d.deptype = 'e')
+    ORDER BY 1`,
   // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
   // marks and the parent constraint (`conparentid`), on the table that holds it.
   foreignKeyClones: `
@@ -197,6 +213,16 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE con.contype = 'f' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  foreignServers: `
+    SELECT s.srvname AS name, w.fdwname AS wrapper, s.srvtype AS type, s.srvversion AS version,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(s.srvoptions) o) AS options,
+      NULLIF(pg_get_userbyid(s.srvowner), current_user) AS owner,
+      obj_description(s.oid, 'pg_foreign_server') AS comment
+    FROM pg_foreign_server s
+    JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
+    WHERE NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_foreign_server'::regclass AND d.objid = s.oid AND d.deptype = 'e')
+    ORDER BY 1`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `
@@ -693,6 +719,11 @@ const queries = {
         OR (t.typtype = 'b' AND t.typarray <> 0 AND NOT EXISTS (SELECT 1 FROM pg_depend d
           WHERE d.objid = t.oid AND d.deptype = 'e')))
       AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  userMappings: `
+    SELECT m.srvname AS server, m.usename AS role,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(m.umoptions) o) AS options
+    FROM pg_user_mappings m
     ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,

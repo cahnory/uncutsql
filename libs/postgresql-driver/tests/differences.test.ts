@@ -139,6 +139,12 @@ const operatorClass = {
   role: null,
   schema: "s",
 };
+const foreignData: Row = {
+  detail: "wrapper=w options=a=1",
+  kind: "server",
+  name: "s",
+  role: null,
+};
 const textSearch: Row = {
   detail: "pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
   kind: "template",
@@ -350,6 +356,15 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
+      line: "detail wrapper=w options=a=2 instead of wrapper=w options=a=1",
+      row: { ...foreignData, detail: "wrapper=w options=a=2" },
+    },
+    entry: "foreignData",
+    object: "foreign data server s",
+    row: foreignData,
+  },
+  {
+    changed: {
       line: "detail pg_catalog.dsimple_lexize instead of pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
       row: { ...textSearch, detail: "pg_catalog.dsimple_lexize" },
     },
@@ -520,6 +535,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "access method am",
       "conversion s.cv",
       "operator s.+++(integer, integer)",
+      "foreign data server s",
       "text search template s.tp",
       "operator class s.c USING btree s.f",
       "cast from integer to bigint",

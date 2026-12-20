@@ -64,6 +64,7 @@ export const emptyFingerprint: CatalogFingerprint = {
   enums: [],
   // `plpgsql` is installed in every database, at version 1.0 on every supported server.
   extensions: [{ name: "plpgsql", schema: "pg_catalog", version: "1.0" }],
+  foreignData: [],
   functions: [],
   identitySequences: [],
   indexes: [],
@@ -88,6 +89,7 @@ const laterEntries: ReadonlySet<string> = new Set([
   "conversions",
   "enums",
   "extensions",
+  "foreignData",
   "functions",
   "languages",
   "operatorFamilies",
@@ -232,6 +234,7 @@ const decodeState = (row: Record<string, unknown>) =>
         conversions: [],
         enums: [],
         extensions: [],
+        foreignData: [],
         languages: [],
         operatorFamilies: [],
         operators: [],

@@ -317,6 +317,16 @@ const commentSlots = (phase: CommentPhase) => {
         );
         break;
       }
+      case "CreateForeignData":
+        if (operation.definition._tag !== "CreateUserMapping") {
+          created.add(
+            slot(
+              operation.definition._tag === "CreateServer" ? "server" : "foreignDataWrapper",
+              operation.definition.name,
+            ),
+          );
+        }
+        break;
       case "CreateCast":
         created.add(
           slot(
@@ -698,6 +708,14 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
         schema: item.identity.schema ?? defaultNamespace,
       }),
     );
+  }
+  for (const item of after.foreignData ?? []) {
+    if (item.kind !== "userMapping") {
+      write(slot(item.kind, item.name), item.comment, () => ({
+        kind: item.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER",
+        name: item.name,
+      }));
+    }
   }
   return operations;
 };

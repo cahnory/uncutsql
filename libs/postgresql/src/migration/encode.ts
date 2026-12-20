@@ -442,6 +442,36 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           name: operation.name,
           schema: operation.schema,
         });
+      case "CreateForeignData": {
+        const { definition } = operation;
+        return definition._tag === "CreateForeignDataWrapper"
+          ? yield* grammar.createForeignDataWrapper.encode(definition)
+          : definition._tag === "CreateServer"
+            ? yield* grammar.createServer.encode(definition)
+            : yield* grammar.createUserMapping.encode(definition);
+      }
+      case "AlterForeignData": {
+        const { statement } = operation;
+        return statement._tag === "AlterForeignDataWrapper" ||
+          statement._tag === "AlterForeignDataWrapperOwner"
+          ? yield* grammar.alterForeignDataWrapper.encode(statement)
+          : statement._tag === "AlterUserMapping"
+            ? yield* grammar.alterUserMapping.encode(statement)
+            : yield* grammar.alterServer.encode(statement);
+      }
+      case "DropForeignData":
+        return operation.kind === "userMapping"
+          ? yield* grammar.dropUserMapping.encode({
+              _tag: "DropUserMapping",
+              role: operation.role,
+              server: operation.server,
+            })
+          : operation.kind === "server"
+            ? yield* grammar.dropServer.encode({ _tag: "DropServer", names: [operation.name] })
+            : yield* grammar.dropForeignDataWrapper.encode({
+                _tag: "DropForeignDataWrapper",
+                names: [operation.name],
+              });
       case "CreateTextSearch":
         return yield* grammar.createTextSearch.encode(operation.definition);
       case "AlterTextSearch":

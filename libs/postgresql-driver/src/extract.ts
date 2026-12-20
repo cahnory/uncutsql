@@ -6,6 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import { Effect } from "effect";
 
 import {
+  foreignDataKey,
+  foreignDataLabel,
   functionKey,
   operatorClassKey,
   operatorClassLabel,
@@ -228,6 +230,7 @@ const entriesOf = (
   add("access method", model.accessMethods, named, named);
   add("conversion", model.conversions, identified, qualified);
   add("operator", model.operators, operatorKey, operatorLabel);
+  add("foreign data", model.foreignData, foreignDataKey, foreignDataLabel);
   add(
     "text search",
     model.textSearch,

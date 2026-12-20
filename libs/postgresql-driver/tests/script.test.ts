@@ -204,6 +204,17 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE DEFAULT CONVERSION app.cv FOR 'LATIN1' TO 'UTF8' FROM app.f",
     "ALTER CONVERSION app.cv OWNER TO CURRENT_USER",
     "DROP CONVERSION app.cv",
+    // ADR 0073 Decision 8: foreign data wrappers, servers and user mappings.
+    "CREATE FOREIGN DATA WRAPPER w HANDLER public.h VALIDATOR public.v OPTIONS (a '1')",
+    "ALTER FOREIGN DATA WRAPPER w NO HANDLER OPTIONS (DROP a)",
+    "ALTER FOREIGN DATA WRAPPER w OWNER TO CURRENT_USER",
+    "DROP FOREIGN DATA WRAPPER w",
+    "CREATE SERVER s TYPE 't' VERSION '1' FOREIGN DATA WRAPPER w OPTIONS (a '1')",
+    "ALTER SERVER s VERSION NULL OPTIONS (SET a '2')",
+    "DROP SERVER s",
+    "CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (u '1')",
+    "ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (SET u '2')",
+    "DROP USER MAPPING FOR PUBLIC SERVER s",
     // ADR 0073 Decision 6.4: transforms, created, replaced and dropped.
     "CREATE TRANSFORM FOR integer LANGUAGE plpgsql (FROM SQL WITH FUNCTION app.f(internal))",
     "CREATE OR REPLACE TRANSFORM FOR integer LANGUAGE plpgsql (TO SQL WITH FUNCTION app.g(internal))",

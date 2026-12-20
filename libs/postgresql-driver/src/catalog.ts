@@ -242,6 +242,39 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = e.extnamespace
     WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ORDER BY e.extname`,
+  // ADR 0073 Decisions 2.1 and 8: the wrappers, servers and user mappings that no extension owns,
+  // as rows of a kind. A wrapper's detail is its handler, validator and options (sorted), a server's
+  // its wrapper, type, version and options, a mapping's its options, `name` the server and role;
+  // `pg_user_mappings` hides the options of a mapping from a role that is neither a superuser nor
+  // the server's owner nor the mapping's own role.
+  foreignData: `
+    SELECT 'wrapper' AS kind, w.fdwname AS name,
+      concat_ws(' ',
+        (SELECT 'handler=' || n.nspname || '.' || p.proname FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwhandler),
+        (SELECT 'validator=' || n.nspname || '.' || p.proname FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwvalidator),
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(w.fdwoptions) o)
+      ) AS detail,
+      NULLIF(pg_get_userbyid(w.fdwowner), current_user) AS role
+    FROM pg_foreign_data_wrapper w
+    WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+    UNION ALL
+    SELECT 'server', s.srvname,
+      concat_ws(' ', 'wrapper=' || w.fdwname, 'type=' || s.srvtype, 'version=' || s.srvversion,
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(s.srvoptions) o)),
+      NULLIF(pg_get_userbyid(s.srvowner), current_user)
+    FROM pg_foreign_server s
+    JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    UNION ALL
+    SELECT 'mapping', m.srvname || ' ' || CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE m.usename::text END,
+      'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(m.umoptions) o),
+      NULL
+    FROM pg_user_mappings m
+    JOIN pg_foreign_server s ON s.oid = m.srvid
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    ORDER BY 1, 2`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
   functions: `

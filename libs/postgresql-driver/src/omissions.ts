@@ -83,6 +83,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     domains,
     enums,
     extensions,
+    foreignData,
     functions,
     languages,
     namespaces,
@@ -128,6 +129,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("conversions", conversions),
     ...optional("operators", operators),
     ...optional("textSearch", textSearch),
+    ...optional("foreignData", foreignData),
     ...optional(
       "operatorFamilies",
       kept(operatorFamilies ?? []).map((family) => {
@@ -192,6 +194,11 @@ export const unitAddresses = (): string => {
     own("pg_ts_template"),
     own("pg_ts_dict"),
     own("pg_ts_config"),
+    own("pg_foreign_data_wrapper"),
+    own("pg_foreign_server"),
+    // `pg_user_mapping` itself is readable by superusers only; its view lists every mapping.
+    `SELECT 'pg_user_mapping'::regclass, m.umid, ${unitAddress("pg_user_mapping", "m.umid")}
+      FROM pg_user_mappings m`,
   ];
   return addresses.join("\n    UNION ALL ");
 };

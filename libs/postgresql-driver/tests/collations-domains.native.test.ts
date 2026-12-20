@@ -189,6 +189,7 @@ native("a database without domains and collations has no row for them in its fin
       "conversions",
       "enums",
       "extensions",
+      "foreignData",
       "functions",
       "identitySequences",
       "indexes",

@@ -4937,9 +4937,9 @@ Dependencies. `functionDependents` has the kinds `text search parser` and `text 
 
 Tests: `tests/text-search.test.ts`, `tests/text-search-migrations.test.ts` and `tests/native/text-search.ts`.
 
-## Foreign data (ADR 0073 Decision 8; PGC-06-2, PGC-06-3)
+## Foreign data (ADR 0073 Decision 8; PGC-06-2 to PGC-06-4)
 
-Wrappers, servers and user mappings. Foreign tables are PGC-07, `diff` and `generate` PGC-06-5.
+Wrappers, servers and user mappings, then `diff`, `generate` and the driver ("Generate and driver"). Foreign tables are PGC-07.
 
 **Parse** (`codecs/foreign-data.ts`; tags `CreateForeignDataWrapper` under the key `FOREIGN`, `AlterForeignDataWrapper | Owner | Rename` under `ALTER_FOREIGN`, `DropForeignDataWrapper` under `DROP_FOREIGN`, `CreateServer`, `AlterServer | Owner | Rename`, `DropServer` under `SERVER`, `ALTER_SERVER`, `DROP_SERVER`). `HANDLER h | NO HANDLER` and `VALIDATOR v | NO VALIDATOR` are read in either order, each pair once, and written handler first; `ALTER` needs at least one clause, `OPTIONS`, `OWNER TO` or `RENAME TO`, and `ALTER SERVER` one of `VERSION`, `OPTIONS`, `OWNER TO` or `RENAME TO`. `VERSION NULL` is kept (`versionNull`) and clears the version. `DROP` takes a name list; `RESTRICT` is read and not kept. The option lists are `codecs/options.ts`, the one copy that user mappings and foreign tables reuse: a create list is `OPTIONS (name 'value', …)` (`CreateOption`), an alter list `OPTIONS ([ADD | SET | DROP] name ['value'], …)` (`AlterOption`; `DROP` has no value, a bare `name 'value'` is read as and written `ADD`; `add`, `set` and `drop` are actions only before a name, so `set 'x'` is an option named `set`). Names are `ColLabel`.
 
@@ -4957,7 +4957,9 @@ Dependencies. `functionDependents` has the kind `foreign-data wrapper` (the over
 
 **Breaking changes.** `CREATE | ALTER | DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING` parse and replay (they were `Expected …` parse errors); `Statement` gains their nodes; `FunctionDependentKind` gains `foreign-data wrapper` and `FunctionDependent` gains `foreignData`; `Structure` gains `foreignData`; `sameTypes` compares array types by their written text; `ReplayCopy` gains `foreignData`.
 
-Tests: `tests/foreign-data.test.ts` and `tests/native/foreign-data.ts`.
+**Generate and driver** (PGC-06-4; `migration/foreign-data.ts`, `foreignDataOperations`; operations `CreateForeignData`, `AlterForeignData`, `DropForeignData` of `plan.ts`; fixtures `foreign-data-{create,alter,drop}`; `tests/foreign-data-migrations.test.ts`; driver `tests/foreign-data.native.test.ts`). Creates follow the functions (a wrapper whose handler or validator reads a relation is written with the late creates, with its servers and mappings), then wrapper, server, mapping in model order; drops are the reverse (mappings, servers, wrappers) and come before the functions the wrapper names. In place: `ALTER FOREIGN DATA WRAPPER` for `HANDLER`/`NO HANDLER`, `VALIDATOR`/`NO VALIDATOR`, `OPTIONS` and `OWNER TO`; `ALTER SERVER` for `VERSION` (`VERSION NULL` when removed), `OPTIONS` and `OWNER TO`; `ALTER USER MAPPING … OPTIONS`. Options are written as `DROP`, then `SET`, then `ADD`, from the names of the two lists (their order is not semantic). A removed owner is `CURRENT_USER`. A server's `TYPE` or wrapper and a mapping's role (a mapping is keyed by role and server) are another object: a drop and a create, and a server that is dropped takes the user mappings on it down and gets those of the after model back. A kept wrapper whose handler or validator the migration recreates is `UnsupportedFunction` (`… change them in separate migrations`). Never `IF EXISTS` or `CASCADE`. `CreateForeignData` of a wrapper or server is a created comment slot (`COMMENT ON` them is PGC-09); `canonicalDatabaseSchema` keeps `foreignData` without owners; `extract` (already) writes wrappers after their functions, servers and mappings after them. Driver: see `libs/postgresql-driver/DEVELOPMENT.md`. Models without foreign data give the same output as before.
+
+Tests: `tests/foreign-data.test.ts`, `tests/foreign-data-migrations.test.ts` and `tests/native/foreign-data.ts`.
 
 ## Casts (ADR 0073 Decision 5.1; PGC-03-5)
 

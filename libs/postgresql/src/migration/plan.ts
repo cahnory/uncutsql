@@ -70,6 +70,16 @@ import type {
   CreateEventTrigger,
 } from "../codecs/event-trigger.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperOwner,
+  AlterServer,
+  AlterServerOwner,
+  AlterUserMapping,
+  CreateForeignDataWrapper,
+  CreateServer,
+  CreateUserMapping,
+} from "../codecs/foreign-data.ts";
 import type { AlterLanguageOwner, CreateLanguage } from "../codecs/language.ts";
 import type {
   AlterOperatorClass,
@@ -280,6 +290,33 @@ export type MigrationOperation =
       readonly kind: TextSearchKind;
       readonly name: string;
       readonly schema: string;
+    }
+  /** `CREATE FOREIGN DATA WRAPPER`, `CREATE SERVER` or `CREATE USER MAPPING`, after what it names (ADR 0073 Decision 2.5). */
+  | {
+      readonly _tag: "CreateForeignData";
+      readonly definition: CreateForeignDataWrapper | CreateServer | CreateUserMapping;
+    }
+  /** `ALTER FOREIGN DATA WRAPPER`, `ALTER SERVER` or `ALTER USER MAPPING`, in place. */
+  | {
+      readonly _tag: "AlterForeignData";
+      readonly statement:
+        | AlterForeignDataWrapper
+        | AlterForeignDataWrapperOwner
+        | AlterServer
+        | AlterServerOwner
+        | AlterUserMapping;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; a mapping before its server, a server before its wrapper. */
+  | {
+      readonly _tag: "DropForeignData";
+      readonly kind: "foreignDataWrapper" | "server";
+      readonly name: string;
+    }
+  | {
+      readonly _tag: "DropForeignData";
+      readonly kind: "userMapping";
+      readonly role: string;
+      readonly server: string;
     }
   /** `CREATE OPERATOR`, after the functions and types it names (ADR 0073 Decision 2.5). */
   | { readonly _tag: "CreateOperator"; readonly definition: CreateOperator }
