@@ -7,6 +7,7 @@ import {
   ruleKey,
   statisticsKey,
   tableKey,
+  textSearchKey,
 } from "@uncutsql/core";
 import type {
   DatabaseCollation,
@@ -27,6 +28,7 @@ import {
   moveTable,
   releaseSequence,
   relocateSequence,
+  removeTextSearch,
   removeViews,
   saved,
   slot,
@@ -83,6 +85,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.conversions?.values() ?? []) {
     yield named("conversion", item.identity);
+  }
+  for (const item of state.textSearch?.values() ?? []) {
+    yield named(`text search ${item.kind}`, item.identity);
   }
   for (const item of state.operators?.values() ?? []) {
     yield named("operator", item.identity);
@@ -148,6 +153,10 @@ const dropHeld = (
   }
   if (state.conversions !== undefined) {
     keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
+  }
+  if (state.textSearch !== undefined) {
+    // A template takes the dictionaries that name it, in whatever schema.
+    keysIn(state.textSearch, schemas).forEach((key) => removeTextSearch(state, key));
   }
   // The families and classes of the schemas go with the members that name them as a sort family.
   const methods = state.accessMethods ?? new Map();
@@ -415,6 +424,12 @@ const moveResidents = (
   rekey(state.collations, identified());
   if (state.conversions !== undefined) {
     rekey(state.conversions, identified());
+  }
+  if (state.textSearch !== undefined) {
+    rekey(state.textSearch, (_key, item) => {
+      const next = value(item);
+      return [textSearchKey(next), next];
+    });
   }
   if (state.operators !== undefined) {
     rekey(state.operators, (_key, item) => {

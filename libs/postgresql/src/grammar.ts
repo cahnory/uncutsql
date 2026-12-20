@@ -200,6 +200,12 @@ import {
   dropStatisticsRule,
 } from "./codecs/statistics.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
+import {
+  alterTextSearchRule,
+  createTextSearchRule,
+  dropTextSearchRule,
+} from "./codecs/text-search.ts";
+import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./codecs/text-search.ts";
 import { createTransformRule, dropTransformRule } from "./codecs/transform.ts";
 import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
@@ -236,6 +242,8 @@ export interface PostgresqlGrammar {
   readonly alterStatistics: Codec<AlterStatistics>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
+  /** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name` with one action. */
+  readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
@@ -295,6 +303,8 @@ export interface PostgresqlGrammar {
   readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
+  /** `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name (parameters)`. */
+  readonly createTextSearch: Codec<CreateTextSearch>;
   readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
@@ -350,6 +360,8 @@ export interface PostgresqlGrammar {
   readonly dropStatistics: Codec<DropStatistics>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
+  /** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropTextSearch: Codec<DropTextSearch>;
   readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
@@ -692,6 +704,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterIndex = alterIndexRule(names);
   const alterMaterializedView = alterMaterializedViewRule(names);
   const alterSequence = alterSequenceRule(names, type);
+  const alterTextSearch = alterTextSearchRule(names);
+  const createTextSearch = createTextSearchRule(names);
+  const dropTextSearch = dropTextSearchRule(names);
   const alterTrigger = alterTriggerRule(names);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
@@ -722,6 +737,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterStatistics,
       alterTable,
       alterTableMoveAll,
+      alterTextSearch,
       alterTrigger,
       alterType,
       alterView,
@@ -748,6 +764,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createTable,
       createTableAs,
       createTemporaryTable,
+      createTextSearch,
       createTransform,
       createTrigger,
       createType,
@@ -774,6 +791,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropSequence,
       dropStatistics,
       dropTable,
+      dropTextSearch,
       dropTransform,
       dropTrigger,
       dropType,
@@ -806,6 +824,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterSequence,
     alterStatistics,
     alterTable,
+    alterTextSearch,
     alterTrigger,
     alterType,
     alterView,
@@ -835,6 +854,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createTable,
     createTableAs,
     createTemporaryTable,
+    createTextSearch,
     createTransform,
     createTrigger,
     createType,
@@ -862,6 +882,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropSequence,
     dropStatistics,
     dropTable,
+    dropTextSearch,
     dropTransform,
     dropTrigger,
     dropType,

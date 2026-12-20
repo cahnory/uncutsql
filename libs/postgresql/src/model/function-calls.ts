@@ -1,6 +1,12 @@
 import { Result } from "effect";
 
-import { functionKey, operatorFamilyKey, operatorKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  operatorKey,
+  tableKey,
+  textSearchKey,
+} from "@uncutsql/core";
 import type {
   DatabaseCast,
   DatabaseEventTrigger,
@@ -52,6 +58,7 @@ import { transformId, transformText } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
 import { partitionByOption } from "./table-options.ts";
+import { textSearchFunctionShapes, textSearchFunctionUses } from "./text-search.ts";
 import { isTransformFunction, transformFunctions } from "./transforms.ts";
 import { resolutionType } from "./type-resolution.ts";
 import { isMaterialized } from "./views.ts";
@@ -695,6 +702,19 @@ const sameTypes = (found: readonly unknown[], wanted: readonly string[]): boolea
       isRecord(type) && catalogName(type["name"]) === wanted[at] && type["kind"] === undefined,
   );
 
+/** Whether `fn` is the overload that parameter `parameter` of a parser or template runs (ADR 0073 Decision 7.1). */
+export const isTextSearchFunction = (
+  fn: DatabaseFunction,
+  ref: { readonly name: string; readonly schema: string },
+  parameter: string,
+): boolean =>
+  fn.name === ref.name &&
+  fn.identity.schema === ref.schema &&
+  sameTypes(
+    fn.signature,
+    textSearchFunctionShapes[parameter as keyof typeof textSearchFunctionShapes].arguments,
+  );
+
 /**
  * Resolves the handler, inline handler or validator of `CREATE LANGUAGE`: `name(arguments)` among the
  * built-in functions, those of the declared catalog extensions and the declared ones, as
@@ -813,6 +833,8 @@ export type FunctionDependentKind =
   | "policy"
   | "rule"
   | "statistics"
+  | "text search parser"
+  | "text search template"
   | "transform"
   | "trigger"
   | "view";
@@ -852,6 +874,8 @@ export interface FunctionDependent {
   readonly rule?: string;
   /** The name of a statistics object, which `identity` names too. */
   readonly statistics?: string;
+  /** The key of a parser or template (`textSearchKey`), which `identity` names. */
+  readonly textSearch?: string;
   /** The key of a transform (`transformId`), which `identity` names as messages write it. */
   readonly transform?: string;
   /** The name of a trigger. */
@@ -1215,6 +1239,21 @@ export const functionDependents = (
         .map(functionKey),
       { conversion: tableKey(item.identity), identity: item.identity, kind: "conversion" },
     );
+  }
+  for (const item of model.textSearch ?? []) {
+    // A parser or template runs the overloads of the signatures PostgreSQL requires.
+    for (const use of textSearchFunctionUses(item)) {
+      addKeys(
+        functions
+          .filter((fn) => isTextSearchFunction(fn, use.function, use.parameter))
+          .map(functionKey),
+        {
+          identity: item.identity,
+          kind: item.kind === "parser" ? "text search parser" : "text search template",
+          textSearch: textSearchKey(item),
+        },
+      );
+    }
   }
   for (const item of model.casts ?? []) {
     // A cast runs the overload of the argument types it records.

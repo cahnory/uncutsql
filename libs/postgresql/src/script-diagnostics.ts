@@ -41,6 +41,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const casts = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
+  /** Parsers, templates and dictionaries, as `kind:name`. */
+  const textSearch = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -221,6 +223,18 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.to);
         break;
       }
+      case "CreateTextSearchParser":
+      case "CreateTextSearchTemplate":
+      case "CreateTextSearchDictionary": {
+        textSearch.add(
+          `${statement._tag.slice("CreateTextSearch".length).toLowerCase()}:${statement.name}`,
+        );
+        break;
+      }
+      case "AlterTextSearchRename": {
+        textSearch.add(`${statement.kind}:${statement.target}`);
+        break;
+      }
       case "CreateCast": {
         casts.add(`${statement.source.name}>${statement.target.name}`);
         break;
@@ -253,6 +267,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     qualified,
     relations,
     rules,
+    textSearch,
     triggers,
   };
 };
@@ -302,6 +317,22 @@ const external = (statements: readonly Statement[]) => {
         statement._tag === "DropCast" &&
         !names.casts.has(`${statement.source.name}>${statement.target.name}`)
       );
+    }
+    if (code.startsWith("UndeclaredTextSearch")) {
+      // The object may be declared by another document: the statement's own name, or the template a
+      // dictionary names.
+      const kind = code.slice("UndeclaredTextSearch".length).toLowerCase();
+      const named =
+        statement._tag === "DropTextSearch"
+          ? statement.names.map((item) => item.name)
+          : statement._tag === "CreateTextSearchDictionary" && kind === "template"
+            ? statement.template === undefined
+              ? []
+              : [statement.template.name]
+            : "name" in statement && typeof statement.name === "string"
+              ? [statement.name]
+              : [];
+      return named.some((name) => !names.textSearch.has(`${kind}:${name}`));
     }
     if (code === "UndeclaredOperator") {
       // The operator may be declared by another document.

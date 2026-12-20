@@ -61,6 +61,7 @@ import { classesOwning, dropLooseMembers } from "./operator-family-members.ts";
 import type { OwnedUse } from "./operator-family-members.ts";
 import type { ModelFunctionMember, ModelOperatorMember } from "./operator-family-writing.ts";
 import { mapChildren } from "./query-nodes.ts";
+import { dictionaryTemplate } from "./text-search.ts";
 import { typeUsers } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -338,6 +339,32 @@ const languageUsers = (
 };
 
 /**
+ * The dictionaries (by `textSearchKey`, with their template) whose template `extension` provides:
+ * PostgreSQL's dependency of a dictionary is on its template.
+ */
+const dictionaryUsers = (
+  state: ExtensionStructure,
+  extension: DatabaseExtension,
+): readonly { readonly key: string; readonly label: string; readonly template: string }[] => {
+  const schema = extensionSchema(extension);
+  const provided = extensionByName(extension.name)?.textSearch ?? [];
+  return [...(state.textSearch ?? [])].flatMap(([key, item]) => {
+    const template = item.kind === "dictionary" ? dictionaryTemplate(item) : undefined;
+    return template !== undefined &&
+      template.schema === schema &&
+      provided.some((entry) => entry.kind === "template" && entry.name === template.name)
+      ? [
+          {
+            key,
+            label: `text search dictionary ${item.identity.schema}.${item.identity.name}`,
+            template: template.name,
+          },
+        ]
+      : [];
+  });
+};
+
+/**
  * What the members of operator families and classes name of the extension: its functions, its
  * operators, its families as sort families and its types.
  */
@@ -380,6 +407,10 @@ const userOf = (
   const language = languageUsers(state, extension)[0];
   if (language !== undefined) {
     return functionLabel(language);
+  }
+  const dictionary = dictionaryUsers(state, extension)[0];
+  if (dictionary !== undefined) {
+    return dictionary.label;
   }
   const entry = extensionByName(extension.name);
   if (entry === undefined) {
@@ -427,6 +458,7 @@ const userOf = (
 interface Dependents {
   readonly classes: readonly OwnedUse[];
   readonly columns: readonly { readonly column: string; readonly table: string }[];
+  readonly dictionaries: readonly string[];
   readonly functions: ReadonlyMap<string, string>;
   readonly indexes: readonly TableIdentity[];
   readonly policies: readonly DatabasePolicy[];
@@ -451,6 +483,7 @@ const dependentsOf = (
   const found = {
     classes: [] as OwnedUse[],
     columns: [] as { column: string; table: string }[],
+    dictionaries: dictionaryUsers(state, extension).map((item) => item.key),
     functions: new Map<string, string>(),
     indexes: [...indexes],
     policies: [] as DatabasePolicy[],
@@ -567,6 +600,7 @@ const dropOne = (
   let dependents: Dependents = {
     classes: [],
     columns: [],
+    dictionaries: [],
     functions: new Map(),
     indexes: plain,
     policies: [],
@@ -586,7 +620,9 @@ const dropOne = (
           // PostgreSQL's dependency of a routine is on its language, not on the extension.
           reason: languageUsers(without, extension).some((fn) => user === functionLabel(fn))
             ? `${user} depends on language ${writtenName(name)}`
-            : `${user} depends on extension ${writtenName(name)}`,
+            : dictionaryUsers(without, extension).some((item) => user === item.label)
+              ? `${user} depends on text search template ${dictionaryUsers(without, extension).find((item) => user === item.label)!.template}`
+              : `${user} depends on extension ${writtenName(name)}`,
         }
       );
     }
@@ -595,6 +631,7 @@ const dropOne = (
   for (const { class: item, family } of dependents.classes) {
     removeClassWithUses(state, operatorFamilyKey(family), item.identity);
   }
+  dependents.dictionaries.forEach((key) => state.textSearch?.delete(key));
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
   dependents.statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));

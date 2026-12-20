@@ -8,6 +8,7 @@ import {
   schemaValueEqual,
   statisticsKey,
   tableKey,
+  textSearchKey,
 } from "@uncutsql/core";
 import type {
   Constraint,
@@ -27,6 +28,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
@@ -154,6 +156,7 @@ import {
   unloggedOption,
 } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
+import { dictionariesOf } from "./text-search.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -203,6 +206,8 @@ export interface Structure {
   /** The extended statistics, by `statisticsKey` (ADR 0061 Decision 14.2). */
   readonly statistics?: Map<string, DatabaseStatistics>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
+  /** The text search parsers, templates and dictionaries, by `textSearchKey` (ADR 0073 Decision 7). */
+  readonly textSearch?: Map<string, DatabaseTextSearchObject>;
   /** The transforms, by `transformId` (ADR 0073 Decision 6.4). */
   readonly transforms?: Map<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
@@ -1570,6 +1575,9 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return dependent.identity.name;
     case "conversion":
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
+    case "text search parser":
+    case "text search template":
+      return `${dependent.kind} ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "operator":
       return `operator ${dependent.identity.name}`;
     case "operator class":
@@ -1648,6 +1656,21 @@ const removeCalling = (
   );
 };
 
+/** Drops the parser or template `key` and, for a template, the dictionaries that name it. */
+export const removeTextSearch = (state: Structure, key: string): Refusal | undefined => {
+  const found = state.textSearch?.get(key);
+  if (found === undefined) {
+    return undefined;
+  }
+  state.textSearch!.delete(key);
+  if (found.kind === "template") {
+    for (const item of dictionariesOf(state.textSearch!.values(), found.identity)) {
+      state.textSearch!.delete(textSearchKey(item));
+    }
+  }
+  return undefined;
+};
+
 /** The keys of the dropped objects (functions or operators) that an expression reaches. */
 type Reaches = (node: unknown) => ReadonlySet<string>;
 
@@ -1676,6 +1699,9 @@ const removeCaller = (
     case "conversion":
       state.conversions?.delete(caller.conversion!);
       return undefined;
+    case "text search parser":
+    case "text search template":
+      return removeTextSearch(state, caller.textSearch!);
     case "operator":
       // The operator goes, and what uses it.
       return state.operators === undefined
@@ -1759,6 +1785,7 @@ const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFu
     ...table,
     indexes: state.tableIndexes.get(key) ?? [],
   })),
+  textSearch: [...(state.textSearch?.values() ?? [])],
   transforms: [...(state.transforms?.values() ?? [])],
   triggers: [...state.triggers.values()],
   views: [...state.views.values()],

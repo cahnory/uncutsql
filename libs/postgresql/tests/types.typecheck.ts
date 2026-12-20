@@ -37,6 +37,7 @@ import type {
   AlterStatistics,
   AlterTable,
   AlterTableMoveAll,
+  AlterTextSearch,
   AlterTrigger,
   AlterTypeAddValue,
   AlterTypeAttributes,
@@ -81,6 +82,7 @@ import type {
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  CreateTextSearch,
   CreateTransform,
   CreateTrigger,
   CreateView,
@@ -108,6 +110,7 @@ import type {
   DropSequence,
   DropStatistics,
   DropTable,
+  DropTextSearch,
   DropTransform,
   DropTrigger,
   DropType,
@@ -191,6 +194,7 @@ assertType<
     | AlterPolicyRename
     | AlterStatistics
     | AlterRuleRename
+    | AlterTextSearch
     | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
@@ -225,7 +229,9 @@ assertType<
     | CreateLanguage
     | CreateAccessMethod
     | DropAccessMethod
+    | CreateTextSearch
     | CreateTransform
+    | DropTextSearch
     | DropTransform
     | AlterConversion
     | AlterOperator

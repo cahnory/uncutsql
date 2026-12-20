@@ -19,7 +19,13 @@ import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { conversionFunction } from "./conversions.ts";
 import { castFunction, castText, isCastFunction } from "./declared-casts.ts";
-import { callReaches, eventTriggerFunction, operatorUseOf, returnsSet } from "./function-calls.ts";
+import {
+  callReaches,
+  eventTriggerFunction,
+  isTextSearchFunction,
+  operatorUseOf,
+  returnsSet,
+} from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
 import {
   callableFunctions,
@@ -44,6 +50,7 @@ import {
 } from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { transformText } from "./routine-transforms.ts";
+import { textSearchFunctionUses, withFunction } from "./text-search.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { ownerKey } from "./types.ts";
 
@@ -326,6 +333,24 @@ const followStored = (
             }
           : item;
       },
+    );
+  }
+  if (move !== undefined && state.textSearch !== undefined) {
+    const { from, to } = move;
+    // A parser or template runs the overloads of the signatures PostgreSQL requires.
+    store(
+      state.textSearch,
+      (item) => `text search ${item.kind} ${named(item.identity)}`,
+      (item) =>
+        textSearchFunctionUses(item).reduce(
+          (next, use) =>
+            use.function.name === from.name &&
+            use.function.schema === from.identity.schema &&
+            isTextSearchFunction(from, use.function, use.parameter)
+              ? withFunction(next, use.function, { name: to.name, schema: to.identity.schema! })
+              : next,
+          item,
+        ),
     );
   }
   if (move !== undefined && state.operators !== undefined) {

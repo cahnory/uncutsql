@@ -326,6 +326,22 @@ export type {
 export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 export type {
+  AlterTextSearch,
+  AlterTextSearchDictionary,
+  AlterTextSearchOwner,
+  AlterTextSearchRename,
+  AlterTextSearchSetSchema,
+  CreateTextSearch,
+  CreateTextSearchDictionary,
+  CreateTextSearchParser,
+  CreateTextSearchTemplate,
+  DropTextSearch,
+  TextSearchChange,
+  TextSearchKind,
+  TextSearchOption,
+  TextSearchValue,
+} from "./codecs/text-search.ts";
+export type {
   AlterConversion,
   AlterConversionOwner,
   AlterConversionRename,

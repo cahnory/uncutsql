@@ -1026,6 +1026,38 @@ const assignment = (
         : [],
     ),
   );
+  // A text search parser or template is written after the functions it names, a dictionary after its
+  // template (Decisions 7.1 and 7.3 of ADR 0073). An `ALTER` or `DROP` finds the object by the name it
+  // is written with, so one that moved or was renamed falls back.
+  const textSearchWith = (fns: readonly ({ name: string; schema?: string } | undefined)[]) =>
+    fns.some((fn) => fn !== undefined && lateFunctions.has(key(fn.name, fn.schema)))
+      ? category("9-late-functions")
+      : category("5-functions");
+  const textSearch = new Map<string, readonly string[]>();
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchParser") {
+      textSearch.set(
+        `parser ${key(item.name, item.schema)}`,
+        textSearchWith([item.start, item.gettoken, item.end, item.lextypes, item.headline]),
+      );
+    } else if (item._tag === "CreateTextSearchTemplate") {
+      textSearch.set(
+        `template ${key(item.name, item.schema)}`,
+        textSearchWith([item.init, item.lexize]),
+      );
+    }
+  }
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchDictionary") {
+      textSearch.set(
+        `dictionary ${key(item.name, item.schema)}`,
+        (item.template === undefined
+          ? undefined
+          : textSearch.get(`template ${key(item.template.name, item.template.schema)}`)) ??
+          category("5-functions"),
+      );
+    }
+  }
   // An operator is written with the function it runs, after it (Decision 3 of ADR 0073); an `ALTER` or
   // `DROP` finds it by the signature it is written with.
   const operatorId = (
@@ -1211,6 +1243,35 @@ const assignment = (
       case "CreateConversion":
       case "DropConversion":
         return conversions.get(key(statement.name, statement.schema)) ?? category("5-functions");
+      case "CreateTextSearchDictionary":
+      case "CreateTextSearchParser":
+      case "CreateTextSearchTemplate":
+        return (
+          textSearch.get(
+            `${statement._tag.slice("CreateTextSearch".length).toLowerCase()} ${key(statement.name, statement.schema)}`,
+          ) ?? category("5-functions")
+        );
+      case "AlterTextSearchDictionary":
+      case "AlterTextSearchOwner":
+        return (
+          textSearch.get(`dictionary ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "AlterTextSearchRename":
+      case "AlterTextSearchSetSchema":
+        return (
+          textSearch.get(`${statement.kind} ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "DropTextSearch": {
+        const [first] = statement.names;
+        return (
+          (first === undefined
+            ? undefined
+            : textSearch.get(`${statement.kind} ${key(first.name, first.schema)}`)) ??
+          category("5-functions")
+        );
+      }
       // A transform is written with the function it runs, after it (Decision 6.4 of ADR 0073).
       case "CreateTransform":
         return (

@@ -11,6 +11,7 @@ import {
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
+  textSearchKey,
   triggerKey,
   validateDatabase,
 } from "@uncutsql/core";
@@ -38,6 +39,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
@@ -98,6 +100,7 @@ import type {
 import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
+import type { QualifiedName } from "./codecs/create-table/clauses.ts";
 import type {
   ColumnDefinition,
   CreateTable,
@@ -177,6 +180,14 @@ import type {
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
+import type {
+  AlterTextSearch,
+  CreateTextSearchDictionary,
+  CreateTextSearchParser,
+  CreateTextSearchTemplate,
+  DropTextSearch,
+  TextSearchKind,
+} from "./codecs/text-search.ts";
 import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { isPseudoTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
@@ -260,6 +271,7 @@ import {
   moveView,
   ownedSequencesAfterPersistence,
   relationKindOf,
+  removeTextSearch,
   renameColumn,
   renameConstraint,
   renameIdentitySequence,
@@ -732,6 +744,32 @@ import type {
   TemporarySequences,
   TemporaryTable,
 } from "./model/temporary-tables.ts";
+import {
+  alteredOptions,
+  dictionariesOf,
+  dictionaryModel,
+  dictionaryOptions,
+  dictionaryTemplate,
+  movedTextSearch,
+  optionsProblem,
+  orderTextSearch,
+  parserFunctions,
+  parserModel,
+  quotedName,
+  recordedOptions,
+  templateFunctions,
+  templateModel,
+  textSearchFunctionShapes,
+  textSearchSource,
+  textSearchStatements,
+  withTemplate,
+  withTextSearchOwner,
+} from "./model/text-search.ts";
+import type {
+  TextSearchReference,
+  TextSearchScope,
+  TextSearchSource,
+} from "./model/text-search.ts";
 import {
   clauseTransforms,
   cycleFunctions,
@@ -2030,6 +2068,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       );
     case "DropOperator":
       return relationIdentity(statement.operators[0]!.schema, statement.operators[0]!.name);
+    case "DropTextSearch":
+      return relationIdentity(statement.names[0]!.schema, statement.names[0]!.name);
     case "DropExtension":
       return { name: statement.extensions[0]!.name };
     case "AlterExtensionMember":
@@ -2360,6 +2400,7 @@ interface ReplayCopy {
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
+  readonly textSearch: ReadonlyMap<string, DatabaseTextSearchObject>;
   readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   readonly types: ReadonlyMap<string, DatabaseType>;
@@ -2465,6 +2506,8 @@ const replayWalk = (
     const anyEncoding = new Set<string>(from?.anyEncoding);
     // Conversions by `tableKey` of their identity (ADR 0073 Decisions 5.4 to 5.6); the built-in ones are not here.
     const conversions = new Map<string, DatabaseConversion>(from?.conversions);
+    // Declared text search parsers, templates and dictionaries by `textSearchKey` (ADR 0073 Decision 7); the built-in and extension ones are not here.
+    const textSearch = new Map<string, DatabaseTextSearchObject>(from?.textSearch);
     // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
     const operators = new Map<string, DatabaseOperator>(from?.operators);
     // Declared operator families by `operatorFamilyKey`, with their classes (ADR 0073 Decision 4).
@@ -8611,6 +8654,354 @@ const replayWalk = (
         );
       }
     };
+    // Text search parsers, templates and dictionaries (ADR 0073 Decisions 7.1, 7.3, 7.6 and 14.4), in the
+    // order of PostgreSQL's `DefineTSParser`, `DefineTSTemplate`, `DefineTSDictionary` and `AlterTSDictionary`.
+    // The functions and the files of a dictionary are not run.
+    const textSearchScope = (): TextSearchScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      objects: textSearch,
+    });
+    const textSearchCode = (prefix: string, kind: TextSearchKind) =>
+      `${prefix}TextSearch${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+    const writtenText = (written: { readonly name: string; readonly schema?: string }) =>
+      `${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
+    const shownName = ({ name, schema }: TableIdentity) =>
+      schema === defaultNamespace ? name : `${schema}.${name}`;
+    /** The object a name reaches, after reporting why it reaches none; `"recorded"` when an unlisted extension may provide it. */
+    const namedTextSearch = (
+      kind: TextSearchKind,
+      written: { readonly name: string; readonly schema?: string },
+      identity: TableIdentity,
+      verb: string,
+      quiet: boolean,
+    ): TextSearchSource | "recorded" | undefined => {
+      if (
+        written.schema !== undefined &&
+        written.schema !== "pg_catalog" &&
+        !namespaces.has(written.schema)
+      ) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(written.schema)} does not exist, or no earlier statement declares it`,
+          );
+        }
+        return undefined;
+      }
+      const found = textSearchSource(kind, written, textSearchScope());
+      if (found !== undefined) {
+        return found;
+      }
+      if (declaresUnlistedExtension([...extensions, ...externalExtensions])) {
+        return "recorded";
+      }
+      if (!quiet) {
+        report(
+          identity,
+          textSearchCode("Undeclared", kind),
+          `${verb}: text search ${kind} ${JSON.stringify(writtenText(written))} does not exist`,
+        );
+      }
+      return undefined;
+    };
+    /** Where the template of a dictionary, as recorded, comes from. */
+    const templateOf = (dictionary: DatabaseTextSearchObject) => {
+      const named = dictionaryTemplate(dictionary);
+      return named === undefined
+        ? undefined
+        : textSearchSource("template", named, textSearchScope());
+    };
+    const optionsOf = (source: TextSearchSource | "recorded" | undefined, template: string) =>
+      source === undefined || source === "recorded" || source.kind === "extension"
+        ? undefined
+        : source.kind === "builtin"
+          ? ({ kind: "builtin", name: template } as const)
+          : ({ item: source.item, kind: "declared" } as const);
+    const createTextSearchFunctions = (
+      statement: CreateTextSearchParser | CreateTextSearchTemplate,
+    ) => {
+      const identity = statementIdentity(statement);
+      const kind = statement._tag === "CreateTextSearchParser" ? "parser" : "template";
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH ${kind.toUpperCase()} ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search ${kind} ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search ${kind} ${label}`),
+        );
+        return;
+      }
+      const resolved: Record<string, TextSearchReference | undefined> = {};
+      for (const parameter of kind === "parser" ? parserFunctions : templateFunctions) {
+        const written = (statement as unknown as Record<string, QualifiedName | undefined>)[
+          parameter
+        ];
+        if (written === undefined) {
+          continue;
+        }
+        const found = resolveLanguageFunction(
+          written,
+          textSearchFunctionShapes[parameter],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (found.problem !== undefined) {
+          report(identity, found.problem.code, `${verb}: ${found.problem.message}`);
+          return;
+        }
+        resolved[parameter] = found.function;
+      }
+      const missing = (
+        kind === "parser" ? ["start", "gettoken", "end", "lextypes"] : ["lexize"]
+      ).find((parameter) => resolved[parameter] === undefined);
+      if (missing !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: text search ${kind} ${missing} method is required`,
+        );
+        return;
+      }
+      const key = textSearchKey({ identity, kind });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          textSearchCode("Duplicate", kind),
+          `${verb}: duplicate key value violates unique constraint "pg_ts_${kind}_${kind === "parser" ? "prs" : "tmpl"}name_index"`,
+        );
+        return;
+      }
+      textSearch.set(
+        key,
+        kind === "parser"
+          ? parserModel(identity, resolved as never)
+          : templateModel(identity, resolved as never),
+      );
+    };
+    const createDictionary = (statement: CreateTextSearchDictionary) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH DICTIONARY ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search dictionary ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search dictionary ${label}`),
+        );
+        return;
+      }
+      if (statement.template === undefined) {
+        report(identity, "IncompatibleChange", `${verb}: text search template is required`);
+        return;
+      }
+      const source = namedTextSearch("template", statement.template, identity, verb, false);
+      if (source === undefined) {
+        return;
+      }
+      const template: TextSearchReference =
+        source === "recorded"
+          ? {
+              name: statement.template.name,
+              schema: statement.template.schema ?? defaultNamespace,
+            }
+          : source.kind === "builtin"
+            ? { name: statement.template.name, schema: "pg_catalog" }
+            : source.kind === "declared"
+              ? { name: source.item.identity.name, schema: source.item.identity.schema! }
+              : { name: statement.template.name, schema: source.schema };
+      const options = recordedOptions(statement.options);
+      const problem = optionsProblem(optionsOf(source, statement.template.name), options);
+      if (problem !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${problem}`);
+        return;
+      }
+      const key = textSearchKey({ identity, kind: "dictionary" });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          "DuplicateTextSearchDictionary",
+          `${verb}: duplicate key value violates unique constraint "pg_ts_dict_dictname_index"`,
+        );
+        return;
+      }
+      textSearch.set(key, dictionaryModel(identity, template, options));
+    };
+    /** Why a built-in or extension object is no object of a schema file (Decision 14.4). */
+    const notDeclared = (
+      kind: TextSearchKind,
+      identity: TableIdentity,
+      written: { readonly name: string },
+      verb: string,
+      source: Exclude<TextSearchSource, { kind: "declared" }>,
+    ) =>
+      report(
+        identity,
+        textSearchCode("Undeclared", kind),
+        `${verb}: text search ${kind} ${JSON.stringify(written.name)} is ${source.kind === "builtin" ? "built in" : `provided by extension ${source.extension}`}, which no schema file declares`,
+      );
+    const alterTextSearch = (statement: AlterTextSearch) => {
+      const identity = statementIdentity(statement);
+      const kind =
+        statement._tag === "AlterTextSearchDictionary" || statement._tag === "AlterTextSearchOwner"
+          ? "dictionary"
+          : statement.kind;
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER TEXT SEARCH ${kind.toUpperCase()} ${label}${
+        statement._tag === "AlterTextSearchRename"
+          ? ` RENAME TO ${statement.target}`
+          : statement._tag === "AlterTextSearchSetSchema"
+            ? ` SET SCHEMA ${statement.target}`
+            : statement._tag === "AlterTextSearchOwner"
+              ? " OWNER TO"
+              : ""
+      }`;
+      const found = namedTextSearch(kind, statement, identity, verb, false);
+      if (found === undefined || found === "recorded") {
+        return;
+      }
+      if (found.kind !== "declared") {
+        notDeclared(kind, identity, statement, verb, found);
+        return;
+      }
+      const item = found.item;
+      const key = textSearchKey(item);
+      if (statement._tag === "AlterTextSearchOwner") {
+        textSearch.set(
+          key,
+          withTextSearchOwner(item, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterTextSearchDictionary") {
+        const options = alteredOptions(dictionaryOptions(item) ?? [], statement.options);
+        const named = dictionaryTemplate(item);
+        const template = templateOf(item);
+        const problem =
+          named === undefined
+            ? undefined
+            : optionsProblem(optionsOf(template, named.name), options);
+        if (problem !== undefined) {
+          report(identity, "IncompatibleChange", `${verb}: ${problem}`);
+          return;
+        }
+        // The owner and the comment stay.
+        const rebuilt = dictionaryModel(item.identity, named!, options);
+        textSearch.set(key, {
+          ...rebuilt,
+          ...(item.comment === undefined ? {} : { comment: item.comment }),
+          definition: {
+            ...rebuilt.definition,
+            ...(item.definition[ownerOption] === undefined
+              ? {}
+              : { [ownerOption]: item.definition[ownerOption] }),
+          },
+        });
+        return;
+      }
+      const renamed = statement._tag === "AlterTextSearchRename";
+      const moved = relationIdentity(
+        renamed ? item.identity.schema : statement.target,
+        renamed ? statement.target : item.identity.name,
+      );
+      if (!renamed && !namespaces.has(moved.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema ${JSON.stringify(moved.schema)} does not exist, or no earlier statement declares it`,
+        );
+        return;
+      }
+      // A move into its own schema changes nothing; a rename to its own name is a duplicate.
+      if (!renamed && tableKey(moved) === tableKey(item.identity)) {
+        return;
+      }
+      if (textSearch.has(textSearchKey({ identity: moved, kind }))) {
+        report(
+          identity,
+          textSearchCode("Duplicate", kind),
+          `${verb}: text search ${kind} ${JSON.stringify(moved.name)} already exists in schema ${JSON.stringify(moved.schema)}`,
+        );
+        return;
+      }
+      textSearch.delete(key);
+      textSearch.set(textSearchKey({ identity: moved, kind }), movedTextSearch(item, moved));
+      if (kind === "template") {
+        // The dictionaries that name the template follow it.
+        for (const dictionary of dictionariesOf(textSearch.values(), item.identity)) {
+          textSearch.set(
+            textSearchKey(dictionary),
+            withTemplate(dictionary, { name: moved.name, schema: moved.schema! }),
+          );
+        }
+      }
+    };
+    const dropTextSearch = (statement: DropTextSearch) => {
+      const identity = statementIdentity(statement);
+      const kind = statement.kind;
+      const verb = `DROP TEXT SEARCH ${kind.toUpperCase()} ${statement.names.map((item) => `${item.schema ?? defaultNamespace}.${item.name}`).join(", ")}`;
+      const found: DatabaseTextSearchObject[] = [];
+      for (const written of statement.names) {
+        const source = namedTextSearch(kind, written, identity, verb, statement.ifExists === true);
+        if (source === undefined) {
+          if (statement.ifExists !== true) {
+            return;
+          }
+          continue;
+        }
+        if (source === "recorded") {
+          continue;
+        }
+        if (source.kind === "declared") {
+          found.push(source.item);
+          continue;
+        }
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop text search ${kind} ${quotedName(written.name)} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      if (kind === "template") {
+        const gone = new Set(found.map((item) => textSearchKey(item)));
+        for (const item of found) {
+          const users = dictionariesOf(textSearch.values(), item.identity).filter(
+            (dictionary) => !gone.has(textSearchKey(dictionary)),
+          );
+          if (users.length > 0 && statement.cascade !== true) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: cannot drop text search template ${shownName(item.identity)} because other objects depend on it (text search dictionary ${shownName(users[0]!.identity)} depends on text search template ${shownName(item.identity)})`,
+            );
+            return;
+          }
+        }
+        for (const item of found) {
+          removeTextSearch(structure, textSearchKey(item));
+        }
+        return;
+      }
+      for (const item of found) {
+        textSearch.delete(textSearchKey(item));
+      }
+    };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
     const createTransform = (statement: CreateTransform) => {
       const identity = statementIdentity(statement);
@@ -11350,6 +11741,7 @@ const replayWalk = (
       ...(conversions.size
         ? { conversions: [...orderConversions([...conversions.values()])] }
         : {}),
+      ...(textSearch.size ? { textSearch: [...orderTextSearch([...textSearch.values()])] } : {}),
       ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
       ...(operatorFamilies.size
         ? { operatorFamilies: [...orderOperatorFamilies([...operatorFamilies.values()])] }
@@ -11637,6 +12029,7 @@ const replayWalk = (
       sequences,
       statistics,
       tableIndexes,
+      textSearch,
       transforms,
       triggers,
       types,
@@ -12114,6 +12507,22 @@ const replayWalk = (
         case "DropConversion":
           dropConversion(statement);
           break;
+        case "CreateTextSearchParser":
+        case "CreateTextSearchTemplate":
+          createTextSearchFunctions(statement);
+          break;
+        case "CreateTextSearchDictionary":
+          createDictionary(statement);
+          break;
+        case "AlterTextSearchDictionary":
+        case "AlterTextSearchOwner":
+        case "AlterTextSearchRename":
+        case "AlterTextSearchSetSchema":
+          alterTextSearch(statement);
+          break;
+        case "DropTextSearch":
+          dropTextSearch(statement);
+          break;
         case "CreateOperator":
           createOperator(statement);
           break;
@@ -12310,6 +12719,7 @@ const replayWalk = (
       tableIndexes,
       temporaries,
       temporarySequences,
+      textSearch,
       transforms,
       triggers,
       types,
@@ -12688,6 +13098,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderConversions(model.conversions ?? []) as unknown as SchemaValue,
       orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
     ) &&
+    // Text search objects are written by kind, schema and name.
+    schemaValueEqual(
+      orderTextSearch(model.textSearch ?? []) as unknown as SchemaValue,
+      orderTextSearch(restored.textSearch ?? []) as unknown as SchemaValue,
+    ) &&
     // Operators are written by schema, name and operand types; a shell no full operator names is refused.
     schemaValueEqual(
       orderOperators(model.operators ?? []) as unknown as SchemaValue,
@@ -12780,6 +13195,10 @@ export const fromDatabaseSchema = (
     const conversionWritten = conversionStatements(model.conversions ?? []);
     if ("error" in conversionWritten) {
       return yield* refuse(conversionWritten.error);
+    }
+    const textSearchWritten = textSearchStatements(model.textSearch ?? []);
+    if ("error" in textSearchWritten) {
+      return yield* refuse(textSearchWritten.error);
     }
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
@@ -13204,6 +13623,8 @@ export const fromDatabaseSchema = (
       ...accessMethodWritten.statements,
       // A conversion follows its function and its schema.
       ...conversionWritten.statements,
+      // A parser or template follows its functions, a dictionary its template.
+      ...textSearchWritten.statements,
       // An operator follows the functions and types it names.
       ...operatorWritten.statements,
       ...familyWritten.statements,

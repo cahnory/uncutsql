@@ -818,6 +818,71 @@ const dropOperator = {
     "DROP OPERATOR IF ===(int, int)",
   ],
 };
+const createTextSearch = {
+  accepted: [
+    "CREATE TEXT SEARCH PARSER p (START = f, GETTOKEN = f, END = f, LEXTYPES = f)",
+    "create text search parser s.p (lextypes = f, end = f, gettoken = g.f, start = f, headline = h)",
+    "CREATE TEXT SEARCH TEMPLATE t (LEXIZE = l)",
+    "CREATE TEXT SEARCH TEMPLATE s.t (lexize = l, init = i)",
+    "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple)",
+    "CREATE TEXT SEARCH DICTIONARY s.d (Accept = false, TEMPLATE = pg_catalog.simple, n = -3, m = 'x''y', q = a.b)",
+  ],
+  rejected: [
+    "CREATE TEXT SEARCH",
+    "CREATE TEXT SEARCH PARSER p",
+    "CREATE TEXT SEARCH PARSER p ()",
+    "CREATE TEXT SEARCH PARSER p (START = f, FOO = f)",
+    "CREATE TEXT SEARCH PARSER p (START = f, START = g)",
+    "CREATE TEXT SEARCH PARSER p (START)",
+    "CREATE TEXT SEARCH TEMPLATE t (LEXIZE = l, LEXIZE = m)",
+    "CREATE TEXT SEARCH TEMPLATE t (FOO = l)",
+    "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t, TEMPLATE = u)",
+    "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t, a)",
+    "CREATE TEXT SEARCH DICTIONARY d ()",
+    "CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)",
+    "CREATE OR REPLACE TEXT SEARCH PARSER p (START = f)",
+    "CREATE TEXT SEARCH PARSER IF NOT EXISTS p (START = f)",
+    "CREATE TEXT SEARCH PARSER default (START = f)",
+  ],
+};
+const alterTextSearch = {
+  accepted: [
+    "ALTER TEXT SEARCH DICTIONARY d (a = 1, b, c = 'x')",
+    "ALTER TEXT SEARCH DICTIONARY s.d RENAME TO e",
+    "ALTER TEXT SEARCH DICTIONARY d OWNER TO CURRENT_USER",
+    "alter text search dictionary d set schema s",
+    "ALTER TEXT SEARCH PARSER p RENAME TO q",
+    "ALTER TEXT SEARCH PARSER s.p SET SCHEMA t",
+    "ALTER TEXT SEARCH TEMPLATE t RENAME TO u",
+    "ALTER TEXT SEARCH TEMPLATE t SET SCHEMA s",
+  ],
+  rejected: [
+    "ALTER TEXT SEARCH",
+    "ALTER TEXT SEARCH DICTIONARY d",
+    "ALTER TEXT SEARCH DICTIONARY d ()",
+    "ALTER TEXT SEARCH DICTIONARY d RENAME e",
+    "ALTER TEXT SEARCH DICTIONARY d SET SCHEMA s.t",
+    "ALTER TEXT SEARCH PARSER p OWNER TO r",
+    "ALTER TEXT SEARCH TEMPLATE t OWNER TO r",
+    "ALTER TEXT SEARCH PARSER p (START = f)",
+    "ALTER TEXT SEARCH DICTIONARY IF EXISTS d RENAME TO e",
+    "ALTER TEXT SEARCH CONFIGURATION c RENAME TO d",
+  ],
+};
+const dropTextSearch = {
+  accepted: [
+    "DROP TEXT SEARCH PARSER p",
+    "drop text search template if exists s.t, u cascade",
+    "DROP TEXT SEARCH DICTIONARY d RESTRICT",
+  ],
+  rejected: [
+    "DROP TEXT SEARCH",
+    "DROP TEXT SEARCH PARSER",
+    "DROP TEXT SEARCH DICTIONARY d CASCADE RESTRICT",
+    "DROP TEXT SEARCH DICTIONARY IF d",
+    "DROP TEXT SEARCH CONFIGURATION c",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -1230,6 +1295,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterTextSearch,
   alterTrigger,
   alterType,
   alterView,
@@ -1545,6 +1611,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createTemporaryTable,
+  createTextSearch,
   createTransform,
   createTrigger: {
     accepted: [
@@ -1640,6 +1707,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropSequence,
   dropStatistics,
   dropTable,
+  dropTextSearch,
   dropTransform,
   dropTrigger,
   dropType,
@@ -1807,6 +1875,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
+  "statements.ALTER_TEXT.codec": alterTextSearch,
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
   "statements.ALTER_VIEW.codec": alterView,
@@ -1860,6 +1929,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TEXT.codec": dropTextSearch,
   "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
@@ -1932,6 +2002,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
   },
+  "statements.TEXT.codec": createTextSearch,
   "statements.TRANSFORM.codec": createTransform,
   "statements.TRIGGER.codec": {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],

@@ -23,6 +23,9 @@ type Kind =
   | "operatorFamily"
   | "relation"
   | "schema"
+  | "textSearchDictionary"
+  | "textSearchParser"
+  | "textSearchTemplate"
   | "transform"
   | "type";
 
@@ -98,6 +101,16 @@ const operatorSchemaKey = (
 /** The key of a class or family: its identity and access method. */
 const familySchemaKey = (written: Written & { readonly method: string }): string =>
   JSON.stringify([tableKey(relationIdentity(written.schema, written.name)), written.method]);
+
+const textSearchKinds = {
+  dictionary: "textSearchDictionary",
+  parser: "textSearchParser",
+  template: "textSearchTemplate",
+} as const;
+
+/** The key of a text search object: its identity. */
+const textSearchSchemaKey = (written: Written): string =>
+  tableKey(relationIdentity(written.schema, written.name));
 
 /** The key of the cast between two types, as replay keys the types. */
 const castSchemaKey = (source: TypeName, target: TypeName): string =>
@@ -349,6 +362,44 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               `operator ${current._tag === "DropOperatorFamily" ? "family" : "class"} ${current.name}`,
             );
           }
+          break;
+        // A text search object is declared by its identity; its functions and its template are placed
+        // by the order of the statements, since the built-in ones are no key of a document.
+        case "CreateTextSearchParser":
+        case "CreateTextSearchTemplate":
+        case "CreateTextSearchDictionary":
+          needSchema(current.schema);
+          declare(
+            textSearchKinds[
+              current._tag
+                .slice("CreateTextSearch".length)
+                .toLowerCase() as keyof typeof textSearchKinds
+            ],
+            textSearchSchemaKey(current),
+          );
+          break;
+        // An `ALTER` or `DROP` needs no key: the object may be built in or an extension's.
+        case "AlterTextSearchDictionary":
+        case "AlterTextSearchOwner":
+          needSchema(current.schema);
+          break;
+        case "AlterTextSearchRename":
+          needSchema(current.schema);
+          declare(
+            textSearchKinds[current.kind],
+            textSearchSchemaKey({ name: current.target, schema: current.schema }),
+          );
+          break;
+        case "AlterTextSearchSetSchema":
+          needSchema(current.schema);
+          needSchema(current.target);
+          declare(
+            textSearchKinds[current.kind],
+            textSearchSchemaKey({ name: current.name, schema: current.target }),
+          );
+          break;
+        case "DropTextSearch":
+          current.names.forEach((item) => needSchema(item.schema));
           break;
         // A cast is declared by its types; its function and types are placed by the order of the statements.
         case "CreateCast":

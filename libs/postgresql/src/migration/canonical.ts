@@ -62,6 +62,7 @@ import {
 import { byStatistics, statisticsStatements } from "../model/statistics.ts";
 import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
+import { orderTextSearch, textSearchStatements } from "../model/text-search.ts";
 import { transformStatements } from "../model/transform-statements.ts";
 import {
   actionTriggersKey,
@@ -1308,6 +1309,15 @@ export const canonicalDatabaseSchema = (
       ...item,
       definition: withoutOwner(item.definition),
     }));
+    // Checks the shape of every text search object before it is read; the owner is not state.
+    const textSearchWritten = textSearchStatements(model.textSearch ?? []);
+    if ("error" in textSearchWritten) {
+      return yield* refuse(textSearchWritten.error);
+    }
+    const textSearch = orderTextSearch(model.textSearch ?? []).map((item) => ({
+      ...item,
+      definition: withoutOwner(item.definition),
+    }));
     // Checks the shape of every operator before it is read; the owner is not state.
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
@@ -1374,6 +1384,7 @@ export const canonicalDatabaseSchema = (
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
+      ...(textSearch.length ? { textSearch } : {}),
       ...(operators.length ? { operators } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),

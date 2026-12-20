@@ -79,6 +79,7 @@ import type {
   SequencePositionCopy,
 } from "./session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
+import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./text-search.ts";
 import type { CreateTransform, DropTransform } from "./transform.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
@@ -134,12 +135,14 @@ export type Statement =
   | AlterPolicy
   | AlterStatistics
   | AlterRuleRename
+  | AlterTextSearch
   | AlterTrigger
   | AlterType
   | AlterView
   | Begin
   | CommentOn
   | Commit
+  | CreateTextSearch
   | CreateTransform
   | CreateType
   | CreateCollationStatement
@@ -177,6 +180,7 @@ export type Statement =
   | DropSchema
   | DropSequence
   | DropTable
+  | DropTextSearch
   | DropTransform
   | DropTrigger
   | DropType
@@ -247,6 +251,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_STATISTICS: StatementMember<AlterStatistics>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
+  /** Under `ALTER_TEXT`, the key of the statements read after `ALTER TEXT`. */
+  readonly ALTER_TEXT: StatementMember<AlterTextSearch>;
   /** Under `ALTER_TRIGGER`, the key of the statements read after `ALTER TRIGGER`. */
   readonly ALTER_TRIGGER: StatementMember<AlterTrigger>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
@@ -311,6 +317,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_STATISTICS: StatementMember<DropStatistics>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
+  /** Under `DROP_TEXT`, the key of the statements read after `DROP TEXT`. */
+  readonly DROP_TEXT: StatementMember<DropTextSearch>;
   /** Under `DROP_TRANSFORM`, the key of the statements read after `DROP TRANSFORM`. */
   readonly DROP_TRANSFORM: StatementMember<DropTransform>;
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
@@ -350,6 +358,8 @@ export interface PostgresqlStatementMembers {
   readonly STATISTICS: StatementMember<CreateStatistics>;
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
+  /** Under `TEXT`, the key of the statements read after `CREATE TEXT SEARCH`. */
+  readonly TEXT: StatementMember<CreateTextSearch>;
   readonly TRANSFORM: StatementMember<CreateTransform>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateType>;
@@ -513,6 +523,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterStatistics: Codec<AlterStatistics>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
+  readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
   readonly alterView: Codec<AlterView>;
@@ -539,6 +550,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
+  readonly createTextSearch: Codec<CreateTextSearch>;
   readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createType: Codec<CreateType>;
@@ -565,6 +577,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropSequence: Codec<DropSequence>;
   readonly dropStatistics: Codec<DropStatistics>;
   readonly dropTable: Codec<DropTable>;
+  readonly dropTextSearch: Codec<DropTextSearch>;
   readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
@@ -728,6 +741,16 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { AlterTable: true, AlterTableMoveAll: true },
   },
+  ALTER_TEXT: {
+    codec: codecs.alterTextSearch,
+    modifiers: [],
+    tags: {
+      AlterTextSearchDictionary: true,
+      AlterTextSearchOwner: true,
+      AlterTextSearchRename: true,
+      AlterTextSearchSetSchema: true,
+    },
+  },
   ALTER_TRIGGER: {
     codec: codecs.alterTrigger,
     modifiers: [],
@@ -813,6 +836,7 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { DropStatistics: true },
   },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+  DROP_TEXT: { codec: codecs.dropTextSearch, modifiers: [], tags: { DropTextSearch: true } },
   DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
@@ -882,6 +906,15 @@ export const postgresqlStatementMembers = (codecs: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
+  },
+  TEXT: {
+    codec: codecs.createTextSearch,
+    modifiers: [],
+    tags: {
+      CreateTextSearchDictionary: true,
+      CreateTextSearchParser: true,
+      CreateTextSearchTemplate: true,
+    },
   },
   TRANSFORM: {
     codec: codecs.createTransform,
