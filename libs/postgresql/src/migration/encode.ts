@@ -442,6 +442,16 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           name: operation.name,
           schema: operation.schema,
         });
+      case "CreateTextSearch":
+        return yield* grammar.createTextSearch.encode(operation.definition);
+      case "AlterTextSearch":
+        return yield* grammar.alterTextSearch.encode(operation.statement);
+      case "DropTextSearch":
+        return yield* grammar.dropTextSearch.encode({
+          _tag: "DropTextSearch",
+          kind: operation.kind,
+          names: [{ name: operation.name, schema: operation.schema }],
+        });
       case "CreateCast":
         return yield* grammar.createCast.encode(operation.definition);
       case "DropCast":

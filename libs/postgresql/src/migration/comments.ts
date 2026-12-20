@@ -301,6 +301,19 @@ const commentSlots = (phase: CommentPhase) => {
           ),
         );
         break;
+      case "CreateTextSearch": {
+        const kind = operation.definition._tag.slice("CreateTextSearch".length).toLowerCase();
+        created.add(
+          slot(
+            `textSearch${kind[0]!.toUpperCase()}${kind.slice(1)}`,
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+          ),
+        );
+        break;
+      }
       case "CreateCast":
         created.add(
           slot(

@@ -139,6 +139,13 @@ const operatorClass = {
   role: null,
   schema: "s",
 };
+const textSearch: Row = {
+  detail: "pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
+  kind: "template",
+  name: "tp",
+  role: null,
+  schema: "s",
+};
 const cast: Row = {
   context: "e",
   function: "app.f",
@@ -342,6 +349,15 @@ const cases: readonly Case[] = [
     row: statistics,
   },
   {
+    changed: {
+      line: "detail pg_catalog.dsimple_lexize instead of pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
+      row: { ...textSearch, detail: "pg_catalog.dsimple_lexize" },
+    },
+    entry: "textSearch",
+    object: "text search template s.tp",
+    row: textSearch,
+  },
+  {
     changed: { line: "enabled D instead of O", row: { ...trigger, enabled: "D" } },
     entry: "triggers",
     object: "trigger s.t.g",
@@ -504,6 +520,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "access method am",
       "conversion s.cv",
       "operator s.+++(integer, integer)",
+      "text search template s.tp",
       "operator class s.c USING btree s.f",
       "cast from integer to bigint",
       "transform for integer language plpgsql",

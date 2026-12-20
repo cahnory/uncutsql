@@ -477,9 +477,15 @@ an extension's composite type. Managed objects can use them (see Extensions). An
 enum is refused instead (see Enums).
 
 In managed schemas, objects the model does not cover and no extension owns are refused as
-`Unsupported live schema object <kind> <schema.name>`, with the kinds
-`operator class`, `operator family`, `text search configuration`, `text search dictionary`,
-`text search parser` and `text search template`. Extended statistics are modelled (see "Statistics").
+`Unsupported live schema object <kind> <schema.name>`. No namespaced catalog is left outside the model:
+`unmodeledCatalogs` is gone. Extended statistics are modelled (see "Statistics"), and so are text search
+objects: the `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`, `pg_ts_config` and `pg_ts_config_map`
+rows of managed schemas that no extension owns are read into the model's `textSearch` (a dictionary's
+`dictinitoption` is parsed into ordered options, all text: PostgreSQL stores a number as text, so a
+numeric option replays as a number and reads back as a string, a known limit), the fingerprint has a
+`textSearch` entry (`laterEntries`), and the script allowlist takes `CREATE`, `ALTER` and `DROP TEXT
+SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (ADR 0073 Decisions 2.1 and 7, PGC-05-6;
+`tests/text-search.native.test.ts`). The four catalogs are own units for `pg_depend` (omissions).
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.

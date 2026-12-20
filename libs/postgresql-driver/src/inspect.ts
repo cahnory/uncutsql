@@ -31,6 +31,7 @@ import type {
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
   DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
@@ -154,17 +155,6 @@ export const extensionComment = (extension: string): string => `NULLIF(
   ${description("pg_extension", `${extension}.oid`)},
   (SELECT available.comment FROM pg_available_extension_versions available
     WHERE available.name = ${extension}.extname AND available.version = ${extension}.extversion))`;
-
-/**
- * The catalogs of namespaced objects the model does not cover (ADR 0024 Decision 4): kind,
- * catalog, namespace column and name column.
- */
-export const unmodeledCatalogs = [
-  ["text search configuration", "pg_ts_config", "cfgnamespace", "cfgname"],
-  ["text search dictionary", "pg_ts_dict", "dictnamespace", "dictname"],
-  ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
-  ["text search template", "pg_ts_template", "tmplnamespace", "tmplname"],
-] as const;
 
 /**
  * The extension that owns the row `oid` of the catalog `catalog`, as a scalar subquery selecting
@@ -931,6 +921,75 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY n.nspname, s.stxname`,
+  textSearchConfigurations: `
+    SELECT ${unitAddress("pg_ts_config", "o.oid")} AS unit, n.nspname AS schema,
+      o.cfgname AS name,
+      (SELECT json_build_object('schema', pn.nspname, 'name', p.prsname)
+        FROM pg_ts_parser p JOIN pg_namespace pn ON pn.oid = p.prsnamespace
+        WHERE p.oid = o.cfgparser) AS parser,
+      (SELECT json_agg(json_build_object('token', m.token, 'dictionaries', m.dictionaries)
+          ORDER BY m.tokid)
+        FROM (
+          SELECT t.tokid, t.alias AS token,
+            json_agg(json_build_object('schema', dn.nspname, 'name', d.dictname)
+              ORDER BY cm.mapseqno) AS dictionaries
+          FROM pg_ts_config_map cm
+          JOIN ts_token_type(o.cfgparser) t ON t.tokid = cm.maptokentype
+          JOIN pg_ts_dict d ON d.oid = cm.mapdict
+          JOIN pg_namespace dn ON dn.oid = d.dictnamespace
+          WHERE cm.mapcfg = o.oid
+          GROUP BY t.tokid, t.alias) m) AS mappings,
+      ${description("pg_ts_config", "o.oid")} AS comment
+    FROM pg_ts_config o
+    JOIN pg_namespace n ON n.oid = o.cfgnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+    ORDER BY n.nspname COLLATE "C", o.cfgname COLLATE "C"`,
+  textSearchDictionaries: `
+    SELECT ${unitAddress("pg_ts_dict", "o.oid")} AS unit, n.nspname AS schema, o.dictname AS name,
+      (SELECT json_build_object('schema', tn.nspname, 'name', t.tmplname)
+        FROM pg_ts_template t JOIN pg_namespace tn ON tn.oid = t.tmplnamespace
+        WHERE t.oid = o.dicttemplate) AS template,
+      o.dictinitoption AS options, ${description("pg_ts_dict", "o.oid")} AS comment
+    FROM pg_ts_dict o
+    JOIN pg_namespace n ON n.oid = o.dictnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
+    ORDER BY n.nspname COLLATE "C", o.dictname COLLATE "C"`,
+  // ADR 0073 Decisions 2.1 and 7: the user text search objects, the rows of managed schemas that are
+  // not extension members. Functions, templates, parsers and dictionaries are named by schema and name.
+  textSearchParsers: `
+    SELECT ${unitAddress("pg_ts_parser", "o.oid")} AS unit, n.nspname AS schema, o.prsname AS name,
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.prsstart::oid) AS start,
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.prstoken::oid) AS gettoken,
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.prsend::oid) AS "end",
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.prslextype::oid) AS lextypes,
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.prsheadline::oid) AS headline,
+      ${description("pg_ts_parser", "o.oid")} AS comment
+    FROM pg_ts_parser o
+    JOIN pg_namespace n ON n.oid = o.prsnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_parser", "o.oid")}
+    ORDER BY n.nspname COLLATE "C", o.prsname COLLATE "C"`,
+  textSearchTemplates: `
+    SELECT ${unitAddress("pg_ts_template", "o.oid")} AS unit, n.nspname AS schema,
+      o.tmplname AS name, (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.tmplinit::oid) AS init, (SELECT json_build_object('schema', fn.nspname, 'name', f.proname)
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace
+        WHERE f.oid = o.tmpllexize::oid) AS lexize,
+      ${description("pg_ts_template", "o.oid")} AS comment
+    FROM pg_ts_template o
+    JOIN pg_namespace n ON n.oid = o.tmplnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_template", "o.oid")}
+    ORDER BY n.nspname COLLATE "C", o.tmplname COLLATE "C"`,
   // ADR 0073 Decision 2.1: the user transforms, the `pg_transform` rows that are not extension
   // members: the type, the language and the two functions named by schema and name.
   transforms: `
@@ -992,17 +1051,6 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
     ORDER BY 1, 2`,
-  unmodeled: `${unmodeledCatalogs
-    .map(
-      ([kind, catalog, namespace, name], rank) => `
-    SELECT ${rank} AS rank, '${kind}' AS kind, n.nspname AS schema, o.${name} AS name,
-      ${unitAddress(catalog, "o.oid")} AS unit
-    FROM ${catalog} o
-    JOIN pg_namespace n ON n.oid = o.${namespace}
-    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned(catalog, "o.oid")}`,
-    )
-    .join("\n    UNION ALL")}
-    ORDER BY 1, 3, 4`,
   // ADR 0029 Decision 4: comments on managed objects that the model cannot hold them for: those
   // of NOT NULL constraints and constraint triggers, of the indexes of primary key and unique
   // constraints and of identity sequences.
@@ -2678,6 +2726,75 @@ const conversionModel = (row: Row): DatabaseConversion => {
   };
 };
 
+type Reference = { readonly name: string; readonly schema: string };
+
+const reference = (value: unknown): Reference | undefined => {
+  const found = value as Reference | null;
+  return found === null || found === undefined
+    ? undefined
+    : { name: found.name, schema: found.schema };
+};
+
+/**
+ * The options of a live dictionary (`pg_ts_dict.dictinitoption`): `name = 'value'` pairs separated by
+ * a comma, a quote doubled and a backslash escaped, as `serialize_deflist` writes them. PostgreSQL
+ * keeps every value as text, so a number written without quotes reads back as a string.
+ */
+const dictionaryOptions = (value: unknown): readonly { name: string; value: string }[] => {
+  if (typeof value !== "string") {
+    return [];
+  }
+  const options: { name: string; value: string }[] = [];
+  const pattern = /\s*([^\s=,]+)\s*=\s*'((?:[^'\\]|''|\\.)*)'\s*(?:,|$)/y;
+  for (let match = pattern.exec(value); match !== null; match = pattern.exec(value)) {
+    options.push({
+      name: match[1]!,
+      value: match[2]!.replaceAll("''", "'").replaceAll(/\\(.)/g, "$1"),
+    });
+  }
+  return options;
+};
+
+/** The model of a live user text search object of `kind` (ADR 0073 Decisions 2.1 and 7). */
+const textSearchModel = (
+  kind: "configuration" | "dictionary" | "parser" | "template",
+  row: Row,
+): DatabaseTextSearchObject => {
+  const named = (key: string, value: string | undefined) => {
+    const found = reference(row[key]);
+    return found === undefined || value === undefined ? {} : { [value]: found };
+  };
+  const options = dictionaryOptions(row["options"]);
+  const definition: Record<string, SchemaValue> =
+    kind === "parser"
+      ? {
+          ...named("start", "postgresql:start"),
+          ...named("gettoken", "postgresql:gettoken"),
+          ...named("end", "postgresql:end"),
+          ...named("lextypes", "postgresql:lextypes"),
+          ...named("headline", "postgresql:headline"),
+        }
+      : kind === "template"
+        ? { ...named("init", "postgresql:init"), ...named("lexize", "postgresql:lexize") }
+        : kind === "dictionary"
+          ? {
+              ...named("template", "postgresql:template"),
+              ...(options.length ? { "postgresql:options": options } : {}),
+            }
+          : {
+              ...named("parser", "postgresql:parser"),
+              ...(Array.isArray(row["mappings"]) && row["mappings"].length
+                ? { "postgresql:mappings": row["mappings"] as SchemaValue }
+                : {}),
+            };
+  return {
+    ...commentOf(row),
+    definition,
+    identity: { name: text(row["name"]), schema: text(row["schema"]) },
+    kind,
+  };
+};
+
 /**
  * The model of a live user operator (ADR 0073 Decision 2.1): the operand types, and the function,
  * links, estimators and flags that are set; a shell has no function. `undefined` for an operand
@@ -3182,12 +3299,6 @@ const buildModel = (
             : unitOf(collection, row, "index", model, row["schema"], row["name"]),
       ),
     );
-    // After the model, so that an index using a user operator class is the object named.
-    for (const row of rows.unmodeled) {
-      yield* attempt(collection, row, () =>
-        Effect.fail(unsupported(text(row["kind"]), row["schema"], row["name"])),
-      );
-    }
     for (const row of rows.unrepresentedComments) {
       yield* attempt(collection, undefined, () => Effect.fail(refuseComment(row)));
     }
@@ -3332,6 +3443,27 @@ const buildModel = (
       .map((row) =>
         unitOf(collection, row, "conversion", conversionModel(row), row["schema"], row["name"]),
       );
+    const textSearch = (
+      [
+        ["parser", rows.textSearchParsers],
+        ["template", rows.textSearchTemplates],
+        ["dictionary", rows.textSearchDictionaries],
+        ["configuration", rows.textSearchConfigurations],
+      ] as const
+    ).flatMap(([kind, list]) =>
+      list
+        .filter((row) => !isOmitted(collection, row))
+        .map((row) =>
+          unitOf(
+            collection,
+            row,
+            `text search ${kind}`,
+            textSearchModel(kind, row),
+            row["schema"],
+            row["name"],
+          ),
+        ),
+    );
     const operators = rows.operators
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3515,6 +3647,7 @@ const buildModel = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
+      ...(textSearch.length ? { textSearch } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),

@@ -10,6 +10,7 @@ import {
   schemaValueEqual,
   statisticsKey,
   tableKey,
+  textSearchKey,
   triggerKey,
 } from "@uncutsql/core";
 import type {
@@ -70,6 +71,7 @@ import {
   calledOperatorKeys,
   functionDependents,
   operatorDependents,
+  textSearchDependents,
 } from "../model/function-calls.ts";
 import type { FunctionDependent } from "../model/function-calls.ts";
 import { resolveSetting } from "../model/function-settings.ts";
@@ -125,6 +127,7 @@ import {
   tableAdditionConstraints,
   tableSyntax,
 } from "../model/tables.ts";
+import { namedTextSearchKeys, textSearchScopeOf } from "../model/text-search-uses.ts";
 import {
   clauseTransforms,
   cycleFunctions,
@@ -250,6 +253,7 @@ import { schemaRename } from "./schema-renames.ts";
 import { statisticsOperations } from "./statistics.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
+import { textSearchOperations } from "./text-search.ts";
 import { transformOperations } from "./transforms.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
@@ -1874,11 +1878,19 @@ export const lowerMigration = (
       before: before.operators ?? [],
     });
     const beforeOperators = before.operators ?? [];
+    // ADR 0073 Decisions 2.5 and 7: a text search object is dropped and created like an operator, and
+    // the configurations and dictionaries that go are "gone" for the expressions that name them.
+    const textSearch = textSearchOperations({
+      after: after.textSearch ?? [],
+      before: before.textSearch ?? [],
+    });
+    const beforeTextSearchScope = textSearchScopeOf(before);
     // ADR 0073 Decision 2.5: a cast is dropped and created, never altered.
     const casts = castOperations({ after: after.casts ?? [], before: before.casts ?? [] });
     const dependents = new Map<string, readonly FunctionDependent[]>([
       ...functionDependents(before),
       ...operatorDependents(before),
+      ...textSearchDependents(before),
     ]);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
@@ -1912,6 +1924,7 @@ export const lowerMigration = (
     );
     // Operators go before every function (phase 6a), once their dependents are released.
     operators.gone.forEach((key) => earlyFunctionDrops.add(key));
+    textSearch.named.forEach((key) => earlyFunctionDrops.add(key));
     /**
      * Functions changed in place; `true` when the change can change results. Those in
      * `alteredFunctions` are written with `ALTER` (their actions, and whether the owner changes),
@@ -1957,6 +1970,9 @@ export const lowerMigration = (
         : [
             ...calledFunctionKeys(node, beforeFunctions),
             ...calledOperatorKeys(node, beforeOperators),
+            ...(textSearch.named.size === 0
+              ? []
+              : namedTextSearchKeys(node, beforeTextSearchScope, beforeFunctions)),
           ].filter((key) => keys.has(key));
     /** Function key → the dependents rebuilt for it, named for `FunctionDependentsRebuilt`. */
     const rebuiltDependents = new Map<string, string[]>();
@@ -4525,6 +4541,43 @@ export const lowerMigration = (
           }
         }
       }
+      // ADR 0073 Decisions 2.5 and 7: what this migration cannot place around a text search object.
+      const beforeTextSearch = new Map(
+        (before.textSearch ?? []).map((item) => [textSearchKey(item), item]),
+      );
+      for (const key of goneFunctions) {
+        for (const dependent of dependents.get(key) ?? []) {
+          const held =
+            dependent.textSearch === undefined
+              ? undefined
+              : beforeTextSearch.get(dependent.textSearch);
+          if (held !== undefined && !textSearch.gone.has(textSearchKey(held))) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Text search ${held.kind} ${label(held.identity)} runs a function this migration recreates before it can change the ${held.kind}; change them in separate migrations`,
+              table: resolvedIdentity(held.identity),
+            });
+          }
+        }
+      }
+      for (const key of textSearch.named) {
+        for (const dependent of dependents.get(key) ?? []) {
+          if (
+            dependent.kind === "domain constraint" ||
+            dependent.kind === "domain default" ||
+            dependent.kind === "function argument default" ||
+            dependent.kind === "function body" ||
+            dependent.kind === "partition key"
+          ) {
+            const held = beforeTextSearch.get(key)!;
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Text search ${held.kind} ${label(held.identity)} is used by a ${dependent.kind} of ${label(dependent.identity)}, which this migration cannot rebuild around the ${held.kind}; change them in separate migrations`,
+              table: resolvedIdentity(dependent.identity),
+            });
+          }
+        }
+      }
       // ADR 0073 Decisions 2.5 and 4.3: what this migration cannot place around a family or class.
       const operatorGone = (member: Parameters<typeof isMemberOperator>[1]) =>
         beforeOperators.some(
@@ -5225,6 +5278,8 @@ export const lowerMigration = (
     drop([...identityDrops, ...earlyColumnDrops]);
     // A conversion goes before its function and its schema.
     operations.push(...conversions.drops);
+    // A text search object goes after its dependents and before its functions.
+    operations.push(...textSearch.drops);
     // A family or class goes after its dependents and before its operators and functions.
     operations.push(...families.drops);
     // An operator goes after its dependents and before its functions and types.
@@ -5611,6 +5666,8 @@ export const lowerMigration = (
     // A conversion is created after the conversion drops and any recreated function, so a
     // conversion the planner recreates under the same name is not created before its drop.
     operations.push(...conversions.creates);
+    // A text search object follows the functions it names, and precedes what names it.
+    operations.push(...textSearch.creates);
     // An operator follows the functions and types it names (a function that reads relations
     // is created last, so its operator is).
     {
@@ -5637,6 +5694,17 @@ export const lowerMigration = (
         );
       });
       (castRunsLate ? lateCreates : operations).push(...casts.creates);
+      for (const key of textSearch.named) {
+        const item = (after.textSearch ?? []).find((next) => textSearchKey(next) === key);
+        const rebuilt = rebuiltDependents.get(key);
+        if (item !== undefined && rebuilt !== undefined) {
+          warnings.push({
+            code: "FunctionDependentsRebuilt",
+            message: `Text search ${item.kind} ${label(item.identity)} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
+            table: resolvedIdentity(item.identity),
+          });
+        }
+      }
       for (const key of operators.gone) {
         const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
         const rebuilt = rebuiltDependents.get(key);
@@ -6006,6 +6074,7 @@ export const lowerMigration = (
             ...[...transforms.writes.values()].map(({ operation }) => operation),
             ...methods.creates,
             ...conversions.creates,
+            ...textSearch.creates,
             ...operators.creates,
             ...families.creates,
             ...families.afterMethods,

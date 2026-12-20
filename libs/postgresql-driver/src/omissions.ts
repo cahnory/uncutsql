@@ -8,7 +8,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
-import { catalogQuery, constraintIndexTable, unitAddress, unmodeledCatalogs } from "./inspect.ts";
+import { catalogQuery, constraintIndexTable, unitAddress } from "./inspect.ts";
 import type { ExtractInspection, ModelUnit, Refusal } from "./inspect.ts";
 
 /** One `pg_depend` row of type `n` or `a`, between the units of its two ends. */
@@ -91,6 +91,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     sequences,
     statistics,
     tables,
+    textSearch,
     transforms,
     triggers,
     types,
@@ -126,6 +127,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("accessMethods", accessMethods),
     ...optional("conversions", conversions),
     ...optional("operators", operators),
+    ...optional("textSearch", textSearch),
     ...optional(
       "operatorFamilies",
       kept(operatorFamilies ?? []).map((family) => {
@@ -186,7 +188,10 @@ export const unitAddresses = (): string => {
     own("pg_opclass"),
     own("pg_cast"),
     own("pg_transform"),
-    ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
+    own("pg_ts_parser"),
+    own("pg_ts_template"),
+    own("pg_ts_dict"),
+    own("pg_ts_config"),
   ];
   return addresses.join("\n    UNION ALL ");
 };

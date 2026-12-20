@@ -45,8 +45,6 @@ const omissions = `
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
   CREATE TABLE public.counts (id integer PRIMARY KEY, n public.pos);
   CREATE INDEX counts_id ON public.counts (id);
-  CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);
-  CREATE VIEW public.compared AS SELECT to_tsvector('public.cfg'::regconfig, 'a') AS v;
   CREATE TABLE public.orders (id integer PRIMARY KEY, code integer, note text NOT NULL)
     WITH (fillfactor = 70);
   CREATE INDEX orders_code ON public.orders (code);
@@ -59,21 +57,19 @@ native("test 3: refused units and their dependents are omitted", () =>
     await client.query(omissions);
     const { inspection, lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported text search configuration public.cfg",
       "unsupported column type pos public.counts.n",
       "unsupported column type pos public.events.mood",
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
       "unsupported type public.pos",
-      "dependent view public.compared (depends on text search configuration public.cfg)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
       "dependent view public.event_ids (depends on column type pos public.events.mood)",
       "dependent table public.event_tags (depends on column type pos public.events.mood)",
     ]);
     // Refused units are gone before the dependents are omitted.
     assert.deepEqual(names(inspection.model.tables), ["event_tags", "orders"]);
-    assert.deepEqual(names(inspection.model.views), ["compared", "event_ids"]);
+    assert.deepEqual(names(inspection.model.views), ["event_ids"]);
     assert.deepEqual(names(model.tables), ["orders"]);
     assert.deepEqual(names(model.tables[0]?.indexes), ["orders_note"]);
     assert.equal(model.functions, undefined);

@@ -316,6 +316,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 5.4: `CREATE [DEFAULT] CONVERSION`.
         second === "conversion" ||
         (second === "default" && third === "conversion") ||
+        // ADR 0073 Decision 7: `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`.
+        isTextSearchStatement(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -344,6 +346,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "access" && third === "method") ||
         second === "conversion" ||
         isOperatorStatement(tokens) ||
+        isTextSearchStatement(tokens) ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
         second === "cast" ||
         second === "transform" ||
@@ -384,7 +387,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 5.4: `ALTER CONVERSION`.
         second === "conversion" ||
         // ADR 0073 Decisions 3.1 and 4.2: `ALTER OPERATOR [CLASS | FAMILY]`.
-        isOperatorStatement(tokens)
+        isOperatorStatement(tokens) ||
+        // ADR 0073 Decision 7: `ALTER TEXT SEARCH …`.
+        isTextSearchStatement(tokens)
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -470,6 +475,19 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
  * FAMILY` (ADR 0073 Decisions 3.1, 4.1 and 4.2).
  */
 const isOperatorStatement = (tokens: readonly Token[]): boolean => wordAt(tokens, 1) === "operator";
+
+/**
+ * Whether the statement is `CREATE`, `ALTER` or `DROP TEXT SEARCH` of a parser, template, dictionary
+ * or configuration (ADR 0073 Decision 7).
+ */
+const isTextSearchStatement = (tokens: readonly Token[]): boolean => {
+  const kind = wordAt(tokens, 3);
+  return (
+    wordAt(tokens, 1) === "text" &&
+    wordAt(tokens, 2) === "search" &&
+    (kind === "parser" || kind === "template" || kind === "dictionary" || kind === "configuration")
+  );
+};
 
 /** Whether the statement is `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` (ADR 0073 Decision 6.1). */
 const createsLanguage = (tokens: readonly Token[]): boolean => {

@@ -130,6 +130,26 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = o.oprnamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
       UNION ALL
+      SELECT 'text search parser', n.nspname, o.prsname, NULL, ${description("pg_ts_parser", "o.oid")}
+      FROM pg_ts_parser o
+      JOIN pg_namespace n ON n.oid = o.prsnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_parser", "o.oid")}
+      UNION ALL
+      SELECT 'text search template', n.nspname, o.tmplname, NULL, ${description("pg_ts_template", "o.oid")}
+      FROM pg_ts_template o
+      JOIN pg_namespace n ON n.oid = o.tmplnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_template", "o.oid")}
+      UNION ALL
+      SELECT 'text search dictionary', n.nspname, o.dictname, NULL, ${description("pg_ts_dict", "o.oid")}
+      FROM pg_ts_dict o
+      JOIN pg_namespace n ON n.oid = o.dictnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
+      UNION ALL
+      SELECT 'text search configuration', n.nspname, o.cfgname, NULL, ${description("pg_ts_config", "o.oid")}
+      FROM pg_ts_config o
+      JOIN pg_namespace n ON n.oid = o.cfgnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+      UNION ALL
       SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
       FROM pg_language l
       WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
@@ -433,6 +453,49 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY 1, 2`,
+  // ADR 0073 Decisions 2.1 and 7: user text search objects (managed schemas, not extension members),
+  // as rows of a kind: the functions of a parser or template, the template and options of a
+  // dictionary, the parser of a configuration and each mapping with its dictionaries in order, and
+  // the owner of a dictionary or configuration unless it is the running role.
+  textSearch: `
+    SELECT 'parser' AS kind, n.nspname AS schema, o.prsname AS name,
+      concat_ws(' ', o.prsstart::regproc::text, o.prstoken::regproc::text, o.prsend::regproc::text,
+        o.prslextype::regproc::text, NULLIF(o.prsheadline::regproc::text, '-')) AS detail,
+      NULL AS role
+    FROM pg_ts_parser o
+    JOIN pg_namespace n ON n.oid = o.prsnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_parser", "o.oid")}
+    UNION ALL
+    SELECT 'template', n.nspname, o.tmplname,
+      concat_ws(' ', NULLIF(o.tmplinit::regproc::text, '-'), o.tmpllexize::regproc::text), NULL
+    FROM pg_ts_template o
+    JOIN pg_namespace n ON n.oid = o.tmplnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_template", "o.oid")}
+    UNION ALL
+    SELECT 'dictionary', n.nspname, o.dictname,
+      concat_ws(' ', (SELECT tn.nspname || '.' || t.tmplname FROM pg_ts_template t
+        JOIN pg_namespace tn ON tn.oid = t.tmplnamespace WHERE t.oid = o.dicttemplate),
+        o.dictinitoption),
+      NULLIF(pg_get_userbyid(o.dictowner), current_user)
+    FROM pg_ts_dict o
+    JOIN pg_namespace n ON n.oid = o.dictnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
+    UNION ALL
+    SELECT 'configuration', n.nspname, o.cfgname,
+      concat_ws(' ', (SELECT pn.nspname || '.' || p.prsname FROM pg_ts_parser p
+        JOIN pg_namespace pn ON pn.oid = p.prsnamespace WHERE p.oid = o.cfgparser),
+        (SELECT string_agg(m.tokid || '=' || m.dicts, ' ' ORDER BY m.tokid) FROM (
+          SELECT cm.maptokentype AS tokid,
+            string_agg(dn.nspname || '.' || d.dictname, ',' ORDER BY cm.mapseqno) AS dicts
+          FROM pg_ts_config_map cm
+          JOIN pg_ts_dict d ON d.oid = cm.mapdict
+          JOIN pg_namespace dn ON dn.oid = d.dictnamespace
+          WHERE cm.mapcfg = o.oid GROUP BY cm.maptokentype) m)),
+      NULLIF(pg_get_userbyid(o.cfgowner), current_user)
+    FROM pg_ts_config o
+    JOIN pg_namespace n ON n.oid = o.cfgnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+    ORDER BY 1, 2, 3`,
   // ADR 0073 Decision 2.1: user transforms (not extension members) by type and language, with their
   // functions as `schema.name` (NULL when absent).
   transforms: `

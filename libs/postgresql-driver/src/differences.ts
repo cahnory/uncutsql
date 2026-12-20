@@ -183,6 +183,12 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: () => "operator",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
   },
+  textSearch: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) => `text search ${row["kind"]}`,
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+  },
   operatorFamilies: {
     ...columns("kind", "schema", "name", "method", "member"),
     attributes: sameNames("detail", "role"),

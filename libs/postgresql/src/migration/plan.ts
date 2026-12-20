@@ -90,6 +90,13 @@ import type {
   AlterStatisticsSetTarget,
   CreateStatistics,
 } from "../codecs/statistics.ts";
+import type {
+  AlterTextSearchDictionary,
+  AlterTextSearchMapping,
+  AlterTextSearchOwner,
+  CreateTextSearch,
+  TextSearchKind,
+} from "../codecs/text-search.ts";
 import type { CreateTransform, DropTransform } from "../codecs/transform.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import type { TypeChangeAction } from "./type-change.ts";
@@ -260,6 +267,20 @@ export type MigrationOperation =
   | { readonly _tag: "AlterConversion"; readonly statement: AlterConversionOwner }
   /** Never `IF EXISTS` or `CASCADE`; before its function and schema are dropped. */
   | { readonly _tag: "DropConversion"; readonly name: string; readonly schema: string }
+  /** `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`, after what it names (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateTextSearch"; readonly definition: CreateTextSearch }
+  /** `ALTER TEXT SEARCH DICTIONARY (…)`, `… CONFIGURATION … MAPPING` or `… OWNER TO`, in place. */
+  | {
+      readonly _tag: "AlterTextSearch";
+      readonly statement: AlterTextSearchDictionary | AlterTextSearchMapping | AlterTextSearchOwner;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; after the stored expressions and objects that name it. */
+  | {
+      readonly _tag: "DropTextSearch";
+      readonly kind: TextSearchKind;
+      readonly name: string;
+      readonly schema: string;
+    }
   /** `CREATE OPERATOR`, after the functions and types it names (ADR 0073 Decision 2.5). */
   | { readonly _tag: "CreateOperator"; readonly definition: CreateOperator }
   /** `ALTER OPERATOR … SET (…)` or `… OWNER TO`, as PostgreSQL changes an operator in place. */

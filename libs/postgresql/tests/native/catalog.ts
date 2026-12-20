@@ -540,6 +540,66 @@ const queries = {
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // User text search objects (ADR 0073 Decisions 2.1 and 7), outside pg_catalog and not extension
+  // members: the parser and template functions, the template and options of a dictionary, the
+  // parser and owner of a configuration, and each mapping by token alias and position.
+  textSearchConfigurations: `
+    SELECT n.nspname AS schema, c.cfgname AS name,
+      (SELECT pn.nspname || '.' || p.prsname FROM pg_ts_parser p
+        JOIN pg_namespace pn ON pn.oid = p.prsnamespace WHERE p.oid = c.cfgparser) AS parser,
+      NULLIF(pg_get_userbyid(c.cfgowner), current_user) AS owner,
+      obj_description(c.oid, 'pg_ts_config') AS comment
+    FROM pg_ts_config c
+    JOIN pg_namespace n ON n.oid = c.cfgnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_ts_config'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+    ORDER BY 1, 2`,
+  textSearchDictionaries: `
+    SELECT n.nspname AS schema, d.dictname AS name,
+      (SELECT tn.nspname || '.' || t.tmplname FROM pg_ts_template t
+        JOIN pg_namespace tn ON tn.oid = t.tmplnamespace WHERE t.oid = d.dicttemplate) AS template,
+      d.dictinitoption AS options, NULLIF(pg_get_userbyid(d.dictowner), current_user) AS owner,
+      obj_description(d.oid, 'pg_ts_dict') AS comment
+    FROM pg_ts_dict d
+    JOIN pg_namespace n ON n.oid = d.dictnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend x
+        WHERE x.classid = 'pg_ts_dict'::regclass AND x.objid = d.oid AND x.deptype = 'e')
+    ORDER BY 1, 2`,
+  textSearchMappings: `
+    SELECT n.nspname AS schema, c.cfgname AS configuration,
+      (SELECT t.alias FROM ts_token_type(c.cfgparser) t WHERE t.tokid = m.maptokentype) AS token,
+      m.mapseqno AS position,
+      (SELECT dn.nspname || '.' || d.dictname FROM pg_ts_dict d
+        JOIN pg_namespace dn ON dn.oid = d.dictnamespace WHERE d.oid = m.mapdict) AS dictionary
+    FROM pg_ts_config_map m
+    JOIN pg_ts_config c ON c.oid = m.mapcfg
+    JOIN pg_namespace n ON n.oid = c.cfgnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend x
+        WHERE x.classid = 'pg_ts_config'::regclass AND x.objid = c.oid AND x.deptype = 'e')
+    ORDER BY 1, 2, m.maptokentype, 4`,
+  textSearchParsers: `
+    SELECT n.nspname AS schema, p.prsname AS name, p.prsstart::regproc::text AS start,
+      p.prstoken::regproc::text AS gettoken, p.prsend::regproc::text AS "end",
+      p.prslextype::regproc::text AS lextypes, p.prsheadline::regproc::text AS headline,
+      obj_description(p.oid, 'pg_ts_parser') AS comment
+    FROM pg_ts_parser p
+    JOIN pg_namespace n ON n.oid = p.prsnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend x
+        WHERE x.classid = 'pg_ts_parser'::regclass AND x.objid = p.oid AND x.deptype = 'e')
+    ORDER BY 1, 2`,
+  textSearchTemplates: `
+    SELECT n.nspname AS schema, t.tmplname AS name, t.tmplinit::regproc::text AS init,
+      t.tmpllexize::regproc::text AS lexize, obj_description(t.oid, 'pg_ts_template') AS comment
+    FROM pg_ts_template t
+    JOIN pg_namespace n ON n.oid = t.tmplnamespace
+    WHERE n.nspname <> 'pg_catalog' AND ${userSchema("n.nspname")}
+      AND NOT EXISTS (SELECT 1 FROM pg_depend x
+        WHERE x.classid = 'pg_ts_template'::regclass AND x.objid = t.oid AND x.deptype = 'e')
+    ORDER BY 1, 2`,
   // Transforms (ADR 0073 Decision 2.1): the type, the language and the two functions as
   // `schema.name`; a routine's `protrftypes` is the `transforms` column of `functions`.
   transforms: `

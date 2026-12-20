@@ -74,6 +74,7 @@ export const emptyFingerprint: CatalogFingerprint = {
   schemas: [{ name: "public", role: null }],
   sequences: [],
   statistics: [],
+  textSearch: [],
   transforms: [],
   triggers: [],
   views: [],
@@ -93,6 +94,7 @@ const laterEntries: ReadonlySet<string> = new Set([
   "operators",
   "sequences",
   "statistics",
+  "textSearch",
   "transforms",
   "triggers",
 ]);
@@ -234,6 +236,7 @@ const decodeState = (row: Record<string, unknown>) =>
         operatorFamilies: [],
         operators: [],
         statistics: [],
+        textSearch: [],
         transforms: [],
         triggers: [],
         ...fingerprint,

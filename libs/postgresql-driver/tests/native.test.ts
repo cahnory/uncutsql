@@ -293,23 +293,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
-  [
-    "CREATE TEXT SEARCH CONFIGURATION my_cfg (COPY = simple)",
-    "text search configuration public.my_cfg",
-  ],
-  [
-    "CREATE TEXT SEARCH DICTIONARY my_dict (TEMPLATE = simple)",
-    "text search dictionary public.my_dict",
-  ],
-  [
-    `CREATE TEXT SEARCH PARSER my_parser (START = prsd_start, GETTOKEN = prsd_nexttoken,
-      END = prsd_end, LEXTYPES = prsd_lextype)`,
-    "text search parser public.my_parser",
-  ],
-  [
-    "CREATE TEXT SEARCH TEMPLATE my_template (LEXIZE = dsimple_lexize)",
-    "text search template public.my_template",
-  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
 

@@ -15,6 +15,7 @@ import {
   operatorLabel,
   sortExtractOmissions,
   tableKey,
+  textSearchKey,
   triggerKey,
 } from "@uncutsql/core";
 import type {
@@ -227,6 +228,12 @@ const entriesOf = (
   add("access method", model.accessMethods, named, named);
   add("conversion", model.conversions, identified, qualified);
   add("operator", model.operators, operatorKey, operatorLabel);
+  add(
+    "text search",
+    model.textSearch,
+    textSearchKey,
+    ({ identity, kind }) => `${kind} ${identity.schema}.${identity.name}`,
+  );
   // A family is compared without its classes, which are entries of their own.
   add(
     "operator family",

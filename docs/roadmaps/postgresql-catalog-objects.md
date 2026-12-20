@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | 🔄 In progress |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending     |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending     |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,7 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4 done
-    class C5 active
+    class C1,C2,C3,C4,C5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -179,13 +178,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-05 — Text search objects and `regconfig` resolution
 
-**Status (2026-12-20):** in progress. PGC-05-1 adds the core list `textSearch` (`libs/core/DEVELOPMENT.md`, "Text search"); SQLite, MySQL, MariaDB and DuckDB refuse it, and PostgreSQL does not create the objects yet. Planner decisions: Decision 14.4 applies to text search objects. Parser, template and configuration parameters are a closed set (an unknown one is a parse error), and only built-in templates check dictionary option names (ADR 0073 Decision 7.6). PGC-05-2 generates the built-in parsers, templates, dictionaries, configurations, mappings and token types (Decision 7.4; [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Built-in catalog"). PGC-05-3 (2026-12-20) parses and replays `CREATE`, `ALTER` and `DROP` of text search parsers, templates and dictionaries: the parser, template and dictionary parts of items 1 and 3 are done, with function and template dependencies ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Text search"). PGC-05-4 (2026-12-20) does the same for configurations and mappings ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Text search"): items 1 to 3 are done. PGC-05-5 (2026-12-20) resolves `regconfig` and `regdictionary` constants and makes them dependencies ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Text search", Constants and dependencies): item 4 is done. `diff`/`generate` stay open.
+**Status (2026-12-20): done.** Syntax coverage after PGC-05: `TEXT SEARCH` is 100.0% covered (24 of 24 forms) and 91.7% modelled (47 of 51 probes): the four probes not modelled are the two `OWNER TO` forms (roles). Planner decisions of the milestone, in short: Decision 14.4 applies to text search objects (built-in and extension ones are not objects of a schema file); parser, template and configuration parameters are a closed set and only built-in templates check dictionary option names (Decision 7.6); the built-ins are generated from PostgreSQL 18.7 (Decision 7.4). `generate` changes dictionary options, configuration mappings and owners in place and drops and creates anything else, with what is built on it: the dictionaries of a template, the configurations of a parser or of a dictionary that goes, and the stored expressions that name a configuration or dictionary (`FunctionDependentsRebuilt`). Details: core list `textSearch` ([libs/core/DEVELOPMENT.md](../../libs/core/DEVELOPMENT.md), "Text search"); parse, replay, constants and "Generate and driver" in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Text search".
 
 - [x] `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (`PARSER` and `COPY`), with function signatures and dictionary options recorded as written (ADR 0073 Decision 7.1). Done: PGC-05-3 (parser, template, dictionary) and PGC-05-4 (configuration, `COPY` of built-in and declared ones, checked natively).
 - [x] Configuration mappings: `ADD`, `ALTER`, `ALTER … REPLACE`, `DROP [IF EXISTS] MAPPING`, token types checked against the parser (Decision 7.2). Done (PGC-05-4): token types checked for `default` and `prsd_lextype` parsers, parser and dictionary dependencies with `CASCADE` and renames following.
 - [x] `ALTER` (`(options)`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`) and `DROP` of every kind (Decision 7.3); the built-in text search objects generated from PostgreSQL 18.7 (Decision 7.4). Done: PGC-05-2 (built-ins), PGC-05-3 and PGC-05-4 (all four kinds).
 - [x] `regconfig` and `regdictionary` constants resolve and are dependencies in stored expressions: `DROP` needs `CASCADE`, renames follow (Decision 7.5).
-- [ ] `diff` and `generate`: parsers and templates after their functions, dictionaries, then configurations with their mappings, before the views, defaults and indexes that name them. Migration fixtures applied natively.
+- [x] `diff` and `generate`: parsers and templates after their functions, dictionaries, then configurations with their mappings, before the views, defaults and indexes that name them. Migration fixtures applied natively. Done (PGC-05-6): `text-search-{create,alter,drop}` fixtures, driver inspect, fingerprint, extract and allowlist.
 
 **Acceptance:** the coverage report shows `TEXT SEARCH` covered, and modelled except the two `OWNER TO` forms (roles). A native test drops a configuration that a generated column names, with and without `CASCADE`.
 **Depends on:** PGC-02
