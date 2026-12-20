@@ -848,6 +848,15 @@ const toSchema = (
         case "CreateView":
           createView(statement);
           break;
+        case "DeclareExternalTable": {
+          const identity = relationIdentity(statement.database, statement.name);
+          report(
+            identity,
+            "UnsupportedExternal",
+            `DECLARE EXTERNAL TABLE ${relationLabel(identity)} is not supported yet by the ${rules.subsetName} model`,
+          );
+          break;
+        }
         case "DropDatabase":
           dropDatabase(statement);
           break;

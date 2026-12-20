@@ -45,6 +45,8 @@ import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { alterDatabaseRule, dropDatabaseRule } from "./codecs/database-changes.ts";
 import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
+import { declareExternalTableRule } from "./codecs/declare-external.ts";
+import type { DeclareExternalTable } from "./codecs/declare-external.ts";
 import { castTypeRule, copyCastTypes, mysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import type { CastType, MysqlCastTypes } from "./codecs/expression/cast-type.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
@@ -93,6 +95,8 @@ export interface MysqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE VIEW [db.]name [(column, …)] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL TABLE [db.]name ( [element, …] )`. */
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
   /** `DROP {DATABASE | SCHEMA} name`. */
   readonly dropDatabase: Codec<DropDatabase>;
   /** `DROP TABLE [db.]name [, …]`. */
@@ -153,6 +157,8 @@ export interface MysqlGrammarOverrides {
   readonly columnCombinations?: (base: MysqlColumnCombinations) => MysqlColumnCombinations;
   /** Whether `ALTER TABLE` reads `DROP CONSTRAINT name` (MySQL's grammar does not yet). */
   readonly dropConstraint?: boolean;
+  /** Replaces the external-table codec, for a derived dialect that refuses the declaration. */
+  readonly externalTable?: (base: Codec<DeclareExternalTable>) => Codec<DeclareExternalTable>;
   /**
    * The index types of `USING`, read by every PRIMARY KEY, UNIQUE, INDEX and CREATE INDEX: each
    * accepted or refused with a committed error. `base` is MySQL's (`HASH` refused).
@@ -291,6 +297,9 @@ export const assembleMysqlGrammar = (
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });
+  const baseDeclareExternalTable = declareExternalTableRule({ names, syntax, typeName: type });
+  const declareExternalTable =
+    overrides.externalTable?.(baseDeclareExternalTable) ?? baseDeclareExternalTable;
   const statements = Object.freeze(
     mysqlStatementMembers({
       alterDatabase,
@@ -299,6 +308,7 @@ export const assembleMysqlGrammar = (
       createIndex,
       createTable,
       createView,
+      declareExternalTable,
       dropDatabase,
       dropTable,
       dropView,
@@ -318,6 +328,7 @@ export const assembleMysqlGrammar = (
     createIndex,
     createTable,
     createView,
+    declareExternalTable,
     dropDatabase,
     dropTable,
     dropView,
@@ -374,6 +385,9 @@ export const createIndex: Codec<CreateIndex> = grammar.createIndex;
 
 /** `CREATE VIEW` of the default grammar. */
 export const createView: Codec<CreateView> = grammar.createView;
+
+/** `DECLARE EXTERNAL TABLE` of the default grammar. */
+export const declareExternalTable: Codec<DeclareExternalTable> = grammar.declareExternalTable;
 
 /** The query of the default grammar. */
 export const query: Codec<Query> = grammar.query;

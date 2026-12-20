@@ -34,6 +34,8 @@ test("every declaring statement declares the key of its name", () => {
     ["CREATE TABLE db.a (id INT PRIMARY KEY);", [key("db", "a")]],
     ["CREATE VIEW v AS SELECT 1 AS x;", [key(undefined, "v")]],
     ["CREATE VIEW db.v AS SELECT 1 AS x;", [key("db", "v")]],
+    ["DECLARE EXTERNAL TABLE a (id INT);", [key(undefined, "a")]],
+    ["DECLARE EXTERNAL TABLE db.a (id INT);", [key("db", "a")]],
     ["CREATE DATABASE db;", [databaseKey("db")]],
     ["CREATE SCHEMA db;", [databaseKey("db")]],
     // An index shares no name space with tables and views: it declares nothing.
@@ -140,6 +142,11 @@ test("a qualified name needs its database", () => {
   ]);
   // An unqualified name lives in the connection database and needs none.
   assert.deepEqual(needed("CREATE TABLE a (id INT PRIMARY KEY);"), []);
+});
+
+test("an external declaration needs no database, unlike a qualified managed name", () => {
+  assert.deepEqual(needed("DECLARE EXTERNAL TABLE a (id INT);"), []);
+  assert.deepEqual(needed("DECLARE EXTERNAL TABLE db.a (id INT);"), []);
 });
 
 test("DROP and database statements need the targets replay resolves", () => {
@@ -257,6 +264,17 @@ test("orderSchemaDocuments loads a database before its qualified tables", () => 
   const order = orderSchemaDocuments(dialect, [table, database]);
   assert.ok(Result.isSuccess(order));
   assert.deepEqual(order.success, [1, 0]);
+});
+
+test("orderSchemaDocuments loads an external relation without waiting for its database", () => {
+  const view = parse("CREATE VIEW db.v AS SELECT id FROM db.t;");
+  const external = parse("DECLARE EXTERNAL TABLE db.t (id INT PRIMARY KEY);");
+  const database = parse("CREATE DATABASE db;");
+  const order = orderSchemaDocuments(dialect, [view, external, database]);
+  assert.ok(Result.isSuccess(order));
+  // The view needs both keys. The external declaration needs no database edge, so path order
+  // puts it before the independent CREATE DATABASE; the view remains last.
+  assert.deepEqual(order.success, [1, 2, 0]);
 });
 
 test("orderSchemaDocuments resolves an unqualified foreign key in the child database", () => {

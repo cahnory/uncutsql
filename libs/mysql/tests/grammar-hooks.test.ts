@@ -48,6 +48,7 @@ const withoutJsonCast = ({ json, ...rest }: MysqlCastTypes): MysqlCastTypes => {
 };
 
 const functionalMessage = "functional key parts are not supported";
+const externalMessage = "external tables are not supported";
 const columnsOnly = (base: MysqlKeyPartMembers): MysqlKeyPartMembers => ({
   ...base,
   Expression: rejectingMember(base.Expression, functionalMessage),
@@ -169,6 +170,17 @@ const hooks: Readonly<Record<string, HookCase>> = {
     derived: () => mysqlGrammar({ columnCombinations: withOneCheck }),
     refused: columnCases.columnChecks.map(([field, source]) => [field, source] as const),
   },
+  externalTable: {
+    derived: () =>
+      mysqlGrammar({
+        externalTable: (base) => rejectingMember(base, externalMessage),
+      }),
+    refused: [
+      ["declareExternalTable", "DECLARE EXTERNAL TABLE app.t (id INT)"],
+      ["statement", "DECLARE EXTERNAL TABLE app.t (id INT)"],
+      ["schema", "DECLARE EXTERNAL TABLE app.t (id INT);"],
+    ],
+  },
   generatedColumns: {
     derived: () => mysqlGrammar({ columnCombinations: withPlainGenerated }),
     refused: columnCases.generatedColumns.map(([field, source]) => [field, source] as const),
@@ -219,6 +231,20 @@ for (const [hook, { derived, refused: cases }] of Object.entries(hooks)) {
     }
   });
 }
+
+test("the externalTable derivation propagates to every writer", () => {
+  const derived = mysqlGrammar({
+    externalTable: (base) => rejectingMember(base, externalMessage),
+  });
+  const source = "DECLARE EXTERNAL TABLE app.t (id INT)";
+  const value = accepted(grammar.declareExternalTable, source);
+  assert.ok(Result.isFailure(encode(derived.declareExternalTable, value)));
+  assert.ok(Result.isFailure(encode(derived.statement, value)));
+  assert.ok(Result.isFailure(encode(derived.schema, [value])));
+  assert.ok(Result.isSuccess(encode(grammar.declareExternalTable, value)));
+  assert.ok(Result.isSuccess(encode(grammar.statement, value)));
+  assert.ok(Result.isSuccess(encode(grammar.schema, [value])));
+});
 
 test("a rejected type name and a refused key part are committed errors with their message", () => {
   const types = mysqlGrammar({ typeNames: withoutJsonType });
@@ -454,6 +480,7 @@ test("derived grammars are independent of the default grammar and leave shared s
     castTypes: withoutJsonCast,
     columnAttributes: unprefixedChecks,
     columnCombinations: (base) => withPlainGenerated(withOneCheck(base)),
+    externalTable: (base) => rejectingMember(base, externalMessage),
     keyParts: columnsOnly,
     lexicon: withReservedWord,
     typeNames: withoutJsonType,
@@ -466,6 +493,7 @@ test("derived grammars are independent of the default grammar and leave shared s
     "columnAttributes",
     "createIndex",
     "createView",
+    "declareExternalTable",
     "expression",
     "typeName",
     "castType",

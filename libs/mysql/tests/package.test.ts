@@ -66,6 +66,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "createIndex",
     "createTable",
     "createView",
+    "declareExternalTable",
     "derivedNameCollisions",
     "dialect",
     "encodeMigration",

@@ -307,6 +307,17 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE TABLE t (a INT)",
     ],
   },
+  declareExternalTable: {
+    accepted: [
+      "DECLARE EXTERNAL TABLE app.t ()",
+      "DECLARE EXTERNAL TABLE app.t (id INT NOT NULL PRIMARY KEY, UNIQUE (id))",
+    ],
+    rejected: [
+      "CREATE TABLE app.t (id INT)",
+      "DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY DESC)",
+      "DECLARE EXTERNAL TABLE app.t (PRIMARY KEY (id(5)))",
+    ],
+  },
   dropDatabase: {
     accepted: ["DROP DATABASE d"],
     rejected: ["DROP TABLE t", "DROP DATABASE IF EXISTS d"],
@@ -379,9 +390,14 @@ const mysqlCorpus: RuleCorpus = {
       ";;",
       `${table};\nCREATE DATABASE app`,
       "CREATE SCHEMA s; CREATE TABLE s.t (a INT);",
+      "DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY);",
       ...valid.map(source),
     ],
-    rejected: ["CREATE TABLE a (x INT) CREATE TABLE b (y INT)", ...rejected.map(source)],
+    rejected: [
+      "CREATE TABLE a (x INT) CREATE TABLE b (y INT)",
+      "DECLARE EXTERNAL TABLE app.t (PRIMARY KEY (id DESC));",
+      ...rejected.map(source),
+    ],
   },
   statement: {
     accepted: [
@@ -391,9 +407,11 @@ const mysqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t (a)",
       "CREATE UNIQUE INDEX u ON t ((a + 1) DESC)",
       "CREATE VIEW v AS SELECT a FROM t",
+      "DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY)",
     ],
     rejected: [
       "CREATE",
+      "DECLARE EXTERNAL VIEW app.v AS SELECT 1",
       "TRUNCATE TABLE t",
       "CREATE OR REPLACE VIEW v AS SELECT a FROM t",
       "CREATE ALGORITHM = UNDEFINED VIEW v AS SELECT a FROM t",
@@ -415,6 +433,10 @@ const mysqlCorpus: RuleCorpus = {
   "statements.DATABASE.codec": {
     accepted: ["CREATE DATABASE d", "CREATE SCHEMA d"],
     rejected: ["CREATE TABLE t (a INT)", "CREATE DATABASE d READ ONLY 0"],
+  },
+  "statements.DECLARE_EXTERNAL_TABLE.codec": {
+    accepted: ["DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY)"],
+    rejected: ["CREATE TABLE app.t (id INT)", "DECLARE EXTERNAL TABLE app.t (UNIQUE (id DESC))"],
   },
   "statements.DROP_DATABASE.codec": {
     accepted: ["DROP SCHEMA d"],

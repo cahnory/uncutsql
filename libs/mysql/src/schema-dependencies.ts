@@ -90,6 +90,10 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         declare("relation", tableKey(identity));
         break;
       }
+      case "DeclareExternalTable":
+        // An external table declares its relation but neither declares nor needs its database.
+        declare("relation", tableKey(relationIdentity(statement.database, statement.name)));
+        break;
       case "CreateIndex":
         // The index lives in its table's database and shares no name space with relations:
         // it declares nothing and needs its target.

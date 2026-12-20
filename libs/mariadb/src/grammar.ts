@@ -7,6 +7,7 @@ import type {
   CreateIndex,
   CreateTable,
   CreateView,
+  DeclareExternalTable,
   Expression,
   MysqlCastTypes,
   MysqlColumnAttributeMembers,
@@ -42,6 +43,9 @@ export const jsonTypeMessage =
 /** Row 17: MariaDB's grammar has no functional key part. */
 export const functionalKeyPartMessage =
   "functional key parts are not supported: MariaDB indexes columns, not expressions";
+
+/** MYF-03: external declarations are a MySQL-only capability in this roadmap. */
+export const externalTableMessage = "DECLARE EXTERNAL TABLE is not supported yet by MariaDB";
 
 /** P11: a generated column is always nullable and cannot be a primary key. */
 export const generatedColumnMessage =
@@ -87,6 +91,9 @@ const keyParts = (base: MysqlKeyPartMembers): MysqlKeyPartMembers => ({
   Expression: rejectingMember(base.Expression, functionalKeyPartMessage),
 });
 
+const externalTable = (base: Codec<DeclareExternalTable>): Codec<DeclareExternalTable> =>
+  rejectingMember(base, externalTableMessage);
+
 const columnAttributes = (base: MysqlColumnAttributeMembers): MysqlColumnAttributeMembers => ({
   ...base,
   ConstraintCheck: rejectingMember(base.ConstraintCheck, namedColumnCheckMessage),
@@ -123,6 +130,7 @@ export const mariadbGrammar = (): MariadbGrammar =>
     columnAttributes,
     columnCombinations,
     dropConstraint: true,
+    externalTable,
     indexTypes,
     keyParts,
     lexicon,

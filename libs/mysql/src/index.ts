@@ -6,6 +6,7 @@ export {
   createIndex,
   createTable,
   createView,
+  declareExternalTable,
   expression,
   grammar,
   query,
@@ -77,6 +78,12 @@ export type { CreateIndex } from "./codecs/create-index.ts";
 export type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 export type { AlterTable, AlterTableAction } from "./codecs/alter-table.ts";
 export type { CreateView } from "./codecs/create-view.ts";
+export type {
+  DeclareExternalTable,
+  ExternalColumn,
+  ExternalKey,
+  ExternalTableElement,
+} from "./codecs/declare-external.ts";
 export type { DropTable, DropView, RenameTable, TableRename } from "./codecs/table-changes.ts";
 export type { TableName } from "./codecs/create-table/clauses.ts";
 export type {

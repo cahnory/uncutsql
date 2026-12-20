@@ -28,7 +28,7 @@ import { grammar as mysql } from "@uncutsql/mysql";
 import { differences, equivalences, schemas as mysqlFixtures } from "@uncutsql/mysql/conformance";
 import { mysqlLexicon, mysqlTrivia } from "@uncutsql/mysql/tokens";
 
-import { namedColumnCheckMessage } from "../src/grammar.ts";
+import { externalTableMessage, namedColumnCheckMessage } from "../src/grammar.ts";
 import {
   dialect,
   fromDatabaseSchema,
@@ -529,11 +529,17 @@ const mariadbCorpus: RuleCorpus = {
 // ---------------------------------------------------------------------------
 // (1), (2) and (3): every rule has fixtures; round trip, formatting and JSON restoration.
 
-// `columnAttributes.ConstraintCheck` refuses every input it reads (P12), so it has no accepted
-// input: the test below checks it, and the generic checks run over the other members. Every other
-// codec is `grammar`'s own.
+// `columnAttributes.ConstraintCheck` and the external-table codecs refuse every input they read,
+// so they have no accepted input: the tests below check them, and the generic checks run over the
+// other members. Every other codec is `grammar`'s own.
 const { ConstraintCheck, ...columnAttributes } = grammar.columnAttributes;
-const checkable = { ...grammar, columnAttributes: Object.freeze(columnAttributes) };
+const { declareExternalTable, ...grammarFields } = grammar;
+const { DECLARE_EXTERNAL_TABLE, ...statementMembers } = grammar.statements;
+const checkable = {
+  ...grammarFields,
+  columnAttributes: Object.freeze(columnAttributes),
+  statements: Object.freeze(statementMembers),
+};
 
 grammarConformance("MariaDB", checkable, mariadbCorpus, { data: ["lexicon"], trivia });
 
@@ -546,6 +552,19 @@ test("MariaDB: columnAttributes.ConstraintCheck refuses what MySQL's member read
     assert.deepEqual(result.failure.expected, [namedColumnCheckMessage], input);
     const value = run(document(mysql.columnAttributes.ConstraintCheck).decode(input));
     assert.ok(Result.isFailure(run(Effect.result(ConstraintCheck.encode(value)))), input);
+  }
+});
+
+test("MariaDB: external-table codecs refuse what MySQL's grammar reads", () => {
+  const input = "DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY)";
+  const value = run(document(mysql.declareExternalTable, trivia).decode(input));
+  for (const codec of [declareExternalTable, DECLARE_EXTERNAL_TABLE.codec]) {
+    const result = run(Effect.result(document(codec, trivia).decode(input)));
+    assert.ok(Result.isFailure(result), input);
+    assert.ok(result.failure instanceof ParseError, input);
+    assert.equal(result.failure.committed, true, input);
+    assert.deepEqual(result.failure.expected, [externalTableMessage], input);
+    assert.ok(Result.isFailure(run(Effect.result(codec.encode(value)))), input);
   }
 });
 

@@ -11,6 +11,7 @@ import type { CreateTable } from "./create-table/types.ts";
 import { createViewKeywords, createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import type { AlterDatabase, DropDatabase } from "./database-changes.ts";
+import type { DeclareExternalTable } from "./declare-external.ts";
 import type { DropTable, DropView, RenameTable } from "./table-changes.ts";
 import { notSupportedYet } from "./unsupported.ts";
 
@@ -22,6 +23,7 @@ export type Statement =
   | CreateIndex
   | CreateTable
   | CreateView
+  | DeclareExternalTable
   | DropDatabase
   | DropTable
   | DropView
@@ -38,7 +40,7 @@ export interface StatementMember<A extends { readonly _tag: string }> {
   /** One entry per tag the codec writes: the encoder's dispatch table. */
   readonly tags: { readonly [Tag in A["_tag"]]: true };
   /** The first word of the statement, in lower case; `create` when absent. */
-  readonly verb?: "alter" | "drop" | "rename";
+  readonly verb?: "alter" | "declare" | "drop" | "rename";
 }
 
 /** The MySQL statement kinds. */
@@ -46,6 +48,7 @@ export interface MysqlStatementMembers {
   readonly ALTER_DATABASE: StatementMember<AlterDatabase>;
   readonly ALTER_TABLE: StatementMember<AlterTable>;
   readonly DATABASE: StatementMember<CreateDatabase>;
+  readonly DECLARE_EXTERNAL_TABLE: StatementMember<DeclareExternalTable>;
   readonly DROP_DATABASE: StatementMember<DropDatabase>;
   readonly DROP_TABLE: StatementMember<DropTable>;
   readonly DROP_VIEW: StatementMember<DropView>;
@@ -63,6 +66,7 @@ export const mysqlStatementMembers = (codecs: {
   readonly createIndex: Codec<CreateIndex>;
   readonly createTable: Codec<CreateTable>;
   readonly createView: Codec<CreateView>;
+  readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly dropDatabase: Codec<DropDatabase>;
   readonly dropTable: Codec<DropTable>;
   readonly dropView: Codec<DropView>;
@@ -87,6 +91,13 @@ export const mysqlStatementMembers = (codecs: {
     keywords: ["database", "schema"],
     modifiers: [],
     tags: { CreateDatabase: true },
+  },
+  DECLARE_EXTERNAL_TABLE: {
+    codec: codecs.declareExternalTable,
+    keywords: ["table"],
+    modifiers: ["external"],
+    tags: { DeclareExternalTable: true },
+    verb: "declare",
   },
   DROP_DATABASE: {
     codec: codecs.dropDatabase,
@@ -218,7 +229,9 @@ export const statementRule = (
         const verb = verbs.get(first.word);
         let next = (yield* trivia.decode(first.next)).next;
         let found = word(next);
+        const modifiers: string[] = [];
         while (found !== undefined && verb?.modifiers.has(found.word)) {
+          modifiers.push(found.word);
           next = (yield* trivia.decode(found.next)).next;
           found = word(next);
         }
@@ -227,7 +240,7 @@ export const statementRule = (
           if (first.word === "create") {
             return yield* Effect.fail(parseError(next, expected, true));
           }
-          const subject = [first.word, ...(found === undefined ? [] : [found.word])]
+          const subject = [first.word, ...modifiers, ...(found === undefined ? [] : [found.word])]
             .join(" ")
             .toUpperCase();
           return yield* Effect.fail(notSupportedYet(start, `The ${subject} statement`));

@@ -17,6 +17,7 @@ import type {
 import { mysqlLexicon } from "@uncutsql/mysql/tokens";
 
 import {
+  externalTableMessage,
   functionalKeyPartMessage,
   generatedColumnMessage,
   jsonTypeMessage,
@@ -71,6 +72,15 @@ const format = <A>(codec: Codec<A>, source: string): string => {
  */
 const rejections: Readonly<Record<string, readonly (readonly [Field, string, string, string])[]>> =
   {
+    "MYF-03 (external tables)": [
+      [
+        "declareExternalTable",
+        "DECLARE EXTERNAL TABLE app.t (id INT)",
+        "DECLARE",
+        externalTableMessage,
+      ],
+      ["schema", "DECLARE EXTERNAL TABLE app.t (id INT)", "DECLARE", externalTableMessage],
+    ],
     "P11 (generated columns)": [
       [
         "createTable",
