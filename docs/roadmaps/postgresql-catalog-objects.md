@@ -222,12 +222,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-08 — Publications and subscriptions
 
-**Status (2026-12-20):** PGC-08-1 adds the core lists `publications` and `subscriptions` (`libs/core/DEVELOPMENT.md`, "Publications and subscriptions"); SQLite, MySQL, MariaDB and DuckDB refuse them; PostgreSQL writes their comments but does not create them yet.
+**Status (2026-12-20):** PGC-08-1 adds the core lists `publications` and `subscriptions` (`libs/core/DEVELOPMENT.md`, "Publications and subscriptions"); SQLite, MySQL, MariaDB and DuckDB refuse them; PostgreSQL writes their comments but does not create them yet. 2026-12-20: Decision 12.6 amended by the planner: the PostgreSQL `openTransaction` check covers the whole catalog.
 
 - [ ] `CREATE PUBLICATION` with `FOR ALL TABLES`, tables (`ONLY`, `*`, column lists, row filters), `TABLES IN SCHEMA` (`CURRENT_SCHEMA`), `WITH (…)`; `ALTER PUBLICATION` (`ADD`, `SET`, `DROP`, `SET (…)`, `OWNER TO`, `RENAME TO`); `DROP PUBLICATION` with lists and options; the checks of Decision 11.2 (the relation-kind refusal and the deduplication) and the dependencies of Decision 11.3.
 - [ ] Data statements: `UPDATE`, `DELETE`, `MERGE` and `INSERT … ON CONFLICT DO UPDATE` on a published table without a usable replica identity are refused at the statement (Decision 11.4).
 - [ ] `CREATE SUBSCRIPTION` with every parameter, option combinations PostgreSQL refuses as parse errors; `ALTER SUBSCRIPTION` every form; `DROP SUBSCRIPTION` with options (Decisions 12.1, 12.2).
-- [ ] Harness, as ADR 0073 open question 3 settles: `openTransaction` on the 24 items whose setup starts with `BEGIN`, and the PostgreSQL native check of the field in `src/postgresql-native.ts`. As open question 2 settles: setups for the two refreshing `ALTER SUBSCRIPTION` forms.
+- [ ] Harness, as ADR 0073 open question 3 settles: `openTransaction` on every item whose setup leaves a transaction block open (the 24 subscription items and the items of other sections the native check lists, Decision 12.6 as amended), and the PostgreSQL native check of the field in `src/postgresql-native.ts`. As open question 2 settles: setups for the two refreshing `ALTER SUBSCRIPTION` forms.
 - [ ] Driver: refuses before running the forms of Decision 12.5, naming the statement; the other subscription and publication forms join the allowlist.
 - [ ] `diff` and `generate`: publications after their tables; subscriptions with `connect = false` and the `SubscriptionNotConnected` warning (Decision 12.4). Migration fixtures applied natively, rolled back or with `slot_name = NONE`.
 
