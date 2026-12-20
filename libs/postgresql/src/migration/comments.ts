@@ -333,6 +333,9 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreatePublication":
         created.add(slot("publication", operation.definition.name));
         break;
+      case "CreateSubscription":
+        created.add(slot("subscription", operation.definition.name));
+        break;
       case "CreateCast":
         created.add(
           slot(

@@ -109,6 +109,7 @@ import type {
   AlterStatisticsSetTarget,
   CreateStatistics,
 } from "../codecs/statistics.ts";
+import type { AlterSubscription, CreateSubscription } from "../codecs/subscription.ts";
 import type {
   AlterTextSearchDictionary,
   AlterTextSearchMapping,
@@ -348,6 +349,12 @@ export type MigrationOperation =
     }
   /** Never `IF EXISTS` or `CASCADE`; before the tables it names. */
   | { readonly _tag: "DropPublication"; readonly name: string }
+  /** `CREATE SUBSCRIPTION … WITH (connect = false, …)`, last of the structure (ADR 0073 Decision 12.4). */
+  | { readonly _tag: "CreateSubscription"; readonly definition: CreateSubscription }
+  /** An `ALTER SUBSCRIPTION` form that runs in a transaction block. */
+  | { readonly _tag: "AlterSubscription"; readonly statement: AlterSubscription }
+  /** Never `IF EXISTS` or `CASCADE`; the driver refuses it (ADR 0073 Decision 12.5). */
+  | { readonly _tag: "DropSubscription"; readonly name: string }
   /** `CREATE OPERATOR`, after the functions and types it names (ADR 0073 Decision 2.5). */
   | { readonly _tag: "CreateOperator"; readonly definition: CreateOperator }
   /** `ALTER OPERATOR … SET (…)` or `… OWNER TO`, as PostgreSQL changes an operator in place. */
@@ -582,6 +589,7 @@ export interface MigrationWarning {
     | "SequenceDataLoss"
     | "SequenceRestarted"
     | "SequenceStartChanged"
+    | "SubscriptionNotConnected"
     | "TableDataLoss"
     | "TypeConversion"
     | "UniquenessNotEnforced";

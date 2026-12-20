@@ -239,6 +239,7 @@ const entriesOf = (
   add("operator", model.operators, operatorKey, operatorLabel);
   add("foreign data", model.foreignData, foreignDataKey, foreignDataLabel);
   add("publication", model.publications, named, named);
+  add("subscription", model.subscriptions, named, named);
   add(
     "text search",
     model.textSearch,

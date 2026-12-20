@@ -200,6 +200,11 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     attributes: sameNames("detail", "role"),
     kind: () => "publication",
   },
+  subscriptions: {
+    ...columns("name"),
+    attributes: sameNames("detail", "role"),
+    kind: () => "subscription",
+  },
   textSearch: {
     ...columns("kind", "schema", "name"),
     attributes: sameNames("detail", "role"),

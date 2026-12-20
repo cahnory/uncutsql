@@ -6,7 +6,7 @@ import { Effect } from "effect";
 
 import { scriptBody, splitScript } from "@uncutsql/postgresql-driver";
 
-import { parseScript, transactionalStep } from "../src/script.ts";
+import { excerpt, parseScript, transactionalStep } from "../src/script.ts";
 
 const split = (sql: string) => Effect.runSync(splitScript(sql)).map(({ sql }) => sql);
 const body = (sql: string) => Effect.runSync(scriptBody(sql));
@@ -223,6 +223,20 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "ALTER PUBLICATION p RENAME TO q",
     "DROP PUBLICATION q",
     "COMMENT ON PUBLICATION p IS 'text'",
+    // ADR 0073 Decision 12: the subscription forms that run in a transaction block.
+    "CREATE SUBSCRIPTION s CONNECTION 'host=h dbname=d' PUBLICATION a, b WITH (connect = false, binary = true)",
+    "CREATE SUBSCRIPTION s CONNECTION 'host=h' PUBLICATION a WITH (create_slot = false, slot_name = 'x')",
+    "ALTER SUBSCRIPTION s CONNECTION 'host=h2'",
+    "ALTER SUBSCRIPTION s SET PUBLICATION a WITH (refresh = false)",
+    "ALTER SUBSCRIPTION s ADD PUBLICATION b WITH (refresh = false)",
+    "ALTER SUBSCRIPTION s DROP PUBLICATION b WITH (refresh = false)",
+    "ALTER SUBSCRIPTION s SET (slot_name = NONE, binary = true, two_phase = true)",
+    "ALTER SUBSCRIPTION s ENABLE",
+    "ALTER SUBSCRIPTION s DISABLE",
+    "ALTER SUBSCRIPTION s SKIP (lsn = NONE)",
+    "ALTER SUBSCRIPTION s OWNER TO CURRENT_USER",
+    "ALTER SUBSCRIPTION s RENAME TO t",
+    "COMMENT ON SUBSCRIPTION s IS 'text'",
     // ADR 0073 Decision 9: foreign tables (`IMPORT FOREIGN SCHEMA` is refused, below).
     "CREATE FOREIGN TABLE app.ft (a integer OPTIONS (column_name 'b')) SERVER s OPTIONS (table_name 't')",
     "ALTER FOREIGN TABLE app.ft OPTIONS (SET table_name 'u')",
@@ -819,4 +833,32 @@ test("the allowlist takes the PGO-03 schema and sequence forms and refuses dropp
     );
   }
   assert.equal(body(wrap(`DROP SCHEMA "Public";`)).length, 1);
+});
+
+test("the driver refuses the subscription forms PostgreSQL does not run in a transaction block (ADR 0073 Decision 12.5)", () => {
+  const refused: readonly (readonly [string, RegExp])[] = [
+    ["CREATE SUBSCRIPTION s CONNECTION 'host=h' PUBLICATION a", /creates a replication slot/],
+    [
+      "CREATE SUBSCRIPTION s CONNECTION 'host=h' PUBLICATION a WITH (connect = true, enabled = false)",
+      /creates a replication slot/,
+    ],
+    ["ALTER SUBSCRIPTION s REFRESH PUBLICATION", /REFRESH PUBLICATION/],
+    ["ALTER SUBSCRIPTION s REFRESH PUBLICATION WITH (copy_data = false)", /REFRESH PUBLICATION/],
+    ["ALTER SUBSCRIPTION s SET PUBLICATION a", /write refresh = false/],
+    ["ALTER SUBSCRIPTION s ADD PUBLICATION a WITH (refresh = true)", /write refresh = false/],
+    ["ALTER SUBSCRIPTION s DROP PUBLICATION a WITH (copy_data = false)", /write refresh = false/],
+    ["ALTER SUBSCRIPTION s SET (failover = true)", /SET \(failover\)/],
+    ["ALTER SUBSCRIPTION s SET (binary = true, failover = false)", /SET \(failover\)/],
+    ["ALTER SUBSCRIPTION s SET (two_phase = false)", /SET \(two_phase = false\)/],
+    ["DROP SUBSCRIPTION s", /DROP SUBSCRIPTION/],
+    ["DROP SUBSCRIPTION IF EXISTS s CASCADE", /DROP SUBSCRIPTION/],
+  ];
+  for (const [statement, reason] of refused) {
+    const message = failure(wrap(`${statement};`));
+    assert.match(message, /^Invalid migration script: statement 2 is not allowed in a migration: /);
+    assert.match(message, reason, statement);
+    assert.ok(message.endsWith(excerpt(statement)), message);
+  }
+  // Nothing is refused for a statement that does not parse: the parse that runs it reports it.
+  assert.doesNotThrow(() => body(wrap("CREATE SUBSCRIPTION;")));
 });

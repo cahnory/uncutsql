@@ -105,6 +105,14 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   different owner is drift too. A live database with an aggregate, a function with `TRANSFORM` or
   a function outside the supported subset is refused, and the error names it. `CALL`, `DO`,
   `EXECUTE`, `PREPARE` and `DEALLOCATE` are not allowed in a migration.
+- **Publications and subscriptions.** A migration may create, alter and drop publications. For
+  subscriptions it may create one with `connect = false` or `create_slot = false`, and run the
+  `ALTER SUBSCRIPTION` forms that PostgreSQL runs in a transaction block (`CONNECTION`, `ENABLE`,
+  `DISABLE`, `SET (…)`, `OWNER TO`, `RENAME TO`, `SKIP`, and publication lists with
+  `refresh = false`). It refuses before running anything, naming the statement, a `CREATE
+  SUBSCRIPTION` that creates a slot, `REFRESH PUBLICATION`, publication lists that refresh,
+  `SET (failover)`, `SET (two_phase = false)` and every `DROP SUBSCRIPTION`. Reading a subscription
+  needs a superuser: the connection string is not readable otherwise.
 - **Aggregates, event triggers, rules and policies.** A migration may create, alter and drop them
   (and `CREATE OR REPLACE TRIGGER`, and temporary sequences, which must be dropped in the same
   migration). A migration that leaves a rule, a policy, an aggregate or an event-trigger function in

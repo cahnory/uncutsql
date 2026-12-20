@@ -1147,6 +1147,10 @@ argument defaults call it. The script's `-- WARNING:` lines say:
   the stored generated columns, which rewrites their table. A row that violates a re-added `CHECK`
   fails the migration, which then changes nothing.
 
+A new subscription is written `CREATE SUBSCRIPTION … WITH (connect = false, …)` so that it runs in the
+migration transaction, with the warning `SubscriptionNotConnected`: the replication slot, `ENABLE`
+and the first `REFRESH PUBLICATION` happen outside the migration.
+
 Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
 read a table the same migration creates later. A body error appears at the function's first call.
 

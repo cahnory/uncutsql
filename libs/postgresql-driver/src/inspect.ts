@@ -32,6 +32,7 @@ import type {
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
   DatabaseTextSearchObject,
   DatabaseTransform,
@@ -292,6 +293,19 @@ const functionRef = (
   oid: string,
 ): string => `(SELECT json_build_object('schema', n.nspname, 'name', p.proname)
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = ${oid})`;
+
+/** The subscriptions of this database; `connection` is the expression of the connection string. */
+const subscriptionQuery = (connection: string): string => `
+    SELECT ${unitAddress("pg_subscription", "s.oid")} AS unit, s.subname::text AS name,
+      ${connection} AS connection, s.subenabled AS enabled, s.subbinary AS binary,
+      s.substream::text AS streaming, s.subtwophasestate::text AS "twoPhase",
+      s.subdisableonerr AS "disableOnError", s.subpasswordrequired AS "passwordRequired",
+      s.subrunasowner AS "runAsOwner", s.subfailover AS failover, s.subslotname::text AS "slotName",
+      s.subsynccommit AS "synchronousCommit", s.subpublications AS publications,
+      s.suborigin AS origin, ${description("pg_subscription", "s.oid")} AS comment
+    FROM pg_subscription s
+    WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+    ORDER BY s.subname::text COLLATE "C"`;
 
 const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
@@ -986,6 +1000,10 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY n.nspname, s.stxname`,
+  // ADR 0073 Decisions 2.1 and 12: a subscription of this database. `pg_subscription` is shared and
+  // a role that is not a superuser reads every column but `subconninfo`: `connection` is NULL for
+  // it (`readRows` reads the column when the role may).
+  subscriptions: subscriptionQuery("NULL::text"),
   textSearchConfigurations: `
     SELECT ${unitAddress("pg_ts_config", "o.oid")} AS unit, n.nspname AS schema,
       o.cfgname AS name,
@@ -1335,8 +1353,19 @@ const readRows = (
 ): Effect.Effect<Rows, PostgresExecutionError> =>
   Effect.gen(function* () {
     const rows: Record<string, readonly Row[]> = {};
+    const readable = yield* catalogQuery(
+      session,
+      "subscription privilege",
+      "SELECT has_column_privilege('pg_subscription', 'subconninfo', 'SELECT') AS readable",
+    );
     for (const [name, sql] of Object.entries(queries(scope))) {
-      rows[name] = yield* catalogQuery(session, name, sql);
+      rows[name] = yield* catalogQuery(
+        session,
+        name,
+        name === "subscriptions" && readable[0]?.["readable"] === true
+          ? subscriptionQuery("s.subconninfo")
+          : sql,
+      );
     }
     return rows as Rows;
   });
@@ -2893,6 +2922,52 @@ const publicationModel = (row: Row): DatabasePublication => {
   };
 };
 
+/** The `synchronous_commit` value the model holds for the text the catalog keeps. */
+const synchronousCommitOf = (value: string): string => {
+  const written = lowercaseAscii(value);
+  return ["true", "yes", "1"].includes(written)
+    ? "on"
+    : ["false", "no", "0"].includes(written)
+      ? "off"
+      : written;
+};
+
+/**
+ * The model of a live subscription (ADR 0073 Decisions 2.1 and 12), in the shape of
+ * `canonicalDatabaseSchema`: the owner is not state, defaults are absent. A role that cannot read
+ * the connection string (superusers only) cannot model the subscription: refused.
+ */
+const subscriptionModel = (row: Row): Effect.Effect<DatabaseSubscription, RefusalError> => {
+  const name = text(row["name"]);
+  if (typeof row["connection"] !== "string") {
+    return Effect.fail(
+      refused("subscription", "(its connection string is readable by superusers only)", name),
+    );
+  }
+  const streaming = row["streaming"] === "t" ? "on" : row["streaming"] === "p" ? "parallel" : "off";
+  const slot = row["slotName"] === null ? null : text(row["slotName"]);
+  const commit = synchronousCommitOf(text(row["synchronousCommit"]));
+  return Effect.succeed({
+    ...commentOf(row),
+    definition: {
+      ...(row["binary"] === true ? { "postgresql:binary": true } : {}),
+      "postgresql:connection": row["connection"],
+      ...(row["disableOnError"] === true ? { "postgresql:disableOnError": true } : {}),
+      ...(row["enabled"] === true ? {} : { "postgresql:enabled": false }),
+      ...(row["failover"] === true ? { "postgresql:failover": true } : {}),
+      ...(row["origin"] === "none" ? { "postgresql:origin": "none" } : {}),
+      ...(row["passwordRequired"] === true ? {} : { "postgresql:passwordRequired": false }),
+      "postgresql:publications": [...(row["publications"] as readonly string[])],
+      ...(row["runAsOwner"] === true ? { "postgresql:runAsOwner": true } : {}),
+      ...(slot === name ? {} : { "postgresql:slotName": slot }),
+      ...(streaming === "parallel" ? {} : { "postgresql:streaming": streaming }),
+      ...(commit === "off" ? {} : { "postgresql:synchronousCommit": commit }),
+      ...(row["twoPhase"] === "d" ? {} : { "postgresql:twoPhase": true }),
+    },
+    name,
+  });
+};
+
 /** The model of a live user access method (ADR 0073 Decision 2.1): its kind and handler function. */
 const accessMethodModel = (row: Row): DatabaseAccessMethod => {
   const { name, schema } = row["handler"] as { name: string; schema: string };
@@ -3705,6 +3780,13 @@ const buildModel = (
     const publications = rows.publications
       .filter((row) => !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "publication", publicationModel(row), row["name"]));
+    const subscriptions: DatabaseSubscription[] = [];
+    for (const row of rows.subscriptions) {
+      const model = yield* attempt(collection, row, () => subscriptionModel(row));
+      if (model !== undefined) {
+        subscriptions.push(unitOf(collection, row, "subscription", model, row["name"]));
+      }
+    }
     const operators = rows.operators
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3891,6 +3973,7 @@ const buildModel = (
       ...(textSearch.length ? { textSearch } : {}),
       ...(foreignData.length ? { foreignData } : {}),
       ...(publications.length ? { publications } : {}),
+      ...(subscriptions.length ? { subscriptions } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),

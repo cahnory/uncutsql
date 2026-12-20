@@ -503,6 +503,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           _tag: "DropPublication",
           names: [operation.name],
         });
+      case "CreateSubscription":
+        return yield* grammar.createSubscription.encode(operation.definition);
+      case "AlterSubscription":
+        return yield* grammar.alterSubscription.encode(operation.statement);
+      case "DropSubscription":
+        return yield* grammar.dropSubscription.encode({
+          _tag: "DropSubscription",
+          name: operation.name,
+        });
       case "CreateTextSearch":
         return yield* grammar.createTextSearch.encode(operation.definition);
       case "AlterTextSearch":

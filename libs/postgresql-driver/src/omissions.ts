@@ -92,6 +92,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     publications,
     sequences,
     statistics,
+    subscriptions,
     tables,
     textSearch,
     transforms,
@@ -132,6 +133,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("textSearch", textSearch),
     ...optional("foreignData", foreignData),
     ...optional("publications", publications),
+    ...optional("subscriptions", subscriptions),
     ...optional(
       "operatorFamilies",
       kept(operatorFamilies ?? []).map((family) => {
@@ -197,6 +199,11 @@ export const unitAddresses = (): string => {
     own("pg_ts_dict"),
     own("pg_ts_config"),
     own("pg_publication"),
+    // Subscriptions are shared objects: only those of this database are units.
+    own(
+      "pg_subscription",
+      "o.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())",
+    ),
     own("pg_foreign_data_wrapper"),
     own("pg_foreign_server"),
     // `pg_user_mapping` itself is readable by superusers only; its view lists every mapping.

@@ -261,6 +261,7 @@ import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
 import { statisticsOperations } from "./statistics.ts";
+import { subscriptionOperations } from "./subscriptions.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { textSearchOperations } from "./text-search.ts";
@@ -4523,6 +4524,13 @@ export const lowerMigration = (
       tableRenames,
     });
 
+    // Subscriptions (ADR 0073 Decision 12.4): the last objects of the structure.
+    const subscriptions = subscriptionOperations({
+      after: after.subscriptions ?? [],
+      before: before.subscriptions ?? [],
+    });
+    warnings.push(...subscriptions.warnings);
+
     // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
     const eventTriggers = eventTriggerOperations({
       blocked: new Set(
@@ -6193,6 +6201,8 @@ export const lowerMigration = (
     operations.push(...publications.writes);
     // Phase 12a, continued: event triggers last of the structure, with their state and owner.
     operations.push(...eventTriggers.writes);
+    // Phase 12a, continued: subscriptions last of the structure, a removed one dropped first.
+    operations.push(...subscriptions.drops, ...subscriptions.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     if (!tailDrops.length) {
       operations.push(...extensions.drop);
@@ -6222,6 +6232,7 @@ export const lowerMigration = (
             ...policies.writes,
             ...statistics.writes,
             ...publications.writes,
+            ...subscriptions.writes,
             ...eventTriggers.writes,
             ...[...languages.writes.values()].flat(),
             ...[...transforms.writes.values()].map(({ operation }) => operation),

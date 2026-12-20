@@ -865,7 +865,8 @@ export interface SchemaPart {
  * The category files; their prefixes give the load order, with `6-tables` between `5-functions` and
  * `7-partition-indexes` and `8-views`: the layout table of ADR 0031 Decision 5 as ADR 0062 amends it.
  * `9-late-functions` holds the functions whose `RETURN` body reads a relation (`lateFunctionKeys`),
- * after the tables and views they read.
+ * after the tables and views they read. `9-subscriptions` holds the subscriptions, last of all
+ * (ADR 0073 Decision 12.4).
  */
 type Category =
   | "0-schemas"
@@ -877,7 +878,8 @@ type Category =
   | "5-functions"
   | "7-partition-indexes"
   | "8-views"
-  | "9-late-functions";
+  | "9-late-functions"
+  | "9-subscriptions";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -1347,6 +1349,8 @@ const assignment = (
       case "AlterPublicationRename":
       case "CreatePublication":
       case "DropPublication":
+        return category("9-late-functions");
+      // Subscriptions come last, after the publications they name on another server.
       case "AlterSubscriptionConnection":
       case "AlterSubscriptionOwner":
       case "AlterSubscriptionParameters":
@@ -1357,7 +1361,7 @@ const assignment = (
       case "AlterSubscriptionState":
       case "CreateSubscription":
       case "DropSubscription":
-        return category("9-late-functions");
+        return category("9-subscriptions");
       case "CreateAccessMethod":
       case "DropAccessMethod":
         return accessMethods.get(statement.name) ?? category("5-functions");
@@ -1587,6 +1591,8 @@ const assignment = (
           // A publication follows its tables, as its statements do.
           case "PUBLICATION":
             return category("9-late-functions");
+          case "SUBSCRIPTION":
+            return category("9-subscriptions");
           case "STATISTICS":
             return statisticsTables.get(key(target.name, target.schema)) ?? category("0-schemas");
           case "TABLE":

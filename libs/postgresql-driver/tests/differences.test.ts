@@ -150,6 +150,11 @@ const publication: Row = {
   name: "p",
   role: null,
 };
+const subscription: Row = {
+  detail: "enabled=false slot=s publications=p",
+  name: "s",
+  role: null,
+};
 const foreignTable: Row = {
   detail: "server=s options=table_name=t",
   kind: "table",
@@ -386,6 +391,15 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
+      line: "detail enabled=true slot=s publications=p instead of enabled=false slot=s publications=p",
+      row: { ...subscription, detail: "enabled=true slot=s publications=p" },
+    },
+    entry: "subscriptions",
+    object: "subscription s",
+    row: subscription,
+  },
+  {
+    changed: {
       line: "detail server=s2 options=table_name=t instead of server=s options=table_name=t",
       row: { ...foreignTable, detail: "server=s2 options=table_name=t" },
     },
@@ -568,6 +582,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "foreign data server s",
       "foreign table app.ft",
       "publication p",
+      "subscription s",
       "text search template s.tp",
       "operator class s.c USING btree s.f",
       "cast from integer to bigint",

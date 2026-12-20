@@ -579,6 +579,20 @@ const queries = {
     JOIN pg_namespace n ON n.oid = e.stxnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Subscriptions (ADR 0073 Decisions 2.1 and 12) of this database: every stored parameter, the
+  // owner when it is not the connected role, and the comment (PostgreSQL 18.7 keeps it in pg_description).
+  subscriptions: `
+    SELECT s.subname::text AS name, s.subconninfo AS connection, s.subenabled AS enabled,
+      s.subbinary AS binary, s.substream::text AS streaming, s.subtwophasestate::text AS two_phase,
+      s.subdisableonerr AS disable_on_error, s.subpasswordrequired AS password_required,
+      s.subrunasowner AS run_as_owner, s.subfailover AS failover, s.subslotname::text AS slot_name,
+      s.subsynccommit AS synchronous_commit, s.suborigin AS origin,
+      array_to_string(s.subpublications, ',') AS publications,
+      NULLIF(pg_get_userbyid(s.subowner), current_user) AS owner,
+      obj_description(s.oid, 'pg_subscription') AS comment
+    FROM pg_subscription s
+    WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+    ORDER BY 1`,
   // The structural properties of a table: persistence, access method, storage parameters (those of
   // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
   // owner (null for the role that runs the statements), the effective replica identity (null for

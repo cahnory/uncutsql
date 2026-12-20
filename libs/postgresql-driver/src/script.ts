@@ -2,6 +2,12 @@
 // targets trusted, checksummed, generated migrations; it is not a sandbox for arbitrary SQL.
 import { Effect } from "effect";
 
+import { dialect } from "@uncutsql/postgresql";
+import type {
+  AlterSubscriptionParameters,
+  AlterSubscriptionPublications,
+  CreateSubscription,
+} from "@uncutsql/postgresql";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
 import { PostgresExecutionError } from "./error.ts";
@@ -256,6 +262,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "schema",
   "sequence",
   "statistics",
+  "subscription",
   "table",
   "trigger",
   "type",
@@ -323,8 +330,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isForeignDataStatement(tokens) ||
         // ADR 0073 Decision 9: `CREATE FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
-        // ADR 0073 Decision 11: `CREATE PUBLICATION`.
+        // ADR 0073 Decisions 11 and 12: `CREATE PUBLICATION` and `CREATE SUBSCRIPTION` (the forms
+        // that need a slot are refused by `subscriptionRefusal`).
         second === "publication" ||
+        second === "subscription" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -356,8 +365,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isTextSearchStatement(tokens) ||
         isForeignDataStatement(tokens) ||
         isForeignTableStatement(tokens) ||
-        // ADR 0073 Decision 11: `DROP PUBLICATION`.
+        // ADR 0073 Decision 11: `DROP PUBLICATION`; `DROP SUBSCRIPTION` is refused by
+        // `subscriptionRefusal`.
         second === "publication" ||
+        second === "subscription" ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
         second === "cast" ||
         second === "transform" ||
@@ -405,8 +416,10 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isForeignDataStatement(tokens) ||
         // ADR 0073 Decision 9: `ALTER FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
-        // ADR 0073 Decision 11: `ALTER PUBLICATION`, every form.
-        second === "publication"
+        // ADR 0073 Decisions 11 and 12: `ALTER PUBLICATION`, every form, and `ALTER SUBSCRIPTION`
+        // (the forms that need the publisher are refused by `subscriptionRefusal`).
+        second === "publication" ||
+        second === "subscription"
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -777,6 +790,62 @@ const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
   );
 };
 
+/**
+ * Why PostgreSQL refuses the subscription statement `parsed` in a transaction block, or
+ * `undefined` (ADR 0073 Decision 12.5). The options are read from the parsed statement.
+ */
+const subscriptionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
+  switch (parsed._tag) {
+    case "CreateSubscription": {
+      const { parameters } = parsed as CreateSubscription;
+      return parameters?.connect === false || parameters?.createSlot === false
+        ? undefined
+        : "CREATE SUBSCRIPTION creates a replication slot: write connect = false or create_slot = false";
+    }
+    case "AlterSubscriptionRefresh":
+      return "ALTER SUBSCRIPTION ... REFRESH PUBLICATION needs the publisher";
+    case "AlterSubscriptionPublications":
+      return (parsed as AlterSubscriptionPublications).refresh === false
+        ? undefined
+        : "ALTER SUBSCRIPTION ... SET | ADD | DROP PUBLICATION refreshes the publication: write refresh = false";
+    case "AlterSubscriptionParameters": {
+      const { parameters } = parsed as AlterSubscriptionParameters;
+      return parameters.failover !== undefined
+        ? "ALTER SUBSCRIPTION ... SET (failover) changes the slot"
+        : parameters.twoPhase === false
+          ? "ALTER SUBSCRIPTION ... SET (two_phase = false) changes the slot"
+          : undefined;
+    }
+    case "DropSubscription":
+      return "DROP SUBSCRIPTION may drop a replication slot, which PostgreSQL refuses in a transaction block";
+    default:
+      return undefined;
+  }
+};
+
+/** Refuses a subscription form that PostgreSQL does not run in a transaction block (Decision 12.5). */
+const checkSubscription = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
+  const [first, second] = [0, 1].map((index) => wordAt(statement.tokens, index));
+  if ((first !== "create" && first !== "alter" && first !== "drop") || second !== "subscription") {
+    return Effect.void;
+  }
+  // A statement that does not parse is refused by the parse that runs it.
+  return Effect.flatMap(
+    Effect.match(dialect.parse(`${statement.sql};`), {
+      onFailure: () => undefined,
+      onSuccess: (parsed) => parsed.map(subscriptionRefusal).find((reason) => reason !== undefined),
+    }),
+    (reason) =>
+      reason === undefined
+        ? Effect.void
+        : Effect.fail(
+            invalid(
+              `statement ${statement.number} is not allowed in a migration: ${reason}: ${excerpt(statement.sql)}`,
+            ),
+          ),
+  );
+};
+
 const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
   const guard = guardIndex(statement.tokens);
   return Effect.andThen(
@@ -787,7 +856,7 @@ const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecu
             `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
           ),
         )
-      : Effect.void,
+      : checkSubscription(statement),
   );
 };
 

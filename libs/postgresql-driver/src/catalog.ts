@@ -534,6 +534,29 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY 1, 2`,
+  // ADR 0073 Decisions 2.1 and 12: the subscriptions of this database, from the columns every role
+  // can read (`subconninfo` is readable by superusers only, and may hold a password, so it is not
+  // in the fingerprint), as one detail.
+  subscriptions: `
+    SELECT s.subname::text AS name,
+      concat_ws(' ',
+        'enabled=' || s.subenabled::text,
+        'slot=' || COALESCE(s.subslotname::text, '-'),
+        'binary=' || s.subbinary::text,
+        'streaming=' || s.substream::text,
+        'twophase=' || s.subtwophasestate::text,
+        'disableonerror=' || s.subdisableonerr::text,
+        'passwordrequired=' || s.subpasswordrequired::text,
+        'runasowner=' || s.subrunasowner::text,
+        'failover=' || s.subfailover::text,
+        'synchronouscommit=' || s.subsynccommit,
+        'origin=' || s.suborigin,
+        'publications=' || array_to_string(s.subpublications, ',')
+      ) AS detail,
+      NULLIF(pg_get_userbyid(s.subowner), current_user) AS role
+    FROM pg_subscription s
+    WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+    ORDER BY s.subname::text COLLATE "C"`,
   // ADR 0073 Decisions 2.1 and 7: user text search objects (managed schemas, not extension members),
   // as rows of a kind: the functions of a parser or template, the template and options of a
   // dictionary, the parser of a configuration and each mapping with its dictionaries in order, and
