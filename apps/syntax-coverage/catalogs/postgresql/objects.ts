@@ -3385,8 +3385,17 @@ const subExisting = join(
   "BEGIN",
   "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
 );
+// An enabled subscription, so that a refresh runs; the transaction stays open and is rolled back.
+const subEnabled = join(
+  subExisting,
+  "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')",
+  "ALTER SUBSCRIPTION obj_sub ENABLE",
+);
 const subOption = (form: string, anchor: string, probes: readonly string[]) =>
-  item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, { setup: "BEGIN" });
+  item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, {
+    openTransaction: true,
+    setup: "BEGIN",
+  });
 
 const subscriptions: Section = {
   items: [
@@ -3397,7 +3406,7 @@ const subscriptions: Section = {
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false)",
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
       ],
-      { setup: "BEGIN" },
+      { openTransaction: true, setup: "BEGIN" },
     ),
     subOption("connect", "CONNECT", [
       "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
@@ -3428,7 +3437,7 @@ const subscriptions: Section = {
       "ALTER SUBSCRIPTION … CONNECTION 'conninfo'",
       altSub("CONNECTION"),
       ["ALTER SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_elsewhere'"],
-      { setup: subExisting },
+      { openTransaction: true, setup: subExisting },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION publication_name [, ...] [ WITH ( … ) ]",
@@ -3440,7 +3449,7 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION obj_pub3, obj_pub4 WITH (refresh = false, copy_data = false)",
         "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION obj_pub2 WITH (refresh = false)",
       ],
-      { setup: subExisting },
+      { openTransaction: true, setup: subExisting },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION … (refreshing)",
@@ -3451,6 +3460,8 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION obj_pub2",
       ],
       {
+        openTransaction: true,
+        setup: subEnabled,
         skipNative:
           "refreshing needs an enabled subscription connected to a publisher, and a committed subscription keeps the probe database from being dropped",
       },
@@ -3463,11 +3474,14 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub REFRESH PUBLICATION WITH (copy_data = false)",
       ],
       {
+        openTransaction: true,
+        setup: subEnabled,
         skipNative:
           "needs an enabled subscription connected to a publisher, and a committed subscription keeps the probe database from being dropped",
       },
     ),
     item("ALTER SUBSCRIPTION … ENABLE", altSub("ENABLE"), ["ALTER SUBSCRIPTION obj_sub ENABLE"], {
+      openTransaction: true,
       setup: join(subExisting, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')"),
     }),
     item(
@@ -3475,6 +3489,7 @@ const subscriptions: Section = {
       altSub("DISABLE"),
       ["ALTER SUBSCRIPTION obj_sub DISABLE"],
       {
+        openTransaction: true,
         setup: subExisting,
       },
     ),
@@ -3491,6 +3506,7 @@ const subscriptions: Section = {
       ],
       {
         note: "SET (failover) is left out: it refuses transaction blocks, and a committed subscription keeps the probe database from being dropped.",
+        openTransaction: true,
         setup: subExisting,
       },
     ),
@@ -3501,7 +3517,7 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678')",
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = NONE)",
       ],
-      { setup: subExisting },
+      { openTransaction: true, setup: subExisting },
     ),
     item(
       "ALTER SUBSCRIPTION … OWNER TO",
@@ -3510,13 +3526,17 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub OWNER TO cov_obj_super",
         "ALTER SUBSCRIPTION obj_sub OWNER TO CURRENT_USER",
       ],
-      { cleanup: superOwner.cleanup, setup: join(superOwner.setup, subExisting) },
+      {
+        cleanup: superOwner.cleanup,
+        openTransaction: true,
+        setup: join(superOwner.setup, subExisting),
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … RENAME TO",
       altSub("NEW-NAME"),
       ["ALTER SUBSCRIPTION obj_sub RENAME TO obj_sub2"],
-      { setup: subExisting },
+      { openTransaction: true, setup: subExisting },
     ),
     item(
       "DROP SUBSCRIPTION",
@@ -5024,6 +5044,7 @@ const comments: Section = {
       setup: statsExisting,
     }),
     item("COMMENT ON SUBSCRIPTION", comment, ["COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'"], {
+      openTransaction: true,
       setup: subExisting,
     }),
     item(

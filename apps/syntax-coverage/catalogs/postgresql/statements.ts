@@ -1367,6 +1367,7 @@ export const statementSections: Section[] = [
       },
       {
         form: "UPDATE … WHERE CURRENT OF cursor_name",
+        openTransaction: true,
         probes: ["UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;"],
         reference: update,
         setup: currentOf,
@@ -1456,6 +1457,7 @@ export const statementSections: Section[] = [
       },
       {
         form: "DELETE … WHERE CURRENT OF cursor_name",
+        openTransaction: true,
         probes: ["DELETE FROM st_t WHERE CURRENT OF st_cur;"],
         reference: del,
         setup: currentOf,
@@ -1844,6 +1846,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "COPY option FREEZE [ boolean ]",
+        openTransaction: true,
         probes: [
           "COPY st_t FROM '/dev/null' (FREEZE);",
           "COPY st_t FROM '/dev/null' (FREEZE true);",
@@ -2074,6 +2077,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       {
         form: "SET TRANSACTION transaction_mode transaction_mode (space-separated)",
         note: "Not in the Synopsis; the engine accepts modes without commas.",
+        openTransaction: true,
         probes: ["SET TRANSACTION ISOLATION LEVEL SERIALIZABLE READ ONLY;"],
         reference: `${docs}sql-set-transaction.html`,
         setup: "BEGIN;",
@@ -2091,24 +2095,28 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "COMMIT [ WORK | TRANSACTION ]",
+        openTransaction: true,
         probes: ["COMMIT;", "COMMIT WORK;", "COMMIT TRANSACTION;"],
         reference: `${docs}sql-commit.html`,
         setup: "BEGIN;",
       },
       {
         form: "COMMIT … AND [ NO ] CHAIN",
+        openTransaction: true,
         probes: ["COMMIT AND CHAIN;", "COMMIT AND NO CHAIN;", "COMMIT WORK AND CHAIN;"],
         reference: `${docs}sql-commit.html`,
         setup: "BEGIN;",
       },
       {
         form: "END [ WORK | TRANSACTION ] [ AND [ NO ] CHAIN ]",
+        openTransaction: true,
         probes: ["END;", "END WORK;", "END TRANSACTION;", "END AND CHAIN;", "END AND NO CHAIN;"],
         reference: `${docs}sql-end.html`,
         setup: "BEGIN;",
       },
       {
         form: "ROLLBACK [ WORK | TRANSACTION ] [ AND [ NO ] CHAIN ]",
+        openTransaction: true,
         probes: [
           "ROLLBACK;",
           "ROLLBACK WORK;",
@@ -2121,6 +2129,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "ABORT [ WORK | TRANSACTION ] [ AND [ NO ] CHAIN ]",
+        openTransaction: true,
         probes: [
           "ABORT;",
           "ABORT WORK;",
@@ -2133,18 +2142,21 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "SAVEPOINT savepoint_name",
+        openTransaction: true,
         probes: ["SAVEPOINT st_sp;"],
         reference: `${docs}sql-savepoint.html`,
         setup: "BEGIN;",
       },
       {
         form: "RELEASE [ SAVEPOINT ] savepoint_name",
+        openTransaction: true,
         probes: ["RELEASE SAVEPOINT st_sp;", "RELEASE st_sp;"],
         reference: `${docs}sql-release-savepoint.html`,
         setup: "BEGIN; SAVEPOINT st_sp;",
       },
       {
         form: "ROLLBACK [ WORK | TRANSACTION ] TO [ SAVEPOINT ] savepoint_name",
+        openTransaction: true,
         probes: [
           "ROLLBACK TO SAVEPOINT st_sp;",
           "ROLLBACK TO st_sp;",
@@ -2156,6 +2168,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "SET TRANSACTION transaction_mode [, ...]",
+        openTransaction: true,
         probes: [
           "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;",
           "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;",
@@ -2187,12 +2200,14 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "SET CONSTRAINTS ALL { DEFERRED | IMMEDIATE }",
+        openTransaction: true,
         probes: ["SET CONSTRAINTS ALL DEFERRED;", "SET CONSTRAINTS ALL IMMEDIATE;"],
         reference: `${docs}sql-set-constraints.html`,
         setup: "BEGIN;",
       },
       {
         form: "SET CONSTRAINTS name [, ...] { DEFERRED | IMMEDIATE }",
+        openTransaction: true,
         probes: [
           "SET CONSTRAINTS st_k1 DEFERRED;",
           "SET CONSTRAINTS st_k1, public.st_k2 IMMEDIATE;",
@@ -2202,6 +2217,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "PREPARE TRANSACTION transaction_id",
+        openTransaction: true,
         probes: ["PREPARE TRANSACTION 'st_gid';"],
         reference: `${docs}sql-prepare-transaction.html`,
         setup: "BEGIN;",
@@ -2253,6 +2269,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "SET LOCAL configuration_parameter …",
+        openTransaction: true,
         probes: ["SET LOCAL work_mem TO '8MB';", "SET LOCAL search_path = public;"],
         reference: set,
         setup: "BEGIN;",
@@ -2453,6 +2470,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
     items: [
       {
         form: "DECLARE name CURSOR FOR query",
+        openTransaction: true,
         probes: [
           "DECLARE st_c CURSOR FOR SELECT a FROM st_t;",
           "DECLARE st_c CURSOR FOR VALUES (1), (2);",
@@ -2464,12 +2482,14 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "DECLARE name BINARY CURSOR",
+        openTransaction: true,
         probes: ["DECLARE st_c BINARY CURSOR FOR SELECT a FROM st_t;"],
         reference: `${docs}sql-declare.html`,
         setup: `${tables} BEGIN;`,
       },
       {
         form: "DECLARE name { ASENSITIVE | INSENSITIVE } CURSOR",
+        openTransaction: true,
         probes: [
           "DECLARE st_c ASENSITIVE CURSOR FOR SELECT a FROM st_t;",
           "DECLARE st_c INSENSITIVE CURSOR FOR SELECT a FROM st_t;",
@@ -2479,6 +2499,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "DECLARE name [ NO ] SCROLL CURSOR",
+        openTransaction: true,
         probes: [
           "DECLARE st_c SCROLL CURSOR FOR SELECT a FROM st_t;",
           "DECLARE st_c NO SCROLL CURSOR FOR SELECT a FROM st_t;",
@@ -2488,6 +2509,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "DECLARE name CURSOR { WITH | WITHOUT } HOLD",
+        openTransaction: true,
         probes: [
           "DECLARE st_c CURSOR WITH HOLD FOR SELECT a FROM st_t;",
           "DECLARE st_c CURSOR WITHOUT HOLD FOR SELECT a FROM st_t;",
@@ -2497,6 +2519,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "DECLARE with every option",
+        openTransaction: true,
         probes: [
           "DECLARE st_c BINARY INSENSITIVE SCROLL CURSOR WITH HOLD FOR SELECT a FROM st_t;",
           "DECLARE st_c BINARY ASENSITIVE NO SCROLL CURSOR WITHOUT HOLD FOR SELECT a FROM st_t;",
@@ -2512,12 +2535,14 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "FETCH cursor_name",
+        openTransaction: true,
         probes: ["FETCH st_cur;", "FETCH FROM st_cur;", "FETCH IN st_cur;"],
         reference: fetch,
         setup: cursorSetup,
       },
       {
         form: "FETCH { NEXT | PRIOR | FIRST | LAST } [ FROM | IN ] cursor_name",
+        openTransaction: true,
         probes: [
           "FETCH NEXT FROM st_cur;",
           "FETCH NEXT st_cur;",
@@ -2530,6 +2555,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "FETCH { ABSOLUTE | RELATIVE } count",
+        openTransaction: true,
         probes: [
           "FETCH ABSOLUTE 2 FROM st_cur;",
           "FETCH ABSOLUTE -1 FROM st_cur;",
@@ -2542,18 +2568,21 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "FETCH count",
+        openTransaction: true,
         probes: ["FETCH 2 FROM st_cur;", "FETCH -1 FROM st_cur;", "FETCH 2 st_cur;"],
         reference: fetch,
         setup: cursorSetup,
       },
       {
         form: "FETCH ALL",
+        openTransaction: true,
         probes: ["FETCH ALL FROM st_cur;", "FETCH ALL st_cur;"],
         reference: fetch,
         setup: cursorSetup,
       },
       {
         form: "FETCH FORWARD [ count | ALL ]",
+        openTransaction: true,
         probes: [
           "FETCH FORWARD FROM st_cur;",
           "FETCH FORWARD 2 FROM st_cur;",
@@ -2564,6 +2593,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "FETCH BACKWARD [ count | ALL ]",
+        openTransaction: true,
         probes: [
           "FETCH BACKWARD FROM st_cur;",
           "FETCH BACKWARD 2 FROM st_cur;",
@@ -2574,12 +2604,14 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "MOVE cursor_name",
+        openTransaction: true,
         probes: ["MOVE st_cur;", "MOVE FROM st_cur;", "MOVE IN st_cur;"],
         reference: move,
         setup: cursorSetup,
       },
       {
         form: "MOVE { NEXT | PRIOR | FIRST | LAST } [ FROM | IN ] cursor_name",
+        openTransaction: true,
         probes: [
           "MOVE NEXT FROM st_cur;",
           "MOVE PRIOR FROM st_cur;",
@@ -2591,19 +2623,28 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "MOVE { ABSOLUTE | RELATIVE } count",
+        openTransaction: true,
         probes: ["MOVE ABSOLUTE 2 FROM st_cur;", "MOVE RELATIVE -1 FROM st_cur;"],
         reference: move,
         setup: cursorSetup,
       },
       {
         form: "MOVE count",
+        openTransaction: true,
         probes: ["MOVE 2 FROM st_cur;", "MOVE -1 IN st_cur;"],
         reference: move,
         setup: cursorSetup,
       },
-      { form: "MOVE ALL", probes: ["MOVE ALL FROM st_cur;"], reference: move, setup: cursorSetup },
+      {
+        form: "MOVE ALL",
+        openTransaction: true,
+        probes: ["MOVE ALL FROM st_cur;"],
+        reference: move,
+        setup: cursorSetup,
+      },
       {
         form: "MOVE FORWARD [ count | ALL ]",
+        openTransaction: true,
         probes: [
           "MOVE FORWARD FROM st_cur;",
           "MOVE FORWARD 2 FROM st_cur;",
@@ -2614,6 +2655,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "MOVE BACKWARD [ count | ALL ]",
+        openTransaction: true,
         probes: [
           "MOVE BACKWARD FROM st_cur;",
           "MOVE BACKWARD 2 FROM st_cur;",
@@ -2624,6 +2666,7 @@ WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`,
       },
       {
         form: "CLOSE { name | ALL }",
+        openTransaction: true,
         probes: ["CLOSE st_cur;", "CLOSE ALL;"],
         reference: `${docs}sql-close.html`,
         setup: cursorSetup,
@@ -3151,24 +3194,28 @@ CREATE PROCEDURE st_p3(x integer, OUT y integer) LANGUAGE plpgsql AS $$BEGIN y :
     items: [
       {
         form: "LOCK [ TABLE ] name",
+        openTransaction: true,
         probes: ["LOCK st_t;", "LOCK TABLE st_t;", "LOCK TABLE public.st_t;"],
         reference: lock,
         setup: `${tables} BEGIN;`,
       },
       {
         form: "LOCK [ TABLE ] [ ONLY ] name [ * ]",
+        openTransaction: true,
         probes: ["LOCK TABLE ONLY st_t;", "LOCK st_t *;", "LOCK ONLY st_t;"],
         reference: lock,
         setup: `${inherited} BEGIN;`,
       },
       {
         form: "LOCK name [, ...]",
+        openTransaction: true,
         probes: ["LOCK TABLE st_t, st_u;", "LOCK st_t, ONLY st_u;"],
         reference: lock,
         setup: `${tables} BEGIN;`,
       },
       {
         form: "LOCK … IN lockmode MODE",
+        openTransaction: true,
         probes: [
           "LOCK TABLE st_t IN ACCESS SHARE MODE;",
           "LOCK TABLE st_t IN ROW SHARE MODE;",
@@ -3184,6 +3231,7 @@ CREATE PROCEDURE st_p3(x integer, OUT y integer) LANGUAGE plpgsql AS $$BEGIN y :
       },
       {
         form: "LOCK … NOWAIT",
+        openTransaction: true,
         probes: ["LOCK TABLE st_t NOWAIT;", "LOCK TABLE st_t IN SHARE MODE NOWAIT;"],
         reference: lock,
         setup: `${tables} BEGIN;`,

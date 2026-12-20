@@ -6,7 +6,7 @@ import pg from "pg";
 import type { Cluster } from "@uncutsql/postgresql/native-testing";
 import { resolveServerConfig, startEmbedded } from "@uncutsql/postgresql/native-testing";
 
-import type { Catalog } from "./catalog.ts";
+import type { Catalog, Item } from "./catalog.ts";
 
 const database = "uncutsql_syntax_probe";
 
@@ -41,6 +41,35 @@ export const embeddedCheck = async (
   }
 };
 
+/** Whether the session is inside a transaction block: SAVEPOINT is refused outside one. */
+const inTransaction = async (client: pg.Client): Promise<boolean> => {
+  try {
+    await client.query("SAVEPOINT uncutsql_probe_check");
+  } catch {
+    return false;
+  }
+  await client.query("RELEASE SAVEPOINT uncutsql_probe_check");
+  return true;
+};
+
+/**
+ * Runs the item's setup on `client` and compares the open transaction with `openTransaction`;
+ * returns the message of a disagreement. A setup the engine refuses rejects.
+ */
+const runSetup = async (client: pg.Client, item: Item): Promise<string | undefined> => {
+  if (item.setup === undefined) {
+    return undefined;
+  }
+  await client.query(item.setup);
+  const open = await inTransaction(client);
+  if (open === (item.openTransaction === true)) {
+    return undefined;
+  }
+  return open
+    ? "the setup leaves a transaction open but openTransaction is not set"
+    : "openTransaction is set but the setup leaves no transaction open";
+};
+
 /** Runs every probe that is not skipped; `progress` is called once per item. */
 const postgresqlCheck = async (
   cluster: Cluster,
@@ -60,6 +89,29 @@ const postgresqlCheck = async (
     for (const { item, section } of items) {
       progress(++done, items.length);
       if (item.skipNative !== undefined) {
+        // The probes stay skipped; the setup of such an item must still run alone.
+        if (item.setup !== undefined) {
+          await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+          await admin.query(`CREATE DATABASE ${database} TEMPLATE template0`);
+          const client = new pg.Client(cluster.connection(database));
+          await client.connect();
+          try {
+            const mismatch = await runSetup(client, item);
+            if (mismatch !== undefined) {
+              failures.push(`${section} / ${item.form}: setup: ${mismatch} (setup alone)`);
+            }
+          } catch (error) {
+            failures.push(`${section} / ${item.form}: setup: ${message(error)} (setup alone)`);
+          } finally {
+            await client.end();
+          }
+          await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+          if (item.cleanup !== undefined) {
+            await admin.query(item.cleanup).catch((error: unknown) => {
+              failures.push(`${section} / ${item.form}: cleanup: ${message(error)}`);
+            });
+          }
+        }
         continue;
       }
       const statements = [
@@ -73,15 +125,17 @@ const postgresqlCheck = async (
         await client.connect();
         let step = "setup";
         try {
-          if (item.setup !== undefined) {
-            await client.query(item.setup);
-          }
-          step = "probe";
-          await client.query(sql);
-          if (rejection) {
-            failures.push(
-              `${section} / ${item.form}: the engine accepts the rejection probe in ${sql.trim()}`,
-            );
+          const mismatch = await runSetup(client, item);
+          if (mismatch !== undefined) {
+            failures.push(`${section} / ${item.form}: setup: ${mismatch} in ${sql.trim()}`);
+          } else {
+            step = "probe";
+            await client.query(sql);
+            if (rejection) {
+              failures.push(
+                `${section} / ${item.form}: the engine accepts the rejection probe in ${sql.trim()}`,
+              );
+            }
           }
         } catch (error) {
           // The error of a rejection probe itself is the expected refusal.
