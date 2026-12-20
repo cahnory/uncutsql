@@ -238,8 +238,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
       }
 
       switch (current._tag) {
+        case "CreateForeignTable":
         case "CreateTable":
           declareIn("relation", current.schema, current.name);
+          // A foreign table needs its server (ADR 0073 Decision 9.1).
+          if (current._tag === "CreateForeignTable") {
+            need("server", current.server, `server ${current.server}`);
+          }
           for (const parent of current.inherits ?? []) {
             needIn("relation", "table", parent);
           }
@@ -251,9 +256,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
               needIn("relation", "relation", element.source);
             }
           }
-          if (current.ofType !== undefined) {
+          if (current._tag === "CreateTable" && current.ofType !== undefined) {
             needIn("type", "type", current.ofType);
           }
+          break;
+        case "ImportForeignSchema":
+          need("server", current.server, `server ${current.server}`);
+          needSchema(current.into);
           break;
         case "CreateTableAs":
           if (current.persistence === undefined || current.persistence === "UNLOGGED") {

@@ -43,6 +43,8 @@ import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/crea
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
 import type { AlterExtension, CreateExtension } from "./codecs/create-extension.ts";
+import type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+import { createForeignTableRule, dropForeignTableRule } from "./codecs/create-foreign-table.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
@@ -158,6 +160,8 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
+import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+import { importForeignSchemaRule } from "./codecs/import-foreign-schema.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import { postgresNames } from "./codecs/lexical.ts";
@@ -308,6 +312,7 @@ export interface PostgresqlGrammar {
   readonly createExtension: Codec<CreateExtension>;
   /** `CREATE FOREIGN DATA WRAPPER name [HANDLER h | NO HANDLER] [VALIDATOR v | NO VALIDATOR] [OPTIONS (…)]`. */
   readonly createForeignDataWrapper: Codec<CreateForeignDataWrapper>;
+  readonly createForeignTable: Codec<CreateForeignTable>;
   readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
@@ -377,6 +382,7 @@ export interface PostgresqlGrammar {
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FOREIGN DATA WRAPPER [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropForeignDataWrapper: Codec<DropForeignDataWrapper>;
+  readonly dropForeignTable: Codec<DropForeignTable>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
@@ -410,6 +416,7 @@ export interface PostgresqlGrammar {
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  readonly importForeignSchema: Codec<ImportForeignSchema>;
   /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
@@ -518,6 +525,19 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createTable = createTableRule({
     columnConstraint,
     columnDefinition,
+    indexTerm: constraintLexical.indexTerm,
+    names,
+    partitionBound,
+    tableConstraint,
+  });
+  const createForeignTable = createForeignTableRule({
+    columnConstraint,
+    columnDefinition: columnDefinitionRule({
+      columnConstraint,
+      foreign: true,
+      names,
+      typeName: type,
+    }),
     indexTerm: constraintLexical.indexTerm,
     names,
     partitionBound,
@@ -675,6 +695,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterForeignDataWrapper = alterForeignDataWrapperRule(names);
   const createForeignDataWrapper = createForeignDataWrapperRule(names);
   const dropForeignDataWrapper = dropForeignDataWrapperRule(names);
+  const dropForeignTable = dropForeignTableRule(names);
+  const importForeignSchema = importForeignSchemaRule(names);
   const alterServer = alterServerRule(names);
   const createServer = createServerRule(names);
   const dropServer = dropServerRule(names);
@@ -805,6 +827,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createEventTrigger,
       createExtension,
       createForeignDataWrapper,
+      createForeignTable,
       createFunction,
       createIndex,
       createLanguage,
@@ -837,6 +860,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropEventTrigger,
       dropExtension,
       dropForeignDataWrapper,
+      dropForeignTable,
       dropFunction,
       dropIndex,
       dropLanguage,
@@ -854,6 +878,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropType,
       dropUserMapping,
       dropView,
+      importForeignSchema,
       insert,
       lockTable,
       merge,
@@ -904,6 +929,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createEventTrigger,
     createExtension,
     createForeignDataWrapper,
+    createForeignTable,
     createFunction,
     createIndex,
     createLanguage,
@@ -937,6 +963,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropEventTrigger,
     dropExtension,
     dropForeignDataWrapper,
+    dropForeignTable,
     dropFunction,
     dropIndex,
     dropLanguage,
@@ -955,6 +982,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropUserMapping,
     dropView,
     expression,
+    importForeignSchema,
     insert,
     lexicon: freezeLexicon(lexicon),
     lockTable,

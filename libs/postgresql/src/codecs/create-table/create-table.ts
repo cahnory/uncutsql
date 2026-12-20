@@ -7,6 +7,7 @@ import type { IndexTerm } from "../create-index.ts";
 import { rejectAt } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
+import { encodeCreateOptions, takeCreateOptions } from "../options.ts";
 import { serialSpelling, serialTypeName } from "../type-name.ts";
 import type { SerialTypeName, TypeName } from "../type-name.ts";
 import {
@@ -48,6 +49,8 @@ import type {
 /** The codecs a column definition is built from. */
 export interface ColumnDefinitionRules {
   readonly columnConstraint: Codec<ColumnConstraint>;
+  /** Whether the column takes `OPTIONS (…)`: the columns of a foreign table do. */
+  readonly foreign?: boolean;
   readonly names: PostgresNames;
   readonly typeName: Codec<TypeName>;
 }
@@ -87,6 +90,7 @@ const rejectedTemporaryHeads: readonly (readonly [Codec<void>, string])[] = [
 /** `name type [STORAGE mode] [COMPRESSION method] [COLLATE collation] [constraint …]`. */
 export const columnDefinitionRule = ({
   columnConstraint,
+  foreign = false,
   names,
   typeName,
 }: ColumnDefinitionRules): Codec<ColumnDefinition> =>
@@ -110,6 +114,7 @@ export const columnDefinitionRule = ({
             (yield* take(state, words.compression)) === undefined
               ? undefined
               : yield* decodeColumnSetting(names, state);
+          const options = foreign ? yield* takeCreateOptions(names, state) : undefined;
           const collation =
             (yield* take(state, words.collate)) === undefined
               ? undefined
@@ -128,6 +133,7 @@ export const columnDefinitionRule = ({
             ...(compression === undefined ? {} : { compression }),
             constraints,
             name,
+            ...(options === undefined ? {} : { options }),
             ...(storage === undefined ? {} : { storage }),
             type,
           });
@@ -148,6 +154,12 @@ export const columnDefinitionRule = ({
           }
           if (value.compression !== undefined) {
             parts.push(`COMPRESSION ${yield* encodeColumnSetting(names, value.compression, true)}`);
+          }
+          if (value.options !== undefined) {
+            if (!foreign) {
+              return yield* encodeError("Column OPTIONS belong to a foreign table");
+            }
+            parts.push(yield* encodeCreateOptions(names, value.options));
           }
           if (value.collation !== undefined) {
             parts.push(`COLLATE ${yield* encodeCollationRef(names, value as CollationRef)}`);
@@ -373,7 +385,7 @@ const partitionByRule = (term: Codec<IndexTerm>): Codec<PartitionBy> =>
   );
 
 /** An element of a typed table: a table constraint or `name [WITH OPTIONS] …`. */
-const typedElementRule = ({
+export const typedElementRule = ({
   columnConstraint,
   names,
   tableConstraint,
@@ -394,7 +406,7 @@ const typedElementRule = ({
   });
 };
 
-const tableElementRule = ({
+export const tableElementRule = ({
   columnDefinition,
   names,
   tableConstraint,

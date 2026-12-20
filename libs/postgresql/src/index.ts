@@ -396,6 +396,8 @@ export type {
   DropServer,
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
+export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
 export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
 export type {
   AlterLanguage,

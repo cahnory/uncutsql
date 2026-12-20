@@ -182,6 +182,7 @@ const dropTags: ReadonlySet<string> = new Set([
   "DropCollation",
   "DropDomain",
   "DropEventTrigger",
+  "DropForeignTable",
   "DropFunction",
   "DropSchema",
   "DropSequence",

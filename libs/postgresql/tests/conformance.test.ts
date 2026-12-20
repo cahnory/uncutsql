@@ -809,6 +809,55 @@ const dropUserMapping = {
     "DROP USER bob",
   ],
 };
+const createForeignTable = {
+  accepted: [
+    "CREATE FOREIGN TABLE ft () SERVER s",
+    "create foreign table if not exists s.ft (a int options (x 'y') not null, b text collate \"C\", check (a > 0), primary key (a)) inherits (p) server s options (o '1')",
+    "CREATE FOREIGN TABLE ft PARTITION OF p (a WITH OPTIONS NOT NULL) FOR VALUES IN (1) SERVER s",
+    "CREATE FOREIGN TABLE ft PARTITION OF p DEFAULT SERVER s OPTIONS (o '1')",
+  ],
+  rejected: [
+    "CREATE FOREIGN TABLE",
+    "CREATE FOREIGN TABLE ft ()",
+    "CREATE FOREIGN TABLE ft () SERVER",
+    "CREATE FOREIGN TABLE ft (a int) PARTITION BY LIST (a) SERVER s",
+    "CREATE FOREIGN TABLE ft (a int) SERVER s OPTIONS ()",
+    "CREATE FOREIGN TABLE ft (a int OPTIONS ()) SERVER s",
+    "CREATE FOREIGN TABLE ft PARTITION OF p SERVER s",
+    "CREATE FOREIGN TABLE ft PARTITION OF p FOR VALUES IN (1) INHERITS (q) SERVER s",
+    "CREATE FOREIGN TABLE ft OF t SERVER s",
+    "CREATE FOREIGN TABLE ft () SERVER s.t",
+  ],
+};
+const dropForeignTable = {
+  accepted: [
+    "DROP FOREIGN TABLE ft",
+    "drop foreign table if exists s.ft, g cascade",
+    "DROP FOREIGN TABLE ft RESTRICT",
+  ],
+  rejected: [
+    "DROP FOREIGN TABLE",
+    "DROP FOREIGN TABLE ft CASCADE RESTRICT",
+    "DROP FOREIGN TABLE IF ft",
+    "DROP FOREIGN TABLE ft,",
+  ],
+};
+const importForeignSchema = {
+  accepted: [
+    "IMPORT FOREIGN SCHEMA r FROM SERVER s INTO l",
+    "import foreign schema r limit to (a, t.b) from server s into l options (x 'y')",
+    "IMPORT FOREIGN SCHEMA r EXCEPT (a) FROM SERVER s INTO l",
+  ],
+  rejected: [
+    "IMPORT FOREIGN SCHEMA",
+    "IMPORT FOREIGN SCHEMA r",
+    "IMPORT FOREIGN SCHEMA r FROM SERVER s",
+    "IMPORT FOREIGN SCHEMA r LIMIT TO () FROM SERVER s INTO l",
+    "IMPORT FOREIGN SCHEMA r LIMIT TO (a) EXCEPT (b) FROM SERVER s INTO l",
+    "IMPORT FOREIGN SCHEMA r FROM SERVER s INTO l OPTIONS ()",
+    "IMPORT SCHEMA r FROM SERVER s INTO l",
+  ],
+};
 const createLanguage = {
   accepted: [
     "CREATE LANGUAGE l HANDLER h",
@@ -1618,6 +1667,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createForeignDataWrapper,
+  createForeignTable,
   createFunction: {
     accepted: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
@@ -1854,6 +1904,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropEventTrigger,
   dropExtension,
   dropForeignDataWrapper,
+  dropForeignTable,
   dropFunction,
   dropIndex,
   dropLanguage,
@@ -1880,6 +1931,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  importForeignSchema,
   insert,
   lockTable,
   merge,
@@ -2144,6 +2196,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
   "statements.STATEMENT_DELETE.codec": deleteStatement,
+  "statements.STATEMENT_IMPORT.codec": importForeignSchema,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,

@@ -70,6 +70,7 @@ import type {
   CreateEventTrigger,
   CreateExtension,
   CreateForeignDataWrapper,
+  CreateForeignTable,
   CreateFunction,
   CreateIndex,
   CreateLanguage,
@@ -106,6 +107,7 @@ import type {
   DropEventTrigger,
   DropExtension,
   DropForeignDataWrapper,
+  DropForeignTable,
   DropFunction,
   DropIndex,
   DropLanguage,
@@ -128,6 +130,7 @@ import type {
   ExpressionColumn,
   FromItem,
   FromList,
+  ImportForeignSchema,
   Insert,
   Join,
   JsonTable,
@@ -239,6 +242,7 @@ assertType<
     | CreateTable
     | CreateEventTrigger
     | CreateForeignDataWrapper
+    | CreateForeignTable
     | CreateLanguage
     | CreateServer
     | CreateUserMapping
@@ -272,6 +276,8 @@ assertType<
     | AlterExtension
     | DropEventTrigger
     | DropForeignDataWrapper
+    | DropForeignTable
+    | ImportForeignSchema
     | DropLanguage
     | DropServer
     | DropUserMapping

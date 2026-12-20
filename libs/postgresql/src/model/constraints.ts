@@ -51,6 +51,8 @@ export const storageKind = "Storage";
 export const compressionKind = "Compression";
 export const statisticsKind = "Statistics";
 export const optionsKind = "Options";
+/** The `OPTIONS` of a column of a foreign table (ADR 0073 Decision 9.1): `options`, `{ name, value }` in written order. */
+export const fdwOptionsKind = "FdwOptions";
 
 /**
  * The inheritance of a column (ADR 0056 Decision 4.6), the last leading entry: `count` is the
@@ -65,6 +67,7 @@ const leadingKinds: readonly string[] = [
   compressionKind,
   statisticsKind,
   optionsKind,
+  fdwOptionsKind,
   inheritedKind,
 ];
 

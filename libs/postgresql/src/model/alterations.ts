@@ -96,6 +96,7 @@ import {
   wrapperId,
   wrapperServers,
 } from "./foreign-data.ts";
+import { isForeignTable, serverOf, tableWord } from "./foreign-tables.ts";
 import {
   calledFunctionKeys,
   calledOperatorKeys,
@@ -1041,7 +1042,7 @@ export const dropTables = (
     if (child !== undefined && !cascade) {
       return refusal(
         "DependentObject",
-        `table ${label(state.relations.get(child)!.identity)} depends on table ${label(state.relations.get(key)!.identity)}`,
+        `${tableWord(state.relations.get(child))} ${label(state.relations.get(child)!.identity)} depends on ${tableWord(state.relations.get(key))} ${label(state.relations.get(key)!.identity)}`,
       );
     }
   }
@@ -1059,7 +1060,7 @@ export const dropTables = (
   for (const key of keys) {
     const table = state.relations.get(key)!;
     const depends = (what: string) =>
-      refusal("DependentObject", `${what} depends on table ${label(table.identity)}`);
+      refusal("DependentObject", `${what} depends on ${tableWord(table)} ${label(table.identity)}`);
     const views = readersOf(state, key);
     if (views.length && !cascade) {
       return depends(`view ${label(views[0]!.identity)}`);
@@ -1170,6 +1171,13 @@ const notDroppable = (
   code: string,
 ): Refusal => {
   const holder = holderOfName(state, identity);
+  if (isForeignTable(state.relations.get(tableKey(identity)))) {
+    // `DropErrorMsgWrongType`: the hint names the command that drops a foreign table.
+    return refusal(
+      "WrongObjectKind",
+      `"${identity.name}" is not ${wanted === "index" ? "an" : "a"} ${wanted}. Use DROP FOREIGN TABLE to remove a foreign table.`,
+    );
+  }
   return holder === undefined
     ? refusal(code, `${wanted} ${label(identity)} is not declared by an earlier statement`, {
         missing: tableKey(identity),
@@ -1702,16 +1710,83 @@ export const removeWrapper = (state: Structure, name: string): Refusal | undefin
   return undefined;
 };
 
-/** Drops the server `name` and its user mappings; its foreign tables go with it once they are modelled. */
+/** The foreign tables on the server `name`, by key. */
+export const serverTableKeys = (state: Structure, name: string): readonly string[] =>
+  [...state.relations].filter(([, table]) => serverOf(table) === name).map(([key]) => key);
+
+/** Drops the server `name`, its user mappings and its foreign tables, with what depends on them. */
 export const removeServer = (state: Structure, name: string): Refusal | undefined => {
   const foreignData = state.foreignData;
   if (foreignData === undefined) {
     return undefined;
   }
+  const tables = serverTableKeys(state, name);
+  const dropped = tables.length === 0 ? undefined : dropTables(state, tables, true);
+  if (dropped !== undefined) {
+    return dropped;
+  }
   for (const mapping of serverMappings(foreignData.values(), name)) {
     foreignData.delete(userMappingId(mapping.role, name));
   }
   foreignData.delete(serverId(name));
+  return undefined;
+};
+
+/** Whether the table `key` has a unique index or a key, which a foreign partition cannot have. */
+const hasUniqueIndex = (state: Structure, key: string): boolean =>
+  (state.tableIndexes.get(key) ?? []).some((item) => item.unique) ||
+  namedConstraints(state.relations.get(key)!).some(
+    (item) => item.constraint !== undefined && hasOwnIndex(item.kind),
+  );
+
+/**
+ * What PostgreSQL refuses when a foreign table becomes a partition of `parentKey` by
+ * `CREATE FOREIGN TABLE … PARTITION OF` (`DefineRelation`, `CloneForeignKeyConstraints`, 18.7):
+ * unique indexes and foreign keys of the parent.
+ */
+export const foreignPartitionRefusal = (
+  state: Structure,
+  parentKey: string,
+): Refusal | undefined => {
+  const parent = state.relations.get(parentKey)!;
+  const name = JSON.stringify(parent.name);
+  if (hasUniqueIndex(state, parentKey)) {
+    return refusal(
+      "WrongObjectKind",
+      `cannot create foreign partition of partitioned table ${name}. Table ${name} contains indexes that are unique.`,
+    );
+  }
+  return foreignKeyReferences(parent).length > 0
+    ? refusal("WrongObjectKind", "foreign key constraints are not supported on foreign tables")
+    : undefined;
+};
+
+/**
+ * What PostgreSQL refuses of a unique index or key on the partitioned table `ownerKey` when a
+ * partition below it is foreign (`DefineIndex`, 18.7).
+ */
+export const uniqueOnForeignPartitionRefusal = (
+  state: Structure,
+  ownerKey: string,
+): Refusal | undefined => {
+  for (const key of [ownerKey, ...partitionKeys(state.relations, ownerKey)]) {
+    const holder = state.relations.get(key);
+    if (
+      holder !== undefined &&
+      partitionKeys(state.relations, key).some((item) =>
+        isForeignTable(state.relations.get(item)),
+      ) &&
+      partitionChildren(state.relations, key).some((item) =>
+        isForeignTable(state.relations.get(item)),
+      )
+    ) {
+      const name = JSON.stringify(holder.name);
+      return refusal(
+        "WrongObjectKind",
+        `cannot create unique index on partitioned table ${name}. Table ${name} contains partitions that are foreign tables.`,
+      );
+    }
+  }
   return undefined;
 };
 

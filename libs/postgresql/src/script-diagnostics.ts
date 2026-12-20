@@ -66,6 +66,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "CreateForeignTable":
       case "CreateIndex":
       case "CreateTable":
       case "CreateView":
@@ -355,7 +356,9 @@ const external = (statements: readonly Statement[]) => {
             ? statement.names[0]
             : statement._tag === "CreateUserMapping" ||
                 statement._tag === "AlterUserMapping" ||
-                statement._tag === "DropUserMapping"
+                statement._tag === "DropUserMapping" ||
+                statement._tag === "CreateForeignTable" ||
+                statement._tag === "ImportForeignSchema"
               ? statement.server
               : "name" in statement && typeof statement.name === "string"
                 ? statement.name

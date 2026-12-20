@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done    |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done        |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | 🔄 In progress |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -94,6 +94,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class C1,C2,C3,C4,C5,C6 done
+    class C7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -206,11 +207,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-07 — Foreign tables and `IMPORT FOREIGN SCHEMA`
 
-- [ ] `CREATE FOREIGN TABLE [IF NOT EXISTS]` with every column and table clause, `LIKE`, `INHERITS`, `PARTITION OF … FOR VALUES | DEFAULT`, `SERVER`, `OPTIONS`, as tables with `postgresql:` keys; keys, exclusion constraints and indexes refused (ADR 0073 Decision 9.1).
+- [x] `CREATE FOREIGN TABLE [IF NOT EXISTS]` with every column and table clause, `LIKE`, `INHERITS`, `PARTITION OF … FOR VALUES | DEFAULT`, `SERVER`, `OPTIONS`, as tables with `postgresql:` keys; keys, exclusion constraints and indexes refused (ADR 0073 Decision 9.1). Done: PGC-07-1, checked natively; `CREATE` and `DROP FOREIGN TABLE` are covered and modelled ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Foreign tables").
 - [ ] `ALTER FOREIGN TABLE` every action, several in one statement, `IF EXISTS`, `ONLY`, `*`, column and table `OPTIONS`; `DROP FOREIGN TABLE` with lists and options; `WrongObjectKind` across kinds (Decision 9.2).
 - [ ] Data flow: reads give `opaque` rows and `Opaque` values typed by the columns, constraints not assumed; writes give flows with no local side writes except local triggers; foreign partitions as ADR 0056 Decision 5.4 (Decisions 9.3, 9.4).
 - [ ] No loss question for dropping or recreating a foreign table (Decision 9.5).
-- [ ] `IMPORT FOREIGN SCHEMA` in every form parses, checks its names and is refused with `OpaqueStatement` (Decision 10).
+- [x] `IMPORT FOREIGN SCHEMA` in every form parses, checks its names and is refused with `OpaqueStatement` (Decision 10). Done: PGC-07-1 (unit tests for every form; 6 probes blocked by setup by construction).
 - [ ] `diff` and `generate`: foreign tables with tables, options with `OPTIONS (…)`, a server change as a recreate. Codegen and the Zod generator see foreign tables as tables. Migration fixtures applied natively.
 
 **Acceptance:** the coverage report shows `FOREIGN TABLE` covered, and modelled except `ALTER FOREIGN TABLE … OWNER TO` (roles); `IMPORT FOREIGN SCHEMA` covered and blocked by setup by construction (open question 4). Data-flow tests: a query on a foreign table after an `INSERT` into it reads opaque rows; an `UPDATE` on a partitioned table with a foreign partition.

@@ -26,6 +26,7 @@ import type {
 } from "./create-collation.ts";
 import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
 import type { AlterExtension, CreateExtension } from "./create-extension.ts";
+import type { CreateForeignTable, DropForeignTable } from "./create-foreign-table.ts";
 import type { CreateFunction } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
@@ -66,6 +67,7 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./foreign-data.ts";
+import type { ImportForeignSchema } from "./import-foreign-schema.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
 import type {
@@ -168,6 +170,7 @@ export type Statement =
   | CreateFunction
   | CreateIndex
   | CreateForeignDataWrapper
+  | CreateForeignTable
   | CreateLanguage
   | CreateServer
   | CreateUserMapping
@@ -191,6 +194,8 @@ export type Statement =
   | DropFunction
   | DropIndex
   | DropForeignDataWrapper
+  | DropForeignTable
+  | ImportForeignSchema
   | DropLanguage
   | DropServer
   | DropUserMapping
@@ -320,7 +325,7 @@ export interface PostgresqlStatementMembers {
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FOREIGN`, the key of the statements read after `DROP FOREIGN`. */
-  readonly DROP_FOREIGN: StatementMember<DropForeignDataWrapper>;
+  readonly DROP_FOREIGN: StatementMember<DropForeignDataWrapper | DropForeignTable>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
@@ -361,7 +366,7 @@ export interface PostgresqlStatementMembers {
   readonly EVENT: StatementMember<CreateEventTrigger>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   /** Under `FOREIGN`, the key of the statements read after `CREATE FOREIGN`. */
-  readonly FOREIGN: StatementMember<CreateForeignDataWrapper>;
+  readonly FOREIGN: StatementMember<CreateForeignDataWrapper | CreateForeignTable>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly LANGUAGE: StatementMember<CreateLanguage>;
@@ -378,6 +383,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_BEGIN: StatementMember<Begin>;
   readonly STATEMENT_COMMIT: StatementMember<Commit>;
   readonly STATEMENT_DELETE: StatementMember<Delete>;
+  readonly STATEMENT_IMPORT: StatementMember<ImportForeignSchema>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
@@ -418,6 +424,21 @@ const anyAlterTableRule = (
       }),
     encode: (value) =>
       value._tag === "AlterTableMoveAll" ? moveAll.encode(value) : alterTable.encode(value),
+  });
+
+/** Two statements that share a key: `first` when it reads, else `second`. */
+const eitherRule = <A extends { readonly _tag: string }, B extends { readonly _tag: string }>(
+  first: Codec<A>,
+  second: Codec<B>,
+  isFirst: (value: A | B) => value is A,
+): Codec<A | B> =>
+  make<A | B>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const found = yield* attempt(first, cursor);
+        return found !== undefined ? (found as Read<A | B>) : yield* second.decode(cursor);
+      }),
+    encode: (value) => (isFirst(value) ? first.encode(value) : second.encode(value as B)),
   });
 
 /** `CREATE TABLE`: `AS` when the head reads as one, else each form to its codec. */
@@ -579,6 +600,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createForeignDataWrapper: Codec<CreateForeignDataWrapper>;
+  readonly createForeignTable: Codec<CreateForeignTable>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createLanguage: Codec<CreateLanguage>;
@@ -611,6 +633,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropForeignDataWrapper: Codec<DropForeignDataWrapper>;
+  readonly dropForeignTable: Codec<DropForeignTable>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
@@ -628,6 +651,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropType: Codec<DropType>;
   readonly dropUserMapping: Codec<DropUserMapping>;
   readonly dropView: Codec<DropView>;
+  readonly importForeignSchema: Codec<ImportForeignSchema>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
   readonly merge: Codec<Merge>;
@@ -879,9 +903,13 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FOREIGN: {
-    codec: codecs.dropForeignDataWrapper,
+    codec: eitherRule(
+      codecs.dropForeignTable,
+      codecs.dropForeignDataWrapper,
+      (value): value is DropForeignTable => value._tag === "DropForeignTable",
+    ),
     modifiers: [],
-    tags: { DropForeignDataWrapper: true },
+    tags: { DropForeignDataWrapper: true, DropForeignTable: true },
   },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
@@ -917,9 +945,13 @@ export const postgresqlStatementMembers = (codecs: {
   EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FOREIGN: {
-    codec: codecs.createForeignDataWrapper,
+    codec: eitherRule(
+      codecs.createForeignTable,
+      codecs.createForeignDataWrapper,
+      (value): value is CreateForeignTable => value._tag === "CreateForeignTable",
+    ),
     modifiers: [],
-    tags: { CreateForeignDataWrapper: true },
+    tags: { CreateForeignDataWrapper: true, CreateForeignTable: true },
   },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -955,6 +987,11 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
   STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
   STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
+  STATEMENT_IMPORT: {
+    codec: codecs.importForeignSchema,
+    modifiers: [],
+    tags: { ImportForeignSchema: true },
+  },
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },

@@ -23,6 +23,7 @@ import { followingDiagnostics, followingScript } from "@uncutsql/core";
 
 import type { AlterTable, AlterTableStatementAction } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type { DropForeignTable } from "./codecs/create-foreign-table.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
@@ -73,6 +74,7 @@ const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
   CreateDomain: "type",
   CreateEnumType: "type",
   CreateExtension: "extension",
+  CreateForeignTable: "table",
   CreateFunction: "function",
   CreateIndex: "index",
   CreateRangeType: "type",
@@ -102,6 +104,7 @@ const qualifiedDeclarations: ReadonlySet<string> = new Set([
   "CreateCompositeType",
   "CreateDomain",
   "CreateEnumType",
+  "CreateForeignTable",
   "CreateFunction",
   "CreateRangeType",
   "CreateShellType",
@@ -1055,7 +1058,7 @@ const walk = (
     return taken;
   };
 
-  const dropTables = (node: SourceNode, value: DropTable, statement: number) => {
+  const dropTables = (node: SourceNode, value: DropForeignTable | DropTable, statement: number) => {
     const targets = node.children.filter((child) => child.kind === "QualifiedName");
     const dropped = new Set<string>();
     for (const [order, item] of value.tables.entries()) {
@@ -1168,6 +1171,7 @@ const walk = (
         alterTable(outer, value, statement);
         return true;
       }
+      case "DropForeignTable":
       case "DropTable": {
         dropTables(node, value, statement);
         return true;
@@ -1467,12 +1471,16 @@ const walk = (
         addColumnUse(occurrences, identifiers(term)[0]!, position, [namespace, name]);
       }
     }
-    if (outer.kind !== "CreateTable" && outer.kind !== "DeclareExternalTable") {
+    if (
+      outer.kind !== "CreateTable" &&
+      outer.kind !== "CreateForeignTable" &&
+      outer.kind !== "DeclareExternalTable"
+    ) {
       continue;
     }
     const namespace = written ?? defaultNamespace;
     const found = names.create(namespace, symbol.name, position);
-    const managed = outer.kind === "CreateTable";
+    const managed = outer.kind === "CreateTable" || outer.kind === "CreateForeignTable";
     declareTable(found, symbol.selection, managed);
     const addColumn = (column: SourceNode) => {
       const name = declareColumn(found.table, position, column, managed);

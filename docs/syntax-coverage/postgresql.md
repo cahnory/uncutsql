@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **78.0%**. Of 1856 forms, 1447 are covered, 3 partial and 406 missing; 2875 of 3989 probes parse.
+Coverage: **78.9%**. Of 1856 forms, 1464 are covered, 3 partial and 389 missing; 2934 of 3989 probes parse.
 
-Modelled: **72.9%**. Of 3989 probes, 2704 are modelled, 0 refused by design, 36 not modelled yet, 135 blocked by setup and 0 defects; 1114 do not parse.
+Modelled: **73.7%**. Of 3989 probes, 2757 are modelled, 0 refused by design, 38 not modelled yet, 139 blocked by setup and 0 defects; 1055 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -56,10 +56,10 @@ Model defects: none.
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 15 | 17 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 16 | 16 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 100.0% | 21 | 21 | 0 | 0 | 64 / 64 | 76.2% | 43 / 64 | 0 | 0 | 21 | 0 |
-| [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
-| [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
+| [FOREIGN TABLE](#foreign-table) | 40.0% | 35 | 14 | 0 | 21 | 53 / 118 | 40.0% | 53 / 118 | 0 | 0 | 0 | 0 |
+| [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 0.0% | 0 / 6 | 0 | 0 | 6 | 0 |
 | [PUBLICATION](#publication) | 0.0% | 15 | 0 | 0 | 15 | 0 / 48 | 0.0% | 0 / 48 | 0 | 0 | 0 | 0 |
 | [SUBSCRIPTION](#subscription) | 0.0% | 26 | 0 | 0 | 26 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 90.0% | 21 / 23 | 0 | 0 | 2 | 0 |
@@ -69,7 +69,7 @@ Model defects: none.
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 18 | 4 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 19 | 3 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 78.0% | 1856 | 1447 | 3 | 406 | 2875 / 3989 | 72.9% | 2704 / 3989 | 0 | 36 | 135 | 0 |
+| **All** | 78.9% | 1856 | 1464 | 3 | 389 | 2934 / 3989 | 73.7% | 2757 / 3989 | 0 | 38 | 139 | 0 |
 
 ## CREATE TABLE
 
@@ -1204,6 +1204,7 @@ Model defects: none.
 - ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: FOREIGN DATA WRAPPER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
+- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: FOREIGN TABLE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -1220,12 +1221,11 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — Expected CREATE FOREIGN DATA WRAPPER at 4:1, found "CREATE FOREIGN T"
 - ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am` — setup statement 3: ALTER EXTENSION fuzzystrmatch: ACCESS METHOD is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)` — setup statement 4: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv` — setup statement 3: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw` — setup statement 3: ALTER EXTENSION fuzzystrmatch: FOREIGN DATA WRAPPER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — Expected CREATE FOREIGN DATA WRAPPER at 4:1, found "CREATE FOREIGN T"
+- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — setup statement 5: ALTER EXTENSION fuzzystrmatch: FOREIGN TABLE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -1296,19 +1296,19 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE FOREIGN TABLE … SERVER server_name](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE FOREIGN TABLE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FOREIGN TABLE … column OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE FOREIGN TABLE … column COLLATE collation](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FOREIGN TABLE … column_constraint](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 10 | not modelled | 0 / 10 |
-| [CREATE FOREIGN TABLE … constraint [ ENFORCED \| NOT ENFORCED ]](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE FOREIGN TABLE … table_constraint](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 10 | not modelled | 0 / 10 |
-| [CREATE FOREIGN TABLE … INHERITS ( parent_table [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE FOREIGN TABLE … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [CREATE FOREIGN TABLE … PARTITION OF parent_table DEFAULT](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE FOREIGN TABLE … SERVER server_name](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE FOREIGN TABLE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE FOREIGN TABLE … column OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE FOREIGN TABLE … column COLLATE collation](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE FOREIGN TABLE … column_constraint](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 10 / 10 | modelled | 10 / 10 |
+| [CREATE FOREIGN TABLE … constraint [ ENFORCED \| NOT ENFORCED ]](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE FOREIGN TABLE … table_constraint](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 10 / 10 | modelled | 10 / 10 |
+| [CREATE FOREIGN TABLE … INHERITS ( parent_table [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE FOREIGN TABLE … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [CREATE FOREIGN TABLE … PARTITION OF parent_table DEFAULT](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
@@ -1330,58 +1330,10 @@ Model defects: none.
 | [ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-dropforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
+| [DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-dropforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE FOREIGN TABLE … SERVER server_name: `CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv`
-- CREATE FOREIGN TABLE … SERVER server_name: `CREATE FOREIGN TABLE public.obj_ft (a int, b text) SERVER obj_srv`
-- CREATE FOREIGN TABLE … SERVER server_name: `CREATE FOREIGN TABLE obj_ft () SERVER obj_srv`
-- CREATE FOREIGN TABLE IF NOT EXISTS: `CREATE FOREIGN TABLE IF NOT EXISTS obj_ft (a int) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column OPTIONS ( option 'value' [, ...] ): `CREATE FOREIGN TABLE obj_ft (a int OPTIONS (obj_column 'x')) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column OPTIONS ( option 'value' [, ...] ): `CREATE FOREIGN TABLE obj_ft (a int OPTIONS (obj_column 'x', obj_other 'y') NOT NULL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column COLLATE collation: `CREATE FOREIGN TABLE obj_ft (t text COLLATE "C") SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int CONSTRAINT obj_nn NOT NULL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int NOT NULL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int NOT NULL NO INHERIT) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int NULL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int CHECK (a > 0)) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int CHECK (a > 0) NO INHERIT) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int DEFAULT 1) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int, b int GENERATED ALWAYS AS (a * 2) STORED) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int, b int GENERATED ALWAYS AS (a * 2)) SERVER obj_srv`
-- CREATE FOREIGN TABLE … column_constraint: `CREATE FOREIGN TABLE obj_ft (a int, b int GENERATED ALWAYS AS (a * 2) VIRTUAL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … constraint [ ENFORCED \| NOT ENFORCED ]: `CREATE FOREIGN TABLE obj_ft (a int CHECK (a > 0) ENFORCED) SERVER obj_srv`
-- CREATE FOREIGN TABLE … constraint [ ENFORCED \| NOT ENFORCED ]: `CREATE FOREIGN TABLE obj_ft (a int CHECK (a > 0) NOT ENFORCED) SERVER obj_srv`
-- CREATE FOREIGN TABLE … constraint [ ENFORCED \| NOT ENFORCED ]: `CREATE FOREIGN TABLE obj_ft (a int, CHECK (a > 0) NOT ENFORCED) SERVER obj_srv`
-- CREATE FOREIGN TABLE … table_constraint: `CREATE FOREIGN TABLE obj_ft (a int, CONSTRAINT obj_ck CHECK (a > 0)) SERVER obj_srv`
-- CREATE FOREIGN TABLE … table_constraint: `CREATE FOREIGN TABLE obj_ft (a int, CHECK (a > 0) NO INHERIT) SERVER obj_srv`
-- CREATE FOREIGN TABLE … table_constraint: `CREATE FOREIGN TABLE obj_ft (a int, NOT NULL a) SERVER obj_srv`
-- CREATE FOREIGN TABLE … table_constraint: `CREATE FOREIGN TABLE obj_ft (a int, CONSTRAINT obj_nn NOT NULL a NO INHERIT) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING COMMENTS) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING CONSTRAINTS) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING DEFAULTS) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING GENERATED) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING STATISTICS) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING ALL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src EXCLUDING ALL) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (LIKE obj_src INCLUDING ALL EXCLUDING COMMENTS) SERVER obj_srv`
-- CREATE FOREIGN TABLE … LIKE source_table [ like_option ... ]: `CREATE FOREIGN TABLE obj_ft (c int, LIKE obj_src) SERVER obj_srv`
-- CREATE FOREIGN TABLE … INHERITS ( parent_table [, ...] ): `CREATE FOREIGN TABLE obj_ft (a int) INHERITS (obj_parent) SERVER obj_srv`
-- CREATE FOREIGN TABLE … INHERITS ( parent_table [, ...] ): `CREATE FOREIGN TABLE obj_ft () INHERITS (obj_parent, obj_parent2) SERVER obj_srv`
-- CREATE FOREIGN TABLE … OPTIONS ( option 'value' [, ...] ): `CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a')`
-- CREATE FOREIGN TABLE … OPTIONS ( option 'value' [, ...] ): `CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a', obj_opt2 'b')`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list FOR VALUES IN (1) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list FOR VALUES IN (1, 2) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_range FOR VALUES FROM (1) TO (10) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_range FOR VALUES FROM (MINVALUE) TO (MAXVALUE) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_hash FOR VALUES WITH (MODULUS 2, REMAINDER 0) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec: `CREATE FOREIGN TABLE IF NOT EXISTS obj_ftp PARTITION OF obj_list FOR VALUES IN (3) SERVER obj_srv OPTIONS (obj_opt 'a')`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table DEFAULT: `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list DEFAULT SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint ): `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list (b WITH OPTIONS NOT NULL) FOR VALUES IN (1) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint ): `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list (b DEFAULT 'x') FOR VALUES IN (1) SERVER obj_srv`
-- CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint ): `CREATE FOREIGN TABLE obj_ftp PARTITION OF obj_list (CONSTRAINT obj_ck CHECK (a > 0), b NOT NULL) FOR VALUES IN (1) SERVER obj_srv`
 - ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE IF EXISTS obj_ft ALTER COLUMN a SET DEFAULT 1`
 - ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE ONLY obj_ft ALTER COLUMN a SET DEFAULT 1`
 - ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE obj_ft * ALTER COLUMN a SET DEFAULT 1`
@@ -1447,11 +1399,6 @@ Model defects: none.
 - ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name: `ALTER FOREIGN TABLE IF EXISTS obj_ft RENAME TO obj_ft2`
 - ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema: `ALTER FOREIGN TABLE obj_ft SET SCHEMA obj_s`
 - ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema: `ALTER FOREIGN TABLE IF EXISTS obj_ft SET SCHEMA obj_s`
-- DROP FOREIGN TABLE: `DROP FOREIGN TABLE obj_ft`
-- DROP FOREIGN TABLE: `DROP FOREIGN TABLE IF EXISTS obj_ft`
-- DROP FOREIGN TABLE: `DROP FOREIGN TABLE obj_ft, obj_ft2`
-- DROP FOREIGN TABLE: `DROP FOREIGN TABLE obj_ft CASCADE`
-- DROP FOREIGN TABLE: `DROP FOREIGN TABLE obj_ft RESTRICT`
 
 </details>
 
@@ -1459,18 +1406,18 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [IMPORT FOREIGN SCHEMA … FROM SERVER … INTO](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] )](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [IMPORT FOREIGN SCHEMA … FROM SERVER … INTO](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] )](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-importforeignschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- IMPORT FOREIGN SCHEMA … FROM SERVER … INTO: `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local`
-- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt) FROM SERVER obj_pg INTO obj_local`
-- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt, obj_rt2) FROM SERVER obj_pg INTO obj_local`
-- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote EXCEPT (obj_rt) FROM SERVER obj_pg INTO obj_local`
-- IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true')`
-- IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true', import_not_null 'false')`
+- IMPORT FOREIGN SCHEMA … FROM SERVER … INTO: `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
+- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt) FROM SERVER obj_pg INTO obj_local` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
+- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt, obj_rt2) FROM SERVER obj_pg INTO obj_local` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
+- IMPORT FOREIGN SCHEMA … { LIMIT TO \| EXCEPT } ( table_name [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote EXCEPT (obj_rt) FROM SERVER obj_pg INTO obj_local` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
+- IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true')` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
+- IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] ): `IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true', import_not_null 'false')` — Expected supported syntax (DO blocks are not supported yet: their body is PL/pgSQL, so write the statements directly) at 2:3, found " $$BEGIN EXECUTE"
 
 </details>
 
@@ -2272,6 +2219,7 @@ Model defects: none.
 - COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'` — NotModelledYet: COMMENT ON CAST (obj_enum AS integer): comments on cast objects are not modelled yet; cast is a later roadmap's object
 - COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'` — NotModelledYet: COMMENT ON CONVERSION obj_conv: comments on conversion objects are not modelled yet; conversion is a later roadmap's object
 - COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — NotModelledYet: COMMENT ON FOREIGN DATA WRAPPER obj_fdw: comments on foreign data wrapper objects are not modelled yet; foreign data wrapper is a later roadmap's object
+- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — NotModelledYet: COMMENT ON FOREIGN TABLE obj_ft: comments on foreign table objects are not modelled yet; foreign table is a later roadmap's object
 - COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR public.===(integer, integer): comments on operator objects are not modelled yet; operator is a later roadmap's object
 - COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR CLASS public.obj_opc USING btree: comments on operator class objects are not modelled yet; operator class is a later roadmap's object
 - COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR FAMILY public.obj_opf USING btree: comments on operator family objects are not modelled yet; operator family is a later roadmap's object
@@ -2291,7 +2239,6 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — Expected CREATE FOREIGN DATA WRAPPER at 3:1, found "CREATE FOREIGN T"
 - COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "PUBLICATION obj_"
 - COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
 - COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "SUBSCRIPTION obj"

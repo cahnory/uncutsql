@@ -28,6 +28,10 @@ export const partitionByOption = "postgresql:partitionBy";
 export const partitionOfOption = "postgresql:partitionOf";
 /** The composite type of a typed table, `{ name, schema }` (ADR 0057 Decision 5.8). */
 export const ofTypeOption = "postgresql:ofType";
+/** The server of a foreign table, `{ name }`: it marks the table as foreign (ADR 0073 Decision 9.1). */
+export const serverOption = "postgresql:server";
+/** The `OPTIONS` of a foreign table, an ordered `{ name, value }` list, absent when empty. */
+export const foreignOptionsOption = "postgresql:options";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -85,6 +89,8 @@ export const knownKeys = [
   partitionByOption,
   partitionOfOption,
   ofTypeOption,
+  serverOption,
+  foreignOptionsOption,
 ] as const;
 
 /**
@@ -420,6 +426,22 @@ const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean 
         Object.keys(value).length === 2 &&
         nonEmpty(value["name"] as SchemaValue) &&
         nonEmpty(value["schema"] as SchemaValue)
+      );
+    case serverOption:
+      return (
+        isRecord(value) && Object.keys(value).length === 1 && nonEmpty(value["name"] as SchemaValue)
+      );
+    case foreignOptionsOption:
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            isRecord(item) &&
+            Object.keys(item).length === 2 &&
+            nonEmpty(item["name"] as SchemaValue) &&
+            typeof item["value"] === "string",
+        )
       );
     case ownerOption:
       return nonEmpty(value) && !isOwnerWord(value as string);

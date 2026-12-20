@@ -1197,6 +1197,7 @@ const assignment = (
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
+      case "ImportForeignSchema":
       case "AlterIndexMoveAll":
       case "AlterMaterializedViewMoveAll":
       // Written by no model yet: `fromDatabaseSchema` states the end state (PGO-06-7 adds its own).
@@ -1419,8 +1420,11 @@ const assignment = (
       case "CreateUserMapping":
       case "DropUserMapping":
         return servers.get(statement.server) ?? category("5-functions");
+      case "CreateForeignTable":
       case "CreateTable":
         return table(statement.name, statement.schema);
+      case "DropForeignTable":
+        return table(statement.tables[0]!.name, statement.tables[0]!.schema);
       case "CreateIndex":
         return (
           (statement.name === undefined

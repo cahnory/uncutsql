@@ -5,6 +5,7 @@ import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  OpaqueStatement,
   operatorKey,
   policyKey,
   ruleKey,
@@ -91,6 +92,7 @@ import type {
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtension } from "./codecs/create-extension.ts";
+import type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
 import type {
   AtomicStatement,
@@ -162,6 +164,7 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
+import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
 import type {
@@ -278,6 +281,7 @@ import {
   dropTextSearchUses,
   dropTrigger,
   dropViews,
+  foreignPartitionRefusal,
   holderOfName,
   identitiesAfterPersistence,
   identityInTable,
@@ -301,6 +305,7 @@ import {
   renameView,
   renameViewColumn,
   saved,
+  serverTableKeys,
   setConstraintInheritance,
   setIndexes,
   setSequencePersistence,
@@ -492,6 +497,12 @@ import type {
   WrapperFunctionReference,
   WrapperScope,
 } from "./model/foreign-data.ts";
+import {
+  fdwOptionsEntries,
+  foreignElementRefusal,
+  foreignTableOptions,
+  isForeignTable,
+} from "./model/foreign-tables.ts";
 import {
   callName,
   isWrapperFunction,
@@ -1266,6 +1277,7 @@ const tableModel = (
         ? parentColumn.constraints.filter((item) => item.kind === collateKind)
         : collateEntries(element)),
       ...("entries" in defined ? defined.entries : []),
+      ...fdwOptionsEntries(element.options),
       ...element.constraints.map((original) => {
         const constraint =
           original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
@@ -2087,8 +2099,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropIndex":
       return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
+    case "DropForeignTable":
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "ImportForeignSchema":
+      return { name: statement.server };
     case "DropView":
       return relationIdentity(statement.views[0]!.schema, statement.views[0]!.name);
     case "Truncate":
@@ -2349,6 +2364,7 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
   const entries = new Set<string>();
   for (const statement of statements) {
     switch (statement._tag) {
+      case "CreateForeignTable":
       case "CreateIndex":
       case "CreateSequence":
       case "CreateTable":
@@ -2568,6 +2584,7 @@ const replayWalk = (
     const declaredRelations = new Set<string>();
     for (const statement of statements) {
       switch (statement._tag) {
+        case "CreateForeignTable":
         case "CreateIndex":
         case "CreateSequence":
         case "CreateTable":
@@ -4755,11 +4772,37 @@ const replayWalk = (
       table.options?.[partitionOfOption] === undefined
         ? {}
         : { [partitionOfOption]: table.options[partitionOfOption] };
-    const createTable = (written: CreateTable) => {
+    const createTable = (written: CreateTable, foreign?: CreateForeignTable) => {
       const identity = relationIdentity(written.schema, written.name);
+      const head = foreign === undefined ? "CREATE TABLE" : "CREATE FOREIGN TABLE";
       const typed = typedTable(written, identity, `${identity.schema}.${identity.name}`);
       if (typed === undefined) {
         return;
+      }
+      // PostgreSQL skips `IF NOT EXISTS` over an existing relation before it reads the elements.
+      if (foreign !== undefined && !(written.ifNotExists && relations.has(tableKey(identity)))) {
+        const reason = foreignElementRefusal(written.elements);
+        if (reason !== undefined) {
+          refused(identity, `${head} ${identity.schema}.${identity.name}`, {
+            code: "IncompatibleChange",
+            reason,
+          });
+          return;
+        }
+        for (const element of written.elements) {
+          if (element._tag === "ColumnDefinition" && element.options !== undefined) {
+            const applied = applyOptions([], element.options);
+            if ("problem" in applied) {
+              report(
+                identity,
+                applied.problem.code,
+                `${head} ${identity.schema}.${identity.name}: ${applied.problem.message}`,
+                element.name,
+              );
+              return;
+            }
+          }
+        }
       }
       const { statement } = typed;
       const { partitionOf } = statement;
@@ -4768,7 +4811,7 @@ const replayWalk = (
           ? undefined
           : partitionParent(
               identity,
-              `CREATE TABLE ${identity.schema}.${identity.name}`,
+              `${head} ${identity.schema}.${identity.name}`,
               partitionOf.parent,
               false,
             );
@@ -4782,7 +4825,7 @@ const replayWalk = (
         tableHooks(identity, {
           ...parentColumns(parent),
           like: (element) =>
-            likeCopy(element, identity, `CREATE TABLE ${identity.schema}.${identity.name}`),
+            likeCopy(element, identity, `${head} ${identity.schema}.${identity.name}`),
           taken: (name) => relationNameTaken(identity.schema, name),
         }),
       );
@@ -4804,7 +4847,7 @@ const replayWalk = (
         report(
           identity,
           "InvalidTemporaryTable",
-          `CREATE TABLE ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
+          `${head} ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
         );
         return;
       }
@@ -4813,7 +4856,7 @@ const replayWalk = (
         // IF NOT EXISTS leaves an existing table alone: its bound is not checked against itself.
         const placed = partitionedFrom(
           identity,
-          `CREATE TABLE ${identity.schema}.${identity.name}`,
+          `${head} ${identity.schema}.${identity.name}`,
           partitionOf,
           table,
           parent,
@@ -4824,19 +4867,45 @@ const replayWalk = (
         }
         table = placed;
       }
+      // The indexes a `LIKE` copies are not built on a foreign table, which PostgreSQL leaves out.
+      const copiedIndexes =
+        foreign === undefined
+          ? modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index))
+          : [];
       const options = newTableOptions(
         statement,
         identity,
         `${identity.schema}.${identity.name}`,
         table,
-        modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index)),
+        copiedIndexes,
       );
       if (options === undefined) {
         return;
       }
-      table = { ...table, options: { ...options, ...partitionOfEntry(table), ...typed.option } };
+      let foreignEntries: Readonly<Record<string, SchemaValue>> = {};
+      if (foreign !== undefined) {
+        foreignEntries = foreignTableOptions(foreign.server, foreign.options ?? []);
+        if (!taken(tableKey(identity))) {
+          const verb = `${head} ${identity.schema}.${identity.name}`;
+          if (foreignData.get(serverId(foreign.server))?.kind !== "server") {
+            report(
+              identity,
+              "UndeclaredServer",
+              `${verb}: server "${foreign.server}" does not exist`,
+            );
+            return;
+          }
+          if (optionsAfter([], foreign.options ?? [], identity, verb) === undefined) {
+            return;
+          }
+        }
+      }
+      table = {
+        ...table,
+        options: { ...options, ...partitionOfEntry(table), ...typed.option, ...foreignEntries },
+      };
       if (statement.inherits !== undefined) {
-        const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
+        const verb = `${head} ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
         if (parents === undefined) {
           return;
@@ -4868,7 +4937,7 @@ const replayWalk = (
           report(
             identity,
             collision.code,
-            `CREATE TABLE ${identity.schema}.${identity.name}: ${collision.reason}`,
+            `${head} ${identity.schema}.${identity.name}: ${collision.reason}`,
             collision.column,
           );
         }
@@ -4884,15 +4953,22 @@ const replayWalk = (
             report(
               identity,
               "DuplicateConstraintName",
-              `CREATE TABLE ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
+              `${head} ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
             );
             return;
+          }
+          if (foreign !== undefined) {
+            const problem = foreignPartitionRefusal(structure, parentKey);
+            if (problem !== undefined) {
+              refused(identity, `${head} ${identity.schema}.${identity.name}`, problem);
+              return;
+            }
           }
           const failure = inheritIndexesAndKeys(structure, parentKey, key, () =>
             relations.set(key, table),
           );
           if (failure !== undefined) {
-            refused(identity, `CREATE TABLE ${identity.schema}.${identity.name}`, failure);
+            refused(identity, `${head} ${identity.schema}.${identity.name}`, failure);
             return;
           }
           const plan = triggerClonePlan(
@@ -4906,7 +4982,7 @@ const replayWalk = (
           }
         }
         addSerialSequences(identity, serials, statement.unlogged === true);
-        const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+        const copied = copiedIndexes;
         if (copied.length > 0) {
           tableIndexes.set(key, copied);
           for (const index of copied) {
@@ -4919,7 +4995,7 @@ const replayWalk = (
         copyComments(identity, modelled.likes);
         // INCLUDING STATISTICS copies each source's statistics objects, after the table (ADR 0061 14.3).
         for (const { copy } of modelled.likes) {
-          if (copy.flags.statistics) {
+          if (copy.flags.statistics && foreign === undefined) {
             const copies = likeStatistics(
               [...statistics.values()].filter((item) => tableKey(item.target) === copy.key),
               identity,
@@ -4940,10 +5016,25 @@ const replayWalk = (
           identity,
           statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
           statement.ifNotExists
-            ? `CREATE TABLE IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+            ? `${head} IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
             : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
         );
       }
+    };
+    /** `CREATE FOREIGN TABLE`: the table paths with a server and its options (ADR 0073 Decision 9.1). */
+    const createForeignTable = (written: CreateForeignTable) => {
+      createTable(
+        {
+          _tag: "CreateTable",
+          elements: written.elements,
+          ifNotExists: written.ifNotExists,
+          ...(written.inherits === undefined ? {} : { inherits: written.inherits }),
+          name: written.name,
+          ...(written.partitionOf === undefined ? {} : { partitionOf: written.partitionOf }),
+          ...(written.schema === undefined ? {} : { schema: written.schema }),
+        },
+        written,
+      );
     };
     /** The typed output columns of a view, or `undefined` when its query is not understood. */
     const viewOutput = (view: DatabaseView): readonly ViewColumn[] | undefined =>
@@ -5012,6 +5103,15 @@ const replayWalk = (
           `Index ${identity.schema}.${identity.name} is on table ${target.schema}.${target.name}, which no earlier CREATE TABLE declares`,
           undefined,
           { table: target },
+        );
+        return;
+      }
+      if (isForeignTable(relations.get(owner))) {
+        // `DefineIndex`: no index on a foreign table, whatever the index (PostgreSQL 18.7).
+        report(
+          identity,
+          "WrongObjectKind",
+          `CREATE INDEX ${identity.schema}.${identity.name}: cannot create index on relation ${JSON.stringify(target.name)}. This operation is not supported for foreign tables.`,
         );
         return;
       }
@@ -5496,9 +5596,11 @@ const replayWalk = (
       }
       return table;
     };
-    const dropTable = (statement: DropTable) => {
+    const dropTable = (statement: DropForeignTable | DropTable) => {
+      const foreignDrop = statement._tag === "DropForeignTable";
+      const noun = foreignDrop ? "FOREIGN TABLE" : "TABLE";
       const named = statement.tables.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP TABLE ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const verb = `DROP ${noun} ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
       // IF EXISTS skips the names that nothing has; another kind of relation, or an external
       // table, still refuses.
       const targets =
@@ -5520,15 +5622,30 @@ const replayWalk = (
           const other = relationKindOf(structure, key);
           refused(
             target,
-            `DROP TABLE ${label}`,
+            `DROP ${noun} ${label}`,
             other === undefined
               ? {
                   code: "UndeclaredTable",
                   missing: key,
-                  reason: `table ${label} is not declared by an earlier statement`,
+                  reason: `${foreignDrop ? "foreign table" : "table"} ${label} is not declared by an earlier statement`,
                 }
-              : { code: "WrongObjectKind", reason: `${label} is ${other}, not a table` },
+              : {
+                  code: "WrongObjectKind",
+                  reason: foreignDrop
+                    ? `"${target.name}" is not a foreign table. Use DROP ${other === "a view" ? "VIEW" : other === "an index" ? "INDEX" : "SEQUENCE"} to remove ${other}.`
+                    : `${label} is ${other}, not a table`,
+                },
           );
+          return;
+        }
+        // PostgreSQL's `DropErrorMsgWrongType`: a foreign table is dropped as one only.
+        if (isForeignTable(relations.get(key)) !== foreignDrop) {
+          refused(target, `DROP ${noun} ${label}`, {
+            code: "WrongObjectKind",
+            reason: foreignDrop
+              ? `"${target.name}" is not a foreign table. Use DROP TABLE to remove a table.`
+              : `"${target.name}" is not a table. Use DROP FOREIGN TABLE to remove a foreign table.`,
+          });
           return;
         }
       }
@@ -9756,8 +9873,21 @@ const replayWalk = (
           report(identity, "DuplicateServer", `${verb}: server "${statement.to}" already exists`);
           return;
         }
-        // The user mappings follow the rename (PostgreSQL stores the server's OID); its foreign tables
-        // will once they are modelled.
+        // The user mappings and the foreign tables follow the rename (PostgreSQL stores the server's OID).
+        for (const key of serverTableKeys(structure, statement.name)) {
+          const table = relations.get(key)!;
+          relations.set(key, {
+            ...table,
+            options: {
+              ...table.options,
+              ...foreignTableOptions(
+                statement.to,
+                (table.options?.["postgresql:options"] as readonly CreateOption[] | undefined) ??
+                  [],
+              ),
+            },
+          });
+        }
         for (const mapping of serverMappings(foreignData.values(), statement.name)) {
           foreignData.delete(userMappingId(mapping.role, statement.name));
           foreignData.set(userMappingId(mapping.role, statement.to), {
@@ -9791,6 +9921,15 @@ const replayWalk = (
       }
       if (statement.cascade !== true) {
         for (const name of dropped) {
+          const [foreignTable] = serverTableKeys(structure, name);
+          if (foreignTable !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: foreign table ${relations.get(foreignTable)!.name} depends on server ${name}`,
+            );
+            return;
+          }
           const [mapping] = serverMappings(foreignData.values(), name);
           if (mapping !== undefined) {
             report(
@@ -9802,10 +9941,38 @@ const replayWalk = (
           }
         }
       }
-      // Foreign tables on a server are dropped or refused here once PGC-07 models them.
       for (const name of dropped) {
         removeServer(structure, name);
       }
+    };
+    /**
+     * `IMPORT FOREIGN SCHEMA` (ADR 0073 Decision 10): the names are checked, then the statement is
+     * refused, as the tables it creates are decided by the remote server when it runs.
+     */
+    const importForeignSchema = (statement: ImportForeignSchema) => {
+      const identity = { name: statement.server };
+      const verb = `IMPORT FOREIGN SCHEMA ${statement.remote} FROM SERVER ${statement.server} INTO ${statement.into}`;
+      if (foreignData.get(serverId(statement.server))?.kind !== "server") {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      if (!namespaces.has(statement.into)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema "${statement.into}" does not exist; ${externalHint}`,
+        );
+        return;
+      }
+      report(
+        identity,
+        OpaqueStatement,
+        `${verb}: write \`CREATE FOREIGN TABLE\` for each table instead`,
+      );
     };
     /** The user mapping a statement names, the server being checked first as PostgreSQL does. */
     const mappingOf = (
@@ -13093,6 +13260,15 @@ const replayWalk = (
         case "DropTable":
           dropAnyTable(statement);
           break;
+        case "DropForeignTable":
+          dropTable(statement);
+          break;
+        case "CreateForeignTable":
+          createForeignTable(statement);
+          break;
+        case "ImportForeignSchema":
+          importForeignSchema(statement);
+          break;
         case "DropIndex":
         case "DropTrigger":
         case "DropView":
@@ -13346,6 +13522,7 @@ const replayWalk = (
           break;
       }
       if (
+        statement._tag === "CreateForeignTable" ||
         statement._tag === "CreateTable" ||
         statement._tag === "CreateTableAs" ||
         statement._tag === "CreateView"
@@ -13361,9 +13538,11 @@ const replayWalk = (
         }
       }
       if (
+        statement._tag === "CreateForeignTable" ||
         statement._tag === "CreateTable" ||
         statement._tag === "AlterTable" ||
         statement._tag === "AlterTableMoveAll" ||
+        statement._tag === "DropForeignTable" ||
         statement._tag === "DropTable" ||
         statement._tag === "DropTrigger"
       ) {
