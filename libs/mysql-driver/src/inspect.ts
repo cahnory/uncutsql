@@ -168,6 +168,21 @@ export const parseColumnType = (
   return bareTypes.has(type) ? { name: type } : undefined;
 };
 
+/**
+ * The model data type of a parsed `COLUMN_TYPE` with a row's charset pair attached, as
+ * `liveColumn` projects it: the pair attaches only on a charset type and only when the row
+ * carries both names. Shared with the external-table checker (src/externals.ts), which compares
+ * a declared column against this same live projection, so the two never drift.
+ */
+export const projectColumnType = (
+  parsed: { readonly [key: string]: SchemaValue },
+  charset: string | undefined,
+  collation: string | undefined,
+): { readonly [key: string]: SchemaValue } =>
+  charsetTypes.has(String(parsed["name"])) && charset !== undefined && collation !== undefined
+    ? { ...parsed, charset, collation }
+    : parsed;
+
 // ---------------------------------------------------------------------------
 // Queries.
 
@@ -354,12 +369,11 @@ const liveColumn = (
     return Effect.fail(unsupported(`column type ${text(row["type"])}`, columnLabel));
   }
   const typeName = String(parsed["name"]);
-  const charset = nullableText(row["charset"]);
-  const collation = nullableText(row["coll"]);
-  const dataType =
-    charsetTypes.has(typeName) && charset !== undefined && collation !== undefined
-      ? { ...parsed, charset, collation }
-      : parsed;
+  const dataType = projectColumnType(
+    parsed,
+    nullableText(row["charset"]),
+    nullableText(row["coll"]),
+  );
   const constraints: Constraint[] = [];
   const generated = /\b(VIRTUAL|STORED) GENERATED\b/i.exec(extra);
   if (generated) {

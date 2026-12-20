@@ -48,6 +48,7 @@ import {
 } from "../src/connection.ts";
 import type { MysqlConnection, MysqlSession } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
+import { checkExternals, externalMismatches } from "../src/externals.ts";
 import { lockName } from "../src/history.ts";
 import { StatementHook } from "../src/hook.ts";
 import type { StatementEvent } from "../src/hook.ts";
@@ -1684,5 +1685,92 @@ native(
       );
       assert.deepEqual((await apply(target, [first, second], desired)).appliedIds, [2]);
     });
+  },
+);
+
+// MYF-03 (ADR 0065 Decision 10.4, Option A): the live external-table checker against the proven
+// catalog facts of libs/mysql/tests/native/externals.ts, including the "Comparer si déclarée"
+// charset-pair rule. This definition ships with the pure checker slice and has not been executed
+// yet; the parent runs it in the serial native validation. The setup is raw SQL on purpose, as
+// the proofs are: the document declares no database, so ext_words stays outside the managed
+// scope.
+native(
+  "MYF-03 externals: the live checker compares declarations with INFORMATION_SCHEMA",
+  async () => {
+    await withSchema(
+      `CREATE DATABASE ext_words;
+      CREATE TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+        PRIMARY KEY (a, b), UNIQUE KEY u_ba (b, a), UNIQUE KEY u_desc (c DESC));
+      CREATE TABLE ext_words.p_invisible (id INT PRIMARY KEY, a INT NOT NULL,
+        UNIQUE KEY u_a (a) INVISIBLE);
+      CREATE TABLE ext_words.p_pair (v VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+      CREATE TABLE ext_words.p_pair_latin1 (v VARCHAR(10) CHARACTER SET latin1
+        COLLATE latin1_swedish_ci);
+      CREATE TABLE ext_words.p_functional (a INT NOT NULL, UNIQUE KEY u_func ((a + 1)));
+      CREATE TABLE ext_words.p_mixed (a INT NOT NULL, b INT NOT NULL,
+        UNIQUE KEY u_mixed (a, (b + 1)));
+      CREATE TABLE ext_words.p_nonunique (a INT NOT NULL, KEY k_a (a));
+      CREATE TABLE ext_words.p_prefix (a VARCHAR(20) NOT NULL, UNIQUE KEY u_a (a(5)));
+      CREATE TABLE ext_words.p_myisam (a INT NOT NULL, UNIQUE KEY u_a (a)) ENGINE=MyISAM;
+      CREATE TABLE ext_words.p_part (a INT NOT NULL, UNIQUE KEY u_a (a))
+        PARTITION BY HASH (a) PARTITIONS 2;
+      CREATE TABLE ext_words.p_base (a INT NOT NULL PRIMARY KEY);
+      CREATE VIEW ext_words.p_view AS SELECT a FROM ext_words.p_base`,
+      async (session) => {
+        const model = modelOf(`
+          DECLARE EXTERNAL TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+            PRIMARY KEY (a, b), UNIQUE (b, a), UNIQUE (c));
+          DECLARE EXTERNAL TABLE ext_words.p_invisible (id INT NOT NULL, a INT NOT NULL,
+            PRIMARY KEY (id), UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+          DECLARE EXTERNAL TABLE ext_words.p_pair_latin1 (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+          DECLARE EXTERNAL TABLE ext_words.p_functional (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_mixed (a INT NOT NULL, b INT NOT NULL,
+            UNIQUE (a, b));
+          DECLARE EXTERNAL TABLE ext_words.p_nonunique (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_missing (a INT NOT NULL);
+          DECLARE EXTERNAL TABLE ext_words.p_myisam (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_part (a INT NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_prefix (a VARCHAR(20) NOT NULL, UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_view (a INT NOT NULL, UNIQUE (a));
+        `);
+        // Key order. Compatible: p (exact ordered keys, non-lexical live order, DESC part),
+        // p_invisible (secondary invisible unique key) and p_pair (declared pair equals live).
+        const found = await Effect.runPromise(externalMismatches(session, model.externals));
+        assert.deepEqual(
+          found.map(({ message }) => message),
+          [
+            "table ext_words.p_functional has no unique key on (a)",
+            "table ext_words.p_missing is missing",
+            "table ext_words.p_mixed has no unique key on (a, b)",
+            "table ext_words.p_myisam is a MyISAM table, not InnoDB",
+            "table ext_words.p_nonunique has no unique key on (a)",
+            "table ext_words.p_pair_latin1 column v is latin1/latin1_swedish_ci, declared utf8mb4/utf8mb4_bin",
+            "table ext_words.p_part is a partitioned table",
+            "table ext_words.p_prefix has no unique key on (a)",
+            "table ext_words.p_view is a view, not a base table",
+          ],
+        );
+        assert.equal(
+          await failureMessage(checkExternals(session, model)),
+          "External objects do not match their declarations: " +
+            found.map(({ message }) => message).join("; "),
+        );
+        // The compatible declarations — exact ordered keys, a non-lexical live order, a DESC
+        // part, a secondary invisible unique key and an exactly matching declared charset pair —
+        // pass the whole check.
+        const compatible = modelOf(`
+          DECLARE EXTERNAL TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
+            PRIMARY KEY (a, b), UNIQUE (b, a), UNIQUE (c));
+          DECLARE EXTERNAL TABLE ext_words.p_invisible (id INT NOT NULL, a INT NOT NULL,
+            PRIMARY KEY (id), UNIQUE (a));
+          DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
+        `);
+        assert.equal(await Effect.runPromise(checkExternals(session, compatible)), undefined);
+      },
+    );
   },
 );
