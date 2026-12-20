@@ -208,7 +208,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGC-07 — Foreign tables and `IMPORT FOREIGN SCHEMA`
 
 - [x] `CREATE FOREIGN TABLE [IF NOT EXISTS]` with every column and table clause, `LIKE`, `INHERITS`, `PARTITION OF … FOR VALUES | DEFAULT`, `SERVER`, `OPTIONS`, as tables with `postgresql:` keys; keys, exclusion constraints and indexes refused (ADR 0073 Decision 9.1). Done: PGC-07-1, checked natively; `CREATE` and `DROP FOREIGN TABLE` are covered and modelled ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Foreign tables").
-- [ ] `ALTER FOREIGN TABLE` every action, several in one statement, `IF EXISTS`, `ONLY`, `*`, column and table `OPTIONS`; `DROP FOREIGN TABLE` with lists and options; `WrongObjectKind` across kinds (Decision 9.2).
+- [x] `ALTER FOREIGN TABLE` every action, several in one statement, `IF EXISTS`, `ONLY`, `*`, column and table `OPTIONS`; `DROP FOREIGN TABLE` with lists and options; `WrongObjectKind` across kinds (Decision 9.2). Done: PGC-07-2, checked natively; `FOREIGN TABLE` is covered and modelled except `OWNER TO` ([libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Foreign tables").
 - [ ] Data flow: reads give `opaque` rows and `Opaque` values typed by the columns, constraints not assumed; writes give flows with no local side writes except local triggers; foreign partitions as ADR 0056 Decision 5.4 (Decisions 9.3, 9.4).
 - [ ] No loss question for dropping or recreating a foreign table (Decision 9.5).
 - [x] `IMPORT FOREIGN SCHEMA` in every form parses, checks its names and is refused with `OpaqueStatement` (Decision 10). Done: PGC-07-1 (unit tests for every form; 6 probes blocked by setup by construction).

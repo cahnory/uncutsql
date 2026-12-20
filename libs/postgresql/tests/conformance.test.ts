@@ -714,6 +714,23 @@ const alterForeignDataWrapper = {
     "ALTER FOREIGN DATA WRAPPER w SET SCHEMA s",
   ],
 };
+const alterForeignTable = {
+  accepted: [
+    "ALTER FOREIGN TABLE ft ADD COLUMN c int OPTIONS (o 'x')",
+    "alter foreign table if exists s.ft * drop column if exists c cascade, alter a set default 1",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD o 'x', SET p 'y', DROP q)",
+    "ALTER FOREIGN TABLE ft OPTIONS (ADD o 'x'), OWNER TO CURRENT_USER",
+    "ALTER FOREIGN TABLE ft RENAME COLUMN a TO b",
+    "ALTER FOREIGN TABLE ft SET SCHEMA s",
+  ],
+  rejected: [
+    "ALTER FOREIGN TABLE ft",
+    "ALTER FOREIGN TABLE ft OPTIONS ()",
+    "ALTER FOREIGN TABLE ft ATTACH PARTITION p FOR VALUES IN (1)",
+    "ALTER FOREIGN TABLE ft DETACH PARTITION p",
+    "ALTER FOREIGN TABLE ft RENAME CONSTRAINT a TO b",
+  ],
+};
 const dropForeignDataWrapper = {
   accepted: [
     "DROP FOREIGN DATA WRAPPER w",
@@ -1387,6 +1404,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterEventTrigger,
   alterExtension,
   alterForeignDataWrapper,
+  alterForeignTable,
   alterLanguage,
   alterMaterializedView,
   alterOperator,

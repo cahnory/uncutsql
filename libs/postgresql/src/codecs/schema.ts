@@ -409,9 +409,13 @@ export interface PostgresqlStatementMembers {
   readonly VIEW: StatementMember<CreateView>;
 }
 
-/** `ALTER TABLE`: `ALL IN TABLESPACE` moves tables, any other head names the table. */
+/**
+ * `ALTER TABLE`: `ALL IN TABLESPACE` moves tables, any other head names the table. The encoder also
+ * writes `ALTER FOREIGN TABLE`, whose columns may carry `OPTIONS`.
+ */
 const anyAlterTableRule = (
   alterTable: Codec<AlterTable>,
+  alterForeignTable: Codec<AlterTable>,
   moveAll: Codec<AlterTableMoveAll>,
 ): Codec<AlterTable | AlterTableMoveAll> =>
   make<AlterTable | AlterTableMoveAll>({
@@ -423,7 +427,9 @@ const anyAlterTableRule = (
         >;
       }),
     encode: (value) =>
-      value._tag === "AlterTableMoveAll" ? moveAll.encode(value) : alterTable.encode(value),
+      value._tag === "AlterTableMoveAll"
+        ? moveAll.encode(value)
+        : (value.foreign === true ? alterForeignTable : alterTable).encode(value),
   });
 
 /** Two statements that share a key: `first` when it reads, else `second`. */
@@ -570,6 +576,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
   readonly alterForeignDataWrapper: Codec<AlterForeignDataWrapperStatement>;
+  readonly alterForeignTable: Codec<AlterTable>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterLanguage: Codec<AlterLanguage>;
@@ -725,7 +732,13 @@ export const postgresqlStatementMembers = (codecs: {
     },
   },
   ALTER_FOREIGN: {
-    codec: codecs.alterForeignDataWrapper,
+    // `ALTER FOREIGN TABLE` reads as an `AlterTable`, which `ALTER_TABLE` writes: its tag is not
+    // listed here, so the encoder's table keeps one writer per tag.
+    codec: eitherRule(
+      codecs.alterForeignTable,
+      codecs.alterForeignDataWrapper,
+      (value): value is AlterTable => value._tag === "AlterTable",
+    ) as Codec<AlterForeignDataWrapperStatement>,
     modifiers: [],
     tags: {
       AlterForeignDataWrapper: true,
@@ -821,7 +834,7 @@ export const postgresqlStatementMembers = (codecs: {
     },
   },
   ALTER_TABLE: {
-    codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),
+    codec: anyAlterTableRule(codecs.alterTable, codecs.alterForeignTable, codecs.alterTableMoveAll),
     modifiers: [],
     tags: { AlterTable: true, AlterTableMoveAll: true },
   },

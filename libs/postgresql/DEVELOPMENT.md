@@ -4961,9 +4961,9 @@ Dependencies. `functionDependents` has the kind `foreign-data wrapper` (the over
 
 Tests: `tests/foreign-data.test.ts`, `tests/foreign-data-migrations.test.ts` and `tests/native/foreign-data.ts`.
 
-## Foreign tables (ADR 0073 Decisions 9, 10; PGC-07-1)
+## Foreign tables (ADR 0073 Decisions 9, 10; PGC-07-1, PGC-07-2)
 
-`CREATE` and `DROP FOREIGN TABLE`, and `IMPORT FOREIGN SCHEMA`. `ALTER FOREIGN TABLE` is PGC-07-2, data flows PGC-07-3, `diff` and `generate` PGC-07-4.
+`CREATE`, `ALTER` and `DROP FOREIGN TABLE`, and `IMPORT FOREIGN SCHEMA`. Data flows are PGC-07-3, `diff` and `generate` PGC-07-4.
 
 **Parse** (`codecs/create-foreign-table.ts`, `codecs/import-foreign-schema.ts`; tags `CreateForeignTable | DropForeignTable`, `ImportForeignSchema`). `FOREIGN` and `DROP_FOREIGN` are one codec each (`eitherRule` in `codecs/schema.ts`) for the table and the wrapper; `IMPORT` is a leading key. The elements are those of `CREATE TABLE` (`tableElementRule`, `typedElementRule`), so keys, `EXCLUDE` and `LIKE` parse; the column codec `columnDefinitionRule({ foreign: true })` takes `OPTIONS (…)` between `COMPRESSION` and `COLLATE` (`ColumnDefinition.options`; `CREATE TABLE` refuses them). After the elements come `INHERITS`, then `SERVER s [OPTIONS (…)]`; `PARTITION OF parent [(…)] bound SERVER …` has no `INHERITS`; `PARTITION BY` is a parse error. `DROP FOREIGN TABLE` has the lists and `CASCADE` of `DROP TABLE`.
 
@@ -4973,9 +4973,16 @@ Tests: `tests/foreign-data.test.ts`, `tests/foreign-data-migrations.test.ts` and
 
 **`IMPORT FOREIGN SCHEMA`** (`importForeignSchema`): the server (`UndeclaredServer`), the local schema (`UndeclaredNamespace`), then `OpaqueStatement` with the message "write `CREATE FOREIGN TABLE` for each table instead" (Decision 10.1). Its 3 forms (6 probes) are blocked by setup (Decision 10.3);`tests/foreign-tables.test.ts` covers every form.
 
-**Known limits.** `ALTER TABLE … ATTACH PARTITION` of a foreign table is not refused for a parent with unique indexes (PostgreSQL: `cannot attach foreign table "fp" as partition of partitioned table "p"`); `ALTER TABLE` on a foreign table is replayed as on a table (its key refusals are PGC-07-2); a foreign table whose server is written with the late functions is placed with the tables, before it. Data-flow steps for `CREATE` and `DROP FOREIGN TABLE` (no `TableDropped` loss question) are PGC-07-3.
+**`ALTER FOREIGN TABLE`** (PGC-07-2; `codecs/alter-foreign-table.ts`, checked in `tests/native/foreign-tables.ts`). It is the `AlterTable` node with `foreign: true`, read by `alterTableRule` with its own column definition (a column may carry `OPTIONS`); `ALTER_TABLE` writes both (`anyAlterTableRule`) and `ALTER_FOREIGN` reads the table before the wrapper. As in PostgreSQL's grammar it takes every `alter_table_cmd` but `ATTACH` and `DETACH PARTITION` and `RENAME CONSTRAINT` (parse errors); a rename and `SET SCHEMA` stay alone in their statement. The new actions are table `OPTIONS` (`SetOptions`) and `ALTER [COLUMN] c OPTIONS` (`AlterColumnOptions`), in the last pass; `ALTER TABLE` reads them too. Replay (`refusedAsForeign`, `alterOptions` in `database.ts`; `foreignActionRefusal` in `model/foreign-tables.ts`), checked before anything applies, in written order, for `ALTER FOREIGN TABLE` and `ALTER TABLE` alike:
 
-**Breaking changes.** `Statement` gains `CreateForeignTable`, `DropForeignTable` and `ImportForeignSchema`; `ColumnDefinition` gains `options`; table options gain `postgresql:server` and `postgresql:options`, column entries `FdwOptions`; `FOREIGN` and `DROP_FOREIGN` take two statements.
+- `ALTER FOREIGN TABLE` on a table, view or sequence is `WrongObjectKind` 42809 `"t" is not a foreign table`, also with `IF EXISTS`; `OPTIONS` of `ALTER TABLE` on a table is 42809 `ALTER action OPTIONS | ALTER COLUMN ... OPTIONS cannot be performed on relation "t". This operation is not supported for tables | partitioned tables.`
+- On a foreign table: keys and `EXCLUDE` (`ADD`, column definition, `USING INDEX`) are `IncompatibleChange` 0A000; `TYPE … USING` is 42809 `"ft" is not a table`; `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `SET LOGGED | UNLOGGED`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY`, the four row-security forms, `SET ACCESS METHOD`, `SET COMPRESSION`, the four rule forms, `ALTER CONSTRAINT`, `OF`, `NOT OF`, `ATTACH` and `DETACH PARTITION` are 42809 `ALTER action <word> cannot be performed on relation "ft". This operation is not supported for foreign tables.` The other actions are those of a table (ADR 0056), and a retype converts no local data.
+- `OPTIONS` apply with `applyOptions` one element at a time, the actions of a statement in order: `ADD` of a present option is 42710, `SET` and `DROP` of a missing one 42704 (`IncompatibleChange`); an unknown column is `UndeclaredColumn`. An empty list leaves the property absent.
+- `OWNER TO` is replayed as for a table (roles are not modelled: the probes are blocked by setup).
+
+**Known limits.** `ALTER TABLE … ATTACH PARTITION` of a foreign table is not refused for a parent with unique indexes (PostgreSQL: `cannot attach foreign table "fp" as partition of partitioned table "p"`); `ALTER TABLE … ADD COLUMN … OPTIONS` is not read (`ALTER FOREIGN TABLE` reads it); a foreign table whose server is written with the late functions is placed with the tables, before it. Data-flow steps for `CREATE` and `DROP FOREIGN TABLE` (no `TableDropped` loss question) are PGC-07-3.
+
+**Breaking changes.** `Statement` gains `CreateForeignTable`, `DropForeignTable` and `ImportForeignSchema`; `ColumnDefinition` gains `options`; table options gain `postgresql:server` and `postgresql:options`, column entries `FdwOptions`; `FOREIGN` and `DROP_FOREIGN` take two statements; `AlterTable` gains `foreign` and the actions `SetOptions` and `AlterColumnOptions`, `ALTER_FOREIGN` reads `ALTER FOREIGN TABLE` and `ALTER FOREIGN DATA WRAPPER`.
 
 Tests: `tests/foreign-tables.test.ts` and `tests/native/foreign-tables.ts`.
 

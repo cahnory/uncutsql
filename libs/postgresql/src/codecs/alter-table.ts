@@ -52,6 +52,8 @@ import { rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import { encodeAlterOptions, takeAlterOptions } from "./options.ts";
+import type { AlterOption } from "./options.ts";
 import type { TypeName } from "./type-name.ts";
 
 /** The one action of an `ALTER TABLE` statement. */
@@ -279,6 +281,21 @@ export interface AlterTableNotOf {
   readonly _tag: "NotOf";
 }
 
+/**
+ * `ALTER [COLUMN] column OPTIONS ([ADD | SET | DROP] option ['value'], …)` (ADR 0073 Decision 9.2),
+ * the column options of a foreign table; PostgreSQL refuses it on any other table.
+ */
+export interface AlterTableColumnFdwOptions extends AlterColumn {
+  readonly _tag: "AlterColumnOptions";
+  readonly options: readonly AlterOption[];
+}
+
+/** Table `OPTIONS ([ADD | SET | DROP] option ['value'], …)`, the options of a foreign table. */
+export interface AlterTableSetOptions {
+  readonly _tag: "SetOptions";
+  readonly options: readonly AlterOption[];
+}
+
 /** `RENAME CONSTRAINT name TO target`. */
 export interface AlterTableRenameConstraint {
   readonly _tag: "RenameConstraint";
@@ -374,6 +391,7 @@ export type AlterTableStatementAction =
   | AlterTableAlterConstraint
   | AlterTableAttachPartition
   | AlterTableColumnAction
+  | AlterTableColumnFdwOptions
   | AlterTableConstraintInheritance
   | AlterTableDetachPartition
   | AlterTableDropColumn
@@ -386,6 +404,7 @@ export type AlterTableStatementAction =
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
   | AlterTableRenameTable
+  | AlterTableSetOptions
   | AlterTableSetRule
   | AlterTableSetSchema
   | AlterTableSetTriggerState
@@ -401,6 +420,8 @@ export type AlterTableStatementAction =
 export interface AlterTable {
   readonly _tag: "AlterTable";
   readonly actions: readonly AlterTableStatementAction[];
+  /** `ALTER FOREIGN TABLE`, present exactly when written (ADR 0073 Decision 9.2). */
+  readonly foreign?: true;
   readonly ifExists?: true;
   readonly only?: true;
   readonly schema?: string;
@@ -411,6 +432,8 @@ export interface AlterTable {
 export interface AlterTableRules {
   /** A column definition, as in `CREATE TABLE`. */
   readonly columnDefinition: Codec<ColumnDefinition>;
+  /** Reads `ALTER FOREIGN TABLE`, which has no `ATTACH PARTITION`, `DETACH PARTITION` or `RENAME CONSTRAINT`. */
+  readonly foreign?: true;
   /** The expression of `SET EXPRESSION AS`, without subqueries. */
   readonly generatedExpression: Codec<Expression>;
   /** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [(option …)]`. */
@@ -452,6 +475,7 @@ const words = {
   expression: keyword("EXPRESSION"),
   finalize: keyword("FINALIZE"),
   force: keyword("FORCE"),
+  foreign: keyword("FOREIGN"),
   full: keyword("FULL"),
   generated: keyword("GENERATED"),
   identity: keyword("IDENTITY"),
@@ -467,6 +491,7 @@ const words = {
   nowait: keyword("NOWAIT"),
   null: keyword("NULL"),
   of: keyword("OF"),
+  options: keyword("OPTIONS"),
   ownedBy: phrase("OWNED BY"),
   ownerTo: phrase("OWNER TO"),
   primaryKey: phrase("PRIMARY KEY"),
@@ -574,6 +599,7 @@ const identityStarts = [
 /** The accepted `ALTER COLUMN` action that the words after the column start, if any. */
 const columnActionTag = ([first, second]: readonly string[]):
   | AlterTableColumnAction["_tag"]
+  | "AlterColumnOptions"
   | undefined => {
   if (first === "TYPE") {
     return "AlterColumnType";
@@ -597,6 +623,9 @@ const columnActionTag = ([first, second]: readonly string[]):
   }
   if (first === "RESET") {
     return second === "(" ? "ResetColumnOptions" : undefined;
+  }
+  if (first === "OPTIONS") {
+    return "AlterColumnOptions";
   }
   if (first === "RESTART") {
     return "SetIdentity";
@@ -636,7 +665,11 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   | "NoInherit"
   | "NotOf"
   | "Of"
+  | "SetOptions"
   | undefined => {
+  if (first === "OPTIONS") {
+    return "SetOptions";
+  }
   if (first === "ATTACH" || first === "DETACH") {
     return second === "PARTITION"
       ? first === "ATTACH"
@@ -745,6 +778,7 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "AddConstraint",
   "AddConstraintUsingIndex",
   "AddIdentity",
+  "AlterColumnOptions",
   "AlterColumnType",
   "AlterConstraint",
   "SetConstraintInheritance",
@@ -775,6 +809,7 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
+  "SetOptions",
   "SetForceRowSecurity",
   "SetParameters",
   "SetPersistence",
@@ -803,6 +838,7 @@ const changeGroup = (change: AlterIdentityChange): string =>
  */
 export const alterTableRule = ({
   columnDefinition,
+  foreign,
   generatedExpression,
   identity,
   names,
@@ -857,7 +893,10 @@ export const alterTableRule = ({
       return changes;
     });
   /** The `ALTER [COLUMN]` action at the reader, whose tag `columnActionTag` gave. */
-  const decodeColumnAction = (state: Reader, tag: AlterTableColumnAction["_tag"]) =>
+  const decodeColumnAction = (
+    state: Reader,
+    tag: AlterTableColumnAction["_tag"] | "AlterColumnOptions",
+  ) =>
     Effect.gen(function* () {
       yield* take(state, words.alter);
       const columnKeyword = (yield* take(state, words.column)) !== undefined;
@@ -871,6 +910,12 @@ export const alterTableRule = ({
           : { ifExists: true as const };
       });
       switch (tag) {
+        case "AlterColumnOptions": {
+          const options = yield* takeAlterOptions(names, state);
+          return options === undefined
+            ? yield* rejectAt(state.cursor, "OPTIONS")
+            : { _tag: tag, ...base, options };
+        }
         case "SetDefault": {
           yield* need(state, words.set);
           yield* need(state, words.default);
@@ -982,11 +1027,18 @@ export const alterTableRule = ({
       | "NoInherit"
       | "NotOf"
       | "Of"
+      | "SetOptions"
       | "SetRule"
       | "SetSchema"
       | "SetTriggerState",
   ) =>
     Effect.gen(function* () {
+      if (tag === "SetOptions") {
+        const options = yield* takeAlterOptions(names, state);
+        return options === undefined
+          ? yield* rejectAt(state.cursor, "OPTIONS")
+          : { _tag: tag, options };
+      }
       if (tag === "AttachPartition") {
         yield* need(state, words.attachPartition);
         const partition = yield* decodeQualifiedName(names, state);
@@ -1303,6 +1355,10 @@ export const alterTableRule = ({
           return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
         case "RenameTable":
           return `RENAME TO ${yield* name(action.target)}`;
+        case "SetOptions":
+          return yield* encodeAlterOptions(names, action.options);
+        case "AlterColumnOptions":
+          return `ALTER ${written(action.columnKeyword)}${yield* name(action.column)} ${yield* encodeAlterOptions(names, action.options)}`;
         case "SetSchema":
           return `SET SCHEMA ${yield* name(action.schema)}`;
         case "OwnerTo":
@@ -1361,9 +1417,12 @@ export const alterTableRule = ({
           const state = reader(cursor);
           if (
             (yield* take(state, words.alter)) === undefined ||
+            (foreign === true && (yield* take(state, words.foreign)) === undefined) ||
             (yield* take(state, words.table)) === undefined
           ) {
-            return yield* Effect.fail(parseError(cursor, "ALTER TABLE"));
+            return yield* Effect.fail(
+              parseError(cursor, foreign === true ? "ALTER FOREIGN TABLE" : "ALTER TABLE"),
+            );
           }
           const hasIfExists = (yield* take(state, words.ifExists)) !== undefined;
           const { only, value: target } = yield* decodeRelationExpr(
@@ -1379,6 +1438,12 @@ export const alterTableRule = ({
               const [action, next, third] = yield* tokensAt(state.cursor, 3);
               const propertyAction = propertyActionTag([action, next, third]);
               if (
+                foreign === true &&
+                (propertyAction === "AttachPartition" || propertyAction === "DetachPartition")
+              ) {
+                return yield* rejectAt(state.cursor, "an ALTER FOREIGN TABLE action");
+              }
+              if (
                 listed &&
                 (action === undefined ||
                   !isKeyword(action) ||
@@ -1389,7 +1454,7 @@ export const alterTableRule = ({
               ) {
                 return yield* rejectAt(state.cursor, "an ALTER TABLE action");
               }
-              let columnAction: AlterTableColumnAction["_tag"] | undefined;
+              let columnAction: AlterTableColumnAction["_tag"] | "AlterColumnOptions" | undefined;
               if (action === "ALTER") {
                 const probe = reader(state.cursor);
                 yield* take(probe, words.alter);
@@ -1489,6 +1554,9 @@ export const alterTableRule = ({
               }
               if (action === "RENAME") {
                 yield* take(state, words.rename);
+                if (foreign === true && (yield* peek(state, words.constraint))) {
+                  return yield* rejectAt(state.cursor, "a column or TO");
+                }
                 if ((yield* take(state, words.to)) !== undefined) {
                   const renamed = yield* need(state, names.columnId);
                   return yield* complete({ _tag: "RenameTable", target: renamed });
@@ -1580,6 +1648,7 @@ export const alterTableRule = ({
           return finish(state, {
             _tag: "AlterTable" as const,
             actions,
+            ...(foreign === true ? { foreign: true as const } : {}),
             ...(hasIfExists ? { ifExists: true as const } : {}),
             ...(only ? { only: true as const } : {}),
             ...(target.schema === undefined ? {} : { schema: target.schema }),
@@ -1600,7 +1669,20 @@ export const alterTableRule = ({
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
-          const head = `ALTER TABLE ${value.ifExists === true ? "IF EXISTS " : ""}${value.only === true ? "ONLY " : ""}${target}`;
+          if (
+            value.foreign === true &&
+            actions.some(
+              (action) =>
+                action._tag === "AttachPartition" ||
+                action._tag === "DetachPartition" ||
+                action._tag === "RenameConstraint",
+            )
+          ) {
+            return yield* encodeError(
+              "ALTER FOREIGN TABLE has no ATTACH PARTITION, DETACH PARTITION or RENAME CONSTRAINT",
+            );
+          }
+          const head = `ALTER ${value.foreign === true ? "FOREIGN " : ""}TABLE ${value.ifExists === true ? "IF EXISTS " : ""}${value.only === true ? "ONLY " : ""}${target}`;
           const parts: string[] = [];
           for (const action of actions) {
             parts.push(yield* encodeAction(action));

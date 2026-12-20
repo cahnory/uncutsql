@@ -32,6 +32,7 @@ const schemaDocument = document(schema, trivia);
 
 const base = "CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w";
 const withTable = `${base}; CREATE FOREIGN TABLE ft (a int) SERVER s`;
+const rich = `${base}; CREATE FOREIGN TABLE ft (a int OPTIONS (o '1'), b text) SERVER s OPTIONS (w '1')`;
 const partitioned = `${base}; CREATE TABLE p (a int, b text) PARTITION BY LIST (a)`;
 const hint = "Use DROP FOREIGN TABLE to remove a foreign table.";
 const notSupported = "foreign tables";
@@ -226,6 +227,175 @@ const cases: readonly Case[] = [
     ],
     sql: "DROP FOREIGN TABLE ft",
   },
+  // ALTER FOREIGN TABLE (PGC-07-2).
+  {
+    before: rich,
+    sql: "ALTER FOREIGN TABLE ft ADD COLUMN c int OPTIONS (o 'x'), ADD COLUMN d text NOT NULL DEFAULT 'x'",
+  },
+  {
+    before: rich,
+    sql: "ALTER FOREIGN TABLE IF EXISTS ONLY ft ALTER COLUMN a TYPE bigint, ALTER COLUMN a SET DEFAULT 1, ALTER COLUMN a SET STATISTICS 100, ALTER COLUMN a SET (n_distinct = 10)",
+  },
+  {
+    before: rich,
+    sql: "ALTER FOREIGN TABLE ft * ADD CONSTRAINT k CHECK (a > 0) NOT VALID, VALIDATE CONSTRAINT k",
+  },
+  {
+    before: `${rich}; ALTER FOREIGN TABLE ft ADD CONSTRAINT k CHECK (a > 0)`,
+    sql: "ALTER FOREIGN TABLE ft DROP CONSTRAINT k, ADD COLUMN c int",
+  },
+  { before: rich, sql: "ALTER FOREIGN TABLE IF EXISTS nosuch ADD COLUMN c int" },
+  { before: rich, sql: "ALTER FOREIGN TABLE ft OPTIONS (ADD x '1', ADD y '2', SET x '3', DROP y)" },
+  {
+    before: rich,
+    sql: "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD x '1'), ALTER COLUMN a OPTIONS (SET x '2', ADD y '3'), OPTIONS (ADD z '1')",
+  },
+  { before: rich, sql: "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD x '1', DROP x)" },
+  { before: rich, sql: "ALTER FOREIGN TABLE ft RENAME COLUMN a TO z" },
+  { before: rich, sql: "ALTER FOREIGN TABLE ft RENAME TO g" },
+  { before: `${rich}; CREATE SCHEMA s2`, sql: "ALTER FOREIGN TABLE ft SET SCHEMA s2" },
+  {
+    before: rich,
+    sql: "ALTER TABLE ft OPTIONS (ADD x '1'), ALTER COLUMN a OPTIONS (ADD x '1'), ADD COLUMN c int",
+  },
+  {
+    before: rich,
+    code: "IncompatibleChange",
+    refused: ["42710", 'option "x" provided more than once'],
+    sql: "ALTER FOREIGN TABLE ft OPTIONS (ADD x '1'), OPTIONS (ADD x '2')",
+  },
+  {
+    before: rich,
+    code: "IncompatibleChange",
+    refused: ["42704", 'option "x" not found'],
+    sql: "ALTER FOREIGN TABLE ft OPTIONS (SET x '1')",
+  },
+  {
+    before: rich,
+    code: "IncompatibleChange",
+    refused: ["42704", 'option "x" not found'],
+    sql: "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (DROP x)",
+  },
+  {
+    before: rich,
+    code: "IncompatibleChange",
+    refused: ["42710", 'option "x" provided more than once'],
+    sql: "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD x '1', ADD x '2')",
+  },
+  {
+    before: rich,
+    code: "UndeclaredColumn",
+    ours: "does not declare column z",
+    refused: ["42703", 'column "z" of relation "ft" does not exist'],
+    sql: "ALTER FOREIGN TABLE ft ALTER COLUMN z OPTIONS (ADD x '1')",
+  },
+  ...(
+    [
+      ["ADD PRIMARY KEY (a)", "primary key"],
+      ["ADD UNIQUE (a)", "unique"],
+      ["ADD FOREIGN KEY (a) REFERENCES t", "foreign key"],
+      ["ADD EXCLUDE (a WITH =)", "exclusion"],
+      ["ADD COLUMN c int UNIQUE", "unique"],
+      ["ADD CONSTRAINT k UNIQUE USING INDEX nosuch", "unique"],
+    ] as const
+  ).flatMap(([action, word]) =>
+    ["ALTER FOREIGN TABLE", "ALTER TABLE"].map((head): Case => ({
+      before: `${rich}; CREATE TABLE t (a int PRIMARY KEY)`,
+      code: "IncompatibleChange",
+      refused: ["0A000", `${word} constraints are not supported on ${notSupported}`],
+      sql: `${head} ft ${action}`,
+    })),
+  ),
+  {
+    before: rich,
+    code: "WrongObjectKind",
+    refused: ["42809", '"ft" is not a table'],
+    sql: "ALTER FOREIGN TABLE ft ALTER COLUMN a TYPE bigint USING a::bigint",
+  },
+  ...(
+    [
+      ["SET TABLESPACE pg_default", "SET TABLESPACE"],
+      ["SET (fillfactor = 10)", "SET"],
+      ["RESET (fillfactor)", "RESET"],
+      ["SET LOGGED", "SET LOGGED"],
+      ["SET UNLOGGED", "SET UNLOGGED"],
+      ["CLUSTER ON i", "CLUSTER ON"],
+      ["SET WITHOUT CLUSTER", "SET WITHOUT CLUSTER"],
+      ["REPLICA IDENTITY FULL", "REPLICA IDENTITY"],
+      ["ENABLE ROW LEVEL SECURITY", "ENABLE ROW SECURITY"],
+      ["DISABLE ROW LEVEL SECURITY", "DISABLE ROW SECURITY"],
+      ["FORCE ROW LEVEL SECURITY", "FORCE ROW SECURITY"],
+      ["NO FORCE ROW LEVEL SECURITY", "NO FORCE ROW SECURITY"],
+      ["SET ACCESS METHOD heap", "SET ACCESS METHOD"],
+      ["ALTER COLUMN a SET COMPRESSION pglz", "ALTER COLUMN ... SET COMPRESSION"],
+      ["ENABLE RULE r", "ENABLE RULE"],
+      ["ENABLE ALWAYS RULE r", "ENABLE ALWAYS RULE"],
+      ["ENABLE REPLICA RULE r", "ENABLE REPLICA RULE"],
+      ["DISABLE RULE r", "DISABLE RULE"],
+      ["ALTER CONSTRAINT k NOT ENFORCED", "ALTER CONSTRAINT"],
+      ["OF ty", "OF"],
+      ["NOT OF", "NOT OF"],
+    ] as const
+  ).flatMap(([action, word]) =>
+    ["ALTER FOREIGN TABLE", "ALTER TABLE"].map((head): Case => ({
+      before: rich,
+      code: "WrongObjectKind",
+      refused: [
+        "42809",
+        `ALTER action ${word} cannot be performed on relation "ft". This operation is not supported for foreign tables.`,
+      ],
+      sql: `${head} ft ${action}`,
+    })),
+  ),
+  {
+    before: rich,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'ALTER action ATTACH PARTITION cannot be performed on relation "ft". This operation is not supported for foreign tables.',
+    ],
+    sql: "ALTER TABLE ft ATTACH PARTITION ft FOR VALUES IN (1)",
+  },
+  // Across kinds: ALTER FOREIGN TABLE on another relation, OPTIONS on a table.
+  ...["t", "v", "sq"].map((name): Case => ({
+    before: `${rich}; CREATE TABLE t (a int); CREATE VIEW v AS SELECT 1 AS a; CREATE SEQUENCE sq`,
+    code: "WrongObjectKind",
+    refused: ["42809", `"${name}" is not a foreign table`],
+    sql: `ALTER FOREIGN TABLE IF EXISTS ${name} ADD COLUMN c int`,
+  })),
+  {
+    before: `${rich}; CREATE TABLE t (a int)`,
+    code: "WrongObjectKind",
+    refused: ["42809", '"t" is not a foreign table'],
+    sql: "ALTER FOREIGN TABLE t RENAME TO t2",
+  },
+  {
+    before: `${rich}; CREATE TABLE t (a int)`,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'ALTER action OPTIONS cannot be performed on relation "t". This operation is not supported for tables.',
+    ],
+    sql: "ALTER TABLE t OPTIONS (ADD x '1')",
+  },
+  {
+    before: `${rich}; CREATE TABLE t (a int)`,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'ALTER action ALTER COLUMN ... OPTIONS cannot be performed on relation "t". This operation is not supported for tables.',
+    ],
+    sql: "ALTER TABLE t ALTER COLUMN a OPTIONS (ADD x '1')",
+  },
+  {
+    before: `${partitioned}`,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'ALTER action OPTIONS cannot be performed on relation "p". This operation is not supported for partitioned tables.',
+    ],
+    sql: "ALTER TABLE p OPTIONS (ADD x '1')",
+  },
   // Servers and wrappers.
   {
     before: withTable,
@@ -371,6 +541,10 @@ export const foreignTableTests = (native: Native, server: NativeServer): void =>
       `${base}; CREATE SERVER s2 FOREIGN DATA WRAPPER w; CREATE FOREIGN TABLE ft (a int) SERVER s; ALTER SERVER s RENAME TO s3; CREATE FOREIGN TABLE g (a int) SERVER s2`,
       `${withTable}; CREATE FOREIGN TABLE g (a int) SERVER s; DROP FOREIGN TABLE g`,
       `${withTable}; DROP SERVER s CASCADE; CREATE SERVER s FOREIGN DATA WRAPPER w; CREATE FOREIGN TABLE ft (b int) SERVER s`,
+      `${rich}; ALTER FOREIGN TABLE ft OPTIONS (ADD x '1', ADD y '2', SET x '3', DROP y), ALTER COLUMN a OPTIONS (SET o 'x', ADD p 'y'), ADD COLUMN c int OPTIONS (q '1')`,
+      `${rich}; ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (DROP o); ALTER FOREIGN TABLE ft ALTER COLUMN b OPTIONS (ADD o 'x'); ALTER FOREIGN TABLE ft OPTIONS (ADD z '1'), OPTIONS (DROP z, DROP w)`,
+      `${rich}; ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD p 'y'); ALTER FOREIGN TABLE ft RENAME COLUMN a TO z; ALTER FOREIGN TABLE ft RENAME TO g; ALTER FOREIGN TABLE g DROP COLUMN b`,
+      `${rich}; ALTER TABLE ft OPTIONS (ADD y '2'), ALTER COLUMN b OPTIONS (ADD o 'x')`,
     ]) {
       await server.withDatabase(async (client) => {
         await client.query(`${sql};`);

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **78.9%**. Of 1856 forms, 1464 are covered, 3 partial and 389 missing; 2934 of 3989 probes parse.
+Coverage: **80.1%**. Of 1856 forms, 1485 are covered, 3 partial and 368 missing; 2999 of 3989 probes parse.
 
-Modelled: **73.7%**. Of 3989 probes, 2757 are modelled, 0 refused by design, 38 not modelled yet, 139 blocked by setup and 0 defects; 1055 do not parse.
+Modelled: **74.8%**. Of 3989 probes, 2820 are modelled, 0 refused by design, 38 not modelled yet, 141 blocked by setup and 0 defects; 990 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -58,7 +58,7 @@ Model defects: none.
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
 | [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 16 | 16 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 100.0% | 21 | 21 | 0 | 0 | 64 / 64 | 76.2% | 43 / 64 | 0 | 0 | 21 | 0 |
-| [FOREIGN TABLE](#foreign-table) | 40.0% | 35 | 14 | 0 | 21 | 53 / 118 | 40.0% | 53 / 118 | 0 | 0 | 0 | 0 |
+| [FOREIGN TABLE](#foreign-table) | 100.0% | 35 | 35 | 0 | 0 | 118 / 118 | 97.1% | 116 / 118 | 0 | 0 | 2 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 0.0% | 0 / 6 | 0 | 0 | 6 | 0 |
 | [PUBLICATION](#publication) | 0.0% | 15 | 0 | 0 | 15 | 0 / 48 | 0.0% | 0 / 48 | 0 | 0 | 0 | 0 |
 | [SUBSCRIPTION](#subscription) | 0.0% | 26 | 0 | 0 | 26 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 78.9% | 1856 | 1464 | 3 | 389 | 2934 / 3989 | 73.7% | 2757 / 3989 | 0 | 38 | 139 | 0 |
+| **All** | 80.1% | 1856 | 1485 | 3 | 368 | 2999 / 3989 | 74.8% | 2820 / 3989 | 0 | 38 | 141 | 0 |
 
 ## CREATE TABLE
 
@@ -1309,96 +1309,33 @@ Model defects: none.
 | [CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [CREATE FOREIGN TABLE … PARTITION OF parent_table DEFAULT](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FOREIGN TABLE … PARTITION OF parent_table ( column [ WITH OPTIONS ] constraint \| table_constraint )](https://www.postgresql.org/docs/18/sql-createforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name [ SET DATA ] TYPE data_type [ COLLATE collation ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET DEFAULT expression \| DROP DEFAULT }](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| DROP } NOT NULL](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STATISTICS integer](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| RESET } ( attribute_option … )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FOREIGN TABLE … ADD table_constraint [ NOT VALID ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE … VALIDATE CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [ALTER FOREIGN TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FOREIGN TABLE … [ NO ] INHERIT parent_table](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name [ SET DATA ] TYPE data_type [ COLLATE collation ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET DEFAULT expression \| DROP DEFAULT }](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| DROP } NOT NULL](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STATISTICS integer](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| RESET } ( attribute_option … )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FOREIGN TABLE … ADD table_constraint [ NOT VALID ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FOREIGN TABLE … VALIDATE CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 8 / 8 | modelled | 8 / 8 |
+| [ALTER FOREIGN TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FOREIGN TABLE … [ NO ] INHERIT parent_table](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FOREIGN TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-dropforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE IF EXISTS obj_ft ALTER COLUMN a SET DEFAULT 1`
-- ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE ONLY obj_ft ALTER COLUMN a SET DEFAULT 1`
-- ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE obj_ft * ALTER COLUMN a SET DEFAULT 1`
-- ALTER FOREIGN TABLE [ IF EXISTS ] [ ONLY ] name [ * ] action [, ...]: `ALTER FOREIGN TABLE public.obj_ft ALTER COLUMN a SET DEFAULT 1, ALTER COLUMN b SET DEFAULT 2`
-- ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]: `ALTER FOREIGN TABLE obj_ft ADD COLUMN c int`
-- ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]: `ALTER FOREIGN TABLE obj_ft ADD c int`
-- ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]: `ALTER FOREIGN TABLE obj_ft ADD COLUMN IF NOT EXISTS c int`
-- ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]: `ALTER FOREIGN TABLE obj_ft ADD COLUMN c text COLLATE "C"`
-- ALTER FOREIGN TABLE … ADD [ COLUMN ] [ IF NOT EXISTS ] column_name data_type [ COLLATE collation ] [ column_constraint [ ... ] ]: `ALTER FOREIGN TABLE obj_ft ADD COLUMN c int NOT NULL DEFAULT 0`
-- ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP COLUMN b`
-- ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP b`
-- ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP COLUMN IF EXISTS b`
-- ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP COLUMN b RESTRICT`
-- ALTER FOREIGN TABLE … DROP [ COLUMN ] [ IF EXISTS ] column_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP COLUMN b CASCADE`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name [ SET DATA ] TYPE data_type [ COLLATE collation ]: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a TYPE bigint`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name [ SET DATA ] TYPE data_type [ COLLATE collation ]: `ALTER FOREIGN TABLE obj_ft ALTER a SET DATA TYPE bigint`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name [ SET DATA ] TYPE data_type [ COLLATE collation ]: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t TYPE text COLLATE "C"`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET DEFAULT expression \| DROP DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a SET DEFAULT 0`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET DEFAULT expression \| DROP DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER a DROP DEFAULT`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| DROP } NOT NULL: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a SET NOT NULL`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| DROP } NOT NULL: `ALTER FOREIGN TABLE obj_ft ALTER a DROP NOT NULL`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STATISTICS integer: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a SET STATISTICS 100`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| RESET } ( attribute_option … ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a SET (n_distinct = 10)`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| RESET } ( attribute_option … ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a SET (n_distinct = 10, n_distinct_inherited = 5)`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name { SET \| RESET } ( attribute_option … ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a RESET (n_distinct)`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t SET STORAGE PLAIN`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t SET STORAGE EXTERNAL`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t SET STORAGE EXTENDED`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t SET STORAGE MAIN`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name SET STORAGE { PLAIN \| EXTERNAL \| EXTENDED \| MAIN \| DEFAULT }: `ALTER FOREIGN TABLE obj_ft ALTER COLUMN t SET STORAGE DEFAULT`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS (obj_column 'x')`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS (ADD obj_column 'x')`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft ALTER COLUMN b OPTIONS (SET obj_column 'y')`
-- ALTER FOREIGN TABLE … ALTER [ COLUMN ] column_name OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft ALTER b OPTIONS (DROP obj_column)`
-- ALTER FOREIGN TABLE … ADD table_constraint [ NOT VALID ]: `ALTER FOREIGN TABLE obj_ft ADD CONSTRAINT obj_ck CHECK (a > 0)`
-- ALTER FOREIGN TABLE … ADD table_constraint [ NOT VALID ]: `ALTER FOREIGN TABLE obj_ft ADD CHECK (a > 0) NOT VALID`
-- ALTER FOREIGN TABLE … VALIDATE CONSTRAINT constraint_name: `ALTER FOREIGN TABLE obj_ft VALIDATE CONSTRAINT obj_ck`
-- ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP CONSTRAINT obj_ck`
-- ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP CONSTRAINT IF EXISTS obj_ck`
-- ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP CONSTRAINT obj_ck RESTRICT`
-- ALTER FOREIGN TABLE … DROP CONSTRAINT [ IF EXISTS ] constraint_name [ RESTRICT \| CASCADE ]: `ALTER FOREIGN TABLE obj_ft DROP CONSTRAINT obj_ck CASCADE`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft DISABLE TRIGGER obj_ft_trig`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft DISABLE TRIGGER ALL`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft DISABLE TRIGGER USER`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft ENABLE TRIGGER obj_ft_trig`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft ENABLE TRIGGER ALL`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft ENABLE TRIGGER USER`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft ENABLE REPLICA TRIGGER obj_ft_trig`
-- ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER: `ALTER FOREIGN TABLE obj_ft ENABLE ALWAYS TRIGGER obj_ft_trig`
-- ALTER FOREIGN TABLE … SET WITHOUT OIDS: `ALTER FOREIGN TABLE obj_ft SET WITHOUT OIDS`
-- ALTER FOREIGN TABLE … [ NO ] INHERIT parent_table: `ALTER FOREIGN TABLE obj_ft INHERIT obj_parent`
-- ALTER FOREIGN TABLE … [ NO ] INHERIT parent_table: `ALTER FOREIGN TABLE obj_ft NO INHERIT obj_parent2`
-- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO cov_obj_owner`
-- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO CURRENT_USER`
-- ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft OPTIONS (obj_opt2 'b')`
-- ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft OPTIONS (ADD obj_opt2 'b')`
-- ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft OPTIONS (SET obj_opt 'b')`
-- ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER FOREIGN TABLE obj_ft OPTIONS (DROP obj_opt)`
-- ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name: `ALTER FOREIGN TABLE obj_ft RENAME COLUMN a TO z`
-- ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name: `ALTER FOREIGN TABLE obj_ft RENAME a TO z`
-- ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name: `ALTER FOREIGN TABLE IF EXISTS ONLY obj_ft RENAME COLUMN a TO z`
-- ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name: `ALTER FOREIGN TABLE obj_ft RENAME TO obj_ft2`
-- ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name: `ALTER FOREIGN TABLE IF EXISTS obj_ft RENAME TO obj_ft2`
-- ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema: `ALTER FOREIGN TABLE obj_ft SET SCHEMA obj_s`
-- ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema: `ALTER FOREIGN TABLE IF EXISTS obj_ft SET SCHEMA obj_s`
+- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
+- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
 
 </details>
 

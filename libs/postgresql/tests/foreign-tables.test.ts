@@ -401,3 +401,322 @@ test("a foreign table needs its server in schemaDependencies", () => {
   const declared = schemaDependencies(parse(`${server} CREATE FOREIGN TABLE ft (a int) SERVER s`));
   assert.deepEqual(declared.needs, []);
 });
+
+// ADR 0073 Decision 9.2: `ALTER FOREIGN TABLE`. The engine's messages are checked in `native/foreign-tables.ts`.
+const tableOf = (sql: string, name = "ft") => model(sql).tables.find((item) => item.name === name)!;
+const withTable = `${server} CREATE FOREIGN TABLE ft (a int OPTIONS (o '1'), b text) SERVER s OPTIONS (x '1');`;
+const optionsOf = (value: unknown) =>
+  ((value ?? []) as readonly { name: string; value: string }[]).map(
+    (item) => `${item.name}=${item.value}`,
+  );
+const columnOptions = (sql: string, column: string) =>
+  optionsOf(
+    tableOf(sql)
+      .columns.find((item) => item.name === column)!
+      .constraints.find((item) => item.kind === "FdwOptions")?.properties["options"],
+  );
+
+test("every ALTER FOREIGN TABLE action parses and is written back", () => {
+  for (const sql of [
+    "ALTER FOREIGN TABLE ft ADD COLUMN c integer",
+    "ALTER FOREIGN TABLE IF EXISTS ONLY public.ft ADD COLUMN IF NOT EXISTS c integer NOT NULL DEFAULT 0",
+    "ALTER FOREIGN TABLE ft ADD c integer OPTIONS (o 'x')",
+    "ALTER FOREIGN TABLE ft DROP COLUMN IF EXISTS b CASCADE",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a TYPE bigint",
+    "ALTER FOREIGN TABLE ft ALTER a TYPE bigint USING a::bigint",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a SET DEFAULT 1, ALTER COLUMN b DROP DEFAULT",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a SET NOT NULL, ALTER COLUMN a DROP NOT NULL",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a SET STATISTICS 100",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a SET (n_distinct = 10)",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a RESET (n_distinct)",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN b SET STORAGE PLAIN",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD o 'x', SET p 'y', DROP q)",
+    "ALTER FOREIGN TABLE ft ALTER a OPTIONS (ADD o 'x')",
+    "ALTER FOREIGN TABLE ft ADD CONSTRAINT k CHECK (a > 0) NOT VALID",
+    "ALTER FOREIGN TABLE ft VALIDATE CONSTRAINT k",
+    "ALTER FOREIGN TABLE ft DROP CONSTRAINT IF EXISTS k",
+    "ALTER FOREIGN TABLE ft DISABLE TRIGGER ALL",
+    "ALTER FOREIGN TABLE ft ENABLE REPLICA TRIGGER t",
+    "ALTER FOREIGN TABLE ft INHERIT q",
+    "ALTER FOREIGN TABLE ft NO INHERIT q",
+    "ALTER FOREIGN TABLE ft OWNER TO CURRENT_USER",
+    "ALTER FOREIGN TABLE ft OPTIONS (ADD o 'x', SET p 'y', DROP q)",
+    "ALTER FOREIGN TABLE ft RENAME COLUMN a TO z",
+    "ALTER FOREIGN TABLE ft RENAME TO ft2",
+    "ALTER FOREIGN TABLE ft SET SCHEMA s2",
+    // Parsed, and refused by replay as the engine refuses them.
+    "ALTER FOREIGN TABLE ft SET TABLESPACE ts",
+    "ALTER FOREIGN TABLE ft ENABLE ROW LEVEL SECURITY",
+  ]) {
+    // The written form is the canonical one, whatever the case of the type.
+    const written = (() => {
+      try {
+        return format(sql);
+      } catch (error) {
+        throw new Error(`${sql}: ${JSON.stringify(error)}`);
+      }
+    })();
+    assert.equal(written.toLowerCase(), `${sql.toLowerCase()};`, sql);
+    assert.equal(format(written.slice(0, -1)), written, sql);
+  }
+  assert.equal(
+    format("alter foreign table ft * add column c int, drop b"),
+    "ALTER FOREIGN TABLE ft ADD COLUMN c INTEGER, DROP b;",
+  );
+  // Statements of ALTER TABLE only.
+  for (const sql of [
+    "ALTER FOREIGN TABLE ft ATTACH PARTITION x FOR VALUES IN (1)",
+    "ALTER FOREIGN TABLE ft DETACH PARTITION x",
+    "ALTER FOREIGN TABLE ft RENAME CONSTRAINT a TO b",
+    "ALTER FOREIGN TABLE ft RENAME TO x, DROP COLUMN a",
+    "ALTER FOREIGN TABLE ft",
+    "ALTER FOREIGN TABLE ft OPTIONS ()",
+  ]) {
+    assert.throws(() => parse(sql), sql);
+  }
+  // `OPTIONS` is an action of ALTER TABLE too, which replay refuses outside a foreign table.
+  assert.equal(
+    format("ALTER TABLE ft OPTIONS (ADD o 'x'), ALTER COLUMN a OPTIONS (DROP o)"),
+    "ALTER TABLE ft OPTIONS (ADD o 'x'), ALTER COLUMN a OPTIONS (DROP o);",
+  );
+});
+
+test("table and column OPTIONS: ADD, SET and DROP, one element at a time", () => {
+  assert.deepEqual(
+    optionsOf(
+      tableOf(`${withTable} ALTER FOREIGN TABLE ft OPTIONS (ADD y '2', SET x '3')`).options?.[
+        "postgresql:options"
+      ],
+    ),
+    ["x=3", "y=2"],
+  );
+  // A bare option is an ADD; the list reads its own earlier elements.
+  assert.deepEqual(
+    optionsOf(
+      tableOf(`${withTable} ALTER FOREIGN TABLE ft OPTIONS (DROP x, y '2', SET y '4')`).options?.[
+        "postgresql:options"
+      ],
+    ),
+    ["y=4"],
+  );
+  // The last option dropped leaves the property absent.
+  assert.equal(
+    tableOf(`${withTable} ALTER FOREIGN TABLE ft OPTIONS (DROP x)`).options?.["postgresql:options"],
+    undefined,
+  );
+  assert.deepEqual(
+    columnOptions(
+      `${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (SET o '2', ADD p '3')`,
+      "a",
+    ),
+    ["o=2", "p=3"],
+  );
+  assert.deepEqual(
+    columnOptions(
+      `${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN b OPTIONS (ADD o '2'), ALTER COLUMN b OPTIONS (SET o '3')`,
+      "b",
+    ),
+    ["o=3"],
+  );
+  assert.deepEqual(
+    columnOptions(`${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (DROP o)`, "a"),
+    [],
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft OPTIONS (ADD x '2')`,
+    "IncompatibleChange",
+    'option "x" provided more than once',
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft OPTIONS (SET y '2')`,
+    "IncompatibleChange",
+    'option "y" not found',
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft OPTIONS (DROP y)`,
+    "IncompatibleChange",
+    'option "y" not found',
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN a OPTIONS (ADD o '2')`,
+    "IncompatibleChange",
+    'option "o" provided more than once',
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN z OPTIONS (ADD o '2')`,
+    "UndeclaredColumn",
+    "z",
+  );
+  // The statement is all or none: the refusal of the second action is the only report.
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft OPTIONS (ADD y '2'), ALTER COLUMN z OPTIONS (ADD o '2')`,
+    "UndeclaredColumn",
+    "z",
+  );
+});
+
+test("several actions, IF EXISTS, ONLY and * in one ALTER FOREIGN TABLE", () => {
+  const altered = tableOf(
+    `${withTable} ALTER FOREIGN TABLE IF EXISTS ONLY ft ADD COLUMN c int NOT NULL, ALTER COLUMN a SET DEFAULT 5, ALTER COLUMN b TYPE varchar(5), ADD CONSTRAINT k CHECK (a > 0) NOT VALID, OPTIONS (ADD y '2')`,
+  );
+  assert.deepEqual(
+    altered.columns.map((item) => item.name),
+    ["a", "b", "c"],
+  );
+  assert.equal(optionsOf(altered.options?.["postgresql:options"]).join(), "x=1,y=2");
+  assert.equal(altered.constraints.length, 1);
+  accepted(`${withTable} ALTER FOREIGN TABLE ft * DROP COLUMN b`);
+  accepted(`${withTable} ALTER FOREIGN TABLE IF EXISTS nosuch ADD COLUMN c int`);
+  refused(`${withTable} ALTER FOREIGN TABLE nosuch ADD COLUMN c int`, "UndeclaredTable", "nosuch");
+  // Renames and a move are foreign tables still.
+  assert.ok(
+    tableOf(`${withTable} ALTER FOREIGN TABLE ft RENAME TO g`, "g").options?.["postgresql:server"],
+  );
+  assert.deepEqual(
+    tableOf(`${withTable} ALTER FOREIGN TABLE ft RENAME COLUMN a TO z`).columns.map(
+      (item) => item.name,
+    ),
+    ["z", "b"],
+  );
+  assert.deepEqual(columnOptions(`${withTable} ALTER FOREIGN TABLE ft RENAME COLUMN a TO z`, "z"), [
+    "o=1",
+  ]);
+  accepted(`${withTable} CREATE SCHEMA s2; ALTER FOREIGN TABLE ft SET SCHEMA s2`);
+  // A retype converts no local data and `OWNER TO` is recorded as for a table.
+  accepted(`${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN a TYPE bigint, OWNER TO CURRENT_USER`);
+});
+
+test("ALTER FOREIGN TABLE refuses what PostgreSQL refuses", () => {
+  const keyed = (text: string) => `${text} constraints are not supported on foreign tables`;
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ADD PRIMARY KEY (a)`,
+    "IncompatibleChange",
+    keyed("primary key"),
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ADD UNIQUE (a)`,
+    "IncompatibleChange",
+    keyed("unique"),
+  );
+  refused(
+    `${withTable} CREATE TABLE t (a int PRIMARY KEY); ALTER FOREIGN TABLE ft ADD FOREIGN KEY (a) REFERENCES t`,
+    "IncompatibleChange",
+    keyed("foreign key"),
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ADD EXCLUDE (a WITH =)`,
+    "IncompatibleChange",
+    keyed("exclusion"),
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ADD COLUMN c int UNIQUE`,
+    "IncompatibleChange",
+    keyed("unique"),
+  );
+  refused(
+    `${withTable} ALTER TABLE ft ADD PRIMARY KEY (a)`,
+    "IncompatibleChange",
+    keyed("primary key"),
+  );
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ALTER COLUMN a TYPE bigint USING a::bigint`,
+    "WrongObjectKind",
+    '"ft" is not a table',
+  );
+  for (const [sql, word] of [
+    ["SET TABLESPACE ts", "SET TABLESPACE"],
+    ["SET (fillfactor = 10)", "SET"],
+    ["RESET (fillfactor)", "RESET"],
+    ["SET LOGGED", "SET LOGGED"],
+    ["SET UNLOGGED", "SET UNLOGGED"],
+    ["CLUSTER ON i", "CLUSTER ON"],
+    ["SET WITHOUT CLUSTER", "SET WITHOUT CLUSTER"],
+    ["REPLICA IDENTITY FULL", "REPLICA IDENTITY"],
+    ["ENABLE ROW LEVEL SECURITY", "ENABLE ROW SECURITY"],
+    ["DISABLE ROW LEVEL SECURITY", "DISABLE ROW SECURITY"],
+    ["FORCE ROW LEVEL SECURITY", "FORCE ROW SECURITY"],
+    ["NO FORCE ROW LEVEL SECURITY", "NO FORCE ROW SECURITY"],
+    ["SET ACCESS METHOD heap", "SET ACCESS METHOD"],
+    ["ALTER COLUMN b SET COMPRESSION pglz", "ALTER COLUMN ... SET COMPRESSION"],
+    ["ENABLE RULE r", "ENABLE RULE"],
+    ["ENABLE ALWAYS RULE r", "ENABLE ALWAYS RULE"],
+    ["ENABLE REPLICA RULE r", "ENABLE REPLICA RULE"],
+    ["DISABLE RULE r", "DISABLE RULE"],
+    ["ALTER CONSTRAINT k NOT ENFORCED", "ALTER CONSTRAINT"],
+    ["OF ty", "OF"],
+    ["NOT OF", "NOT OF"],
+  ] as const) {
+    for (const head of ["ALTER FOREIGN TABLE ft", "ALTER TABLE ft"]) {
+      refused(
+        `${withTable} ${head} ${sql}`,
+        "WrongObjectKind",
+        `ALTER action ${word} cannot be performed on relation "ft". This operation is not supported for foreign tables.`,
+      );
+    }
+  }
+  refused(
+    `${withTable} ALTER TABLE ft ATTACH PARTITION x FOR VALUES IN (1)`,
+    "WrongObjectKind",
+    'ALTER action ATTACH PARTITION cannot be performed on relation "ft"',
+  );
+  // The first refusal in written order wins and nothing applies.
+  refused(
+    `${withTable} ALTER FOREIGN TABLE ft ADD COLUMN c int, SET TABLESPACE ts`,
+    "WrongObjectKind",
+    "SET TABLESPACE",
+  );
+});
+
+test("ALTER FOREIGN TABLE and ALTER TABLE across kinds", () => {
+  const plain = `${withTable} CREATE TABLE t (a int); CREATE VIEW v AS SELECT a FROM t; CREATE SEQUENCE sq;`;
+  for (const name of ["t", "v", "sq"]) {
+    refused(
+      `${plain} ALTER FOREIGN TABLE ${name} ADD COLUMN c int`,
+      "WrongObjectKind",
+      `"${name}" is not a foreign table`,
+    );
+    refused(
+      `${plain} ALTER FOREIGN TABLE IF EXISTS ${name} OPTIONS (ADD o 'x')`,
+      "WrongObjectKind",
+      `"${name}" is not a foreign table`,
+    );
+  }
+  refused(
+    `${plain} ALTER FOREIGN TABLE t RENAME TO t2`,
+    "WrongObjectKind",
+    '"t" is not a foreign table',
+  );
+  refused(
+    `${plain} ALTER TABLE t OPTIONS (ADD o 'x')`,
+    "WrongObjectKind",
+    'ALTER action OPTIONS cannot be performed on relation "t". This operation is not supported for tables.',
+  );
+  refused(
+    `${plain} ALTER TABLE t ALTER COLUMN a OPTIONS (ADD o 'x')`,
+    "WrongObjectKind",
+    'ALTER action ALTER COLUMN ... OPTIONS cannot be performed on relation "t". This operation is not supported for tables.',
+  );
+  refused(
+    `${partitioned} ALTER TABLE p OPTIONS (ADD o 'x')`,
+    "WrongObjectKind",
+    "not supported for partitioned tables",
+  );
+  // ALTER TABLE keeps working on a foreign table for what the engine runs there.
+  const altered = tableOf(
+    `${withTable} ALTER TABLE ft OPTIONS (ADD y '2'), ADD COLUMN c int, ALTER COLUMN a OPTIONS (SET o '9')`,
+  );
+  assert.deepEqual(
+    altered.columns.map((item) => item.name),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(optionsOf(altered.options?.["postgresql:options"]), ["x=1", "y=2"]);
+});
+
+test("ALTER FOREIGN TABLE is read by the other tools of the package", () => {
+  const dependencies = schemaDependencies(
+    parse(
+      `${server} CREATE FOREIGN TABLE ft (a int) SERVER s; ALTER FOREIGN TABLE ft ADD COLUMN b int`,
+    ),
+  );
+  assert.deepEqual(dependencies.needs, []);
+});

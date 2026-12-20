@@ -220,12 +220,9 @@ test("other ALTER and leading verbs keep their generic messages", () => {
       source,
     );
   }
-  // `ALTER FOREIGN` reads wrappers until PGC-07 adds foreign tables.
+  // `ALTER FOREIGN` reads wrappers and tables.
   assert.match(
-    failure(
-      documents as unknown as typeof statements,
-      "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    ),
+    failure(documents as unknown as typeof statements, "ALTER FOREIGN VIEW t RENAME TO q"),
     /Expected ALTER FOREIGN DATA WRAPPER/,
   );
   assert.match(

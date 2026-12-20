@@ -3,6 +3,7 @@ import type { Codec } from "@uncutsql/codec";
 
 import { createAccessMethodRule, dropAccessMethodRule } from "./codecs/access-method.ts";
 import type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
+import { alterForeignTableRule } from "./codecs/alter-foreign-table.ts";
 import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
 import { alterMaterializedViewRule } from "./codecs/alter-materialized-view.ts";
@@ -253,6 +254,8 @@ export interface PostgresqlGrammar {
   readonly alterExtension: Codec<AlterExtension>;
   /** `ALTER FOREIGN DATA WRAPPER name`: its functions, `OPTIONS`, `OWNER TO` and `RENAME TO`. */
   readonly alterForeignDataWrapper: Codec<AlterForeignDataWrapperStatement>;
+  /** `ALTER FOREIGN TABLE`: the `ALTER TABLE` node with `foreign`. */
+  readonly alterForeignTable: Codec<AlterTable>;
   readonly alterLanguage: Codec<AlterLanguage>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
@@ -530,14 +533,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     partitionBound,
     tableConstraint,
   });
+  const foreignColumnDefinition = columnDefinitionRule({
+    columnConstraint,
+    foreign: true,
+    names,
+    typeName: type,
+  });
   const createForeignTable = createForeignTableRule({
     columnConstraint,
-    columnDefinition: columnDefinitionRule({
-      columnConstraint,
-      foreign: true,
-      names,
-      typeName: type,
-    }),
+    columnDefinition: foreignColumnDefinition,
     indexTerm: constraintLexical.indexTerm,
     names,
     partitionBound,
@@ -759,7 +763,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropView = dropViewRule(names);
   const setDefaultExpression = withoutSubqueries(expression, "DEFAULT expressions");
   const alterView = alterViewRule({ names, setDefaultExpression });
-  const alterTable = alterTableRule({
+  const alterTableRules = {
     columnDefinition,
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
@@ -769,6 +773,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
+  };
+  const alterTable = alterTableRule(alterTableRules);
+  const alterForeignTable = alterForeignTableRule({
+    ...alterTableRules,
+    columnDefinition: foreignColumnDefinition,
   });
   const alterTableMoveAll = alterTableMoveAllRule(names);
   const alterFunction = alterFunctionRule({ names, typeName: type });
@@ -797,6 +806,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterEventTrigger,
       alterExtension,
       alterForeignDataWrapper,
+      alterForeignTable,
       alterFunction,
       alterIndex,
       alterLanguage,
@@ -899,6 +909,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterEventTrigger,
     alterExtension,
     alterForeignDataWrapper,
+    alterForeignTable,
     alterLanguage,
     alterMaterializedView,
     alterOperator,

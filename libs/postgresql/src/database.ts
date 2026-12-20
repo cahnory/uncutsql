@@ -72,8 +72,10 @@ import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTableColumnFdwOptions,
   AlterTableMoveAll,
   AlterTablePropertyAction,
+  AlterTableSetOptions,
   AlterTableSetRule,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
@@ -354,6 +356,7 @@ import {
   constraintIndexRefusal,
   constraintNames,
   createdValid,
+  fdwOptionsKind,
   foreignKeyReferences,
   hasOwnIndex,
   isLeadingKind,
@@ -498,10 +501,14 @@ import type {
   WrapperScope,
 } from "./model/foreign-data.ts";
 import {
+  columnOptionList,
   fdwOptionsEntries,
+  foreignActionRefusal,
   foreignElementRefusal,
   foreignTableOptions,
   isForeignTable,
+  optionsOnTableRefusal,
+  tableOptionList,
 } from "./model/foreign-tables.ts";
 import {
   callName,
@@ -772,6 +779,7 @@ import {
   accessMethodOf,
   alteredTableOptions,
   clusterOnOption,
+  foreignOptionsOption,
   movedByAll,
   ofTypeOption,
   partitionByOption,
@@ -1584,6 +1592,10 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ALTER COLUMN ${action.column} SET (…)`;
     case "ResetColumnOptions":
       return `ALTER COLUMN ${action.column} RESET (…)`;
+    case "SetOptions":
+      return "OPTIONS (…)";
+    case "AlterColumnOptions":
+      return `ALTER COLUMN ${action.column} OPTIONS (…)`;
     case "SetPersistence":
       return `SET ${action.persistence}`;
     case "SetAccessMethod":
@@ -6384,6 +6396,8 @@ const replayWalk = (
               | "AddColumn"
               | "AddConstraint"
               | "AddConstraintUsingIndex"
+              | "AlterColumnOptions"
+              | "SetOptions"
               | "SetTriggerState";
           }
       >,
@@ -6489,6 +6503,105 @@ const replayWalk = (
      * persistence change that breaks the rule that permanent tables reference only permanent
      * ones. Returns whether it refused.
      */
+    /**
+     * What PostgreSQL refuses before it runs a statement, for a foreign table or on one (ADR 0073
+     * Decision 9.2): `ALTER FOREIGN TABLE` on another relation, the actions it does not run on a
+     * foreign table, and `OPTIONS` on a table that is not foreign. The first action in written order.
+     */
+    const refusedAsForeign = (statement: AlterTable): boolean => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      const head = `ALTER ${statement.foreign === true ? "FOREIGN " : ""}TABLE ${target.schema}.${target.name}`;
+      if (statement.foreign === true && !isForeignTable(table) && relationKindOf(structure, key)) {
+        report(target, "WrongObjectKind", `${head}: "${target.name}" is not a foreign table`);
+        return true;
+      }
+      if (table === undefined) {
+        return false;
+      }
+      const foreign = isForeignTable(table);
+      for (const action of statement.actions) {
+        const refusal = foreign
+          ? foreignActionRefusal(action, target.name)
+          : action._tag === "SetOptions" || action._tag === "AlterColumnOptions"
+            ? {
+                code: "WrongObjectKind" as const,
+                reason: optionsOnTableRefusal(action, target.name, isPartitioned(table)),
+              }
+            : undefined;
+        if (refusal !== undefined) {
+          refused(target, `${head} ${actionText(action)}`, refusal);
+          return true;
+        }
+      }
+      return false;
+    };
+    /** `OPTIONS` of a foreign table or of one of its columns: `ADD`, `SET` and `DROP` in order. */
+    const alterOptions = (
+      statement: AlterTable,
+      action: AlterTableColumnFdwOptions | AlterTableSetOptions,
+      verb: string,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const current = action._tag === "SetOptions" ? tableOptionList(table) : [];
+      const column =
+        action._tag === "AlterColumnOptions"
+          ? table.columns.find((item) => item.name === action.column)
+          : undefined;
+      if (action._tag === "AlterColumnOptions" && column === undefined) {
+        refused(target, verb, {
+          code: "UndeclaredColumn",
+          column: action.column,
+          missing: missingColumn(key, action.column),
+          reason: `table ${target.schema}.${target.name} does not declare column ${action.column}`,
+        });
+        return;
+      }
+      const applied = applyOptions(
+        action._tag === "SetOptions" ? current : (columnOptionList(column!.constraints) ?? []),
+        action.options,
+      );
+      if ("problem" in applied) {
+        refused(target, verb, {
+          code: applied.problem.code,
+          ...(action._tag === "AlterColumnOptions" ? { column: action.column } : {}),
+          reason: applied.problem.message,
+        });
+        return;
+      }
+      if (action._tag === "SetOptions") {
+        const { [foreignOptionsOption]: _previous, ...rest } = table.options ?? {};
+        relations.set(key, {
+          ...table,
+          options:
+            applied.options.length === 0
+              ? rest
+              : { ...rest, [foreignOptionsOption]: applied.options },
+        });
+        return;
+      }
+      const entries = fdwOptionsEntries(applied.options.length === 0 ? undefined : applied.options);
+      relations.set(key, {
+        ...table,
+        columns: table.columns.map((item) =>
+          item.name === action.column
+            ? {
+                ...item,
+                constraints: [
+                  ...item.constraints.filter((constraint) => constraint.kind !== fdwOptionsKind),
+                  ...entries,
+                ],
+              }
+            : item,
+        ),
+      });
+    };
     const refusedBeforeApplying = (statement: AlterTable): boolean => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -7546,9 +7659,13 @@ const replayWalk = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
-      const verb = `ALTER TABLE ${label} ${actionText(action)}`;
+      const verb = `ALTER ${statement.foreign === true ? "FOREIGN " : ""}TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (action._tag === "SetOptions" || action._tag === "AlterColumnOptions") {
+        alterOptions(statement, action, verb);
         return;
       }
       if (action._tag === "Inherit" || action._tag === "NoInherit") {
@@ -7837,7 +7954,7 @@ const replayWalk = (
       ) {
         return;
       }
-      if (refusedBeforeApplying(statement)) {
+      if (refusedAsForeign(statement) || refusedBeforeApplying(statement)) {
         return;
       }
       const start = diagnostics.length;
