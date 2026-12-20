@@ -1,0 +1,822 @@
+// Characterization of the bounded FIRST MySQL language-service slice (ADR 0036 Decision 6,
+// MYF-02b): total `analyze` on empty and malformed input, AST equality with `dialect.parse`, the
+// source-map node kinds the adapters read (`QualifiedName`, `ReferencedColumns`) with AST values
+// and encoded bytes unchanged, Outline symbols, base-only declarations, foreign-key and view FROM
+// references, surviving managed subjects, and the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE
+// and seeded-externals guards. No completion, name reading, occurrences or unresolved names.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { SourceNode } from "@uncutsql/codec";
+import { definitions, referenceAt } from "@uncutsql/core";
+import type { DatabaseTable, SchemaContext, SourceSpan } from "@uncutsql/core";
+
+import { schema } from "../src/grammar.ts";
+import * as packageRoot from "../src/index.ts";
+import { dialect } from "../src/index.ts";
+import { languageService } from "../src/language-service.ts";
+import { trivia } from "../src/tokens.ts";
+
+const { analyze } = languageService;
+
+/** The offset of the `n`th occurrence (1-based) of `token`. */
+const nth = (source: string, token: string, n = 1) => {
+  let at = -1;
+  for (let count = 0; count < n; count += 1) {
+    at = source.indexOf(token, at + 1);
+    assert.ok(at >= 0, `${token} #${n} in ${source}`);
+  }
+  return at;
+};
+
+const text = (source: string, span: SourceSpan) => source.slice(span.start, span.end);
+
+/** A context whose `externals` is an arbitrary value, to probe the fail-closed refusal. */
+const contextWith = (externals: unknown): SchemaContext => ({
+  documents: [],
+  externals: externals as SchemaContext["externals"],
+});
+
+/** Every source node of a successfully parsed document, depth first. */
+const nodesOf = (source: string): readonly SourceNode[] => {
+  const parsed = Effect.runSync(
+    Effect.result(document(schema, trivia).decodeWithSourceMap(source)),
+  );
+  if (parsed._tag === "Failure") {
+    assert.fail(`does not parse: ${source}`);
+  }
+  const all: SourceNode[] = [];
+  const visit = (node: SourceNode): void => {
+    all.push(node);
+    node.children.forEach(visit);
+  };
+  parsed.success.sourceMap.forEach(visit);
+  return all;
+};
+
+test("the module is unexported from the package root and exposes analyze only", () => {
+  assert.equal("languageService" in packageRoot, false);
+  assert.deepEqual(Object.keys(languageService), ["analyze"]);
+  const analysis = analyze("CREATE TABLE t (a INT);");
+  assert.deepEqual(Object.keys(analysis).sort(), [
+    "ast",
+    "declarations",
+    "diagnostics",
+    "references",
+    "symbols",
+  ]);
+  assert.equal("occurrences" in analysis, false);
+  assert.equal("unresolvedNames" in analysis, false);
+  assert.equal("complete" in languageService, false);
+  assert.equal("name" in languageService, false);
+});
+
+test("a parse failure gives one diagnostic at the failure offset and no AST or graph", () => {
+  const source = "CREATE TABLE t (a INT,, b INT);";
+  const analysis = analyze(source);
+  assert.equal(analysis.diagnostics.length, 1);
+  const [diagnostic] = analysis.diagnostics;
+  assert.equal(diagnostic!.start, source.indexOf(",,") + 1);
+  assert.equal(diagnostic!.end, diagnostic!.start + 1);
+  assert.match(diagnostic!.message, /Expected/);
+  assert.equal(analysis.ast, undefined);
+  assert.deepEqual(analysis.symbols, []);
+  assert.deepEqual(analysis.declarations, []);
+  assert.deepEqual(analysis.references, []);
+  // At end of input the diagnostic is empty, at the offset.
+  const eof = "CREATE TABLE t (";
+  assert.deepEqual(
+    [analyze(eof).diagnostics[0]?.start, analyze(eof).diagnostics[0]?.end],
+    [eof.length, eof.length],
+  );
+  assert.equal(analyze(eof).ast, undefined);
+});
+
+test("empty input and a lone semicolon parse to an empty, total analysis", () => {
+  for (const source of ["", ";", ";;", "  \n -- nothing\n"]) {
+    const analysis = analyze(source);
+    assert.deepEqual(analysis.diagnostics, [], source);
+    assert.deepEqual(analysis.ast, [], source);
+    assert.deepEqual(analysis.symbols, [], source);
+    assert.deepEqual(analysis.declarations, [], source);
+    assert.deepEqual(analysis.references, [], source);
+  }
+});
+
+test("analyze is total over malformed and adversarial input", () => {
+  for (const source of [
+    "CREATE",
+    "CREATE TABLE",
+    "DROP TABLE",
+    "RENAME TABLE a TO",
+    "CREATE TABLE t (a INT",
+    "CREATE VIEW v AS",
+    "DECLARE EXTERNAL TABLE",
+    "ALTER TABLE t",
+    "¨\u0000",
+    "CREATE TABLE t (a INT); garbage",
+  ]) {
+    const analysis = analyze(source);
+    assert.equal(typeof analysis.diagnostics[0]?.message, "string", source);
+    assert.ok(analysis.diagnostics.length >= 1, source);
+  }
+});
+
+test("success returns the AST deep-equal to dialect.parse", () => {
+  const source =
+    "CREATE DATABASE db;\nCREATE TABLE db.t (a INT);\nCREATE VIEW v AS SELECT t.a AS a FROM db.t AS t;";
+  assert.deepEqual(analyze(source).ast, Effect.runSync(dialect.parse(source)));
+});
+
+test("decodeTableName emits one QualifiedName node over the name tokens", () => {
+  const source = "CREATE TABLE db.child (a INT);";
+  const nodes = nodesOf(source);
+  const qualified = nodes.filter((node) => node.kind === "QualifiedName");
+  assert.equal(qualified.length, 1);
+  assert.equal(text(source, qualified[0]!), "db.child");
+  assert.deepEqual(
+    qualified[0]!.children.map((child) => [child.kind, text(source, child)]),
+    [
+      ["Identifier", "db"],
+      ["Identifier", "child"],
+    ],
+  );
+  // An unqualified name is one QualifiedName around one Identifier.
+  const plain = nodesOf("CREATE TABLE t (a INT);").filter((node) => node.kind === "QualifiedName");
+  assert.equal(plain.length, 1);
+  assert.deepEqual(
+    plain[0]!.children.map((child) => [child.kind, text("CREATE TABLE t (a INT);", child)]),
+    [["Identifier", "t"]],
+  );
+});
+
+test("a reserved word after the dot and doubled backticks read as one name", () => {
+  const reserved = "CREATE TABLE db.select (a INT);";
+  const qualified = nodesOf(reserved).filter((node) => node.kind === "QualifiedName");
+  assert.equal(qualified.length, 1);
+  assert.equal(text(reserved, qualified[0]!), "db.select");
+  assert.deepEqual(
+    qualified[0]!.children.map((child) => text(reserved, child)),
+    ["db", "select"],
+  );
+  const doubled = "CREATE TABLE `a``b` (x INT);";
+  const quoted = nodesOf(doubled).filter((node) => node.kind === "QualifiedName");
+  assert.equal(quoted.length, 1);
+  assert.equal(text(doubled, quoted[0]!), "`a``b`");
+  assert.equal(quoted[0]!.children.length, 1);
+  assert.equal(text(doubled, quoted[0]!.children[0]!), "`a``b`");
+  // The AST value is the decoded name, unchanged by the wrap.
+  assert.deepEqual(Effect.runSync(dialect.parse(doubled))[0], {
+    _tag: "CreateTable",
+    elements: [{ _tag: "ColumnDefinition", attributes: [], name: "x", type: { name: "int" } }],
+    ifNotExists: false,
+    name: "a`b",
+    options: [],
+  });
+});
+
+test("only the FK referenced list is wrapped as ReferencedColumns", () => {
+  const source = "CREATE TABLE c (a INT, FOREIGN KEY (a) REFERENCES db.p (id, id2));";
+  const nodes = nodesOf(source);
+  const kinds = new Set(nodes.map((node) => node.kind));
+  assert.ok(kinds.has("QualifiedName"));
+  assert.ok(kinds.has("ReferencedColumns"));
+  // No ReferencesClause, ConstraintColumns, key-part or expression wrapper nodes in this slice.
+  assert.equal(kinds.has("ReferencesClause"), false);
+  assert.equal(kinds.has("ConstraintColumns"), false);
+  const referenced = nodes.filter((node) => node.kind === "ReferencedColumns");
+  assert.equal(referenced.length, 1);
+  assert.equal(text(source, referenced[0]!), "(id, id2)");
+  assert.deepEqual(
+    referenced[0]!.children.map((child) => [child.kind, text(source, child)]),
+    [
+      ["Identifier", "id"],
+      ["Identifier", "id2"],
+    ],
+  );
+  // The FOREIGN KEY's own column list stays bare: a direct Identifier of the TableElement.
+  const element = nodes.find(
+    (node) => node.kind === "TableElement" && text(source, node).includes("FOREIGN KEY"),
+  )!;
+  assert.deepEqual(
+    element.children.map((child) => [child.kind, text(source, child)]),
+    [
+      ["Identifier", "a"],
+      ["QualifiedName", "db.p"],
+      ["ReferencedColumns", "(id, id2)"],
+    ],
+  );
+});
+
+test("the query FROM wraps [db.]table as QualifiedName, excluding the alias", () => {
+  const source = "CREATE VIEW v AS SELECT x.a AS a FROM db.t1 AS x JOIN t2 y ON x.a = y.a;";
+  const nodes = nodesOf(source);
+  const tables = nodes.filter((node) => node.kind === "TableReference");
+  assert.equal(tables.length, 2);
+  assert.deepEqual(
+    tables[0]!.children.map((child) => [child.kind, text(source, child)]),
+    [
+      ["QualifiedName", "db.t1"],
+      ["Identifier", "x"],
+    ],
+  );
+  assert.deepEqual(
+    tables[1]!.children.map((child) => [child.kind, text(source, child)]),
+    [
+      ["QualifiedName", "t2"],
+      ["Identifier", "y"],
+    ],
+  );
+  // The alias is outside the QualifiedName span.
+  const first = tables[0]!.children[0]!;
+  assert.equal(text(source, first), "db.t1");
+  assert.equal(source[first.end], " ");
+});
+
+test("the source-map wraps change no AST value and no encoded byte", () => {
+  const cases: [string, string][] = [
+    [
+      "CREATE TABLE db.child (id INT PRIMARY KEY, parent_id INT, CONSTRAINT fk FOREIGN KEY (parent_id) REFERENCES db.parent (id) ON DELETE CASCADE);",
+      "CREATE TABLE db.child (\n  id INT PRIMARY KEY,\n  parent_id INT,\n  CONSTRAINT fk FOREIGN KEY (parent_id) REFERENCES db.parent (id) ON DELETE CASCADE\n);",
+    ],
+    [
+      "CREATE VIEW v (a, b) AS SELECT x.id AS a, y.id AS b FROM db.t1 AS x JOIN t2 y ON x.id = y.id UNION SELECT 1 AS a, 2 AS b;",
+      "CREATE VIEW v (a, b) AS SELECT x.id AS a, y.id AS b FROM db.t1 AS x JOIN t2 AS y ON x.id = y.id UNION SELECT 1 AS a, 2 AS b;",
+    ],
+    ["RENAME TABLE a TO b, c TO d;", "RENAME TABLE a TO b, c TO d;"],
+    ["CREATE INDEX idx ON db.t (a, (b + 1));", "CREATE INDEX idx ON db.t (a, (b + 1));"],
+    [
+      "DECLARE EXTERNAL TABLE db.ext (id INT PRIMARY KEY, PRIMARY KEY (id));",
+      "DECLARE EXTERNAL TABLE db.ext (\n  id INT PRIMARY KEY,\n  PRIMARY KEY (id)\n);",
+    ],
+  ];
+  for (const [source, formatted] of cases) {
+    const ast = Effect.runSync(dialect.parse(source));
+    // The source-mapped read gives the same value as the dialect's own parse.
+    const mapped = Effect.runSync(
+      Effect.result(document(schema, trivia).decodeWithSourceMap(source)),
+    );
+    if (mapped._tag === "Failure") {
+      assert.fail(`does not parse: ${source}`);
+    }
+    assert.deepEqual(mapped.success.value, ast, source);
+    // The encoded bytes are unchanged, and reparse to the same AST.
+    assert.equal(Effect.runSync(dialect.format(ast)), formatted, source);
+    assert.deepEqual(Effect.runSync(dialect.parse(formatted)), ast, source);
+  }
+});
+
+test("the Outline lists namespace, table, index and view symbols with column children", () => {
+  const source = [
+    "CREATE DATABASE IF NOT EXISTS db;",
+    "CREATE TABLE db.t (id INT PRIMARY KEY, name TEXT);",
+    "CREATE INDEX i ON db.t (name);",
+    "CREATE VIEW db.v (a, b) AS SELECT id AS a, name AS b FROM db.t;",
+  ].join("\n");
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => ({
+      children: symbol.children.map((child) => ({
+        kind: child.kind,
+        name: child.name,
+        range: text(source, child.range),
+        selection: text(source, child.selection),
+      })),
+      kind: symbol.kind,
+      name: symbol.name,
+      range: text(source, symbol.range),
+      selection: text(source, symbol.selection),
+    })),
+    [
+      {
+        children: [],
+        kind: "namespace",
+        name: "db",
+        range: "CREATE DATABASE IF NOT EXISTS db;",
+        selection: "db",
+      },
+      {
+        children: [
+          { kind: "column", name: "id", range: "id INT PRIMARY KEY", selection: "id" },
+          { kind: "column", name: "name", range: " name TEXT", selection: "name" },
+        ],
+        kind: "table",
+        name: "t",
+        range: "CREATE TABLE db.t (id INT PRIMARY KEY, name TEXT);",
+        selection: "t",
+      },
+      {
+        children: [],
+        kind: "index",
+        name: "i",
+        range: "CREATE INDEX i ON db.t (name);",
+        selection: "i",
+      },
+      {
+        children: [
+          { kind: "column", name: "a", range: "a", selection: "a" },
+          { kind: "column", name: "b", range: "b", selection: "b" },
+        ],
+        kind: "view",
+        name: "v",
+        range: "CREATE VIEW db.v (a, b) AS SELECT id AS a, name AS b FROM db.t;",
+        selection: "v",
+      },
+    ],
+  );
+});
+
+test("constraints and indexes of a CREATE TABLE declare and outline nothing", () => {
+  const source =
+    "CREATE TABLE t (a INT CHECK (a > 0), b INT, UNIQUE KEY uq (b), PRIMARY KEY (a), INDEX ix (b));";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.children.map((c) => c.name),
+    ]),
+    [["table", "t", ["a", "b"]]],
+  );
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => text(source, declaration.selection)),
+    ["t", "a", "b"],
+  );
+  assert.deepEqual(analysis.references, []);
+});
+
+test("declarations layer only key, selection and a surviving subject", () => {
+  const source = "CREATE TABLE db.t (a INT);";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => ({
+      fields: Object.keys(declaration).sort(),
+      key: declaration.key,
+      selection: text(source, declaration.selection),
+      subject: declaration.subject,
+    })),
+    [
+      {
+        fields: ["key", "selection", "subject"],
+        key: '[null,"db","t"]',
+        selection: "t",
+        subject: { table: { name: "t", schema: "db" } },
+      },
+      {
+        fields: ["key", "selection", "subject"],
+        key: '[null,"db","t","a"]',
+        selection: "a",
+        subject: { column: { key: "a", table: { name: "t", schema: "db" } } },
+      },
+    ],
+  );
+});
+
+test("an unqualified FK parent inherits the child table's database", () => {
+  const source = "CREATE TABLE db.child (x INT, FOREIGN KEY (x) REFERENCES parent (id));";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.references.map((reference) => ({
+      key: reference.key,
+      selection: reference.selection && text(source, reference.selection),
+      span: text(source, reference),
+    })),
+    [
+      { key: '[null,"db","parent"]', selection: "parent", span: "parent" },
+      { key: '[null,"db","parent","id"]', selection: undefined, span: "id" },
+    ],
+  );
+});
+
+test("a qualified FK parent reference spans the whole name, selecting the final token", () => {
+  const source = "CREATE TABLE child (x INT, FOREIGN KEY (x) REFERENCES db.parent (id));";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.references.map((reference) => ({
+      key: reference.key,
+      selection: reference.selection && text(source, reference.selection),
+      span: text(source, reference),
+    })),
+    [
+      { key: '[null,"db","parent"]', selection: "parent", span: "db.parent" },
+      { key: '[null,"db","parent","id"]', selection: undefined, span: "id" },
+    ],
+  );
+});
+
+test("FK references navigate to the declarations of the parent and its columns", () => {
+  const target = "CREATE TABLE parent (id INT);";
+  const source = `${target} CREATE TABLE child (parent_id INT, FOREIGN KEY (parent_id) REFERENCES parent (id));`;
+  const analysis = analyze(source);
+  const parent = referenceAt(analysis, source.indexOf("REFERENCES parent") + "REFERENCES ".length);
+  assert.ok(parent);
+  assert.deepEqual(
+    definitions(parent, analysis).map((span) => text(source, span)),
+    ["parent"],
+  );
+  const column = referenceAt(analysis, source.indexOf("parent (id)") + "parent (".length);
+  assert.ok(column);
+  assert.deepEqual(
+    definitions(column, analysis).map((span) => text(source, span)),
+    ["id"],
+  );
+});
+
+test("view FROM references cross joins and compound bodies, in source order", () => {
+  const source =
+    "CREATE TABLE db.t1 (id INT, a INT); CREATE TABLE t2 (id INT, a INT); CREATE TABLE t3 (a INT); CREATE VIEW v AS SELECT t1.a AS a FROM db.t1 AS t1 JOIN t2 ON t1.id = t2.id UNION SELECT t3.a AS a FROM t3;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(
+    analysis.references.map((reference) => ({
+      key: reference.key,
+      selection: reference.selection && text(source, reference.selection),
+      span: text(source, reference),
+    })),
+    [
+      { key: '[null,"db","t1"]', selection: "t1", span: "db.t1" },
+      { key: '[null,null,"t2"]', selection: "t2", span: "t2" },
+      { key: '[null,null,"t3"]', selection: "t3", span: "t3" },
+    ],
+  );
+  // The view declares a base-only relation: key and selection, no subject (bounded slice).
+  const view = analysis.declarations.find((declaration) => declaration.key === '[null,null,"v"]')!;
+  assert.deepEqual(Object.keys(view).sort(), ["key", "selection"]);
+  assert.equal(text(source, view.selection), "v");
+});
+
+test("an unqualified view FROM stays in the connection database, even for a qualified view", () => {
+  const source = "CREATE VIEW db.v AS SELECT t.a AS a FROM t;";
+  const analysis = analyze(source);
+  assert.deepEqual(
+    analysis.references.map((reference) => [reference.key, text(source, reference)]),
+    [['[null,null,"t"]', "t"]],
+  );
+  // The view itself declares a base-only relation in its own database.
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => [
+      declaration.key,
+      text(source, declaration.selection),
+    ]),
+    [['[null,"db","v"]', "v"]],
+  );
+});
+
+test("references navigate through reserved words after the dot and doubled backticks", () => {
+  const source =
+    "CREATE TABLE db.select (a INT); CREATE TABLE `a``b` (x INT, FOREIGN KEY (x) REFERENCES db.select (a));";
+  const analysis = analyze(source);
+  const parent = referenceAt(
+    analysis,
+    source.indexOf("REFERENCES db.select") + "REFERENCES ".length,
+  );
+  assert.ok(parent);
+  assert.equal(parent.key, '[null,"db","select"]');
+  assert.deepEqual(
+    definitions(parent, analysis).map((span) => text(source, span)),
+    ["select"],
+  );
+  assert.equal(text(source, parent), "db.select");
+  assert.equal(text(source, parent.selection!), "select");
+  const quotedSource = "CREATE TABLE `a``b` (x INT); CREATE VIEW v AS SELECT x FROM `a``b`;";
+  const quoted = analyze(quotedSource);
+  const reference = referenceAt(quoted, quotedSource.indexOf("FROM `a``b`") + "FROM ".length);
+  assert.ok(reference);
+  assert.equal(reference.key, '[null,null,"a`b"]');
+  assert.deepEqual(
+    definitions(reference, quoted).map((span) => text(quotedSource, span)),
+    ["`a``b`"],
+  );
+});
+
+test("relation case variants do not navigate; column references fold ASCII only", () => {
+  const cased =
+    "CREATE TABLE Foo (a INT); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES foo (a));";
+  const analysis = analyze(cased);
+  // Replay refuses the case-variant reference (CaseMismatch, shown), so its statement converts
+  // nothing: no reference is emitted, and nothing navigates from `foo` to the exactly-spelled
+  // declaration, which keeps its exact-spelling key.
+  assert.match(analysis.diagnostics[0]!.message, /spellings differ/);
+  assert.equal(referenceAt(analysis, nth(cased, "foo")), undefined);
+  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => declaration.key),
+    ['[null,null,"Foo"]', '[null,null,"Foo","a"]'],
+  );
+
+  const folded =
+    "CREATE TABLE p (Id INT); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (ID));";
+  const foldedAnalysis = analyze(folded);
+  const column = referenceAt(foldedAnalysis, nth(folded, "ID"));
+  assert.ok(column);
+  assert.equal(column.key, '[null,null,"p","id"]');
+  assert.deepEqual(
+    definitions(column, foldedAnalysis).map((span) => text(folded, span)),
+    ["Id"],
+  );
+});
+
+test("subjects survive only for managed objects that reach the end of the document", () => {
+  const surviving = analyze("CREATE TABLE t (a INT);");
+  assert.deepEqual(
+    surviving.declarations.map((declaration) => declaration.subject),
+    [{ table: { name: "t" } }, { column: { key: "a", table: { name: "t" } } }],
+  );
+  // Dropped: ended lifetimes keep suffixed keys and no subject.
+  const dropped = analyze("CREATE TABLE t (a INT); DROP TABLE t;");
+  assert.deepEqual(
+    dropped.declarations.map((declaration) => declaration.subject),
+    [undefined, undefined],
+  );
+  assert.ok(dropped.declarations.every((declaration) => declaration.key.includes("#")));
+  // Renamed: the old name ends; the columns and the destination keep the final identity.
+  const renamed = analyze("CREATE TABLE a (x INT); RENAME TABLE a TO b;");
+  assert.deepEqual(
+    renamed.declarations.map((declaration) => [declaration.key, declaration.subject]),
+    [
+      [renamed.declarations[0]!.key, undefined],
+      ['[null,null,"b","x"]', { column: { key: "x", table: { name: "b" } } }],
+      ['[null,null,"b"]', { table: { name: "b" } }],
+    ],
+  );
+  assert.ok(renamed.declarations[0]!.key.startsWith('[null,null,"a"]#'));
+  // Refused: a statement replay refuses converts nothing at all — no declarations, hence no
+  // subjects — while its neighbors still convert.
+  const refusedSource = "CREATE TABLE t (a INT, a INT); CREATE TABLE u (b INT);";
+  const refused = analyze(refusedSource);
+  assert.deepEqual(
+    refused.declarations.map((declaration) => [
+      text(refusedSource, declaration.selection),
+      declaration.subject !== undefined,
+    ]),
+    [
+      ["u", true],
+      ["b", true],
+    ],
+  );
+});
+
+test("any ALTER TABLE closes the graph but retains AST, diagnostics and Outline symbols", () => {
+  const source = "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT; CREATE INDEX i ON t (a);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.declarations, []);
+  assert.deepEqual(analysis.references, []);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.children.map((c) => c.name),
+    ]),
+    [
+      ["table", "t", ["a"]],
+      ["index", "i", []],
+    ],
+  );
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(analysis.ast, Effect.runSync(dialect.parse(source)));
+  // A refused ALTER still shows its replay diagnostic, with the graph closed.
+  const refused = analyze("ALTER TABLE t ADD COLUMN b INT; CREATE TABLE t (a INT);");
+  assert.deepEqual(
+    refused.diagnostics.map((diagnostic) =>
+      text("ALTER TABLE t ADD COLUMN b INT; CREATE TABLE t (a INT);", diagnostic),
+    ),
+    ["ALTER TABLE t ADD COLUMN b INT;"],
+  );
+  assert.deepEqual(refused.declarations, []);
+  assert.deepEqual(refused.references, []);
+});
+
+test("DECLARE EXTERNAL TABLE declares, references and outlines nothing, and forward externals bind nothing", () => {
+  const alone = analyze("DECLARE EXTERNAL TABLE db.ext (id INT PRIMARY KEY);");
+  assert.deepEqual(alone.diagnostics, []);
+  assert.deepEqual(alone.symbols, []);
+  assert.deepEqual(alone.declarations, []);
+  assert.deepEqual(alone.references, []);
+  // A mixed document keeps its managed graph, but a forward exact external binds nothing: the FK
+  // parent reference and its column uses are dropped together, and so is the view FROM reference.
+  const source =
+    "DECLARE EXTERNAL TABLE db.ext (id INT PRIMARY KEY); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES db.ext (id)); CREATE VIEW v AS SELECT e.id AS a FROM db.ext AS e;";
+  const mixed = analyze(source);
+  assert.deepEqual(mixed.diagnostics, []);
+  assert.deepEqual(
+    mixed.symbols.map((symbol) => [symbol.kind, symbol.name]),
+    [
+      ["table", "c"],
+      ["view", "v"],
+    ],
+  );
+  assert.deepEqual(
+    mixed.declarations.map((declaration) => [declaration.key, declaration.subject !== undefined]),
+    [
+      ['[null,null,"c"]', true],
+      ['[null,null,"c","x"]', true],
+      ['[null,null,"v"]', false],
+    ],
+  );
+  assert.deepEqual(mixed.references, []);
+});
+
+test("managed lifetimes take precedence over external declarations of the same written key", () => {
+  // External first, managed second: resolution finds the managed lifetime at the reference
+  // statement, so the reference keeps its managed key and navigates to the managed declaration.
+  const second =
+    "DECLARE EXTERNAL TABLE db.t (a INT); CREATE TABLE db.t (a INT); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES db.t (a));";
+  const secondAnalysis = analyze(second);
+  assert.deepEqual(secondAnalysis.diagnostics, []);
+  const parent = referenceAt(
+    secondAnalysis,
+    second.indexOf("REFERENCES db.t") + "REFERENCES ".length,
+  );
+  assert.ok(parent);
+  assert.equal(parent.key, '[null,"db","t"]');
+  const [definition] = definitions(parent, secondAnalysis);
+  assert.equal(text(second, definition!), "t");
+  // The definition is the managed CREATE's declaration, not the external declaration (which
+  // emits nothing).
+  assert.ok(definition!.start > second.indexOf("CREATE TABLE db.t"));
+  // The FK column uses stay grouped with their parent: kept with the managed parent, resolving
+  // through its declared column lifetimes.
+  const column = referenceAt(secondAnalysis, second.indexOf("db.t (a)") + "db.t (".length);
+  assert.ok(column);
+  assert.equal(column.key, '[null,"db","t","a"]');
+  assert.deepEqual(
+    definitions(column, secondAnalysis).map((span) => text(second, span)),
+    ["a"],
+  );
+
+  // Managed drop + later external: a reference made while the managed lifetime ran keeps its
+  // finalized managed key and navigates to the managed declaration, even though an external
+  // declaration later reuses the written key.
+  const dropped =
+    "CREATE TABLE db.t (a INT); CREATE VIEW v AS SELECT db.t.a AS a FROM db.t; DROP TABLE db.t; DECLARE EXTERNAL TABLE db.t (a INT); CREATE VIEW w AS SELECT db.t.a AS a FROM db.t;";
+  const droppedAnalysis = analyze(dropped);
+  assert.deepEqual(droppedAnalysis.diagnostics, []);
+  const surviving = droppedAnalysis.references.filter(
+    (reference) => text(dropped, reference) === "db.t",
+  );
+  assert.equal(surviving.length, 1);
+  const before = surviving[0]!;
+  assert.ok(before.key.startsWith('[null,"db","t"]#'), before.key);
+  const [beforeDefinition] = definitions(before, droppedAnalysis);
+  assert.equal(text(dropped, beforeDefinition!), "t");
+  assert.ok(beforeDefinition!.start < dropped.indexOf("DROP TABLE"));
+  // A reference after the drop finds no managed lifetime, and the written exact key is
+  // external-declared, so it is dropped.
+  const afterOffset = dropped.indexOf("FROM db.t", dropped.indexOf("DECLARE EXTERNAL"));
+  assert.equal(referenceAt(droppedAnalysis, afterOffset + "FROM ".length), undefined);
+
+  // Case control: a case variant of an external name is refused by replay (CaseMismatch, shown)
+  // and never navigates to the external declaration, which emits nothing.
+  const cased =
+    "DECLARE EXTERNAL TABLE db.Ext (id INT PRIMARY KEY); CREATE VIEW v AS SELECT e.id AS a FROM db.ext AS e;";
+  const casedAnalysis = analyze(cased);
+  assert.match(casedAnalysis.diagnostics[0]!.message, /spellings differ only by case/);
+  assert.equal(referenceAt(casedAnalysis, cased.indexOf("db.ext")), undefined);
+  assert.deepEqual(casedAnalysis.references, []);
+  assert.deepEqual(casedAnalysis.declarations, []);
+});
+
+test("a refused duplicate CREATE declares nothing and its columns do not resolve later", () => {
+  const source =
+    "CREATE TABLE t (a INT); CREATE TABLE t (b INT); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES t (b));";
+  const analysis = analyze(source);
+  // The duplicate CREATE is refused and shown...
+  assert.deepEqual(
+    analysis.diagnostics.map((diagnostic) => text(source, diagnostic)),
+    ["CREATE TABLE t (b INT);"],
+  );
+  // ...but keeps its independent Outline symbol.
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [
+      symbol.kind,
+      symbol.name,
+      symbol.children.map((c) => c.name),
+    ]),
+    [
+      ["table", "t", ["a"]],
+      ["table", "t", ["b"]],
+      ["table", "c", ["x"]],
+    ],
+  );
+  // It declares nothing: no column b exists on the earlier relation.
+  assert.deepEqual(
+    analysis.declarations.map((declaration) => text(source, declaration.selection)),
+    ["t", "a", "c", "x"],
+  );
+  // The later FK column reference to the refused column resolves to no declaration...
+  const column = referenceAt(analysis, source.indexOf("t (b)") + "t (".length);
+  assert.ok(column);
+  assert.deepEqual(definitions(column, analysis), []);
+  // ...while the parent reference still resolves to the earlier table.
+  const parent = referenceAt(analysis, source.indexOf("REFERENCES t") + "REFERENCES ".length);
+  assert.ok(parent);
+  assert.deepEqual(
+    definitions(parent, analysis).map((span) => text(source, span)),
+    ["t"],
+  );
+});
+
+test("semantically empty context externals are omitted; nonempty or malformed ones are refused", () => {
+  const source = "CREATE TABLE t (a INT);";
+  const normal = analyze(source);
+  // Core reads absent and empty as the same value: absent, {} and all-empty known collections
+  // are omitted, not a refusal, and analyze normally.
+  for (const externals of [
+    undefined,
+    {},
+    { tables: [] },
+    { enums: [], extensions: [], functions: [], tables: [] },
+  ]) {
+    assert.deepEqual(
+      analyze(source, { documents: [], externals }),
+      normal,
+      JSON.stringify(externals),
+    );
+  }
+  // A complete current DatabaseTable shape seeds a nonempty external and is refused, as are
+  // malformed and unsupported shapes.
+  const table = {
+    columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
+    constraints: [],
+    identity: { name: "ext", schema: "db" },
+    name: "ext",
+    options: {},
+  } satisfies DatabaseTable;
+  for (const externals of [{ tables: [table] }, { tables: "malformed" }, { unknown: [] }, []]) {
+    const analysis = analyze(source, contextWith(externals));
+    assert.equal(analysis.diagnostics.length, 1, JSON.stringify(externals));
+    assert.match(analysis.diagnostics[0]!.message, /[Ee]xternals.*not supported/);
+    assert.deepEqual([analysis.diagnostics[0]!.start, analysis.diagnostics[0]!.end], [0, 1]);
+    assert.equal(analysis.ast, undefined);
+    assert.deepEqual(analysis.declarations, []);
+    assert.deepEqual(analysis.references, []);
+    assert.deepEqual(analysis.symbols, []);
+  }
+});
+
+test("the externals refusal fails closed on non-plain objects, hidden keys and array extras", () => {
+  const source = "CREATE TABLE t (a INT);";
+  // Object.entries sees none of these: non-plain objects and non-enumerable or symbol keys look
+  // empty to it. The refusal must see them all and fail closed.
+  const shapes: [string, unknown][] = [
+    ["Map", new Map()],
+    ["Date", new Date(0)],
+    ["Set", new Set()],
+    ["RegExp", /x/],
+    ["a custom prototype", Object.assign(Object.create({}), { tables: [] })],
+    [
+      "a non-enumerable known property",
+      Object.defineProperty({}, "tables", { enumerable: false, value: [] }),
+    ],
+    [
+      "a non-enumerable unknown property",
+      Object.defineProperty({}, "secret", { enumerable: false, value: 1 }),
+    ],
+    ["a symbol key", { [Symbol("tables")]: [] }],
+    [
+      "an accessor",
+      {
+        get tables() {
+          return [];
+        },
+      },
+    ],
+    ["an array with an extra own property", { tables: Object.assign([], { extra: true }) }],
+    ["an array with an extra symbol", { tables: Object.assign([], { [Symbol("x")]: 1 }) }],
+  ];
+  for (const [label, externals] of shapes) {
+    const analysis = analyze(source, contextWith(externals));
+    assert.equal(analysis.diagnostics.length, 1, label);
+    assert.match(analysis.diagnostics[0]!.message, /[Ee]xternals.*not supported/, label);
+    assert.deepEqual([analysis.diagnostics[0]!.start, analysis.diagnostics[0]!.end], [0, 1], label);
+    assert.equal(analysis.ast, undefined, label);
+    assert.deepEqual(analysis.declarations, [], label);
+    assert.deepEqual(analysis.references, [], label);
+    assert.deepEqual(analysis.symbols, [], label);
+  }
+  // A null-prototype plain record whose known collections are genuinely empty is still omitted
+  // and analyzes normally, as {} does.
+  const nullPrototype = Object.assign(Object.create(null), { tables: [] });
+  assert.deepEqual(analyze(source, contextWith(nullPrototype)), analyze(source));
+});
+
+test("replay diagnostics show at their statement; absences another document may declare are suppressed", () => {
+  const shown = analyze("CREATE TABLE t (a INT, a INT);");
+  assert.deepEqual(
+    shown.diagnostics.map((diagnostic) => text("CREATE TABLE t (a INT, a INT);", diagnostic)),
+    ["CREATE TABLE t (a INT, a INT);"],
+  );
+  assert.match(shown.diagnostics[0]!.message, /Duplicate column/);
+  for (const source of [
+    "DROP TABLE missing;",
+    "ALTER TABLE missing ADD COLUMN b INT;",
+    "CREATE INDEX i ON missing (a);",
+    "CREATE VIEW v AS SELECT m.a AS a FROM missing AS m;",
+  ]) {
+    assert.deepEqual(analyze(source).diagnostics, [], source);
+  }
+});

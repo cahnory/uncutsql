@@ -1,0 +1,613 @@
+// The bounded FIRST MySQL language-service slice (ADR 0036 Decision 6, MYF-02b): `analyze` only —
+// parse and replay diagnostics, Outline symbols, base declarations and the foreign-key and view
+// FROM references, built on the core LanguageService frames and the script lifetimes and
+// diagnostics adapters. Declarations layer only `key`, `selection` and a surviving managed
+// `subject`: no kind, text, qualifiedText, scope or nameKey, and no completion, name reading,
+// occurrences or unresolved names. FAIL CLOSED for unsupported graph shapes: any ALTER TABLE
+// closes the whole graph, a DECLARE EXTERNAL TABLE binds nothing, and seeded context externals
+// are refused outright. Deliberately not exported from the package root.
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import type { SourceNode } from "@uncutsql/codec";
+import type {
+  LanguageService,
+  SchemaAnalysis,
+  SchemaContext,
+  SchemaDeclaration,
+  SchemaDiagnostic,
+  SchemaReference,
+  SchemaSymbol,
+  SemanticSubject,
+  SourceSpan,
+} from "@uncutsql/core";
+import { followingDiagnostics, SchemaDiffError } from "@uncutsql/core";
+
+import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
+import type { CreateView } from "./codecs/create-view.ts";
+import type { Statement } from "./codecs/schema.ts";
+import { toDatabaseSchema } from "./database.ts";
+import { combineDocuments } from "./documents.ts";
+import { schema } from "./grammar.ts";
+import { relationIdentity } from "./model/identity.ts";
+import { foldKey } from "./model/names.ts";
+import { queryRelations } from "./model/views.ts";
+import { scriptDiagnostics } from "./script-diagnostics.ts";
+import { lifetimes, relationKey } from "./script-lifetimes.ts";
+import type { Key, Relation } from "./script-lifetimes.ts";
+import { trivia } from "./tokens.ts";
+
+type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
+
+/** Built once at module load from the default grammar, as the dialect's own document parser. */
+const parser = document(schema, trivia);
+
+const parse = (source: string) => Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+
+const parsedOf = (source: string) => {
+  const parsed = parse(source);
+  return parsed._tag === "Success" ? parsed.success : undefined;
+};
+
+/** The span of a node or span-shaped value. */
+const span = ({ end, start }: { end: number; start: number }): SourceSpan => ({ end, start });
+
+function* descendants(node: SourceNode, kind: string): Generator<SourceNode> {
+  for (const child of node.children) {
+    if (child.kind === kind) {
+      yield child;
+    } else {
+      yield* descendants(child, kind);
+    }
+  }
+}
+
+/** The first descendant of `kind` under `node`; the codecs emit exactly one where this is read. */
+const descendant = (node: SourceNode, kind: string): SourceNode => [...descendants(node, kind)][0]!;
+
+/** The direct `Identifier` children of a node, in order. */
+const identifiers = (node: SourceNode): readonly SourceNode[] =>
+  node.children.filter((child) => child.kind === "Identifier");
+
+/** The statement's own node inside the document wrapper that holds the terminating `;`. */
+const own = (outer: SourceNode): SourceNode =>
+  outer.children.find((child) => child.kind === outer.kind) ?? outer;
+
+/** The final name token of a `QualifiedName` node: the selection of a relation name or reference. */
+const finalToken = (node: SourceNode): SourceNode => identifiers(node).at(-1)!;
+
+/** A declaration before its key is known. This slice layers only `key`, `selection` and `subject`. */
+interface Declared {
+  /** The statement that ended the lifetime; read once the walk is over. */
+  readonly endedAt: () => number | undefined;
+  readonly key: Key;
+  readonly selection: SourceSpan;
+  /** The identity `toDatabaseSchema` gives the object, under its final name; managed tables only. */
+  readonly subject?: () => SemanticSubject;
+}
+
+/** A reference before its key is known. */
+type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
+
+/**
+ * The analysis of one document. The graph — declarations, references, subjects — is built on the
+ * script lifetimes, so keys are read after the whole document is walked. FAIL CLOSED: any ALTER
+ * TABLE closes the graph (the AST, replay diagnostics and independent managed Outline symbols are
+ * retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
+ */
+const walk = (
+  source: string,
+  parsed: ReturnType<typeof parse>,
+  combinedFailed: ReadonlySet<number> | undefined,
+): SchemaAnalysis<readonly Statement[]> => {
+  const declared: Declared[] = [];
+  const diagnostics: SchemaDiagnostic[] = [];
+  const references: Use[] = [];
+  const symbols: SchemaSymbol[] = [];
+
+  if (parsed._tag === "Failure") {
+    const { message, offset } = parsed.failure;
+    diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
+    return { declarations: [], diagnostics, references: [], symbols: [] };
+  }
+  const statements = parsed.success.value;
+  const sourceMap = parsed.success.sourceMap;
+  const { failed: localFailed, shown } = scriptDiagnostics(statements);
+  // Mode selection, matching the diagnostics mode: when a combined replay ran, its
+  // current-document failure set ALONE gates mutations — a statement the combined replay applies
+  // converts even when the local replay refuses it, and one it refuses converts nothing even when
+  // the local replay applies it. The local failures gate only in no-context or parse-fallback
+  // mode, where the local shown diagnostics are the ones kept.
+  const failed: ReadonlySet<number> = combinedFailed ?? localFailed;
+  for (const [index, found] of shown) {
+    const node = sourceMap[index]!;
+    diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
+  }
+
+  // FAIL CLOSED for unsupported graph shapes. ALTER TABLE graph analysis is deferred to a later
+  // slice, so any ALTER TABLE closes the whole graph: an accepted boundary of this FIRST slice,
+  // not a per-relation analysis.
+  const graphClosed = statements.some((statement) => statement._tag === "AlterTable");
+  /** The exact written relation keys a DECLARE EXTERNAL TABLE declares. */
+  const externalKeys = new Set(
+    statements.flatMap((statement) =>
+      statement._tag === "DeclareExternalTable"
+        ? [relationKey(statement.database, statement.name)]
+        : [],
+    ),
+  );
+  const names = lifetimes(source);
+  /**
+   * The relations this document declares as views, by relation identity (which survives renames):
+   * a view destination of a RENAME TABLE pair never reads as a table subject. Replay currently
+   * refuses every view rename (WrongObjectKind), so the failed-statement gate already prevents
+   * them; the tracking keeps the analyzer from guessing if that ever changes.
+   */
+  const views = new Set<Relation>();
+
+  const result = (): SchemaAnalysis<readonly Statement[]> => ({
+    declarations: declared.map((item): SchemaDeclaration => {
+      const base: SchemaDeclaration = { key: item.key(), selection: item.selection };
+      // A subject marks a managed table whose lifetime reaches the end of the document under its
+      // final identity; ended lifetimes — dropped or renamed away — have none. Refused statements
+      // declare nothing at all (the failed-statement gate at each mutation site), so no
+      // declaration of theirs exists here.
+      const subject = item.endedAt() !== undefined ? undefined : item.subject?.();
+      return subject === undefined ? base : { ...base, subject };
+    }),
+    diagnostics,
+    references: references.map((use) => ({ ...use, key: use.key() })),
+    symbols,
+  });
+
+  /**
+   * The lifetime the relation written `database.name` resolves to at `statement`, and its key.
+   * Resolution comes first and preserves managed origin and precedence: a managed relation or view
+   * lifetime found at the statement wins and keeps its finalized managed key, even when a DECLARE
+   * EXTERNAL TABLE shares the written key (before or after a drop, in either declaration order).
+   * Only when NO managed lifetime is found does an exact external declaration suppress the
+   * reference — forward exact externals still bind nothing, and case variants never match an
+   * external key, so they never navigate to an external declaration.
+   */
+  const resolve = (database: string | undefined, name: string, statement: number) => {
+    const written = relationKey(database, name);
+    const found = names.relations.at(written, statement);
+    return {
+      external: found === undefined && externalKeys.has(written),
+      found,
+      key: names.relationKeyOf(found, database, name),
+    };
+  };
+
+  /**
+   * A reference to the relation a `QualifiedName` node writes: the span covers the whole qualified
+   * name, the selection only the final token. Dropped only when resolution finds no managed
+   * lifetime and the written exact key is external-declared (fail closed).
+   */
+  const relationUse = (
+    node: SourceNode,
+    database: string | undefined,
+    name: string,
+    statement: number,
+  ): void => {
+    const { external, key } = resolve(database, name, statement);
+    if (external) {
+      return;
+    }
+    references.push({ ...span(node), key, selection: span(finalToken(node)) });
+  };
+
+  /**
+   * The `REFERENCES [db.]parent (column, …)` of a FOREIGN KEY element. An unqualified parent
+   * inherits the child table's database, as MySQL resolves it. Column references are single tokens
+   * and fold ASCII only, through the parent's declared column lifetimes, and stay grouped with
+   * their parent: when the parent reference is dropped as external, its column uses go with it.
+   */
+  const foreignKey = (
+    element: ForeignKeyElement,
+    node: SourceNode,
+    childDatabase: string | undefined,
+    statement: number,
+  ): void => {
+    const database = element.referencedDatabase ?? childDatabase;
+    const { external, found, key } = resolve(database, element.referencedTable, statement);
+    if (external) {
+      return;
+    }
+    const target = descendant(node, "QualifiedName");
+    references.push({ ...span(target), key, selection: span(finalToken(target)) });
+    for (const [order, column] of identifiers(descendant(node, "ReferencedColumns")).entries()) {
+      references.push({
+        ...span(column),
+        key: names.columnKey(
+          found,
+          database,
+          element.referencedTable,
+          element.referencedColumns[order]!,
+          statement,
+        ),
+      });
+    }
+  };
+
+  /**
+   * The FROM references of a CREATE VIEW, across joins and compound bodies, matched in source
+   * order to the query's relation identities. An unqualified name stays in the connection
+   * database, whatever the view's own database.
+   */
+  const viewFrom = (node: SourceNode, statement: CreateView, index: number): void => {
+    const identities = queryRelations(statement.query);
+    const items = [...descendants(node, "TableReference")];
+    if (identities.length !== items.length) {
+      return; // Fail closed: never guess a binding.
+    }
+    for (const [order, item] of items.entries()) {
+      const identity = identities[order]!;
+      relationUse(
+        item.children.find((child) => child.kind === "QualifiedName")!,
+        identity.schema,
+        identity.name,
+        index,
+      );
+    }
+  };
+
+  for (const [index, outer] of sourceMap.entries()) {
+    const statement = statements[index]!;
+    const node = own(outer);
+    switch (statement._tag) {
+      case "CreateDatabase": {
+        // Namespace Outline only.
+        symbols.push({
+          children: [],
+          kind: "namespace",
+          name: statement.name,
+          range: span(outer),
+          selection: span(identifiers(node)[0]!),
+        });
+        break;
+      }
+      case "CreateIndex": {
+        // Index Outline only; the target and terms are later occurrences, not references here.
+        symbols.push({
+          children: [],
+          kind: "index",
+          name: statement.name,
+          range: span(outer),
+          selection: span(identifiers(node)[0]!),
+        });
+        break;
+      }
+      case "CreateView": {
+        const target = node.children.find((child) => child.kind === "QualifiedName")!;
+        const symbol: MutableSymbol = {
+          children: [],
+          kind: "view",
+          name: statement.name,
+          range: span(outer),
+          selection: span(finalToken(target)),
+        };
+        symbols.push(symbol);
+        // The explicit column list: the direct identifiers, matched to the AST columns in order.
+        const columns = identifiers(node);
+        if (columns.length === (statement.columns?.length ?? 0)) {
+          for (const [order, column] of columns.entries()) {
+            symbol.children.push({
+              children: [],
+              kind: "column",
+              name: statement.columns![order]!,
+              range: span(column),
+              selection: span(column),
+            });
+          }
+        }
+        // A refused statement converts nothing: no lifetime, declaration or reference is
+        // registered, but the independent Outline symbol above is retained.
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        // Views enter the relation lifetimes, so view FROM references resolve through them and
+        // DROP VIEW, DROP DATABASE and applicable RENAME pairs move them. The declaration is
+        // base-only: subjects remain absent for views in this bounded slice.
+        const found = names.create(statement.database, statement.name, index);
+        views.add(found.relation);
+        declared.push({
+          endedAt: () => found.endedAt,
+          key: names.relationKeyOf(found, statement.database, statement.name),
+          selection: span(finalToken(target)),
+        });
+        viewFrom(node, statement, index);
+        break;
+      }
+      case "CreateTable": {
+        const target = node.children.find((child) => child.kind === "QualifiedName")!;
+        const symbol: MutableSymbol = {
+          children: [],
+          kind: "table",
+          name: statement.name,
+          range: span(outer),
+          selection: span(finalToken(target)),
+        };
+        symbols.push(symbol);
+        // A refused statement converts nothing: no lifetime, declaration or reference is
+        // registered, so a duplicate or otherwise refused CREATE cannot add columns to an earlier
+        // relation. The independent Outline symbol and its column children are retained.
+        const found =
+          graphClosed || failed.has(index)
+            ? undefined
+            : names.create(statement.database, statement.name, index);
+        if (found !== undefined) {
+          declared.push({
+            endedAt: () => found.endedAt,
+            key: names.relationKeyOf(found, statement.database, statement.name),
+            selection: span(finalToken(target)),
+            subject: () => ({
+              table: relationIdentity(found.relation.database, found.relation.name),
+            }),
+          });
+        }
+        // Elements match their `TableElement` nodes in order; constraints and indexes declare and
+        // outline nothing in this slice.
+        const elements = [...descendants(node, "TableElement")];
+        for (const [order, element] of statement.elements.entries()) {
+          const elementNode = elements[order]!;
+          if (element._tag === "ColumnDefinition") {
+            const definition = descendant(elementNode, "ColumnDefinition");
+            const nameNode = identifiers(definition)[0]!;
+            symbol.children.push({
+              children: [],
+              kind: "column",
+              name: element.name,
+              range: span(definition),
+              selection: span(nameNode),
+            });
+            if (found !== undefined) {
+              const lifetime = names.declare(
+                found.relation.columns,
+                element.name,
+                element.name,
+                index,
+              );
+              declared.push({
+                endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
+                key: names.columnKeyOf(found.relation, lifetime),
+                selection: span(nameNode),
+                subject: () => ({
+                  column: {
+                    key: foldKey(lifetime.name),
+                    table: relationIdentity(found.relation.database, found.relation.name),
+                  },
+                }),
+              });
+            }
+          } else if (element._tag === "ForeignKey" && found !== undefined) {
+            foreignKey(element, elementNode, statement.database, index);
+          }
+        }
+        break;
+      }
+      case "RenameTable": {
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        // Pairs apply left to right and atomically; a refused or invalid rename changes nothing.
+        const applied = names.renameTable(statement.renames, index);
+        if (applied === undefined) {
+          break;
+        }
+        // Each destination declares the name its pair created, with the relation's surviving
+        // column lifetimes and final identity; the ended source lifetimes keep their earlier
+        // declarations, without subjects. A view relation's destination reads as a base-only view
+        // declaration, never with a table subject.
+        const targets = node.children.filter((child) => child.kind === "QualifiedName");
+        for (const [order, pair] of applied.entries()) {
+          const to = statement.renames[order]!.to;
+          declared.push({
+            endedAt: () => pair.created.endedAt,
+            key: names.relationKeyOf(pair.created, to.database, to.name),
+            selection: span(finalToken(targets[order * 2 + 1]!)),
+            ...(views.has(pair.created.relation)
+              ? {}
+              : {
+                  subject: () => ({
+                    table: relationIdentity(
+                      pair.created.relation.database,
+                      pair.created.relation.name,
+                    ),
+                  }),
+                }),
+          });
+        }
+        break;
+      }
+      case "DropTable": {
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        // DROP ends the subjects of the names it drops and declares nothing.
+        for (const table of statement.tables) {
+          const found = names.relations.live(relationKey(table.database, table.name));
+          if (found !== undefined) {
+            names.drop(found, index);
+          }
+        }
+        break;
+      }
+      case "DropView": {
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        // DROP VIEW ends the view relation's lifetime, as DROP TABLE ends a table's.
+        for (const view of statement.views) {
+          const found = names.relations.live(relationKey(view.database, view.name));
+          if (found !== undefined) {
+            names.drop(found, index);
+          }
+        }
+        break;
+      }
+      case "DropDatabase": {
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        // Ends the relations of the database, tables and views alike.
+        names.dropDatabase(statement.name, index);
+        break;
+      }
+      default: {
+        // ALTER DATABASE, ALTER TABLE and DECLARE EXTERNAL TABLE declare, reference and outline
+        // nothing in this slice.
+        break;
+      }
+    }
+  }
+  return result();
+};
+
+/** The diagnostic of a total-catch refusal, at the document's start. */
+const refusal = (source: string, message: string): SchemaDiagnostic => ({
+  end: Math.min(source.length, 1),
+  message,
+  start: 0,
+});
+
+/** The known external collections of core's `DatabaseExternals`. */
+const externalCollections: readonly string[] = ["enums", "extensions", "functions", "tables"];
+
+/**
+ * Whether `externals` seeds nothing. Core reads absent and empty as the same value ("Absent and
+ * `[]` are the same value" for each collection, "Absent and `{}` are the same value" for
+ * externals), so an absent value, `{}`, and all-empty known collections are omitted, not a
+ * refusal. FAIL CLOSED: only a plain record (Object.prototype or null prototype) whose every own
+ * key — `Reflect.ownKeys`, so non-enumerable strings and symbols count — is a known, enumerable
+ * data property holding a genuine empty array (no own properties beyond the standard `length`)
+ * counts as empty. Anything else — a nonempty collection, an unknown or symbol key, an accessor,
+ * a non-enumerable property, a non-plain object such as a Map, Date, Set or RegExp, an array
+ * carrying extra own properties, a malformed value — seeds externals or is an unsupported shape,
+ * and is refused rather than silently ignored.
+ */
+const externalsAreEmpty = (externals: unknown): boolean => {
+  if (externals === undefined) {
+    return true;
+  }
+  if (typeof externals !== "object" || externals === null) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(externals);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+  for (const key of Reflect.ownKeys(externals)) {
+    if (typeof key !== "string" || !externalCollections.includes(key)) {
+      return false;
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(externals, key)!;
+    if (!descriptor.enumerable || !("value" in descriptor)) {
+      return false;
+    }
+    const value: unknown = descriptor.value;
+    if (
+      !Array.isArray(value) ||
+      value.length > 0 ||
+      !Reflect.ownKeys(value).every((own) => own === "length")
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * The current-document statement indexes the combined replay refuses when a context is present,
+ * or `undefined` when no combined replay is available — no context, or a parse fallback, as
+ * `followingDiagnostics` returns undefined — so the walk gates on the local failures alone in
+ * those modes. A statement that only fails after the context documents must not declare or
+ * mutate, and one the combined replay applies must convert even when the local replay refuses
+ * it. Diagnostics located in a context document gate nothing here. With `documents: []` the
+ * combined AST is a single document, so a diagnostic's absent `document` defaults to
+ * 0 === `documents.length` and the raw replay gates the current statements. Duplicate replay
+ * with `followingDiagnostics` is accepted in this first slice; core is unchanged.
+ */
+const combinedContextFailed = (
+  context: SchemaContext | undefined,
+  current: readonly Statement[],
+): ReadonlySet<number> | undefined => {
+  if (context === undefined) {
+    return undefined;
+  }
+  const parts = context.documents.map(parsedOf);
+  if (parts.some((part) => part === undefined)) {
+    return undefined;
+  }
+  const failed = new Set<number>();
+  const result = Effect.runSync(
+    Effect.result(
+      toDatabaseSchema(combineDocuments([...parts.map((part) => part!.value), current])),
+    ),
+  );
+  if (result._tag === "Success" || !(result.failure instanceof SchemaDiffError)) {
+    return failed;
+  }
+  for (const diagnostic of result.failure.diagnostics) {
+    if (
+      (diagnostic.document ?? 0) === context.documents.length &&
+      diagnostic.statement !== undefined
+    ) {
+      failed.add(diagnostic.statement);
+    }
+  }
+  return failed;
+};
+
+/**
+ * The bounded FIRST MySQL language service: `analyze` only. Synchronous and total: it never
+ * throws. Seeded context externals are refused with an explicit diagnostic, never ignored.
+ */
+export const languageService: LanguageService<readonly Statement[]> = {
+  analyze: (source, context) => {
+    let ast: readonly Statement[] | undefined;
+    try {
+      if (!externalsAreEmpty(context?.externals)) {
+        // FAIL CLOSED: seeded externals are unsupported in this slice; no partial external graph.
+        // Semantically empty externals (absent, {}, all-empty collections) are omitted per core
+        // and analyze normally.
+        return {
+          declarations: [],
+          diagnostics: [
+            refusal(source, "Seeded externals (context.externals) are not supported in this slice"),
+          ],
+          references: [],
+          symbols: [],
+        };
+      }
+      const parsed = parse(source);
+      let combinedFailed: ReadonlySet<number> | undefined;
+      if (parsed._tag === "Success") {
+        ast = parsed.success.value;
+        // Computed BEFORE the walk, so the combined replay's outcome selects the gating mode.
+        combinedFailed = combinedContextFailed(context, parsed.success.value);
+      }
+      const analysis = walk(source, parsed, combinedFailed);
+      const following =
+        context &&
+        followingDiagnostics(source, context.documents, parsedOf, combineDocuments, (statements) =>
+          Effect.runSync(Effect.result(toDatabaseSchema(statements))),
+        );
+      return {
+        ...analysis,
+        ...(following === undefined ? {} : { diagnostics: following }),
+        ...(ast === undefined ? {} : { ast }),
+      };
+    } catch (error) {
+      // The contract is total: an unexpected defect still surfaces as a diagnostic.
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ...(ast === undefined ? {} : { ast }),
+        declarations: [],
+        diagnostics: [refusal(source, message)],
+        references: [],
+        symbols: [],
+      };
+    }
+  },
+};

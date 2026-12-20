@@ -13,6 +13,7 @@ import {
   reader,
   take,
   unsupported,
+  wrapNodes,
 } from "../create-table/clauses.ts";
 import type { Reader, RejectedForm } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
@@ -127,6 +128,7 @@ export const tableReferenceRule = (
             }
             return yield* rejectAt(start, unsupported("a parenthesized join"));
           }
+          const from = state.nodes.length;
           const first = yield* take(state, names.identifier);
           if (first === undefined) {
             return yield* Effect.fail(parseError(start, "a table name"));
@@ -140,6 +142,9 @@ export const tableReferenceRule = (
               return yield* rejectAt(state.cursor, "a one- or two-part table name");
             }
           }
+          // The `[db.]table` name alone, as one `QualifiedName` node: the alias, read next, stays
+          // outside it. Source maps only; the value is unchanged.
+          wrapNodes(state, from, "QualifiedName", state.nodes[from]!.start);
           yield* rejectForms(state, rejectedPartitions);
           const alias =
             (yield* take(state, words.as)) !== undefined

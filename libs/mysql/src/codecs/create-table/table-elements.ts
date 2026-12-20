@@ -400,6 +400,8 @@ export const mysqlTableElementMembers = (
   ];
   const decodeAction = actionDecoder(syntax);
   const columns = nameList(names);
+  // Only the referenced list of a FOREIGN KEY is wrapped; the key's own list stays bare.
+  const referencedColumns = nameList(names, "ReferencedColumns");
   const optionalName = (value: string | undefined) =>
     value === undefined
       ? Effect.succeed("")
@@ -451,7 +453,7 @@ export const mysqlTableElementMembers = (
           const keys = yield* need(state, columns);
           yield* need(state, words.references);
           const target = yield* decodeTableName(names, state);
-          const referenced = yield* need(state, columns);
+          const referenced = yield* need(state, referencedColumns);
           let onDelete: ReferentialAction | undefined;
           let onUpdate: ReferentialAction | undefined;
           while (true) {

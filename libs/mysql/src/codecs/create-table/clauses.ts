@@ -46,6 +46,16 @@ export const peek = <A>(state: Reader, codec: Codec<A>): Effect.Effect<boolean, 
 export const finish = <A>(state: Reader, value: A): Read<A> =>
   read(value, state.cursor, state.nodes);
 
+/**
+ * Replaces the nodes read since index `from` by one `kind` node around them, from `start` to the
+ * reader. Leading trivia is never part of a read, so the reader ends at the last token. Source
+ * maps only: values and encoded bytes are unchanged.
+ */
+export const wrapNodes = (state: Reader, from: number, kind: string, start: number): void => {
+  const children = state.nodes.splice(from);
+  state.nodes.push({ children, end: state.cursor.offset, kind, start });
+};
+
 /** The expected-text of a committed rejection of an out-of-scope form. */
 export const unsupported = (what: string): string => `supported syntax (${what} is not supported)`;
 
