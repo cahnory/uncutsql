@@ -22,7 +22,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodePoints } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTable } from "./codecs/alter-table.ts";
 import type { CreateDatabase } from "./codecs/create-database.ts";
@@ -42,16 +42,20 @@ import type { CharsetPair } from "./model/charsets.ts";
 import {
   caseVariantExternal,
   checkExternalReference,
+  checkExternalShape,
+  comparableExternalTables,
   externalReferenceCaseKey,
+  externalStatements,
   externalTableModel,
   forwardExternalDeclaration,
+  orderExternalTables,
 } from "./model/externals.ts";
 import type { DeclarationEvent } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
 import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
-import { namespaceStatement } from "./model/namespaces.ts";
+import { checkNamespaceShape, namespaceStatement } from "./model/namespaces.ts";
 import { normalForm } from "./model/normal-form.ts";
 import { modelRules, mysqlModelProfile } from "./model/profile.ts";
 import type { ModelProfile, ModelRules } from "./model/profile.ts";
@@ -1366,24 +1370,228 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       // ADR 0020: an absent view options map and `{}` are the same value.
       .map(({ options, ...view }) => [tableKey(view.identity), view] as const)
       .toSorted(([a], [b]) => compareCodePoints(a, b)) as unknown as SchemaValue;
+  // MYF-03 S3: externals are written in key order, the primary key first, so their comparator
+  // canonicalizes exactly that ordering and nothing else — no changed column, key order or
+  // arity, constraint, identity or option is hidden. The own-key allowlists are enforced by the
+  // shape gate and the writer before this comparator ever runs.
   return (
     schemaValueEqual(
       (model.namespaces ?? []) as unknown as SchemaValue,
       (restored.namespaces ?? []) as unknown as SchemaValue,
     ) &&
     schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
-    schemaValueEqual(viewsOf(model), viewsOf(restored))
+    schemaValueEqual(viewsOf(model), viewsOf(restored)) &&
+    schemaValueEqual(comparableExternalTables(model), comparableExternalTables(restored))
   );
 };
 
 const schemaDocument = document(familyGrammar.schema, trivia);
 
 /**
+ * The case-aware scope diagnostics of a model's external tables against its managed namespaces
+ * (MYF-03 S3 review turns 9-10): an external table whose database no namespace declares exactly,
+ * but one declares with a different case spelling, is a `CaseMismatch` — the diagnostic the S2a
+ * walk reports at the written declaration, once per written database spelling, in written order.
+ *
+ * Only the external/namespace interaction is read. Catalogued namespaces take no part (an external
+ * identity never carries a catalog), the first spelling of a case key wins as in the walk, and
+ * duplicate or case-colliding managed namespaces are neither reported nor refused here — they
+ * remain the managed checks' concern, so canonical's managed leniency is unchanged. An external
+ * database no namespace declares at all remains allowed, and exact matches are the shared
+ * gateway's `ExternalInManagedNamespace`, not this check's. Malformed managed entries are skipped,
+ * never reported — `checkNamespaceShape` refuses them before any reader runs.
+ *
+ * Canonical runs this check before omitting a model's externals, which once dropped such tables
+ * silently. fromSchema does not: its full encode/reparse walk already reports the same
+ * `CaseMismatch` with all managed diagnostics, in its own channel and precedence, so the shared
+ * gateway must not return these diagnostics early (review turn 10).
+ */
+const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
+  const exact = new Set<string>();
+  const byCaseKey = new Map<string, string>();
+  for (const namespace of model.namespaces ?? []) {
+    const identity: unknown = namespace.identity;
+    if (
+      !isRecord(identity) ||
+      identity["catalog"] !== undefined ||
+      typeof identity["name"] !== "string"
+    ) {
+      continue;
+    }
+    exact.add(identity["name"]);
+    const key = caseKey(identity["name"]);
+    if (!byCaseKey.has(key)) {
+      byCaseKey.set(key, identity["name"]);
+    }
+  }
+  const reported = new Set<string>();
+  const diagnostics: DiffDiagnostic[] = [];
+  // Written order: the walk reports the mismatch at the first declaration of each written spelling.
+  for (const table of orderExternalTables(model.externals?.tables ?? [])) {
+    const schema = table.identity.schema;
+    if (schema === undefined || exact.has(schema) || reported.has(schema)) {
+      continue;
+    }
+    const declared = byCaseKey.get(caseKey(schema));
+    if (declared === undefined) {
+      continue;
+    }
+    reported.add(schema);
+    diagnostics.push({
+      code: "CaseMismatch",
+      message: `External table ${relationLabel(table.identity)} refers to database ${schema}, declared as ${declared}: the spellings differ only by case`,
+      side: "after",
+      table: table.identity,
+    });
+  }
+  return diagnostics;
+};
+
+/**
+ * The case-aware external/namespace scope check as an Effect (MYF-03 S3 review turns 9-10): the
+ * `CaseMismatch` diagnostics of `externalNamespaceCaseDiagnostics`, failed as a `SchemaDiffError`.
+ * Canonical runs this before omitting a model's externals; fromSchema does not — its full
+ * encode/reparse walk reports the same diagnostics with all managed diagnostics, in its own
+ * channel and precedence.
+ */
+export const checkExternalNamespaceCases = (
+  model: DatabaseSchema,
+): Effect.Effect<void, SchemaDiffError> =>
+  Effect.flatMap(
+    Effect.sync(() => externalNamespaceCaseDiagnostics(model)),
+    (diagnostics) =>
+      diagnostics.length === 0 ? Effect.void : Effect.fail(new SchemaDiffError({ diagnostics })),
+  );
+
+/**
+ * The shared external-validation gateway (MYF-03 S3 review): everything that must hold of a
+ * model's externals before anything writes or omits them, in one place for `fromSchema` and the
+ * canonical model alike.
+ *
+ * - the defensive shape gate (`checkExternalShape`), so no core traversal can defect on a
+ *   JSON-restored model — every malformed input fails as an `EncodeError`;
+ * - the unsupported external objects — enums, comments, extensions, functions — refused by name,
+ *   with the standing messages, over an external-only model so the collectors read nothing else;
+ * - the declarations themselves, strictly validated and in canonical order (`externalStatements`);
+ * - core's diagnostics over an external-only validation model — namespaces retained for the
+ *   managed-scope check, managed tables and views excluded so canonical managed normalization is
+ *   not tightened — with managed-namespace diagnostics left to the caller's whole-model check;
+ * - the proof: the declarations encoded, reparsed, walked (`toSchema`, so the MySQL walk
+ *   diagnostics fire) and compared against the input through the shared comparator, so no value
+ *   is dropped or normalized silently.
+ *
+ * A closed profile stops after the writer: its caller refuses the declarations by name, so the
+ * diagnostics and the proof — which a closed profile would refuse anyway — do not run. The
+ * case-aware external/namespace scope check is deliberately not here: fromSchema's full walk
+ * reports those diagnostics with all managed ones, and canonical runs the limited check itself
+ * before omission (review turn 10).
+ */
+export const externalDeclarations = (
+  rules: ModelRules,
+  model: DatabaseSchema,
+): Effect.Effect<readonly DeclareExternalTable[], EncodeError | SchemaDiffError> =>
+  Effect.gen(function* () {
+    yield* checkExternalShape(model);
+    // The managed-namespace shape guard runs before every collector that reads namespaces,
+    // phase D's `validateDatabase` included (MYF-03 S3 review turn 10).
+    yield* checkNamespaceShape(model);
+    // The external-only model the collectors read: nothing managed, so their labels and messages
+    // are exactly the standing ones.
+    const externalOnly: DatabaseSchema = {
+      tables: [],
+      ...(model.externals === undefined ? {} : { externals: model.externals }),
+    };
+    const enums = enumObjects(externalOnly);
+    if (enums.length) {
+      return yield* refuse(
+        enums
+          .map(
+            (item) =>
+              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.subsetName} subset has no enum types yet`,
+          )
+          .join("; "),
+      );
+    }
+    const comments = commentObjects([externalOnly]);
+    if (comments.length) {
+      return yield* refuse(
+        comments
+          .map(
+            (item) =>
+              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.subsetName} yet`,
+          )
+          .join("; "),
+      );
+    }
+    const extensions = extensionObjects(externalOnly);
+    if (extensions.length) {
+      return yield* refuse(
+        extensions
+          .map(
+            (item) =>
+              `Extension ${item.name} cannot be written: the ${rules.subsetName} subset has no extensions yet`,
+          )
+          .join("; "),
+      );
+    }
+    const declarations = yield* externalStatements(model, rules);
+    const functions = externalObjects(externalOnly).filter((item) => item.function !== undefined);
+    if (functions.length) {
+      return yield* refuse(
+        functions
+          .map(
+            (item) =>
+              `${item.label} cannot be written: the ${rules.subsetName} subset has no external functions yet`,
+          )
+          .join("; "),
+      );
+    }
+    if (declarations.length === 0 || !rules.supportsExternalTables) {
+      return declarations;
+    }
+    // Core's diagnostics over the externals alone: namespaces retained for the managed-scope
+    // check, managed tables and views excluded. Duplicate namespaces are a managed concern and
+    // stay with the caller's whole-model validation.
+    const diagnostics = validateDatabase(
+      {
+        namespaces: model.namespaces ?? [],
+        tables: [],
+        ...(model.externals === undefined ? {} : { externals: model.externals }),
+      },
+      "after",
+    ).filter((item) => item.code !== "DuplicateNamespace");
+    if (diagnostics.length) {
+      return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
+    }
+    // The proof: encode, reparse, walk, and read the externals back as themselves.
+    const text = yield* schemaDocument
+      .encode(declarations)
+      .pipe(
+        Effect.catchDefect(() =>
+          refuse("Invalid constraint, expression or name in database model"),
+        ),
+      );
+    const decoded = yield* schemaDocument
+      .decode(text)
+      .pipe(Effect.mapError((error) => new EncodeError({ message: error.message })));
+    const remodeled = yield* toSchema(rules, decoded).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
+    );
+    if (!schemaValueEqual(comparableExternalTables(model), comparableExternalTables(remodeled))) {
+      return yield* refuse(
+        "Database model contains values that the server does not represent as given",
+      );
+    }
+    return declarations;
+  });
+
+/**
  * Writes a model back as MySQL statements, including a JSON-restored one: `CREATE DATABASE` for
- * every namespace, then every table, each with both `CHARACTER SET` and `COLLATE` wherever the
- * model has them, then every view in dependency order. Values the subset cannot write (catalogs,
- * unknown options, non-canonical or unsupported charsets, constraint kinds, key parts, undeclared
- * databases, view cycles, triggers) fail
+ * every namespace, then the external table declarations in canonical order (MYF-03 S3), then
+ * every table, each with both `CHARACTER SET` and `COLLATE` wherever the model has them, then
+ * every view in dependency order. Values the subset cannot write (catalogs, unknown options,
+ * non-canonical or unsupported charsets, constraint kinds, key parts, undeclared databases, view
+ * cycles, triggers, external functions, and external tables under a closed profile) fail
  * with `EncodeError`, as does any model that does not read back as itself; an invalid model
  * fails with the `SchemaDiffError` of `validateDatabase`.
  */
@@ -1398,6 +1606,13 @@ const fromSchema = (
     if (!Array.isArray(model.tables)) {
       return yield* refuse("Database model contains malformed tables");
     }
+    // The defensive shape gate runs before every core traversal below, none of which may defect
+    // on a JSON-restored model's externals (MYF-03 S3 review).
+    yield* checkExternalShape(model);
+    // The managed-namespace shape guard runs before every managed collector below — the comment
+    // traversal first — so a JSON-restored namespace entry fails as an EncodeError, never a
+    // defect (MYF-03 S3 review turn 10).
+    yield* checkNamespaceShape(model);
     // ADR 0022: sequences are refused by name, never written without them.
     if (model.sequences?.length) {
       return yield* refuse(
@@ -1458,14 +1673,17 @@ const fromSchema = (
           .join("; "),
       );
     }
-    // ADR 0024: externals are refused by name, never written without them.
-    const externals = externalObjects(model);
-    if (externals.length) {
+    // MYF-03 S3: the shared external-validation gateway — unsupported objects refused by name,
+    // the declarations strictly validated and proven by encode, reparse, walk and comparison.
+    // A closed profile refuses the declarations by name here, as its model refuses their
+    // declarations; an open profile writes them.
+    const declarations = yield* externalDeclarations(rules, model);
+    if (declarations.length && !rules.supportsExternalTables) {
       return yield* refuse(
-        externals
+        declarations
           .map(
-            (item) =>
-              `${item.label} cannot be written: the MySQL subset has no external objects yet`,
+            ({ database, name }) =>
+              `External table ${database}.${name} cannot be written: the ${rules.subsetName} subset has no external objects yet`,
           )
           .join("; "),
       );
@@ -1490,7 +1708,10 @@ const fromSchema = (
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));
     }
-    const statements: readonly Statement[] = [...databases, ...tables, ...views];
+    // The external declarations follow the databases and precede the managed tables and views,
+    // so a reparse resolves the references to them in source order (MYF-03 S2b). Their databases
+    // need not be declared, and no managed check reads them.
+    const statements: readonly Statement[] = [...databases, ...declarations, ...tables, ...views];
     // Encoding and reparsing validate the asserted ASTs; the model of the result must be the
     // input, so no value is dropped or normalized silently.
     const text = yield* schemaDocument

@@ -1,6 +1,7 @@
 // The external table model (MYF-03 S2a, ADR 0065 Decision 10.4 Option A): `DECLARE EXTERNAL TABLE`
 // registers a core `DatabaseTable` under `externals.tables`, outside the managed scope, with only
-// what the declaration states. Reference resolution, writers and seeds are later slices.
+// what the declaration states. Reference resolution lives in external-references.test.ts (S2b),
+// the canonical writer in external-writer.test.ts (S3); seeds are a later slice.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -631,13 +632,7 @@ test("the profile capability gates registration", () => {
   );
 });
 
-test("fromDatabaseSchema still refuses externals blanket", () => {
-  const result = run(
-    Effect.result(fromDatabaseSchema(modelOf("DECLARE EXTERNAL TABLE app.t (id INT)"))),
-  );
-  assert.ok(Result.isFailure(result), "the model is accepted");
-  assert.match(
-    result.failure.message,
-    /External table app\.t cannot be written: the MySQL subset has no external objects yet/,
-  );
+test("fromDatabaseSchema writes the declaration (MYF-03 S3)", () => {
+  const statements = run(fromDatabaseSchema(modelOf("DECLARE EXTERNAL TABLE app.t (id INT)")));
+  assert.equal(run(dialect.format(statements)), "DECLARE EXTERNAL TABLE app.t (\n  id INT\n);");
 });

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { commentObjects, enumObjects } from "@uncutsql/core";
+import { commentObjects, enumObjects, SchemaDiffError } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -17,11 +17,14 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
+import { checkExternalNamespaceCases, externalDeclarations } from "../database.ts";
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { constraintNames } from "../model/constraint-names.ts";
+import { checkExternalShape } from "../model/externals.ts";
 import { charsetOption, charsetOptions, collationOption } from "../model/identity.ts";
 import { supportIndexes } from "../model/indexes.ts";
+import { checkNamespaceShape } from "../model/namespaces.ts";
 import { indexTypeOf, usingOption } from "../model/profile.ts";
 import { primaryKeyName } from "./names.ts";
 import { mysqlLoweringRules } from "./profile.ts";
@@ -284,6 +287,11 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * defaults, expression terms, named primary keys and views. A model with enum types, managed or
  * external, fails with an `EncodeError` (`UnsupportedEnum`), as does one with comments
  * (`UnsupportedComment`).
+ *
+ * External tables (MYF-03 S3) are validated — as `fromDatabaseSchema` validates them — before
+ * they are omitted from the canonical result, and a closed profile refuses them by name, as its
+ * model refuses their declarations. No managed processing applies to them: no charset completion,
+ * no physical constraint set, no key parts.
  */
 export const canonicalDatabaseSchema = (
   model: DatabaseSchema,
@@ -296,54 +304,104 @@ export const canonicalSchemaOf = (
   rules: LoweringRules,
   model: DatabaseSchema,
   defaults: CharsetDefaults,
-): Effect.Effect<DatabaseSchema, EncodeError> => {
-  const enums = enumObjects(model);
-  if (enums.length) {
-    return Effect.fail(
-      new EncodeError({
-        message: enums
-          .map(
-            (item) =>
-              `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
-          )
-          .join("; "),
-      }),
+): Effect.Effect<DatabaseSchema, EncodeError> =>
+  Effect.gen(function* () {
+    // The defensive shape gate runs before every core traversal below, so no traversal can
+    // defect on a JSON-restored model's externals (MYF-03 S3 review).
+    yield* checkExternalShape(model);
+    // The managed-namespace shape guard runs before every managed collector below — the comment
+    // traversal first — so a JSON-restored namespace entry fails as an EncodeError, never a
+    // defect or the generic catch-defect (MYF-03 S3 review turn 10).
+    yield* checkNamespaceShape(model);
+    // The standing prework, inside the Effect error path: nothing here throws at call time, and
+    // the catchDefect below turns any residual defect into an EncodeError.
+    const enums = enumObjects(model);
+    if (enums.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: enums
+            .map(
+              (item) =>
+                `UnsupportedEnum: ${item.label} cannot be written: the ${rules.model.subsetName} subset has no enum types yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    const comments = commentObjects([model]);
+    if (comments.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: comments
+            .map(
+              (item) =>
+                `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // MYF-03 S3 review: the shared external-validation gateway — unsupported external objects
+    // refused by name, the declarations strictly validated, core's diagnostics over an
+    // external-only model, and the encode/reparse/walk/comparison proof — before the externals
+    // are omitted from the canonical result. A closed profile refuses them by name here, as its
+    // model refuses their declarations. No managed processing applies to them: no charset
+    // completion, no physical constraint set, no key parts. Core diagnostics arrive as
+    // `SchemaDiffError`; the canonical channel is `EncodeError`, so the message carries over.
+    const declarations = yield* externalDeclarations(rules.model, model).pipe(
+      Effect.mapError((error) =>
+        error instanceof SchemaDiffError ? new EncodeError({ message: error.message }) : error,
+      ),
     );
-  }
-  const comments = commentObjects([model]);
-  if (comments.length) {
-    return Effect.fail(
-      new EncodeError({
-        message: comments
-          .map(
-            (item) =>
-              `UnsupportedComment: ${item.label}: comments are not supported in ${rules.model.subsetName} yet`,
-          )
-          .join("; "),
-      }),
+    if (declarations.length && !rules.model.supportsExternalTables) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: declarations
+            .map(
+              ({ database, name }) =>
+                `External table ${database}.${name} cannot be written: the ${rules.model.subsetName} subset has no external objects yet`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // MYF-03 S3 review turn 10: the case-aware external/namespace scope check, canonical-only.
+    // fromSchema's full encode/reparse walk already reports these CaseMismatch diagnostics with
+    // all managed diagnostics, in its own channel and precedence, so the shared gateway does not
+    // return them early; canonical, which omits the externals, runs the limited check here,
+    // after the closed-profile refusal so a closed profile keeps its capability message.
+    yield* checkExternalNamespaceCases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
-  }
-  const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
-  const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
-    .map((namespace) => ({
-      ...namespace,
-      options: charsetOptions(pairOf(namespace.options) ?? defaults.server),
-    }))
-    .toSorted(byName);
-  const databases = new Map(
-    namespaces.map((namespace) => [namespace.name, pairOf(namespace.options)!]),
+    const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);
+    const namespaces: DatabaseNamespace[] = (model.namespaces ?? [])
+      .map((namespace) => ({
+        ...namespace,
+        options: charsetOptions(pairOf(namespace.options) ?? defaults.server),
+      }))
+      .toSorted(byName);
+    const databases = new Map(
+      namespaces.map((namespace) => [namespace.name, pairOf(namespace.options)!]),
+    );
+    const tables = model.tables
+      .map((table) => {
+        const schema = table.identity.schema;
+        const pair =
+          pairOf(table.options) ??
+          (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
+        return canonicalTable(rules, table, pair);
+      })
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    const views = (model.views ?? [])
+      .map(canonicalView)
+      .toSorted((left, right) => byIdentity(left.identity, right.identity));
+    return { namespaces, tables, ...(views.length ? { views } : {}) };
+  }).pipe(
+    Effect.catchDefect(() =>
+      Effect.fail(
+        new EncodeError({
+          message: "Database model contains malformed values the subset cannot read",
+        }),
+      ),
+    ),
   );
-  const tables = model.tables
-    .map((table) => {
-      const schema = table.identity.schema;
-      const pair =
-        pairOf(table.options) ??
-        (schema === undefined ? defaults.connection : (databases.get(schema) ?? defaults.server));
-      return canonicalTable(rules, table, pair);
-    })
-    .toSorted((left, right) => byIdentity(left.identity, right.identity));
-  const views = (model.views ?? [])
-    .map(canonicalView)
-    .toSorted((left, right) => byIdentity(left.identity, right.identity));
-  return Effect.succeed({ namespaces, tables, ...(views.length ? { views } : {}) });
-};

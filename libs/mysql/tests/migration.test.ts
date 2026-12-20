@@ -152,11 +152,15 @@ test("fromDatabaseSchema refuses extensions by name", () => {
   );
 });
 
-test("fromDatabaseSchema refuses externals by name", () => {
+test("fromDatabaseSchema writes the external of the unsupported-external fixture; lowering still refuses it", () => {
   const model = caseModel(new URL("unsupported-external/", unsupported), "after");
-  assert.throws(
-    () => Effect.runSync(fromDatabaseSchema(model)),
-    /External table auth\.users cannot be written: the MySQL subset has no external objects yet/,
+  assert.equal(
+    Effect.runSync(
+      Effect.flatMap(fromDatabaseSchema(model), (ast) =>
+        document(grammar.schema, trivia).encode(ast),
+      ),
+    ),
+    "DECLARE EXTERNAL TABLE auth.users ();\nCREATE TABLE t (\n  a INT\n);",
   );
 });
 

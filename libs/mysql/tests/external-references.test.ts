@@ -4,7 +4,8 @@
 // `properties.columns` keys exactly — ordered column keys and arity, no permutation, leading
 // subset, prefix, functional part, nonunique key or implicit primary-key resolution. Managed
 // statements still never mutate an external table, and externals stay out of the semantic
-// relations. Seeds, the canonical writer, onExternalUse and the driver check are later slices.
+// relations. The canonical writer lives in external-writer.test.ts (S3); seeds, onExternalUse
+// and the driver check are later slices.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
