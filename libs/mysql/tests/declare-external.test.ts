@@ -1,4 +1,5 @@
-// ADR 0065 Decision 10.4, Option A: minimal DECLARE EXTERNAL TABLE syntax. The model is later.
+// ADR 0065 Decision 10.4, Option A: minimal DECLARE EXTERNAL TABLE syntax, and the S2a model that
+// registers a declaration as an external table (externals.test.ts covers the model in depth).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -107,14 +108,26 @@ test("the schema dispatcher reads and writes DECLARE EXTERNAL TABLE", () => {
   assert.match(failure("DECLARE c CURSOR FOR SELECT 1"), /DECLARE C/);
 });
 
-test("the model refuses a declaration explicitly until the external model lands", async () => {
+test("the model registers a declaration as an external table outside the managed scope", () => {
   const statements = run(schemaDocument.decode("DECLARE EXTERNAL TABLE app.t (id INT);"));
-  const result = await Effect.runPromise(Effect.result(toDatabaseSchema(statements)));
+  const model = run(toDatabaseSchema(statements));
+  assert.deepEqual(model.tables, []);
+  assert.deepEqual(model.namespaces, []);
+  assert.deepEqual(model.externals?.tables, [
+    {
+      columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
+      constraints: [],
+      identity: { name: "t", schema: "app" },
+      name: "t",
+      options: {},
+    },
+  ]);
+});
+
+test("the model refuses an unqualified declaration: the connection database is always managed", () => {
+  const statements = run(schemaDocument.decode("DECLARE EXTERNAL TABLE t (id INT);"));
+  const result = run(Effect.result(toDatabaseSchema(statements)));
   assert.ok(Result.isFailure(result));
-  assert.match(
-    String(result.failure),
-    /DECLARE EXTERNAL TABLE app\.t is not supported yet by the MySQL model/,
-  );
   assert.deepEqual(
     result.failure.diagnostics.map((diagnostic) => ({
       code: diagnostic.code,
@@ -123,9 +136,9 @@ test("the model refuses a declaration explicitly until the external model lands"
     })),
     [
       {
-        code: "UnsupportedExternal",
+        code: "ExternalInManagedNamespace",
         statement: 0,
-        table: { name: "t", schema: "app" },
+        table: { name: "t" },
       },
     ],
   );

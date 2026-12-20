@@ -207,6 +207,9 @@ export const mariadbModelProfile: ModelProfile = Object.freeze({
   indexTypes: Object.freeze(["HASH" as const]),
   renameRule: mariadbRenameRule,
   subsetName: "MariaDB",
+  // MYF-03: external declarations are a MySQL-only capability in this roadmap; the model refuses
+  // them even when a caller bypasses the grammar hook and hands it the AST directly.
+  supportsExternalTables: false,
   usableKeyPart: mariadbUsableKeyPart,
 });
 

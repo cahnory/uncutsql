@@ -31,6 +31,7 @@ import type { TableName } from "./codecs/create-table/clauses.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
+import type { DeclareExternalTable } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
 import type { DropTable, DropView, RenameTable } from "./codecs/table-changes.ts";
 import { statementLocation } from "./documents.ts";
@@ -38,6 +39,7 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
+import { externalTableModel } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
@@ -72,6 +74,10 @@ const absences: ReadonlySet<string> = new Set([
 /** The comparison key of a relation under the case rules: its database and folded name. */
 const relationCaseKey = (identity: TableIdentity): string =>
   JSON.stringify([identity.schema ?? null, caseKey(identity.name)]);
+
+/** The MySQL wording of the scope diagnostic of an external table in a managed database. */
+const externalScopeMessage = (identity: TableIdentity): string =>
+  `External table ${relationLabel(identity)} is in managed database ${identity.schema}; declare it with CREATE TABLE, or move it out of the managed scope`;
 
 /** The two directions of a model profile (ADR 0012 Decision 4). */
 export interface MysqlModel {
@@ -117,10 +123,18 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * defaults that later tables inherit. The column actions of `ALTER TABLE` (`model/alterations.ts`),
  * `DROP TABLE`, `DROP VIEW` and `RENAME TABLE` apply whole or
  * not at all; a rename carries into foreign keys, and view bodies, checked at `CREATE VIEW`, are
- * kept as written. Names that differ only by case, and references whose
- * spelling differs from the declaration only by case, are reported, since their meaning depends
- * on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every diagnostic, each
- * with the `statement` (and, in a combined document, the `document`) it comes from.
+ * kept as written. A `DECLARE EXTERNAL TABLE` registers an external table under `externals`, in
+ * written order and with duplicates kept, in a registry no managed statement reads or mutates: an
+ * unqualified declaration is refused because the connection database is always managed, and a
+ * qualified one is refused when its database is managed — declared by an earlier `CREATE
+ * DATABASE`, or still declared when the document ends. A case variant of a declared database is
+ * reported as a case mismatch, as managed relations report it, and a declaration in an undeclared
+ * database needs no `CREATE DATABASE`. Case variants of relation names collide across the managed
+ * and external registries in either declaration order. Names that differ only by case, and
+ * references whose spelling differs from the declaration only by case, are reported, since their
+ * meaning depends on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every
+ * diagnostic, each with the `statement` (and, in a combined document, the `document`) it comes
+ * from.
  */
 const toSchema = (
   rules: ModelRules,
@@ -165,6 +179,41 @@ const toSchema = (
     // Views share the table name space, and its case rules.
     const views = new Map<string, DatabaseView>();
     const relationCase = new Map<string, string>();
+    /**
+     * The external tables the document declares, in written order and with duplicates kept so
+     * `validateDatabase` reports them, each with the statement that declared it and whether its
+     * scope diagnostic was already reported there. A registry separate from the managed relations
+     * and views: no ALTER, DROP, RENAME or CREATE INDEX reads or mutates it.
+     */
+    const externalDeclarations: {
+      readonly position: number;
+      readonly scopeReported: boolean;
+      readonly table: DatabaseTable;
+    }[] = [];
+    /**
+     * The case registry of the external tables, separate from `relationCase` but checked against
+     * it at every declaration and rename destination, so a managed relation and an external table
+     * that differ only by case collide in either declaration order. Every distinct spelling is
+     * recorded whatever the collision outcome, and no managed statement ever removes an entry, so
+     * managed removal cannot erase external case membership.
+     */
+    const externalCase = new Map<string, Set<string>>();
+    // The exact tableKeys of the external declarations already made: an exact duplicate adds only
+    // its DuplicateExternal, not another case collision.
+    const externalKeys = new Set<string>();
+    // The database spellings already reported as case-mismatched by an external declaration:
+    // as with managed relations, the mismatch is reported once per written name.
+    const externalCaseMismatch = new Set<string>();
+
+    /** A recorded external spelling of the case-key that differs from `name`, if one exists. */
+    const externalCaseCollision = (key: string, name: string): string | undefined => {
+      for (const spelling of externalCase.get(key) ?? []) {
+        if (spelling !== name) {
+          return spelling;
+        }
+      }
+      return undefined;
+    };
     const constraintNames = new Set<string>();
     // The foreign keys' generated keys the server holds, per table (ADR 0010 fact 5).
     const generated = new Map<string, readonly LiveKey[]>();
@@ -410,14 +459,22 @@ const toSchema = (
       if (views.has(key)) {
         local("RelationNameCollision", `Table ${label} has the name of a view of its database`);
       } else if (existing === undefined) {
-        const other = relationCase.get(relationCaseKey(identity));
+        // The external case registry is read here too: a table and an external table that differ
+        // only by case collide in either declaration order. An equal spelling is an exact name
+        // collision, not a case one, and is left to the registries' own checks.
+        const caseKeyOf = relationCaseKey(identity);
+        const managed = relationCase.get(caseKeyOf);
+        const other =
+          managed !== undefined && managed !== statement.name
+            ? managed
+            : externalCaseCollision(caseKeyOf, statement.name);
         if (other !== undefined) {
           local(
             "CaseCollision",
             `Tables ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
           );
-        } else {
-          relationCase.set(relationCaseKey(identity), statement.name);
+        } else if (managed === undefined && !externalCase.has(caseKeyOf)) {
+          relationCase.set(caseKeyOf, statement.name);
         }
         relations.set(key, table);
         failed.delete(key);
@@ -438,6 +495,84 @@ const toSchema = (
             : `Table ${label} is declared twice in its database`,
         );
       }
+    };
+
+    // An external table lives outside the managed scope: its declaration registers it as written,
+    // and no CREATE DATABASE is needed for its database. The connection database is always managed
+    // and the document does not name it, so an unqualified declaration is refused; a qualified one
+    // is refused when its database is managed — declared by an earlier CREATE DATABASE, or still
+    // declared when the document ends, which the whole-document check below catches at this
+    // declaration. A case variant of a declared database is a spelling error, reported as managed
+    // relations report it.
+    const declareExternalTable = (statement: DeclareExternalTable) => {
+      const identity = relationIdentity(statement.database, statement.name);
+      const label = relationLabel(identity);
+      if (!rules.supportsExternalTables) {
+        report(
+          identity,
+          "UnsupportedExternal",
+          `DECLARE EXTERNAL TABLE ${label} is not supported yet by the ${rules.subsetName} model`,
+        );
+        return;
+      }
+      let scopeReported = false;
+      if (statement.database === undefined) {
+        report(
+          identity,
+          "ExternalInManagedNamespace",
+          `External table ${label} is in the connection database, which is always managed; declare it with CREATE TABLE, or qualify it with a database the document does not declare`,
+        );
+        scopeReported = true;
+      } else if (namespaces.has(statement.database)) {
+        report(identity, "ExternalInManagedNamespace", externalScopeMessage(identity));
+        scopeReported = true;
+      } else {
+        // The scope diagnostic applies to the exact spelling only; a case variant is reported once
+        // per written name, as the managed qualifier reports it.
+        const declared = namespaceCase.get(caseKey(statement.database));
+        if (declared !== undefined && !externalCaseMismatch.has(statement.database)) {
+          externalCaseMismatch.add(statement.database);
+          report(
+            identity,
+            "CaseMismatch",
+            `External table ${label} refers to database ${statement.database}, declared as ${declared}: the spellings differ only by case`,
+          );
+        }
+      }
+      const table = externalTableModel(
+        statement,
+        (code, message, column) => report(identity, code, message, column),
+        rules,
+      );
+      // Both case registries are read here and at the managed declarations and rename
+      // destinations, so a relation and an external table that differ only by case collide in
+      // either declaration order. The spelling is recorded whatever the outcome; an exact
+      // duplicate of an earlier external declaration adds only its DuplicateExternal, which
+      // `validateDatabase` reports, not another case collision.
+      const id = tableKey(identity);
+      const exactDuplicate = externalKeys.has(id);
+      externalKeys.add(id);
+      const caseKeyOf = relationCaseKey(identity);
+      let spellings = externalCase.get(caseKeyOf);
+      if (spellings === undefined) {
+        spellings = new Set();
+        externalCase.set(caseKeyOf, spellings);
+      }
+      spellings.add(statement.name);
+      if (!exactDuplicate) {
+        const managed = relationCase.get(caseKeyOf);
+        const other =
+          externalCaseCollision(caseKeyOf, statement.name) ??
+          (managed !== undefined && managed !== statement.name ? managed : undefined);
+        if (other !== undefined) {
+          report(
+            identity,
+            "CaseCollision",
+            `Relations ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+          );
+        }
+      }
+      externalDeclarations.push({ position, scopeReported, table });
     };
 
     // The index lives in its table's database and joins the table's model.
@@ -514,14 +649,20 @@ const toSchema = (
         );
         return;
       }
-      const other = relationCase.get(relationCaseKey(identity));
+      // As in `createTable`, the external case registry is read too, in either declaration order.
+      const caseKeyOf = relationCaseKey(identity);
+      const managed = relationCase.get(caseKeyOf);
+      const other =
+        managed !== undefined && managed !== statement.name
+          ? managed
+          : externalCaseCollision(caseKeyOf, statement.name);
       if (other !== undefined) {
         local(
           "CaseCollision",
           `Relations ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
         );
-      } else {
-        relationCase.set(relationCaseKey(identity), statement.name);
+      } else if (managed === undefined && !externalCase.has(caseKeyOf)) {
+        relationCase.set(caseKeyOf, statement.name);
       }
       views.set(key, viewModel(statement, identity));
       failed.delete(key);
@@ -752,9 +893,16 @@ const toSchema = (
           `the name of a table or view of its database is taken`,
         );
       }
-      const other = relationCase.get(relationCaseKey(to));
-      // A table may change the case of its own name.
-      if (other !== undefined && !(relationCaseKey(to) === relationCaseKey(from))) {
+      const keyTo = relationCaseKey(to);
+      const managed = relationCase.get(keyTo);
+      // A table may change the case of its own name; an external table holding the case-key is
+      // always a distinct identity, which that exception must not hide. The registry is only
+      // read: a rename never mutates an external declaration.
+      const other =
+        managed !== undefined && keyTo !== relationCaseKey(from)
+          ? managed
+          : externalCaseCollision(keyTo, to.name);
+      if (other !== undefined) {
         return local(
           "CaseCollision",
           `relations ${other} and ${to.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
@@ -848,15 +996,9 @@ const toSchema = (
         case "CreateView":
           createView(statement);
           break;
-        case "DeclareExternalTable": {
-          const identity = relationIdentity(statement.database, statement.name);
-          report(
-            identity,
-            "UnsupportedExternal",
-            `DECLARE EXTERNAL TABLE ${relationLabel(identity)} is not supported yet by the ${rules.subsetName} model`,
-          );
+        case "DeclareExternalTable":
+          declareExternalTable(statement);
           break;
-        }
         case "DropDatabase":
           dropDatabase(statement);
           break;
@@ -883,17 +1025,136 @@ const toSchema = (
       checkIndexTypes(table, (code, message) => report(table.identity, code, message), rules);
       locate(before, origin.get(key)!);
     }
-    const result: DatabaseSchema = {
+    const managed: DatabaseSchema = {
       namespaces: [...namespaces.values()].map((item) => item.model),
       tables: [...relations.values()],
       ...(views.size ? { views: [...views.values()] } : {}),
     };
-    // Undeclared namespaces are reported above, in statement order.
-    for (const item of validateDatabase(result, side)) {
-      if (item.code !== "UndeclaredNamespace") {
-        const at = origin.get(tableKey(item.table));
+    const result: DatabaseSchema = {
+      ...managed,
+      ...(externalDeclarations.length
+        ? { externals: { tables: externalDeclarations.map(({ table }) => table) } }
+        : {}),
+    };
+    // The managed model is validated on its own, so no managed and external key can share an
+    // origin. Undeclared namespaces are reported above, in statement order.
+    for (const item of validateDatabase(managed, side)) {
+      if (item.code === "UndeclaredNamespace") {
+        continue;
+      }
+      const at = origin.get(tableKey(item.table));
+      diagnostics.push(at === undefined ? item : { ...item, ...statementLocation(statements, at) });
+    }
+    if (result.externals !== undefined) {
+      // The external tables are validated in a model of their own, whose diagnostics core emits
+      // per declaration occurrence and in this order: a DuplicateExternal for every declaration
+      // after the first of its key, an ExternalInManagedNamespace when the final namespaces hold
+      // its database, and a DuplicateColumn for every column key the declaration repeats. The
+      // queue mirrors that order, so each diagnostic is located at the occurrence that produced
+      // it, even when a managed relation shares its key. A scope diagnostic already reported at
+      // the declaration is skipped; any other is reworded with MySQL's database wording.
+      const declared = new Set(
+        (managed.namespaces ?? []).flatMap((namespace) =>
+          namespace.identity.catalog === undefined ? [namespace.identity.name] : [],
+        ),
+      );
+      // A database declared after the declaration — later in this document or in another document
+      // of a combined schema — is caught here: the final namespaces are checked case-aware, and a
+      // case variant is reported as a case mismatch at the declaration, once per written name,
+      // unless the walk already reported it. An exact spelling is left to the core check below.
+      const finalCase = new Map<string, string>();
+      for (const namespace of managed.namespaces ?? []) {
+        if (namespace.identity.catalog === undefined) {
+          const key = caseKey(namespace.identity.name);
+          if (!finalCase.has(key)) {
+            finalCase.set(key, namespace.identity.name);
+          }
+        }
+      }
+      for (const occurrence of externalDeclarations) {
+        const identity = occurrence.table.identity;
+        const schema = identity.schema;
+        if (schema === undefined || declared.has(schema) || externalCaseMismatch.has(schema)) {
+          continue;
+        }
+        const spelled = finalCase.get(caseKey(schema));
+        if (spelled !== undefined) {
+          externalCaseMismatch.add(schema);
+          diagnostics.push({
+            code: "CaseMismatch",
+            message: `External table ${relationLabel(identity)} refers to database ${schema}, declared as ${spelled}: the spellings differ only by case`,
+            side,
+            table: identity,
+            ...statementLocation(statements, occurrence.position),
+          });
+        }
+      }
+      const queue: {
+        readonly code: string;
+        readonly column?: string;
+        readonly position: number;
+        readonly scopeReported: boolean;
+      }[] = [];
+      {
+        const seen = new Set<string>();
+        for (const occurrence of externalDeclarations) {
+          const entry = (code: string, column?: string) =>
+            queue.push({
+              code,
+              ...(column === undefined ? {} : { column }),
+              position: occurrence.position,
+              scopeReported: occurrence.scopeReported,
+            });
+          const id = tableKey(occurrence.table.identity);
+          if (seen.has(id)) {
+            entry("DuplicateExternal");
+          }
+          seen.add(id);
+          const schema = occurrence.table.identity.schema;
+          if (schema !== undefined && declared.has(schema)) {
+            entry("ExternalInManagedNamespace");
+          }
+          const columns = new Set<string>();
+          for (const column of occurrence.table.columns) {
+            if (columns.has(column.key)) {
+              entry("DuplicateColumn", column.key);
+            }
+            columns.add(column.key);
+          }
+        }
+      }
+      let cursor = 0;
+      for (const item of validateDatabase(
+        { externals: result.externals, namespaces: managed.namespaces ?? [], tables: [] },
+        side,
+      )) {
+        const expected = queue[cursor];
+        if (
+          expected !== undefined &&
+          expected.code === item.code &&
+          expected.column === item.column
+        ) {
+          cursor += 1;
+          if (item.code === "ExternalInManagedNamespace") {
+            if (expected.scopeReported) {
+              continue;
+            }
+            diagnostics.push({
+              ...item,
+              message: externalScopeMessage(item.table),
+              ...statementLocation(statements, expected.position),
+            });
+            continue;
+          }
+          diagnostics.push({ ...item, ...statementLocation(statements, expected.position) });
+          continue;
+        }
+        // An emission the queue does not expect: keep it, located at the current occurrence when
+        // one remains, so no diagnostic is lost.
         diagnostics.push(
-          at === undefined ? item : { ...item, ...statementLocation(statements, at) },
+          expected === undefined
+            ? item
+            : { ...item, ...statementLocation(statements, expected.position) },
         );
       }
     }

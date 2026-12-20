@@ -96,6 +96,12 @@ export interface ModelProfile {
   readonly renameRule: RenameRule;
   /** The name of the subset in diagnostics that refuse an extension; absent means `MySQL`. */
   readonly subsetName?: string;
+  /**
+   * Whether the model registers `DECLARE EXTERNAL TABLE` declarations as external tables. Internal
+   * to the model profile, and distinct from the public `Dialect.supportsExternals` capability,
+   * which a later slice sets: MySQL true, MariaDB false.
+   */
+  readonly supportsExternalTables?: boolean;
   /** Which key parts count when a key covers a foreign key. */
   readonly usableKeyPart: UsableKeyPart;
 }
@@ -146,6 +152,7 @@ export const mysqlModelProfile: ModelProfile = Object.freeze({
   impliedIndexType: () => undefined,
   indexTypes: Object.freeze([]),
   renameRule: renamedConstraintName,
+  supportsExternalTables: true,
   usableKeyPart: mysqlUsableKeyPart,
 });
 
@@ -162,6 +169,8 @@ export interface ModelRules {
   readonly indexTypes: readonly IndexType[];
   readonly renameRule: RenameRule;
   readonly subsetName: string;
+  /** Whether the model registers `DECLARE EXTERNAL TABLE` declarations as external tables. */
+  readonly supportsExternalTables: boolean;
   readonly usableKeyPart: UsableKeyPart;
 }
 
@@ -177,5 +186,6 @@ export const modelRules = (profile: ModelProfile): ModelRules => ({
   indexTypes: profile.indexTypes,
   renameRule: profile.renameRule,
   subsetName: profile.subsetName ?? "MySQL",
+  supportsExternalTables: profile.supportsExternalTables ?? true,
   usableKeyPart: profile.usableKeyPart,
 });
