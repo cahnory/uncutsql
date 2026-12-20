@@ -16,9 +16,11 @@ import type {
   TextSearchValue,
 } from "../codecs/text-search.ts";
 import {
+  builtinTextSearchConfigurations,
   builtinTextSearchDictionaries,
   builtinTextSearchParsers,
   builtinTextSearchTemplates,
+  builtinTextSearchTokenTypes,
 } from "./builtin-catalog.ts";
 import { extensionByName } from "./extensions/catalog.ts";
 import { extensionSchema } from "./extensions/declarations.ts";
@@ -118,7 +120,9 @@ const builtinNames = (kind: TextSearchKind): readonly string[] =>
     ? builtinTextSearchParsers().map((item) => item.name)
     : kind === "template"
       ? builtinTextSearchTemplates().map((item) => item.name)
-      : builtinTextSearchDictionaries().map((item) => item.name);
+      : kind === "configuration"
+        ? builtinTextSearchConfigurations().map((item) => item.name)
+        : builtinTextSearchDictionaries().map((item) => item.name);
 
 /**
  * Resolves the object a name reaches, as PostgreSQL's `get_ts_*_oid` do: a qualified name in its
@@ -410,9 +414,9 @@ export const optionsProblem = (
   return rules.required.find(([name]) => !options.some((option) => option.name === name))?.[1];
 };
 
-const kindOrder = { dictionary: 2, parser: 0, template: 1 } as const;
+const kindOrder = { configuration: 3, dictionary: 2, parser: 0, template: 1 } as const;
 
-/** The objects in model order: parsers, then templates, then dictionaries, each by identity. */
+/** The objects in model order: parsers, templates, dictionaries, then configurations, each by identity. */
 export const orderTextSearch = (
   items: readonly DatabaseTextSearchObject[],
 ): readonly DatabaseTextSearchObject[] =>
@@ -442,8 +446,60 @@ export const textSearchStatements = (
     }
     const target = { name: identity.name, schema: identity.schema };
     const owner = definition[ownerOption];
-    if (owner !== undefined && (!isText(owner) || item.kind !== "dictionary")) {
+    if (
+      owner !== undefined &&
+      (!isText(owner) || (item.kind !== "dictionary" && item.kind !== "configuration"))
+    ) {
       return problem;
+    }
+    if (item.kind === "configuration") {
+      const parser = configurationParser(item);
+      const mappings = configurationMappings(item);
+      const known = new Set([parserKey, mappingsKey, ownerOption]);
+      if (
+        parser === undefined ||
+        mappings === undefined ||
+        mappings.some((mapping) => mapping.dictionaries.length === 0) ||
+        Object.keys(definition).some((key) => !known.has(key))
+      ) {
+        return problem;
+      }
+      statements.push({ _tag: "CreateTextSearchConfiguration", ...target, parser });
+      // Consecutive tokens with the same dictionaries are one statement, so the order survives a parser
+      // whose token ids are not known.
+      const runs: { dictionaries: readonly TextSearchReference[]; tokens: string[] }[] = [];
+      for (const mapping of mappings) {
+        const last = runs.at(-1);
+        if (
+          last !== undefined &&
+          last.dictionaries.length === mapping.dictionaries.length &&
+          last.dictionaries.every((dictionary, index) =>
+            sameReference(dictionary, mapping.dictionaries[index]!),
+          )
+        ) {
+          last.tokens.push(mapping.token);
+        } else {
+          runs.push({ dictionaries: mapping.dictionaries, tokens: [mapping.token] });
+        }
+      }
+      for (const run of runs) {
+        statements.push({
+          _tag: "AlterTextSearchMapping",
+          action: "add",
+          dictionaries: run.dictionaries,
+          ...target,
+          tokens: run.tokens,
+        });
+      }
+      if (isText(owner)) {
+        statements.push({
+          _tag: "AlterTextSearchOwner",
+          kind: "configuration",
+          ...target,
+          role: owner,
+        });
+      }
+      continue;
     }
     if (item.kind === "dictionary") {
       const template = dictionaryTemplate(item);
@@ -461,7 +517,12 @@ export const textSearchStatements = (
         template,
       });
       if (isText(owner)) {
-        statements.push({ _tag: "AlterTextSearchOwner", ...target, role: owner });
+        statements.push({
+          _tag: "AlterTextSearchOwner",
+          kind: "dictionary",
+          ...target,
+          role: owner,
+        });
       }
       continue;
     }
@@ -496,3 +557,269 @@ export const textSearchStatements = (
   }
   return { statements };
 };
+
+/*
+ * Configurations (ADR 0073 Decisions 7.1 and 7.2). `postgresql:parser` is the `{ name, schema }` of the
+ * parser, `postgresql:mappings` (absent when empty) the mappings in token order, each
+ * `{ token, dictionaries }` with the dictionaries as `{ name, schema }` in sequence, and the owner is
+ * `postgresql:owner`. Built-in parsers and dictionaries are in `pg_catalog`.
+ */
+
+const parserKey = "postgresql:parser";
+const mappingsKey = "postgresql:mappings";
+
+/** One token type of a configuration and the dictionaries that read it, in order. */
+export interface TextSearchMapping {
+  readonly dictionaries: readonly TextSearchReference[];
+  readonly token: string;
+}
+
+const sameReference = (left: TextSearchReference, right: TextSearchReference): boolean =>
+  left.name === right.name && left.schema === right.schema;
+
+/** The parser a configuration names, as recorded. */
+export const configurationParser = (
+  item: DatabaseTextSearchObject,
+): TextSearchReference | undefined => reference(item.definition[parserKey]);
+
+/** The mappings of a configuration, as recorded; `undefined` for a list that is not ours. */
+export const configurationMappings = (
+  item: DatabaseTextSearchObject,
+): readonly TextSearchMapping[] | undefined => {
+  const value = item.definition[mappingsKey];
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const found: TextSearchMapping[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || !isText(entry["token"]) || !Array.isArray(entry["dictionaries"])) {
+      return undefined;
+    }
+    const dictionaries = entry["dictionaries"].map(reference);
+    if (dictionaries.some((dictionary) => dictionary === undefined)) {
+      return undefined;
+    }
+    found.push({ dictionaries: dictionaries as TextSearchReference[], token: entry["token"] });
+  }
+  return found;
+};
+
+/** The model of a configuration. */
+export const configurationModel = (
+  identity: TableIdentity,
+  parser: TextSearchReference,
+  mappings: readonly TextSearchMapping[],
+): DatabaseTextSearchObject => ({
+  definition: {
+    [parserKey]: parser,
+    ...(mappings.length === 0 ? {} : { [mappingsKey]: mappings as unknown as SchemaValue }),
+  },
+  identity,
+  kind: "configuration",
+});
+
+/** `item` (a configuration) with other mappings; the owner and the comment stay. */
+export const withMappings = (
+  item: DatabaseTextSearchObject,
+  mappings: readonly TextSearchMapping[],
+): DatabaseTextSearchObject => {
+  const { [mappingsKey]: _mappings, ...rest } = item.definition as Record<string, SchemaValue>;
+  return {
+    ...item,
+    definition: {
+      ...rest,
+      ...(mappings.length === 0 ? {} : { [mappingsKey]: mappings as unknown as SchemaValue }),
+    },
+  };
+};
+
+/** The mappings of a built-in configuration, in token-id order. */
+export const builtinMappings = (name: string): readonly TextSearchMapping[] => {
+  const configuration = builtinTextSearchConfigurations().find((item) => item.name === name);
+  const ids = new Map(builtinTextSearchTokenTypes().map((token) => [token.alias, token.id]));
+  const grouped = new Map<string, TextSearchReference[]>();
+  for (const mapping of configuration?.mappings ?? []) {
+    const list = grouped.get(mapping.token) ?? [];
+    list.push({ name: mapping.dictionary, schema: "pg_catalog" });
+    grouped.set(mapping.token, list);
+  }
+  return [...grouped]
+    .map(([token, dictionaries]) => ({ dictionaries, token }))
+    .toSorted((left, right) => (ids.get(left.token) ?? 0) - (ids.get(right.token) ?? 0));
+};
+
+/** The parser of a built-in configuration. */
+export const builtinConfigurationParser = (name: string): TextSearchReference => ({
+  name: builtinTextSearchConfigurations().find((item) => item.name === name)?.parser ?? "default",
+  schema: "pg_catalog",
+});
+
+/**
+ * The token types of a parser, by alias with the token id: the built-in parser `default`, and a declared
+ * parser whose `LEXTYPES` is `prsd_lextype`. `undefined` for any other parser (Decision 7.2): its types
+ * are recorded as written.
+ */
+export const parserTokenTypes = (
+  parser: TextSearchReference,
+  objects: ReadonlyMap<string, DatabaseTextSearchObject>,
+): ReadonlyMap<string, number> | undefined => {
+  const builtin = new Map(builtinTextSearchTokenTypes().map((token) => [token.alias, token.id]));
+  if (parser.schema === "pg_catalog") {
+    return parser.name === "default" ? builtin : undefined;
+  }
+  const declared = objects.get(
+    textSearchKey({ identity: { name: parser.name, schema: parser.schema }, kind: "parser" }),
+  );
+  const lextypes =
+    declared === undefined ? undefined : reference(declared.definition[referenceKeys.lextypes]);
+  return lextypes?.name === "prsd_lextype" && lextypes.schema === "pg_catalog"
+    ? builtin
+    : undefined;
+};
+
+/** Mappings in the order of `pg_ts_config_map`: by token id for a known parser, else as written. */
+const orderedMappings = (
+  mappings: readonly TextSearchMapping[],
+  ids: ReadonlyMap<string, number> | undefined,
+): readonly TextSearchMapping[] =>
+  ids === undefined
+    ? mappings
+    : mappings.toSorted((left, right) => (ids.get(left.token) ?? 0) - (ids.get(right.token) ?? 0));
+
+/** A refusal of a mapping change: PostgreSQL's SQLSTATE and message. */
+export interface MappingRefusal {
+  readonly message: string;
+  readonly sqlstate: string;
+}
+
+/** The token that is not a type of the parser, as `getTokenTypes` reports it. */
+export const unknownToken = (
+  tokens: readonly string[],
+  ids: ReadonlyMap<string, number> | undefined,
+): MappingRefusal | undefined => {
+  const unknown = ids === undefined ? undefined : tokens.find((token) => !ids.has(token));
+  return unknown === undefined
+    ? undefined
+    : { message: `token type ${JSON.stringify(unknown)} does not exist`, sqlstate: "22023" };
+};
+
+/**
+ * `ADD MAPPING` (`override` false) or `ALTER MAPPING` (`override` true) of `tokens` to `dictionaries`, as
+ * `MakeConfigurationMapping` does: `ALTER` first removes the mappings of the tokens, then both insert; a
+ * token that is mapped (or repeated) is a duplicate key.
+ */
+export const mappedTokens = (
+  current: readonly TextSearchMapping[],
+  tokens: readonly string[],
+  dictionaries: readonly TextSearchReference[],
+  override: boolean,
+  ids: ReadonlyMap<string, number> | undefined,
+): { readonly mappings: readonly TextSearchMapping[] } | MappingRefusal => {
+  // A repeated token type of the list is mapped once, as PostgreSQL does.
+  const mapped = new Set(override ? [] : current.map((mapping) => mapping.token));
+  if (tokens.some((token) => mapped.has(token))) {
+    return {
+      message: `duplicate key value violates unique constraint "pg_ts_config_map_index"`,
+      sqlstate: "23505",
+    };
+  }
+  // An `ALTER` of a mapped token keeps its place; a new token goes by id (or last).
+  const replaced = override
+    ? current.map((mapping) =>
+        tokens.includes(mapping.token) ? { ...mapping, dictionaries } : mapping,
+      )
+    : current;
+  const added = [...new Set(tokens)]
+    .filter((token) => !current.some((mapping) => mapping.token === token))
+    .map((token) => ({ dictionaries, token }));
+  return { mappings: orderedMappings([...replaced, ...added], ids) };
+};
+
+/** `ALTER MAPPING [FOR tokens] REPLACE old WITH new`: `old` is replaced where it is mapped. */
+export const replacedDictionary = (
+  current: readonly TextSearchMapping[],
+  tokens: readonly string[],
+  old: TextSearchReference,
+  replacement: TextSearchReference,
+): readonly TextSearchMapping[] =>
+  current.map((mapping) =>
+    tokens.length === 0 || tokens.includes(mapping.token)
+      ? {
+          ...mapping,
+          dictionaries: mapping.dictionaries.map((dictionary) =>
+            sameReference(dictionary, old) ? replacement : dictionary,
+          ),
+        }
+      : mapping,
+  );
+
+/** `DROP MAPPING [IF EXISTS] FOR tokens`: a token that is not mapped is refused unless `ifExists`. */
+export const droppedTokens = (
+  current: readonly TextSearchMapping[],
+  tokens: readonly string[],
+  ifExists: boolean,
+): { readonly mappings: readonly TextSearchMapping[] } | MappingRefusal => {
+  const absent = tokens.find((token) => !current.some((mapping) => mapping.token === token));
+  return absent !== undefined && !ifExists
+    ? {
+        message: `mapping for token type ${JSON.stringify(absent)} does not exist`,
+        sqlstate: "42704",
+      }
+    : { mappings: current.filter((mapping) => !tokens.includes(mapping.token)) };
+};
+
+/** The configurations that name `parser` or a dictionary `dictionary` in a mapping. */
+export const configurationsOf = (
+  objects: Iterable<DatabaseTextSearchObject>,
+  used: { readonly identity: TableIdentity; readonly kind: "dictionary" | "parser" },
+): readonly DatabaseTextSearchObject[] =>
+  [...objects].filter((item) => {
+    if (item.kind !== "configuration") {
+      return false;
+    }
+    const named = { name: used.identity.name, schema: used.identity.schema! };
+    return used.kind === "parser"
+      ? (() => {
+          const parser = configurationParser(item);
+          return parser !== undefined && sameReference(parser, named);
+        })()
+      : (configurationMappings(item) ?? []).some((mapping) =>
+          mapping.dictionaries.some((dictionary) => sameReference(dictionary, named)),
+        );
+  });
+
+/** The objects that depend on `item`: dictionaries of a template, configurations of a parser or dictionary. */
+export const textSearchUsers = (
+  objects: Iterable<DatabaseTextSearchObject>,
+  item: DatabaseTextSearchObject,
+): readonly DatabaseTextSearchObject[] =>
+  item.kind === "template"
+    ? dictionariesOf(objects, item.identity)
+    : item.kind === "parser" || item.kind === "dictionary"
+      ? configurationsOf(objects, { identity: item.identity, kind: item.kind })
+      : [];
+
+/** `item` (a configuration) with the parser `from` replaced by `to`. */
+export const withParser = (
+  item: DatabaseTextSearchObject,
+  to: TextSearchReference,
+): DatabaseTextSearchObject => ({ ...item, definition: { ...item.definition, [parserKey]: to } });
+
+/** `item` (a configuration) with the dictionary `from` of its mappings replaced by `to`. */
+export const withDictionary = (
+  item: DatabaseTextSearchObject,
+  from: TextSearchReference,
+  to: TextSearchReference,
+): DatabaseTextSearchObject =>
+  withMappings(
+    item,
+    (configurationMappings(item) ?? []).map((mapping) => ({
+      ...mapping,
+      dictionaries: mapping.dictionaries.map((dictionary) =>
+        sameReference(dictionary, from) ? to : dictionary,
+      ),
+    })),
+  );

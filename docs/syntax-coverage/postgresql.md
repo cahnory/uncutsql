@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **76.3%**. Of 1856 forms, 1416 are covered, 3 partial and 437 missing; 2791 of 3989 probes parse.
+Coverage: **76.9%**. Of 1856 forms, 1426 are covered, 3 partial and 427 missing; 2811 of 3989 probes parse.
 
-Modelled: **71.6%**. Of 3989 probes, 2643 are modelled, 0 refused by design, 30 not modelled yet, 118 blocked by setup and 0 defects; 1198 do not parse.
+Modelled: **72.1%**. Of 3989 probes, 2661 are modelled, 0 refused by design, 32 not modelled yet, 118 blocked by setup and 0 defects; 1178 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -51,12 +51,12 @@ Model defects: none.
 | [LANGUAGE](#language) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 | 87.5% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [TRANSFORM](#transform) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [ACCESS METHOD](#access-method) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 100.0% | 6 / 6 | 0 | 0 | 0 | 0 |
-| [TEXT SEARCH](#text-search) | 58.3% | 24 | 14 | 0 | 10 | 31 / 51 | 54.2% | 29 / 51 | 0 | 0 | 2 | 0 |
+| [TEXT SEARCH](#text-search) | 100.0% | 24 | 24 | 0 | 0 | 51 / 51 | 91.7% | 47 / 51 | 0 | 0 | 4 | 0 |
 | [TRIGGER](#trigger) | 100.0% | 15 | 15 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 12 | 20 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 13 | 19 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 0.0% | 35 | 0 | 0 | 35 | 0 / 118 | 0.0% | 0 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
@@ -69,7 +69,7 @@ Model defects: none.
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 15 | 7 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 53.2% | 31 / 53 | 0 | 16 | 6 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 76.3% | 1856 | 1416 | 3 | 437 | 2791 / 3989 | 71.6% | 2643 / 3989 | 0 | 30 | 118 | 0 |
+| **All** | 76.9% | 1856 | 1426 | 3 | 427 | 2811 / 3989 | 72.1% | 2661 / 3989 | 0 | 32 | 118 | 0 |
 
 ## CREATE TABLE
 
@@ -1008,16 +1008,16 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )](https://www.postgresql.org/docs/18/sql-createtsconfig.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TEXT SEARCH CONFIGURATION … ( COPY = source_config )](https://www.postgresql.org/docs/18/sql-createtsconfig.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TEXT SEARCH CONFIGURATION … ADD MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TEXT SEARCH CONFIGURATION … DROP MAPPING [ IF EXISTS ] FOR token_type [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TEXT SEARCH CONFIGURATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TEXT SEARCH CONFIGURATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TEXT SEARCH CONFIGURATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-droptsconfig.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )](https://www.postgresql.org/docs/18/sql-createtsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TEXT SEARCH CONFIGURATION … ( COPY = source_config )](https://www.postgresql.org/docs/18/sql-createtsconfig.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TEXT SEARCH CONFIGURATION … ADD MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TEXT SEARCH CONFIGURATION … DROP MAPPING [ IF EXISTS ] FOR token_type [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TEXT SEARCH CONFIGURATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TEXT SEARCH CONFIGURATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER TEXT SEARCH CONFIGURATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-droptsconfig.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-createtsdictionary.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TEXT SEARCH DICTIONARY … ( option [ = value ] [, ...] )](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TEXT SEARCH DICTIONARY … RENAME TO](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -1033,33 +1033,10 @@ Model defects: none.
 | [ALTER TEXT SEARCH TEMPLATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertstemplate.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-droptstemplate.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name ): `CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default)`
-- CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name ): `CREATE TEXT SEARCH CONFIGURATION public.obj_cfg (PARSER = pg_catalog.default)`
-- CREATE TEXT SEARCH CONFIGURATION … ( COPY = source_config ): `CREATE TEXT SEARCH CONFIGURATION obj_cfg (COPY = english)`
-- ALTER TEXT SEARCH CONFIGURATION … ADD MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH simple`
-- ALTER TEXT SEARCH CONFIGURATION … ADD MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH english_stem, simple`
-- ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word WITH simple`
-- ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word, asciiword WITH english_stem, simple`
-- ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING REPLACE simple WITH english_stem`
-- ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word REPLACE simple WITH english_stem`
-- ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary: `ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word, asciiword REPLACE simple WITH english_stem`
-- ALTER TEXT SEARCH CONFIGURATION … DROP MAPPING [ IF EXISTS ] FOR token_type [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR word`
-- ALTER TEXT SEARCH CONFIGURATION … DROP MAPPING [ IF EXISTS ] FOR token_type [, ...]: `ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING IF EXISTS FOR word, asciiword`
-- ALTER TEXT SEARCH CONFIGURATION … RENAME TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg RENAME TO obj_cfg2`
-- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO cov_obj_owner`
-- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO CURRENT_USER`
-- ALTER TEXT SEARCH CONFIGURATION … SET SCHEMA: `ALTER TEXT SEARCH CONFIGURATION obj_cfg SET SCHEMA obj_s`
-- DROP TEXT SEARCH CONFIGURATION: `DROP TEXT SEARCH CONFIGURATION obj_cfg`
-- DROP TEXT SEARCH CONFIGURATION: `DROP TEXT SEARCH CONFIGURATION IF EXISTS obj_cfg`
-- DROP TEXT SEARCH CONFIGURATION: `DROP TEXT SEARCH CONFIGURATION obj_cfg CASCADE`
-- DROP TEXT SEARCH CONFIGURATION: `DROP TEXT SEARCH CONFIGURATION obj_cfg RESTRICT`
-
-</details>
-
 <details><summary>Probes blocked by setup</summary>
 
+- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 - ALTER TEXT SEARCH DICTIONARY … OWNER TO: `ALTER TEXT SEARCH DICTIONARY obj_dict OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 - ALTER TEXT SEARCH DICTIONARY … OWNER TO: `ALTER TEXT SEARCH DICTIONARY obj_dict OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
@@ -1231,6 +1208,7 @@ Model defects: none.
 - ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
+- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH CONFIGURATION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH DICTIONARY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH PARSER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH TEMPLATE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -1243,7 +1221,6 @@ Model defects: none.
 - ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
 - ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
-- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — Expected PARSER, TEMPLATE or DICTIONARY (CREATE TEXT SEARCH CONFIGURATION is not supported yet) at 2:20, found "CONFIGURATION ob"
 - ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am` — setup statement 3: ALTER EXTENSION fuzzystrmatch: ACCESS METHOD is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)` — setup statement 4: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv` — setup statement 3: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -1255,7 +1232,7 @@ Model defects: none.
 - ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "FOREIGN DATA WRA"
-- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg` — Expected PARSER, TEMPLATE or DICTIONARY (CREATE TEXT SEARCH CONFIGURATION is not supported yet) at 2:20, found "CONFIGURATION ob"
+- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH CONFIGURATION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH DICTIONARY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH PARSER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
 - ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH TEMPLATE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
@@ -2342,6 +2319,7 @@ Model defects: none.
 - COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR FAMILY public.obj_opf USING btree: comments on operator family objects are not modelled yet; operator family is a later roadmap's object
 - COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
 - COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
+- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg: comments on text search configuration objects are not modelled yet; text search configuration is a later roadmap's object
 - COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH DICTIONARY obj_dict: comments on text search dictionary objects are not modelled yet; text search dictionary is a later roadmap's object
 - COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH PARSER obj_prs: comments on text search parser objects are not modelled yet; text search parser is a later roadmap's object
 - COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl: comments on text search template objects are not modelled yet; text search template is a later roadmap's object
@@ -2357,7 +2335,6 @@ Model defects: none.
 - COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
 - COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
 - COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "FOREIGN DATA WRA"
-- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — Expected PARSER, TEMPLATE or DICTIONARY (CREATE TEXT SEARCH CONFIGURATION is not supported yet) at 1:20, found "CONFIGURATION ob"
 - COMMENT ON PUBLICATION: `COMMENT ON PUBLICATION obj_pub IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "PUBLICATION obj_"
 - COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
 - COMMENT ON SUBSCRIPTION: `COMMENT ON SUBSCRIPTION obj_sub IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "SUBSCRIPTION obj"

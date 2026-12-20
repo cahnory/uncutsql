@@ -27,6 +27,8 @@ interface Case {
   readonly limitRefuses?: true;
   /** What our message holds, when it is not the engine's. */
   readonly ours?: string;
+  /** The engine's message only starts with `refused` (its detail holds object ids). */
+  readonly prefix?: true;
   /** The engine's SQLSTATE and message (with its detail), when it refuses. */
   readonly refused?: readonly [string, string];
   readonly sql: string;
@@ -49,6 +51,9 @@ const parser = `CREATE TEXT SEARCH PARSER p ${prs}`;
 const template = "CREATE TEXT SEARCH TEMPLATE t (LEXIZE = dsimple_lexize)";
 const initTemplate = "CREATE TEXT SEARCH TEMPLATE t (INIT = dsimple_init, LEXIZE = dsimple_lexize)";
 const simple = "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple)";
+const cfg = "CREATE TEXT SEARCH CONFIGURATION c (PARSER = default)";
+const addWord = "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH simple";
+const dictionary = "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple)";
 const parserHint = (key: string) => `unique constraint "${key}"`;
 // The engine's own functions of the dict_int extension, under names of our own.
 const initFunction = (name: string) =>
@@ -521,6 +526,299 @@ const cases: readonly Case[] = [
     ],
     sql: "ALTER FUNCTION l(internal, internal, internal, internal) SET SCHEMA s; DROP FUNCTION s.l(internal, internal, internal, internal)",
   },
+  // CREATE TEXT SEARCH CONFIGURATION.
+  { sql: cfg },
+  { sql: "CREATE TEXT SEARCH CONFIGURATION c (PARSER = pg_catalog.default)" },
+  { sql: "CREATE TEXT SEARCH CONFIGURATION c (COPY = english)" },
+  { sql: "CREATE SCHEMA s; CREATE TEXT SEARCH CONFIGURATION s.c (COPY = pg_catalog.simple)" },
+  { before: `${cfg}; ${addWord}`, sql: "CREATE TEXT SEARCH CONFIGURATION c2 (COPY = c)" },
+  { before: parser, sql: "CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)" },
+  {
+    code: "IncompatibleChange",
+    refused: ["42601", "cannot specify both PARSER and COPY options"],
+    sql: "CREATE TEXT SEARCH CONFIGURATION c (PARSER = default, COPY = english)",
+  },
+  {
+    code: "UndeclaredTextSearchParser",
+    refused: ["42704", 'text search parser "nosuch" does not exist'],
+    sql: "CREATE TEXT SEARCH CONFIGURATION c (PARSER = nosuch)",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nosuch" does not exist'],
+    sql: "CREATE TEXT SEARCH CONFIGURATION c (COPY = nosuch)",
+  },
+  {
+    code: "UndeclaredNamespace",
+    ours: "which no earlier CREATE SCHEMA declares",
+    refused: ["3F000", 'schema "nosuch" does not exist'],
+    sql: "CREATE TEXT SEARCH CONFIGURATION nosuch.c (PARSER = default)",
+  },
+  {
+    before: cfg,
+    code: "DuplicateTextSearchConfiguration",
+    ours: 'unique constraint "pg_ts_config_cfgname_index"',
+    refused: [
+      "23505",
+      'duplicate key value violates unique constraint "pg_ts_config_cfgname_index". Key (cfgname, cfgnamespace)=(c, 2200) already exists.',
+    ],
+    sql: cfg,
+  },
+  // ADD MAPPING: tokens checked against the parser, dictionaries must exist.
+  { before: cfg, sql: addWord },
+  {
+    before: cfg,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH english_stem, simple",
+  },
+  {
+    before: cfg,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR Word, ASCIIWORD WITH pg_catalog.simple",
+  },
+  {
+    before: cfg,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH simple, simple",
+  },
+  {
+    before: cfg,
+    code: "IncompatibleChange",
+    refused: ["22023", 'token type "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, nosuch WITH simple",
+  },
+  {
+    before: cfg,
+    code: "UndeclaredTextSearchDictionary",
+    refused: ["42704", 'text search dictionary "nosuch" does not exist'],
+    sql: addWord.replace("simple", "nosuch"),
+  },
+  {
+    before: cfg,
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION nosuch ADD MAPPING FOR word WITH simple",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    code: "IncompatibleChange",
+    ours: 'unique constraint "pg_ts_config_map_index"',
+    prefix: true,
+    refused: [
+      "23505",
+      'duplicate key value violates unique constraint "pg_ts_config_map_index". Key (mapcfg, maptokentype, mapseqno)=(',
+    ],
+    sql: addWord,
+  },
+  // A repeated token type is mapped once.
+  { before: cfg, sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, word WITH simple" },
+  // Token types of a declared parser: the built-in list for prsd_lextype, as written for another.
+  { before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)`, sql: addWord },
+  {
+    before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)`,
+    code: "IncompatibleChange",
+    refused: ["22023", 'token type "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR nosuch WITH simple",
+  },
+  // ALTER MAPPING, with and without a mapping to replace.
+  {
+    before: `${cfg}; ${addWord}`,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH english_stem",
+  },
+  {
+    before: cfg,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH english_stem",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    code: "IncompatibleChange",
+    refused: ["22023", 'token type "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR nosuch WITH simple",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH english_stem",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word REPLACE simple WITH english_stem",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR asciiword REPLACE simple WITH english_stem",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    code: "UndeclaredTextSearchDictionary",
+    refused: ["42704", 'text search dictionary "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE nosuch WITH simple",
+  },
+  {
+    before: `${cfg}; ${addWord}`,
+    code: "UndeclaredTextSearchDictionary",
+    refused: ["42704", 'text search dictionary "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH nosuch",
+  },
+  // DROP MAPPING.
+  { before: `${cfg}; ${addWord}`, sql: "ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word" },
+  {
+    before: cfg,
+    code: "IncompatibleChange",
+    refused: ["42704", 'mapping for token type "word" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word",
+  },
+  {
+    before: cfg,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR word, asciiword",
+  },
+  {
+    before: cfg,
+    code: "IncompatibleChange",
+    refused: ["22023", 'token type "nosuch" does not exist'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR nosuch",
+  },
+  // RENAME TO, SET SCHEMA, OWNER TO, DROP.
+  { before: cfg, sql: "ALTER TEXT SEARCH CONFIGURATION c RENAME TO d" },
+  {
+    before: `${cfg}; CREATE TEXT SEARCH CONFIGURATION d (COPY = c)`,
+    code: "DuplicateTextSearchConfiguration",
+    refused: ["42710", 'text search configuration "d" already exists in schema "public"'],
+    sql: "ALTER TEXT SEARCH CONFIGURATION c RENAME TO d",
+  },
+  {
+    before: `${cfg}; CREATE SCHEMA s`,
+    sql: "ALTER TEXT SEARCH CONFIGURATION c SET SCHEMA s; DROP TEXT SEARCH CONFIGURATION s.c",
+  },
+  { before: cfg, sql: "DROP TEXT SEARCH CONFIGURATION c" },
+  { before: cfg, sql: "DROP TEXT SEARCH CONFIGURATION IF EXISTS c, nosuch CASCADE" },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nosuch" does not exist'],
+    sql: "DROP TEXT SEARCH CONFIGURATION nosuch",
+  },
+  { sql: "DROP TEXT SEARCH CONFIGURATION IF EXISTS nosuch" },
+  // Dependencies: a parser or a dictionary a configuration names, renames that follow.
+  {
+    before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)`,
+    code: "DependentObject",
+    ours: "text search configuration c depends on text search parser p",
+    refused: [
+      "2BP01",
+      "cannot drop text search parser p because other objects depend on it. text search configuration c depends on text search parser p",
+    ],
+    sql: "DROP TEXT SEARCH PARSER p",
+  },
+  {
+    before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)`,
+    sql: "DROP TEXT SEARCH PARSER p CASCADE; DROP TEXT SEARCH CONFIGURATION IF EXISTS c",
+  },
+  {
+    before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)`,
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "c" does not exist'],
+    sql: "DROP TEXT SEARCH PARSER p CASCADE; DROP TEXT SEARCH CONFIGURATION c",
+  },
+  {
+    before: `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); CREATE SCHEMA s`,
+    code: "DependentObject",
+    ours: "text search configuration c depends on text search parser s.q",
+    refused: [
+      "2BP01",
+      "cannot drop text search parser s.q because other objects depend on it. text search configuration c depends on text search parser s.q",
+    ],
+    sql: "ALTER TEXT SEARCH PARSER p SET SCHEMA s; ALTER TEXT SEARCH PARSER s.p RENAME TO q; DROP TEXT SEARCH PARSER s.q",
+  },
+  {
+    before: `${cfg}; ${dictionary}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d`,
+    code: "DependentObject",
+    ours: "text search configuration c depends on text search dictionary d",
+    refused: [
+      "2BP01",
+      "cannot drop text search dictionary d because other objects depend on it. text search configuration c depends on text search dictionary d",
+    ],
+    sql: "DROP TEXT SEARCH DICTIONARY d",
+  },
+  {
+    before: `${cfg}; ${dictionary}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d`,
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "c" does not exist'],
+    sql: "DROP TEXT SEARCH DICTIONARY d CASCADE; DROP TEXT SEARCH CONFIGURATION c",
+  },
+  {
+    before: `${cfg}; ${dictionary}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d; CREATE SCHEMA s`,
+    code: "DependentObject",
+    ours: "text search configuration c depends on text search dictionary s.e",
+    refused: [
+      "2BP01",
+      "cannot drop text search dictionary s.e because other objects depend on it. text search configuration c depends on text search dictionary s.e",
+    ],
+    sql: "ALTER TEXT SEARCH DICTIONARY d SET SCHEMA s; ALTER TEXT SEARCH DICTIONARY s.d RENAME TO e; DROP TEXT SEARCH DICTIONARY s.e",
+  },
+  {
+    before: `${cfg}; ${dictionary}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d; CREATE SCHEMA s`,
+    code: "DependentObject",
+    ours: "text search configuration c depends on text search dictionary s.d",
+    refused: [
+      "2BP01",
+      "cannot drop text search dictionary s.d because other objects depend on it. text search configuration c depends on text search dictionary s.d",
+    ],
+    sql: "ALTER TEXT SEARCH DICTIONARY d SET SCHEMA s; DROP TEXT SEARCH DICTIONARY s.d",
+  },
+  // A template that goes takes its dictionaries, and their configurations.
+  {
+    before: `${withFunctions}; CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t); ${cfg}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d`,
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "c" does not exist'],
+    sql: "DROP TEXT SEARCH TEMPLATE t CASCADE; DROP TEXT SEARCH CONFIGURATION c",
+  },
+  // DROP SCHEMA.
+  {
+    before: `CREATE SCHEMA s; CREATE TEXT SEARCH CONFIGURATION s.c (COPY = english)`,
+    code: "DependentObject",
+    ours: "text search configuration s.c depends on schema s",
+    refused: [
+      "2BP01",
+      "cannot drop schema s because other objects depend on it. text search configuration s.c depends on schema s",
+    ],
+    sql: "DROP SCHEMA s",
+  },
+  {
+    before: `CREATE SCHEMA s; CREATE TEXT SEARCH CONFIGURATION s.c (COPY = english)`,
+    sql: "DROP SCHEMA s CASCADE",
+  },
+  {
+    before: `CREATE SCHEMA s; CREATE TEXT SEARCH DICTIONARY s.d (TEMPLATE = simple); ${cfg}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH s.d`,
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "c" does not exist'],
+    sql: "DROP SCHEMA s CASCADE; DROP TEXT SEARCH CONFIGURATION c",
+  },
+  {
+    before: `CREATE SCHEMA s; CREATE TEXT SEARCH DICTIONARY s.d (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION s.c (PARSER = default); ALTER TEXT SEARCH CONFIGURATION s.c ADD MAPPING FOR word WITH s.d`,
+    code: "DependentObject",
+    ours: "text search configuration t.c depends on text search dictionary t.d",
+    refused: [
+      "2BP01",
+      "cannot drop text search dictionary t.d because other objects depend on it. text search configuration t.c depends on text search dictionary t.d",
+    ],
+    sql: "ALTER SCHEMA s RENAME TO t; DROP TEXT SEARCH DICTIONARY t.d",
+  },
+  // Built-in configurations: copied, never altered (Decision 14.4).
+  // The engine drops a built-in configuration (it is not pinned); Decision 14.4 refuses it.
+  {
+    code: "DependentObject",
+    limitRefuses: true,
+    ours: "cannot drop text search configuration english because it is required by the database system",
+    sql: "DROP TEXT SEARCH CONFIGURATION english",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    limitRefuses: true,
+    ours: 'text search configuration "english" is built in',
+    sql: "ALTER TEXT SEARCH CONFIGURATION english DROP MAPPING FOR email",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    limitRefuses: true,
+    ours: 'text search configuration "english" is built in',
+    sql: "ALTER TEXT SEARCH CONFIGURATION english RENAME TO english2",
+  },
 ];
 
 /** The text search objects of the catalog that no extension owns, as `kind schema.name: details`. */
@@ -539,6 +837,18 @@ const stored = async (
        FROM pg_ts_dict d JOIN pg_namespace n ON n.oid = d.dictnamespace
        JOIN pg_ts_template t ON t.oid = d.dicttemplate JOIN pg_namespace tn ON tn.oid = t.tmplnamespace
       WHERE n.nspname <> 'pg_catalog'
+     UNION ALL
+     SELECT 'configuration ' || n.nspname || '.' || c.cfgname || ': ' || pn.nspname || '.' || p.prsname || ' ' || coalesce((
+         SELECT string_agg(s.token || '=' || s.dicts, ';' ORDER BY s.id)
+           FROM (SELECT m.maptokentype AS id,
+                        (SELECT t.alias FROM ts_token_type(c.cfgparser) t WHERE t.tokid = m.maptokentype) AS token,
+                        string_agg(dn.nspname || '.' || d.dictname, ',' ORDER BY m.mapseqno) AS dicts
+                   FROM pg_ts_config_map m JOIN pg_ts_dict d ON d.oid = m.mapdict
+                   JOIN pg_namespace dn ON dn.oid = d.dictnamespace
+                  WHERE m.mapcfg = c.oid GROUP BY m.maptokentype) s), '')
+       FROM pg_ts_config c JOIN pg_namespace n ON n.oid = c.cfgnamespace
+       JOIN pg_ts_parser p ON p.oid = c.cfgparser JOIN pg_namespace pn ON pn.oid = p.prsnamespace
+      WHERE n.nspname <> 'pg_catalog'
      ORDER BY 1`,
   );
   return rows.map((row) => String(row[0]));
@@ -556,6 +866,24 @@ const modelled = (database: DatabaseSchema): readonly string[] =>
       }
       if (item.kind === "template") {
         return `${head}: ${name("postgresql:init")},${name("postgresql:lexize")}`;
+      }
+      if (item.kind === "configuration") {
+        const parserName = item.definition["postgresql:parser"] as {
+          readonly name: string;
+          readonly schema: string;
+        };
+        const mappings = (
+          (item.definition["postgresql:mappings"] ?? []) as readonly {
+            readonly dictionaries: readonly { readonly name: string; readonly schema: string }[];
+            readonly token: string;
+          }[]
+        )
+          .map(
+            (mapping) =>
+              `${mapping.token}=${mapping.dictionaries.map((dictionary) => `${dictionary.schema}.${dictionary.name}`).join(",")}`,
+          )
+          .join(";");
+        return `${head}: ${parserName.schema}.${parserName.name} ${mappings}`;
       }
       const template = item.definition["postgresql:template"] as {
         readonly name: string;
@@ -624,7 +952,10 @@ export const textSearchTests = (native: Native, server: NativeServer): void => {
             return;
           }
           assert.deepEqual(
-            engine && [engine.code, engine.text],
+            engine && [
+              engine.code,
+              item.prefix === true ? engine.text.slice(0, item.refused[1].length) : engine.text,
+            ],
             item.refused,
             `engine refuses ${item.sql}`,
           );
@@ -672,6 +1003,61 @@ export const textSearchTests = (native: Native, server: NativeServer): void => {
       assert.ok(Result.isFailure(Effect.runSync(Effect.result(schemaDocument.decode(sql)))), sql);
     }
   });
+
+  native(
+    "configurations: the model holds pg_ts_config and pg_ts_config_map after each form",
+    async () => {
+      const mapping = (sql: string) => `${cfg}; ${sql}`;
+      for (const sql of [
+        // COPY of built-in and declared configurations: parser and mappings at the statement.
+        "CREATE TEXT SEARCH CONFIGURATION c (COPY = english)",
+        "CREATE TEXT SEARCH CONFIGURATION c (COPY = pg_catalog.simple)",
+        "CREATE TEXT SEARCH CONFIGURATION c (COPY = german); CREATE TEXT SEARCH CONFIGURATION d (COPY = c); ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR email;",
+        `${parser}; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ${addWord}; CREATE TEXT SEARCH CONFIGURATION d (COPY = c);`,
+        // The mapping forms.
+        mapping(
+          "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH english_stem, simple",
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR email, url WITH simple`,
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR hword, email WITH english_stem; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR blank WITH simple`,
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH english_stem, simple`,
+        ),
+        mapping("ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH english_stem"),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH english_stem`,
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR email WITH simple; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word, email REPLACE simple WITH german_stem`,
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word REPLACE english_stem WITH simple`,
+        ),
+        mapping(`${addWord}; ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word`),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR word, email`,
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH simple, simple`,
+        ),
+        mapping(
+          "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, word, email WITH simple, english_stem",
+        ),
+        mapping(
+          `${addWord}; ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word, word WITH english_stem`,
+        ),
+        // Renames and moves follow into the mappings.
+        `CREATE SCHEMA s; CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); ${cfg}; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d; ALTER TEXT SEARCH DICTIONARY d SET SCHEMA s; ALTER TEXT SEARCH DICTIONARY s.d RENAME TO e; ALTER TEXT SEARCH CONFIGURATION c SET SCHEMA s;`,
+        `${parser}; CREATE SCHEMA s; CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ALTER TEXT SEARCH PARSER p SET SCHEMA s; ALTER TEXT SEARCH PARSER s.p RENAME TO q; ALTER TEXT SEARCH CONFIGURATION c RENAME TO c2;`,
+      ]) {
+        await sameStored(server, sql);
+      }
+    },
+  );
 
   native("the model holds what the catalog stores", async () => {
     await sameStored(

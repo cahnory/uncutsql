@@ -106,13 +106,11 @@ test("parameter names are a closed set, each at most once", () => {
     "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t, TEMPLATE = u)",
     "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t, a)",
     "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE)",
-    "CREATE TEXT SEARCH CONFIGURATION c (PARSER = p)",
     "ALTER TEXT SEARCH PARSER p OWNER TO r",
     "ALTER TEXT SEARCH TEMPLATE t OWNER TO r",
     "ALTER TEXT SEARCH DICTIONARY d",
     "ALTER TEXT SEARCH DICTIONARY d ()",
     "DROP TEXT SEARCH PARSER",
-    "DROP TEXT SEARCH CONFIGURATION c",
   ]) {
     assert.ok(!parses(bad), bad);
   }
@@ -626,5 +624,409 @@ test("schema dependencies: a text search object needs its schema, and declares i
   assert.deepEqual(
     dependencies("CREATE TEXT SEARCH TEMPLATE t (LEXIZE = l);").declares.map((item) => item.kind),
     ["textSearchTemplate"],
+  );
+});
+
+// Configurations and mappings (ADR 0073 Decisions 7.1, 7.2 and 14.4). The engine's messages for the same
+// statements are checked in `native/text-search.ts`.
+const cfg = "CREATE TEXT SEARCH CONFIGURATION c (PARSER = default);";
+const key = (schemaName: string, name: string) => JSON.stringify([null, schemaName, name]);
+const withFunctions = `${init("i")} ${lexize("l")} ${initTemplate}`;
+const mappingsOf = (sql: string) =>
+  (mappingOf(sql)?.["postgresql:mappings"] ?? []) as unknown as readonly {
+    dictionaries: readonly { name: string }[];
+    token: string;
+  }[];
+const mappingOf = (sql: string) =>
+  (model(sql).textSearch ?? []).find((item) => item.kind === "configuration")?.definition;
+
+test("configuration statements parse and are written back", () => {
+  for (const [sql, written] of [
+    [
+      "CREATE TEXT SEARCH CONFIGURATION c (PARSER = default)",
+      'CREATE TEXT SEARCH CONFIGURATION c (PARSER = "default")',
+    ],
+    [
+      "CREATE TEXT SEARCH CONFIGURATION s.c (PARSER = pg_catalog.default)",
+      'CREATE TEXT SEARCH CONFIGURATION s.c (PARSER = pg_catalog."default")',
+    ],
+    ["CREATE TEXT SEARCH CONFIGURATION c (COPY = english)", undefined],
+    [
+      "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH english_stem, simple",
+      undefined,
+    ],
+    [
+      "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR Word WITH s.d",
+      "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH s.d",
+    ],
+    ["ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH english_stem", undefined],
+    [
+      "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word, email REPLACE simple WITH english_stem",
+      undefined,
+    ],
+    ["ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word", undefined],
+    ["ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR word, email", undefined],
+    ["ALTER TEXT SEARCH CONFIGURATION c RENAME TO d", undefined],
+    ["ALTER TEXT SEARCH CONFIGURATION c OWNER TO r", undefined],
+    ["ALTER TEXT SEARCH CONFIGURATION s.c SET SCHEMA t", undefined],
+    ["DROP TEXT SEARCH CONFIGURATION IF EXISTS c, s.d CASCADE", undefined],
+    ["DROP TEXT SEARCH CONFIGURATION c RESTRICT", "DROP TEXT SEARCH CONFIGURATION c"],
+  ] as const) {
+    assert.equal(format(sql), `${written ?? sql};`, sql);
+  }
+  assert.deepEqual(
+    parse("ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR word").at(0),
+    {
+      _tag: "AlterTextSearchMapping",
+      action: "drop",
+      ifExists: true,
+      name: "c",
+      tokens: ["word"],
+    },
+  );
+  for (const bad of [
+    "CREATE TEXT SEARCH CONFIGURATION c ()",
+    "CREATE TEXT SEARCH CONFIGURATION c (FOO = p)",
+    "CREATE TEXT SEARCH CONFIGURATION c (PARSER = p, PARSER = q)",
+    "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word",
+    "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING WITH simple",
+    "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING WITH simple",
+    "ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING",
+    "ALTER TEXT SEARCH CONFIGURATION c",
+  ]) {
+    assert.ok(!parses(bad), bad);
+  }
+});
+
+test("a configuration is a model entry: parser, mappings by token id, owner", () => {
+  assert.deepEqual(mappingOf(`${cfg} ALTER TEXT SEARCH CONFIGURATION c OWNER TO r;`), {
+    "postgresql:owner": "r",
+    "postgresql:parser": { name: "default", schema: "pg_catalog" },
+  });
+  // Tokens are in token-id order whatever the order written; the dictionaries keep their sequence.
+  assert.deepEqual(
+    mappingOf(
+      `${cfg} ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR email WITH simple; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH english_stem, simple;`,
+    )?.["postgresql:mappings"],
+    [
+      {
+        dictionaries: [
+          { name: "english_stem", schema: "pg_catalog" },
+          { name: "simple", schema: "pg_catalog" },
+        ],
+        token: "asciiword",
+      },
+      {
+        dictionaries: [
+          { name: "english_stem", schema: "pg_catalog" },
+          { name: "simple", schema: "pg_catalog" },
+        ],
+        token: "word",
+      },
+      { dictionaries: [{ name: "simple", schema: "pg_catalog" }], token: "email" },
+    ],
+  );
+  // A declared dictionary is recorded in its schema, a parser too; a repeated token is mapped once.
+  const declared = mappingOf(
+    `${parser} CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, word WITH d;`,
+  );
+  assert.deepEqual(declared?.["postgresql:parser"], { name: "p", schema: "public" });
+  assert.deepEqual(declared?.["postgresql:mappings"], [
+    { dictionaries: [{ name: "d", schema: "public" }], token: "word" },
+  ]);
+});
+
+test("COPY copies the parser and the mappings of the source at the statement", () => {
+  const english = mappingOf("CREATE TEXT SEARCH CONFIGURATION c (COPY = english);");
+  assert.deepEqual(english?.["postgresql:parser"], { name: "default", schema: "pg_catalog" });
+  const mappings = english?.["postgresql:mappings"] as readonly { token: string }[];
+  assert.equal(mappings[0]?.token, "asciiword");
+  assert.ok(mappings.some((item) => item.token === "email"));
+  // The copy of a declared configuration holds the mappings of that moment only.
+  const copied = (
+    model(
+      `${cfg} ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH simple; CREATE TEXT SEARCH CONFIGURATION d (COPY = c); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR email WITH simple;`,
+    ).textSearch ?? []
+  ).find((item) => item.identity.name === "d");
+  assert.deepEqual(copied?.definition["postgresql:mappings"], [
+    { dictionaries: [{ name: "simple", schema: "pg_catalog" }], token: "word" },
+  ]);
+  refused(
+    "CREATE TEXT SEARCH CONFIGURATION c (PARSER = default, COPY = english);",
+    "IncompatibleChange",
+    "cannot specify both PARSER and COPY options",
+  );
+});
+
+test("CREATE TEXT SEARCH CONFIGURATION resolves the parser and the source", () => {
+  accepted(cfg);
+  accepted(`${parser} CREATE TEXT SEARCH CONFIGURATION c (PARSER = p);`);
+  accepted(`${cfg} CREATE TEXT SEARCH CONFIGURATION d (COPY = c);`);
+  refused(
+    "CREATE TEXT SEARCH CONFIGURATION c (PARSER = nosuch);",
+    "UndeclaredTextSearchParser",
+    'text search parser "nosuch" does not exist',
+  );
+  refused(
+    "CREATE TEXT SEARCH CONFIGURATION c (COPY = nosuch);",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nosuch" does not exist',
+  );
+  refused(
+    "CREATE TEXT SEARCH CONFIGURATION s.c (PARSER = default);",
+    "UndeclaredNamespace",
+    "which no earlier CREATE SCHEMA declares",
+  );
+  refused(
+    `${cfg} ${cfg}`,
+    "DuplicateTextSearchConfiguration",
+    'unique constraint "pg_ts_config_cfgname_index"',
+  );
+});
+
+test("mappings check the token types, the dictionaries and the mapped tokens", () => {
+  const add = (tokens: string, dictionaries = "simple") =>
+    `ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR ${tokens} WITH ${dictionaries};`;
+  accepted(`${cfg} ${add("word, asciiword", "english_stem, simple")}`);
+  refused(
+    `${cfg} ${add("word, nosuch")}`,
+    "IncompatibleChange",
+    'token type "nosuch" does not exist',
+  );
+  refused(
+    `${cfg} ${add("word", "nosuch")}`,
+    "UndeclaredTextSearchDictionary",
+    'text search dictionary "nosuch" does not exist',
+  );
+  refused(
+    `${cfg} ${add("word")} ${add("word, email")}`,
+    "IncompatibleChange",
+    'unique constraint "pg_ts_config_map_index"',
+  );
+  refused(
+    `ALTER TEXT SEARCH CONFIGURATION nosuch ADD MAPPING FOR word WITH simple;`,
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nosuch" does not exist',
+  );
+  // ALTER MAPPING replaces the mapping of a token, mapped or not; the token must exist.
+  assert.deepEqual(
+    mappingOf(
+      `${cfg} ${add("word")} ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word, email WITH english_stem;`,
+    )?.["postgresql:mappings"],
+    [
+      { dictionaries: [{ name: "english_stem", schema: "pg_catalog" }], token: "word" },
+      { dictionaries: [{ name: "english_stem", schema: "pg_catalog" }], token: "email" },
+    ],
+  );
+  refused(
+    `${cfg} ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR nosuch WITH simple;`,
+    "IncompatibleChange",
+    'token type "nosuch" does not exist',
+  );
+  // REPLACE swaps one dictionary for another, for the listed tokens or for all.
+  const replaced = (sql: string) =>
+    mappingsOf(`${cfg} ${add("word, email", "simple, english_stem")} ${sql}`).map((item) =>
+      item.dictionaries.map((dictionary) => dictionary.name).join("+"),
+    );
+  assert.deepEqual(
+    replaced("ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH german_stem;"),
+    ["german_stem+english_stem", "german_stem+english_stem"],
+  );
+  assert.deepEqual(
+    replaced(
+      "ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR email REPLACE simple WITH german_stem;",
+    ),
+    ["simple+english_stem", "german_stem+english_stem"],
+  );
+  refused(
+    `${cfg} ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH nosuch;`,
+    "UndeclaredTextSearchDictionary",
+    'text search dictionary "nosuch" does not exist',
+  );
+  // DROP MAPPING.
+  assert.equal(
+    mappingOf(`${cfg} ${add("word")} ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word;`)?.[
+      "postgresql:mappings"
+    ],
+    undefined,
+  );
+  refused(
+    `${cfg} ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING FOR word;`,
+    "IncompatibleChange",
+    'mapping for token type "word" does not exist',
+  );
+  accepted(`${cfg} ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR word;`);
+  refused(
+    `${cfg} ALTER TEXT SEARCH CONFIGURATION c DROP MAPPING IF EXISTS FOR nosuch;`,
+    "IncompatibleChange",
+    'token type "nosuch" does not exist',
+  );
+});
+
+test("token types: the built-in list for default and prsd_lextype, as written for another parser", () => {
+  accepted(
+    `${parser} CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH simple;`,
+  );
+  refused(
+    `${parser} CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR nosuch WITH simple;`,
+    "IncompatibleChange",
+    'token type "nosuch" does not exist',
+  );
+  // Another LEXTYPES function: the engine would run it, so the names are recorded as written.
+  const other = `CREATE FUNCTION lt(internal) RETURNS internal LANGUAGE c AS '$libdir/x', 'y'; CREATE TEXT SEARCH PARSER q (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = lt); CREATE TEXT SEARCH CONFIGURATION c (PARSER = q);`;
+  const add = "ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR zeta, alpha WITH simple;";
+  accepted(`${other} ${add}`);
+  assert.deepEqual(
+    mappingsOf(`${other} ${add}`).map((item) => item.token),
+    ["zeta", "alpha"],
+  );
+  refused(
+    `${other} ${add} ${add}`,
+    "IncompatibleChange",
+    'unique constraint "pg_ts_config_map_index"',
+  );
+});
+
+test("a parser or a dictionary a configuration names is a dependency, and renames follow", () => {
+  const withParser = `${parser} CREATE TEXT SEARCH CONFIGURATION c (PARSER = p);`;
+  refused(
+    `${withParser} DROP TEXT SEARCH PARSER p;`,
+    "DependentObject",
+    "text search configuration c depends on text search parser p",
+  );
+  assert.equal(model(`${withParser} DROP TEXT SEARCH PARSER p CASCADE;`).textSearch, undefined);
+  refused(
+    `CREATE SCHEMA s; ${withParser} ALTER TEXT SEARCH PARSER p SET SCHEMA s; ALTER TEXT SEARCH PARSER s.p RENAME TO q; DROP TEXT SEARCH PARSER s.q;`,
+    "DependentObject",
+    "text search configuration c depends on text search parser s.q",
+  );
+  const withDictionary = `${cfg} CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d;`;
+  refused(
+    `${withDictionary} DROP TEXT SEARCH DICTIONARY d;`,
+    "DependentObject",
+    "text search configuration c depends on text search dictionary d",
+  );
+  // The configuration goes with the dictionary.
+  assert.deepEqual(names(model(`${withDictionary} DROP TEXT SEARCH DICTIONARY d CASCADE;`)), []);
+  refused(
+    `CREATE SCHEMA s; ${withDictionary} ALTER TEXT SEARCH DICTIONARY d SET SCHEMA s; ALTER TEXT SEARCH DICTIONARY s.d RENAME TO e; DROP TEXT SEARCH DICTIONARY s.e;`,
+    "DependentObject",
+    "text search configuration c depends on text search dictionary s.e",
+  );
+  // A template that goes takes its dictionaries and their configurations; so does a schema.
+  assert.deepEqual(
+    names(
+      model(
+        `${withFunctions} CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t); ${cfg} ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d; DROP TEXT SEARCH TEMPLATE t CASCADE;`,
+      ),
+    ),
+    [],
+  );
+  refused(
+    "CREATE SCHEMA s; CREATE TEXT SEARCH CONFIGURATION s.c (COPY = english); DROP SCHEMA s;",
+    "DependentObject",
+    "text search configuration s.c depends on schema s",
+  );
+  assert.deepEqual(
+    names(
+      model(
+        `CREATE SCHEMA s; CREATE TEXT SEARCH DICTIONARY s.d (TEMPLATE = simple); ${cfg} ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH s.d; DROP SCHEMA s CASCADE;`,
+      ),
+    ),
+    [],
+  );
+  // RENAME TO and SET SCHEMA of a configuration, and OWNER TO.
+  assert.deepEqual(
+    names(
+      model(
+        `${cfg} CREATE SCHEMA s; ALTER TEXT SEARCH CONFIGURATION c SET SCHEMA s; ALTER TEXT SEARCH CONFIGURATION s.c RENAME TO d;`,
+      ),
+    ),
+    ["configuration s.d"],
+  );
+  refused(
+    `${cfg} CREATE TEXT SEARCH CONFIGURATION d (COPY = c); ALTER TEXT SEARCH CONFIGURATION c RENAME TO d;`,
+    "DuplicateTextSearchConfiguration",
+    'text search configuration "d" already exists in schema "public"',
+  );
+});
+
+test("built-in configurations are copied, never altered or dropped (Decision 14.4)", () => {
+  refused(
+    "ALTER TEXT SEARCH CONFIGURATION english DROP MAPPING FOR email;",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "english" is built in, which no schema file declares',
+  );
+  refused(
+    "ALTER TEXT SEARCH CONFIGURATION english RENAME TO e2;",
+    "UndeclaredTextSearchConfiguration",
+    "is built in",
+  );
+  refused(
+    "DROP TEXT SEARCH CONFIGURATION english;",
+    "DependentObject",
+    "cannot drop text search configuration english because it is required by the database system",
+  );
+  accepted("DROP TEXT SEARCH CONFIGURATION IF EXISTS nosuch;");
+});
+
+test("a configuration is written after its dictionaries and replays to itself", () => {
+  const sql = `${parser} CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION c (PARSER = p); ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word, asciiword WITH d, simple; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR email WITH simple; ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR url WITH simple; ALTER TEXT SEARCH CONFIGURATION c OWNER TO r; CREATE TEXT SEARCH CONFIGURATION e (COPY = english);`;
+  const original = model(sql);
+  const written = Effect.runSync(fromDatabaseSchema(JSON.parse(JSON.stringify(original))));
+  const tags = written.map((statement) => statement._tag);
+  assert.ok(
+    tags.lastIndexOf("CreateTextSearchDictionary") < tags.indexOf("CreateTextSearchConfiguration"),
+  );
+  // asciiword and word share a list, email and url another: two statements for c, then the owner.
+  const mappings = written.filter(
+    (statement) => statement._tag === "AlterTextSearchMapping" && statement.name === "c",
+  );
+  assert.equal(mappings.length, 2);
+  assert.equal(
+    Effect.runSync(schemaDocument.encode(written)).includes(
+      "MAPPING FOR asciiword, word WITH public.d, pg_catalog.simple",
+    ),
+    true,
+  );
+  assert.ok(tags.includes("AlterTextSearchOwner"));
+  const replayed = Effect.runSync(toDatabaseSchema(written));
+  assert.deepEqual(replayed.textSearch, original.textSearch);
+  // A model that is not ours is refused, not dropped.
+  const bad = JSON.parse(JSON.stringify(original)) as DatabaseSchema;
+  const index = bad.textSearch!.findIndex((item) => item.kind === "configuration");
+  const broken = {
+    ...bad,
+    textSearch: bad.textSearch!.map((item, at) =>
+      at === index ? { ...item, definition: { "postgresql:mappings": 3 } } : item,
+    ),
+  };
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(fromDatabaseSchema(broken)))));
+});
+
+test("schema dependencies: a configuration needs its parser, source and dictionaries", () => {
+  const needs = (sql: string) =>
+    dialect.schemaDependencies!(Effect.runSync(dialect.parse(sql))).needs.map((item) => [
+      item.key.kind,
+      item.key.key,
+    ]);
+  assert.deepEqual(needs("CREATE TEXT SEARCH CONFIGURATION c (PARSER = p);"), [
+    ["textSearchParser", key("public", "p")],
+  ]);
+  assert.deepEqual(needs("CREATE TEXT SEARCH CONFIGURATION s.c (COPY = d);"), [
+    ["schema", "s"],
+    ["textSearchConfiguration", key("public", "d")],
+  ]);
+  assert.deepEqual(needs("ALTER TEXT SEARCH CONFIGURATION c ADD MAPPING FOR word WITH d, t.e;"), [
+    ["textSearchConfiguration", key("public", "c")],
+    ["textSearchDictionary", key("public", "d")],
+    ["schema", "t"],
+    ["textSearchDictionary", key("t", "e")],
+  ]);
+  assert.deepEqual(
+    dialect.schemaDependencies!(
+      Effect.runSync(dialect.parse("CREATE TEXT SEARCH CONFIGURATION c (COPY = english);")),
+    ).declares.map((item) => item.kind),
+    ["textSearchConfiguration"],
   );
 });

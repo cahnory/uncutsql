@@ -30,6 +30,7 @@ import {
   dropIndexes,
   dropViews,
   indexHolder,
+  removeTextSearch,
   removeViews,
   saved,
 } from "./alterations.ts";
@@ -631,7 +632,7 @@ const dropOne = (
   for (const { class: item, family } of dependents.classes) {
     removeClassWithUses(state, operatorFamilyKey(family), item.identity);
   }
-  dependents.dictionaries.forEach((key) => state.textSearch?.delete(key));
+  dependents.dictionaries.forEach((key) => removeTextSearch(state, key));
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
   dependents.statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));

@@ -223,6 +223,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.to);
         break;
       }
+      case "CreateTextSearchConfiguration":
       case "CreateTextSearchParser":
       case "CreateTextSearchTemplate":
       case "CreateTextSearchDictionary": {
@@ -322,13 +323,26 @@ const external = (statements: readonly Statement[]) => {
       // The object may be declared by another document: the statement's own name, or the template a
       // dictionary names.
       const kind = code.slice("UndeclaredTextSearch".length).toLowerCase();
+      // A configuration names its parser and its source, and a mapping its dictionaries.
+      const referenced =
+        statement._tag === "CreateTextSearchDictionary" && kind === "template"
+          ? [statement.template]
+          : statement._tag === "CreateTextSearchConfiguration" && kind === "parser"
+            ? [statement.parser]
+            : statement._tag === "CreateTextSearchConfiguration" && kind === "configuration"
+              ? [statement.copy]
+              : statement._tag === "AlterTextSearchMapping" && kind === "dictionary"
+                ? statement.action === "replace"
+                  ? [statement.old, statement.new]
+                  : statement.action === "drop"
+                    ? []
+                    : statement.dictionaries
+                : undefined;
       const named =
         statement._tag === "DropTextSearch"
           ? statement.names.map((item) => item.name)
-          : statement._tag === "CreateTextSearchDictionary" && kind === "template"
-            ? statement.template === undefined
-              ? []
-              : [statement.template.name]
+          : referenced !== undefined
+            ? referenced.flatMap((item) => (item === undefined ? [] : [item.name]))
             : "name" in statement && typeof statement.name === "string"
               ? [statement.name]
               : [];

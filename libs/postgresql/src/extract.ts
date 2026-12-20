@@ -1058,6 +1058,41 @@ const assignment = (
       );
     }
   }
+  // A configuration is written after its parser, and a mapping after the configuration and the
+  // dictionaries it names: late when any of them is.
+  const isLate = (found: readonly string[] | undefined) => found?.[0] === "9-late-functions";
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchConfiguration") {
+      textSearch.set(
+        `configuration ${key(item.name, item.schema)}`,
+        isLate(
+          item.parser === undefined
+            ? undefined
+            : textSearch.get(`parser ${key(item.parser.name, item.parser.schema)}`),
+        )
+          ? category("9-late-functions")
+          : category("5-functions"),
+      );
+    }
+  }
+  const mappingCategory = (
+    item: Extract<Statement, { readonly _tag: "AlterTextSearchMapping" }>,
+  ) => {
+    const used =
+      item.action === "replace"
+        ? [item.old, item.new]
+        : item.action === "drop"
+          ? []
+          : item.dictionaries;
+    return [
+      textSearch.get(`configuration ${key(item.name, item.schema)}`),
+      ...used.map((dictionary) =>
+        textSearch.get(`dictionary ${key(dictionary.name, dictionary.schema)}`),
+      ),
+    ].some(isLate)
+      ? category("9-late-functions")
+      : category("5-functions");
+  };
   // An operator is written with the function it runs, after it (Decision 3 of ADR 0073); an `ALTER` or
   // `DROP` finds it by the signature it is written with.
   const operatorId = (
@@ -1243,6 +1278,7 @@ const assignment = (
       case "CreateConversion":
       case "DropConversion":
         return conversions.get(key(statement.name, statement.schema)) ?? category("5-functions");
+      case "CreateTextSearchConfiguration":
       case "CreateTextSearchDictionary":
       case "CreateTextSearchParser":
       case "CreateTextSearchTemplate":
@@ -1251,10 +1287,16 @@ const assignment = (
             `${statement._tag.slice("CreateTextSearch".length).toLowerCase()} ${key(statement.name, statement.schema)}`,
           ) ?? category("5-functions")
         );
+      case "AlterTextSearchMapping":
+        return mappingCategory(statement);
       case "AlterTextSearchDictionary":
-      case "AlterTextSearchOwner":
         return (
           textSearch.get(`dictionary ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "AlterTextSearchOwner":
+        return (
+          textSearch.get(`${statement.kind} ${key(statement.name, statement.schema)}`) ??
           category("5-functions")
         );
       case "AlterTextSearchRename":

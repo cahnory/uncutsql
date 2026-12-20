@@ -328,10 +328,12 @@ export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 export type {
   AlterTextSearch,
   AlterTextSearchDictionary,
+  AlterTextSearchMapping,
   AlterTextSearchOwner,
   AlterTextSearchRename,
   AlterTextSearchSetSchema,
   CreateTextSearch,
+  CreateTextSearchConfiguration,
   CreateTextSearchDictionary,
   CreateTextSearchParser,
   CreateTextSearchTemplate,

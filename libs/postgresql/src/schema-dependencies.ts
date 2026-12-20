@@ -23,6 +23,7 @@ type Kind =
   | "operatorFamily"
   | "relation"
   | "schema"
+  | "textSearchConfiguration"
   | "textSearchDictionary"
   | "textSearchParser"
   | "textSearchTemplate"
@@ -103,6 +104,7 @@ const familySchemaKey = (written: Written & { readonly method: string }): string
   JSON.stringify([tableKey(relationIdentity(written.schema, written.name)), written.method]);
 
 const textSearchKinds = {
+  configuration: "textSearchConfiguration",
   dictionary: "textSearchDictionary",
   parser: "textSearchParser",
   template: "textSearchTemplate",
@@ -140,6 +142,8 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         need("schema", name, `schema ${name}`);
       }
     };
+    const needTextSearch = (kind: Kind, noun: string, written: Written) =>
+      need(kind, textSearchSchemaKey(written), `text search ${noun} ${written.name}`);
     // The operators and sort families the members of a class or family name (ADR 0073 Decision 2.6).
     const needMembers = (items: readonly ClassItem[], classType: OperandType | undefined) => {
       for (const item of items) {
@@ -365,10 +369,23 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           break;
         // A text search object is declared by its identity; its functions and its template are placed
         // by the order of the statements, since the built-in ones are no key of a document.
+        case "CreateTextSearchConfiguration":
         case "CreateTextSearchParser":
         case "CreateTextSearchTemplate":
         case "CreateTextSearchDictionary":
           needSchema(current.schema);
+          if (current._tag === "CreateTextSearchConfiguration") {
+            // The parser and the source of a configuration, which a document may declare.
+            for (const [kind, noun, written] of [
+              ["textSearchParser", "parser", current.parser],
+              ["textSearchConfiguration", "configuration", current.copy],
+            ] as const) {
+              if (written !== undefined) {
+                needSchema(written.schema);
+                needTextSearch(kind, noun, written);
+              }
+            }
+          }
           declare(
             textSearchKinds[
               current._tag
@@ -382,6 +399,19 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         case "AlterTextSearchDictionary":
         case "AlterTextSearchOwner":
           needSchema(current.schema);
+          break;
+        // A mapping needs its configuration and the dictionaries it names, which a document may declare.
+        case "AlterTextSearchMapping":
+          needSchema(current.schema);
+          needTextSearch("textSearchConfiguration", "configuration", current);
+          for (const dictionary of current.action === "replace"
+            ? [current.old, current.new]
+            : current.action === "drop"
+              ? []
+              : current.dictionaries) {
+            needSchema(dictionary.schema);
+            needTextSearch("textSearchDictionary", "dictionary", dictionary);
+          }
           break;
         case "AlterTextSearchRename":
           needSchema(current.schema);

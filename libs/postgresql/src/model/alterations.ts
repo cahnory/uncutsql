@@ -156,7 +156,7 @@ import {
   unloggedOption,
 } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
-import { dictionariesOf } from "./text-search.ts";
+import { textSearchUsers } from "./text-search.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -1656,17 +1656,18 @@ const removeCalling = (
   );
 };
 
-/** Drops the parser or template `key` and, for a template, the dictionaries that name it. */
+/**
+ * Drops the text search object `key` and what depends on it, as `CASCADE` does: a template takes its
+ * dictionaries, a parser or a dictionary the configurations that name it.
+ */
 export const removeTextSearch = (state: Structure, key: string): Refusal | undefined => {
   const found = state.textSearch?.get(key);
   if (found === undefined) {
     return undefined;
   }
   state.textSearch!.delete(key);
-  if (found.kind === "template") {
-    for (const item of dictionariesOf(state.textSearch!.values(), found.identity)) {
-      state.textSearch!.delete(textSearchKey(item));
-    }
+  for (const item of textSearchUsers(state.textSearch!.values(), found)) {
+    removeTextSearch(state, textSearchKey(item));
   }
   return undefined;
 };

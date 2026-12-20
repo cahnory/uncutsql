@@ -182,6 +182,8 @@ import type {
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import type {
   AlterTextSearch,
+  AlterTextSearchMapping,
+  CreateTextSearchConfiguration,
   CreateTextSearchDictionary,
   CreateTextSearchParser,
   CreateTextSearchTemplate,
@@ -746,26 +748,42 @@ import type {
 } from "./model/temporary-tables.ts";
 import {
   alteredOptions,
+  builtinConfigurationParser,
+  builtinMappings,
+  configurationMappings,
+  configurationModel,
+  configurationParser,
+  configurationsOf,
   dictionariesOf,
   dictionaryModel,
   dictionaryOptions,
   dictionaryTemplate,
+  droppedTokens,
+  mappedTokens,
   movedTextSearch,
   optionsProblem,
   orderTextSearch,
   parserFunctions,
   parserModel,
+  parserTokenTypes,
   quotedName,
   recordedOptions,
+  replacedDictionary,
   templateFunctions,
   templateModel,
   textSearchFunctionShapes,
   textSearchSource,
   textSearchStatements,
+  textSearchUsers,
+  unknownToken,
+  withDictionary,
+  withMappings,
+  withParser,
   withTemplate,
   withTextSearchOwner,
 } from "./model/text-search.ts";
 import type {
+  TextSearchMapping,
   TextSearchReference,
   TextSearchScope,
   TextSearchSource,
@@ -8718,6 +8736,139 @@ const replayWalk = (
         : source.kind === "builtin"
           ? ({ kind: "builtin", name: template } as const)
           : ({ item: source.item, kind: "declared" } as const);
+    /** The `{ name, schema }` a written name resolves to, as the model records it. */
+    const referenceOf = (
+      source: TextSearchSource | "recorded",
+      written: { readonly name: string; readonly schema?: string },
+    ): TextSearchReference =>
+      source === "recorded"
+        ? { name: written.name, schema: written.schema ?? defaultNamespace }
+        : source.kind === "builtin"
+          ? { name: written.name, schema: "pg_catalog" }
+          : source.kind === "declared"
+            ? { name: source.item.identity.name, schema: source.item.identity.schema! }
+            : { name: written.name, schema: source.schema };
+    // Configurations (ADR 0073 Decisions 7.1 and 7.2), in the order of PostgreSQL's `DefineTSConfiguration`.
+    const createConfiguration = (statement: CreateTextSearchConfiguration) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH CONFIGURATION ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search configuration ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search configuration ${label}`),
+        );
+        return;
+      }
+      let parser: TextSearchReference | undefined;
+      let mappings: readonly TextSearchMapping[] = [];
+      let sourceRef: TextSearchReference | undefined;
+      if (statement.parser !== undefined) {
+        const found = namedTextSearch("parser", statement.parser, identity, verb, false);
+        if (found === undefined) {
+          return;
+        }
+        parser = referenceOf(found, statement.parser);
+      }
+      if (statement.copy !== undefined) {
+        const found = namedTextSearch("configuration", statement.copy, identity, verb, false);
+        if (found === undefined) {
+          return;
+        }
+        if (found === "recorded" || found.kind === "extension") {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: the parser and mappings of configuration ${JSON.stringify(writtenText(statement.copy))} are not known: ${found === "recorded" ? "an extension the catalog does not list is declared" : `extension ${found.extension} provides it`}`,
+          );
+          return;
+        }
+        sourceRef = referenceOf(found, statement.copy);
+        if (found.kind === "builtin") {
+          parser = builtinConfigurationParser(statement.copy.name);
+          mappings = builtinMappings(statement.copy.name);
+        } else {
+          parser = configurationParser(found.item);
+          mappings = configurationMappings(found.item) ?? [];
+        }
+      }
+      if (statement.parser !== undefined && sourceRef !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: cannot specify both PARSER and COPY options`,
+        );
+        return;
+      }
+      if (parser === undefined) {
+        report(identity, "IncompatibleChange", `${verb}: text search parser is required`);
+        return;
+      }
+      const key = textSearchKey({ identity, kind: "configuration" });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          "DuplicateTextSearchConfiguration",
+          `${verb}: duplicate key value violates unique constraint "pg_ts_config_cfgname_index"`,
+        );
+        return;
+      }
+      textSearch.set(key, configurationModel(identity, parser, mappings));
+    };
+    // `ALTER TEXT SEARCH CONFIGURATION … ADD | ALTER | DROP MAPPING`, as `AlterTSConfiguration` runs it:
+    // the token types (22023), then the dictionaries (42704), then the change.
+    const alterMapping = (statement: AlterTextSearchMapping) => {
+      const identity = statementIdentity(statement);
+      const verb = `ALTER TEXT SEARCH CONFIGURATION ${identity.schema}.${identity.name} ${statement.action.toUpperCase()} MAPPING`;
+      const found = namedTextSearch("configuration", statement, identity, verb, false);
+      if (found === undefined || found === "recorded") {
+        return;
+      }
+      if (found.kind !== "declared") {
+        notDeclared("configuration", identity, statement, verb, found);
+        return;
+      }
+      const item = found.item;
+      const parser = configurationParser(item);
+      const ids = parser === undefined ? undefined : parserTokenTypes(parser, textSearch);
+      const unknown = unknownToken(statement.tokens, ids);
+      if (unknown !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${unknown.message}`);
+        return;
+      }
+      const resolved: TextSearchReference[] = [];
+      for (const written of statement.action === "replace"
+        ? [statement.old, statement.new]
+        : statement.action === "drop"
+          ? []
+          : statement.dictionaries) {
+        const dictionary = namedTextSearch("dictionary", written, identity, verb, false);
+        if (dictionary === undefined) {
+          return;
+        }
+        resolved.push(referenceOf(dictionary, written));
+      }
+      const current = configurationMappings(item) ?? [];
+      const changed =
+        statement.action === "replace"
+          ? { mappings: replacedDictionary(current, statement.tokens, resolved[0]!, resolved[1]!) }
+          : statement.action === "drop"
+            ? droppedTokens(current, statement.tokens, statement.ifExists === true)
+            : mappedTokens(current, statement.tokens, resolved, statement.action === "alter", ids);
+      if ("message" in changed) {
+        report(identity, "IncompatibleChange", `${verb}: ${changed.message}`);
+        return;
+      }
+      textSearch.set(textSearchKey(item), withMappings(item, changed.mappings));
+    };
     const createTextSearchFunctions = (
       statement: CreateTextSearchParser | CreateTextSearchTemplate,
     ) => {
@@ -8814,17 +8965,7 @@ const replayWalk = (
       if (source === undefined) {
         return;
       }
-      const template: TextSearchReference =
-        source === "recorded"
-          ? {
-              name: statement.template.name,
-              schema: statement.template.schema ?? defaultNamespace,
-            }
-          : source.kind === "builtin"
-            ? { name: statement.template.name, schema: "pg_catalog" }
-            : source.kind === "declared"
-              ? { name: source.item.identity.name, schema: source.item.identity.schema! }
-              : { name: statement.template.name, schema: source.schema };
+      const template = referenceOf(source, statement.template);
       const options = recordedOptions(statement.options);
       const problem = optionsProblem(optionsOf(source, statement.template.name), options);
       if (problem !== undefined) {
@@ -8855,12 +8996,9 @@ const replayWalk = (
         textSearchCode("Undeclared", kind),
         `${verb}: text search ${kind} ${JSON.stringify(written.name)} is ${source.kind === "builtin" ? "built in" : `provided by extension ${source.extension}`}, which no schema file declares`,
       );
-    const alterTextSearch = (statement: AlterTextSearch) => {
+    const alterTextSearch = (statement: Exclude<AlterTextSearch, AlterTextSearchMapping>) => {
       const identity = statementIdentity(statement);
-      const kind =
-        statement._tag === "AlterTextSearchDictionary" || statement._tag === "AlterTextSearchOwner"
-          ? "dictionary"
-          : statement.kind;
+      const kind = statement._tag === "AlterTextSearchDictionary" ? "dictionary" : statement.kind;
       const label = `${identity.schema}.${identity.name}`;
       const verb = `ALTER TEXT SEARCH ${kind.toUpperCase()} ${label}${
         statement._tag === "AlterTextSearchRename"
@@ -8941,13 +9079,27 @@ const replayWalk = (
       }
       textSearch.delete(key);
       textSearch.set(textSearchKey({ identity: moved, kind }), movedTextSearch(item, moved));
+      // What names the object follows it: the dictionaries of a template, the configurations of a
+      // parser, and the mappings of a dictionary.
+      const to = { name: moved.name, schema: moved.schema! };
+      const from = { name: item.identity.name, schema: item.identity.schema! };
       if (kind === "template") {
-        // The dictionaries that name the template follow it.
         for (const dictionary of dictionariesOf(textSearch.values(), item.identity)) {
-          textSearch.set(
-            textSearchKey(dictionary),
-            withTemplate(dictionary, { name: moved.name, schema: moved.schema! }),
-          );
+          textSearch.set(textSearchKey(dictionary), withTemplate(dictionary, to));
+        }
+      } else if (kind === "parser") {
+        for (const configuration of configurationsOf(textSearch.values(), {
+          identity: item.identity,
+          kind,
+        })) {
+          textSearch.set(textSearchKey(configuration), withParser(configuration, to));
+        }
+      } else if (kind === "dictionary") {
+        for (const configuration of configurationsOf(textSearch.values(), {
+          identity: item.identity,
+          kind,
+        })) {
+          textSearch.set(textSearchKey(configuration), withDictionary(configuration, from, to));
         }
       }
     };
@@ -8978,28 +9130,24 @@ const replayWalk = (
         );
         return;
       }
-      if (kind === "template") {
-        const gone = new Set(found.map((item) => textSearchKey(item)));
-        for (const item of found) {
-          const users = dictionariesOf(textSearch.values(), item.identity).filter(
-            (dictionary) => !gone.has(textSearchKey(dictionary)),
+      // What names the object depends on it: `CASCADE` drops it (a template takes its dictionaries, and
+      // a dictionary or a parser the configurations that name it).
+      const gone = new Set(found.map((item) => textSearchKey(item)));
+      for (const item of found) {
+        const users = textSearchUsers(textSearch.values(), item).filter(
+          (user) => !gone.has(textSearchKey(user)),
+        );
+        if (users.length > 0 && statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop text search ${kind} ${shownName(item.identity)} because other objects depend on it (text search ${users[0]!.kind} ${shownName(users[0]!.identity)} depends on text search ${kind} ${shownName(item.identity)})`,
           );
-          if (users.length > 0 && statement.cascade !== true) {
-            report(
-              identity,
-              "DependentObject",
-              `${verb}: cannot drop text search template ${shownName(item.identity)} because other objects depend on it (text search dictionary ${shownName(users[0]!.identity)} depends on text search template ${shownName(item.identity)})`,
-            );
-            return;
-          }
+          return;
         }
-        for (const item of found) {
-          removeTextSearch(structure, textSearchKey(item));
-        }
-        return;
       }
       for (const item of found) {
-        textSearch.delete(textSearchKey(item));
+        removeTextSearch(structure, textSearchKey(item));
       }
     };
     // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
@@ -12510,6 +12658,12 @@ const replayWalk = (
         case "CreateTextSearchParser":
         case "CreateTextSearchTemplate":
           createTextSearchFunctions(statement);
+          break;
+        case "CreateTextSearchConfiguration":
+          createConfiguration(statement);
+          break;
+        case "AlterTextSearchMapping":
+          alterMapping(statement);
           break;
         case "CreateTextSearchDictionary":
           createDictionary(statement);

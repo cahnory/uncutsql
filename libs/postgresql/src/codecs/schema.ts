@@ -746,6 +746,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: {
       AlterTextSearchDictionary: true,
+      AlterTextSearchMapping: true,
       AlterTextSearchOwner: true,
       AlterTextSearchRename: true,
       AlterTextSearchSetSchema: true,
@@ -911,6 +912,7 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.createTextSearch,
     modifiers: [],
     tags: {
+      CreateTextSearchConfiguration: true,
       CreateTextSearchDictionary: true,
       CreateTextSearchParser: true,
       CreateTextSearchTemplate: true,

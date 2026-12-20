@@ -1,4 +1,4 @@
-// Text search parsers, templates and dictionaries (ADR 0073 Decisions 7.1, 7.3 and 7.6), as
+// Text search parsers, templates, dictionaries and configurations (ADR 0073 Decisions 7.1 to 7.3 and 7.6), as
 // PostgreSQL 18's `DefineStmt`, `AlterTSDictionaryStmt`, `RenameStmt`, `AlterObjectSchemaStmt`,
 // `AlterOwnerStmt` and `DropStmt` read them. The parameter names of a parser and a template are a
 // closed set, each at most once: an unknown or repeated name is a parse error, as no generic option
@@ -18,6 +18,7 @@ import {
   finish,
   need,
   openParen,
+  peek,
   phrase,
   reader,
   tagged,
@@ -29,8 +30,49 @@ import { rejectAt } from "./expression/members.ts";
 import { keyword, numberValue, operator, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
-/** The kinds of text search object this module reads; configurations are a later task. */
-export type TextSearchKind = "dictionary" | "parser" | "template";
+/** The kinds of text search object this module reads. */
+export type TextSearchKind = "configuration" | "dictionary" | "parser" | "template";
+
+/** `CREATE TEXT SEARCH CONFIGURATION name (PARSER = p | COPY = c)`; a missing one is refused by replay. */
+export interface CreateTextSearchConfiguration extends QualifiedName {
+  readonly _tag: "CreateTextSearchConfiguration";
+  readonly copy?: QualifiedName;
+  readonly parser?: QualifiedName;
+}
+
+/** `ALTER TEXT SEARCH CONFIGURATION name ADD | ALTER MAPPING FOR token, … WITH dictionary, …`. */
+export interface AlterTextSearchMappingSet extends QualifiedName {
+  readonly _tag: "AlterTextSearchMapping";
+  /** `ADD` (`add`) or `ALTER` (`alter`): the latter replaces the mappings of the tokens. */
+  readonly action: "add" | "alter";
+  /** At least one, in written order. */
+  readonly dictionaries: readonly QualifiedName[];
+  /** At least one token type name, in written order. */
+  readonly tokens: readonly string[];
+}
+
+/** `ALTER TEXT SEARCH CONFIGURATION name ALTER MAPPING [FOR token, …] REPLACE old WITH new`. */
+export interface AlterTextSearchMappingReplace extends QualifiedName {
+  readonly _tag: "AlterTextSearchMapping";
+  readonly action: "replace";
+  readonly new: QualifiedName;
+  readonly old: QualifiedName;
+  /** Empty without `FOR`: every token of the configuration. */
+  readonly tokens: readonly string[];
+}
+
+/** `ALTER TEXT SEARCH CONFIGURATION name DROP MAPPING [IF EXISTS] FOR token, …`. */
+export interface AlterTextSearchMappingDrop extends QualifiedName {
+  readonly _tag: "AlterTextSearchMapping";
+  readonly action: "drop";
+  readonly ifExists?: true;
+  readonly tokens: readonly string[];
+}
+
+export type AlterTextSearchMapping =
+  | AlterTextSearchMappingDrop
+  | AlterTextSearchMappingReplace
+  | AlterTextSearchMappingSet;
 
 /** `CREATE TEXT SEARCH PARSER name (START = f, GETTOKEN = f, END = f, LEXTYPES = f [, HEADLINE = f])`. */
 export interface CreateTextSearchParser extends QualifiedName {
@@ -70,6 +112,7 @@ export interface CreateTextSearchDictionary extends QualifiedName {
 }
 
 export type CreateTextSearch =
+  | CreateTextSearchConfiguration
   | CreateTextSearchDictionary
   | CreateTextSearchParser
   | CreateTextSearchTemplate;
@@ -86,20 +129,21 @@ export interface AlterTextSearchDictionary extends QualifiedName {
   readonly options: readonly TextSearchChange[];
 }
 
-/** `ALTER TEXT SEARCH DICTIONARY name OWNER TO role`: a folded name or `CURRENT_ROLE` and the like. */
+/** `ALTER TEXT SEARCH DICTIONARY | CONFIGURATION name OWNER TO role`: a folded name or `CURRENT_ROLE` and the like. */
 export interface AlterTextSearchOwner extends QualifiedName {
   readonly _tag: "AlterTextSearchOwner";
+  readonly kind: "configuration" | "dictionary";
   readonly role: string;
 }
 
-/** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name RENAME TO new_name`. */
+/** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION name RENAME TO new_name`. */
 export interface AlterTextSearchRename extends QualifiedName {
   readonly _tag: "AlterTextSearchRename";
   readonly kind: TextSearchKind;
   readonly target: string;
 }
 
-/** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name SET SCHEMA schema`. */
+/** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION name SET SCHEMA schema`. */
 export interface AlterTextSearchSetSchema extends QualifiedName {
   readonly _tag: "AlterTextSearchSetSchema";
   readonly kind: TextSearchKind;
@@ -108,11 +152,12 @@ export interface AlterTextSearchSetSchema extends QualifiedName {
 
 export type AlterTextSearch =
   | AlterTextSearchDictionary
+  | AlterTextSearchMapping
   | AlterTextSearchOwner
   | AlterTextSearchRename
   | AlterTextSearchSetSchema;
 
-/** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+/** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
 export interface DropTextSearch {
   readonly _tag: "DropTextSearch";
   /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
@@ -125,36 +170,44 @@ export interface DropTextSearch {
 }
 
 const words = {
+  add: keyword("ADD"),
   alter: keyword("ALTER"),
+  configuration: keyword("CONFIGURATION"),
   create: keyword("CREATE"),
   dictionary: keyword("DICTIONARY"),
   drop: keyword("DROP"),
   equals: operator("="),
+  for: keyword("FOR"),
   ifExists: phrase("IF EXISTS"),
+  mapping: keyword("MAPPING"),
   minus: operator("-"),
   ownerTo: phrase("OWNER TO"),
   parser: keyword("PARSER"),
   plus: operator("+"),
   renameTo: phrase("RENAME TO"),
+  replace: keyword("REPLACE"),
   setSchema: phrase("SET SCHEMA"),
   template: keyword("TEMPLATE"),
   textSearch: phrase("TEXT SEARCH"),
+  with: keyword("WITH"),
 };
 
 const kinds: readonly (readonly [TextSearchKind, Codec<void>])[] = [
   ["parser", words.parser],
   ["template", words.template],
   ["dictionary", words.dictionary],
+  ["configuration", words.configuration],
 ];
 
 const parserParameters = ["start", "gettoken", "end", "lextypes", "headline"] as const;
 const templateParameters = ["init", "lexize"] as const;
+const configurationParameters = ["parser", "copy"] as const;
 
 const target = ({ name, schema }: QualifiedName): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
-/** `TEXT SEARCH` and the kind word; another kind (a configuration) is rejected by name. */
-const decodeKind = (state: Reader, verb: string): Effect.Effect<TextSearchKind, ParseError> =>
+/** `TEXT SEARCH` and the kind word. */
+const decodeKind = (state: Reader): Effect.Effect<TextSearchKind, ParseError> =>
   Effect.gen(function* () {
     yield* need(state, words.textSearch);
     for (const [kind, word] of kinds) {
@@ -162,10 +215,100 @@ const decodeKind = (state: Reader, verb: string): Effect.Effect<TextSearchKind, 
         return kind;
       }
     }
-    return yield* rejectAt(
-      state.cursor,
-      `PARSER, TEMPLATE or DICTIONARY (${verb} TEXT SEARCH CONFIGURATION is not supported yet)`,
-    );
+    return yield* rejectAt(state.cursor, "PARSER, TEMPLATE, DICTIONARY or CONFIGURATION");
+  });
+
+/** `token, …` of a mapping: type names, folded as `name` reads them. */
+const decodeTokens = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<readonly string[], ParseError> =>
+  Effect.gen(function* () {
+    const tokens: string[] = [];
+    do {
+      tokens.push(yield* need(state, names.columnId));
+    } while ((yield* take(state, comma)) !== undefined);
+    return tokens;
+  });
+
+/** `dictionary, …` of a mapping, at least one. */
+const decodeDictionaries = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<readonly QualifiedName[], ParseError> =>
+  Effect.gen(function* () {
+    const found: QualifiedName[] = [];
+    do {
+      found.push(target(yield* decodeQualifiedName(names, state)));
+    } while ((yield* take(state, comma)) !== undefined);
+    return found;
+  });
+
+/** What follows `ALTER TEXT SEARCH CONFIGURATION name`: `ADD | ALTER | DROP MAPPING …`. */
+const decodeMapping = (
+  names: PostgresNames,
+  state: Reader,
+  name: QualifiedName,
+): Effect.Effect<AlterTextSearchMapping, ParseError> =>
+  Effect.gen(function* () {
+    const tag = "AlterTextSearchMapping" as const;
+    if ((yield* take(state, words.add)) !== undefined) {
+      yield* need(state, words.mapping);
+      yield* need(state, words.for);
+      const tokens = yield* decodeTokens(names, state);
+      yield* need(state, words.with);
+      return {
+        _tag: tag,
+        action: "add",
+        dictionaries: yield* decodeDictionaries(names, state),
+        ...name,
+        tokens,
+      };
+    }
+    if ((yield* take(state, words.drop)) !== undefined) {
+      yield* need(state, words.mapping);
+      const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+      yield* need(state, words.for);
+      return {
+        _tag: tag,
+        action: "drop",
+        ...(ifExists ? { ifExists: true as const } : {}),
+        ...name,
+        tokens: yield* decodeTokens(names, state),
+      };
+    }
+    if ((yield* take(state, words.alter)) === undefined) {
+      return yield* rejectAt(
+        state.cursor,
+        "RENAME TO, SET SCHEMA, OWNER TO, ADD MAPPING, ALTER MAPPING or DROP MAPPING",
+      );
+    }
+    yield* need(state, words.mapping);
+    const tokens =
+      (yield* take(state, words.for)) === undefined ? [] : yield* decodeTokens(names, state);
+    if ((yield* take(state, words.replace)) !== undefined) {
+      const old = target(yield* decodeQualifiedName(names, state));
+      yield* need(state, words.with);
+      return {
+        _tag: tag,
+        action: "replace",
+        ...name,
+        new: target(yield* decodeQualifiedName(names, state)),
+        old,
+        tokens,
+      };
+    }
+    if (tokens.length === 0) {
+      return yield* rejectAt(state.cursor, "FOR or REPLACE");
+    }
+    yield* need(state, words.with);
+    return {
+      _tag: tag,
+      action: "alter",
+      dictionaries: yield* decodeDictionaries(names, state),
+      ...name,
+      tokens,
+    };
   });
 
 /** `( name = function [, …] )` over the closed set `allowed`, each name at most once. */
@@ -191,7 +334,10 @@ const decodeFunctionParameters = (
         return yield* rejectAt(at, `${label.toUpperCase()} at most once`);
       }
       yield* need(state, words.equals);
-      found[label] = target(yield* decodeQualifiedName(names, state));
+      // As `def_arg`: a qualified name, or a single word of any kind (`PARSER = default`).
+      found[label] = (yield* peek(state, names.columnId))
+        ? target(yield* decodeQualifiedName(names, state))
+        : { name: yield* need(state, names.columnLabel) };
     } while ((yield* take(state, comma)) !== undefined);
     yield* need(state, closeParen);
     return found;
@@ -310,7 +456,36 @@ const encodeOptions = (names: PostgresNames, options: readonly TextSearchChange[
     }),
   );
 
-/** Builds `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY`. */
+/** The part of `ALTER TEXT SEARCH CONFIGURATION` after the name, for a mapping. */
+const encodeMapping = (names: PostgresNames, value: AlterTextSearchMapping) =>
+  Effect.gen(function* () {
+    if (!Array.isArray(value.tokens) || (value.action !== "replace" && value.tokens.length === 0)) {
+      return yield* encodeError("A mapping change names at least one token type");
+    }
+    const tokens = yield* Effect.forEach(value.tokens, (token) => names.columnId.encode(token));
+    const listed = (items: readonly QualifiedName[]) =>
+      Effect.forEach(items, (item) => encodeQualifiedName(names, item));
+    switch (value.action) {
+      case "add":
+      case "alter": {
+        if (!Array.isArray(value.dictionaries) || value.dictionaries.length === 0) {
+          return yield* encodeError("A mapping names at least one dictionary");
+        }
+        return `${value.action.toUpperCase()} MAPPING FOR ${tokens.join(", ")} WITH ${(yield* listed(value.dictionaries)).join(", ")}`;
+      }
+      case "drop":
+        if (value.ifExists !== undefined && value.ifExists !== true) {
+          return yield* encodeError("A mapping drop's IF EXISTS is true when present");
+        }
+        return `DROP MAPPING ${value.ifExists === true ? "IF EXISTS " : ""}FOR ${tokens.join(", ")}`;
+      case "replace": {
+        const [old, replacement] = yield* listed([value.old, value.new]);
+        return `ALTER MAPPING ${tokens.length === 0 ? "" : `FOR ${tokens.join(", ")} `}REPLACE ${old} WITH ${replacement}`;
+      }
+    }
+  });
+
+/** Builds `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`. */
 export const createTextSearchRule = (names: PostgresNames): Codec<CreateTextSearch> =>
   tagged(
     make<CreateTextSearch>({
@@ -320,8 +495,22 @@ export const createTextSearchRule = (names: PostgresNames): Codec<CreateTextSear
           if ((yield* take(state, words.create)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE TEXT SEARCH"));
           }
-          const kind = yield* decodeKind(state, "CREATE");
+          const kind = yield* decodeKind(state);
           const name = target(yield* decodeQualifiedName(names, state));
+          if (kind === "configuration") {
+            const found = yield* decodeFunctionParameters(
+              names,
+              state,
+              configurationParameters,
+              "configuration",
+            );
+            return finish(state, {
+              _tag: "CreateTextSearchConfiguration" as const,
+              ...(found["copy"] === undefined ? {} : { copy: found["copy"] }),
+              ...name,
+              ...(found["parser"] === undefined ? {} : { parser: found["parser"] }),
+            });
+          }
           if (kind === "parser") {
             const found = yield* decodeFunctionParameters(names, state, parserParameters, "parser");
             return finish(state, {
@@ -361,6 +550,8 @@ export const createTextSearchRule = (names: PostgresNames): Codec<CreateTextSear
           const head = `CREATE TEXT SEARCH`;
           const written = yield* encodeQualifiedName(names, value);
           switch (value._tag) {
+            case "CreateTextSearchConfiguration":
+              return `${head} CONFIGURATION ${written} ${yield* encodeFunctions(names, value, configurationParameters)}`;
             case "CreateTextSearchParser":
               return `${head} PARSER ${written} ${yield* encodeFunctions(names, value, parserParameters)}`;
             case "CreateTextSearchTemplate":
@@ -381,7 +572,7 @@ export const createTextSearchRule = (names: PostgresNames): Codec<CreateTextSear
     }),
   );
 
-/** Builds `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY`. */
+/** Builds `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`. */
 export const alterTextSearchRule = (names: PostgresNames): Codec<AlterTextSearch> =>
   tagged(
     make<AlterTextSearch>({
@@ -391,11 +582,14 @@ export const alterTextSearchRule = (names: PostgresNames): Codec<AlterTextSearch
           if ((yield* take(state, words.alter)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "ALTER TEXT SEARCH"));
           }
-          const kind = yield* decodeKind(state, "ALTER");
+          const kind = yield* decodeKind(state);
           const name = target(yield* decodeQualifiedName(names, state));
-          if (kind === "dictionary" && (yield* take(state, words.ownerTo)) !== undefined) {
+          if (
+            (kind === "dictionary" || kind === "configuration") &&
+            (yield* take(state, words.ownerTo)) !== undefined
+          ) {
             const role = yield* roleSpec(names, state);
-            return finish(state, { _tag: "AlterTextSearchOwner" as const, ...name, role });
+            return finish(state, { _tag: "AlterTextSearchOwner" as const, kind, ...name, role });
           }
           if ((yield* take(state, words.renameTo)) !== undefined) {
             const to = yield* need(state, names.columnId);
@@ -414,6 +608,9 @@ export const alterTextSearchRule = (names: PostgresNames): Codec<AlterTextSearch
               ...name,
               target: to,
             });
+          }
+          if (kind === "configuration") {
+            return finish(state, yield* decodeMapping(names, state, name));
           }
           if (kind === "dictionary") {
             const found = yield* decodeDictionaryParameters(names, state, true);
@@ -436,8 +633,10 @@ export const alterTextSearchRule = (names: PostgresNames): Codec<AlterTextSearch
               const options = yield* encodeOptions(names, value.options);
               return `ALTER TEXT SEARCH DICTIONARY ${written} (${options.join(", ")})`;
             }
+            case "AlterTextSearchMapping":
+              return `ALTER TEXT SEARCH CONFIGURATION ${written} ${yield* encodeMapping(names, value)}`;
             case "AlterTextSearchOwner":
-              return `ALTER TEXT SEARCH DICTIONARY ${written} OWNER TO ${yield* encodeRole(names, value.role)}`;
+              return `ALTER TEXT SEARCH ${value.kind.toUpperCase()} ${written} OWNER TO ${yield* encodeRole(names, value.role)}`;
             case "AlterTextSearchRename":
               return `ALTER TEXT SEARCH ${value.kind.toUpperCase()} ${written} RENAME TO ${yield* names.columnId.encode(value.target)}`;
             case "AlterTextSearchSetSchema":
@@ -447,7 +646,7 @@ export const alterTextSearchRule = (names: PostgresNames): Codec<AlterTextSearch
     }),
   );
 
-/** Builds `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY`. */
+/** Builds `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION`. */
 export const dropTextSearchRule = (names: PostgresNames): Codec<DropTextSearch> =>
   tagged(
     make<DropTextSearch>({
@@ -457,7 +656,7 @@ export const dropTextSearchRule = (names: PostgresNames): Codec<DropTextSearch> 
           if ((yield* take(state, words.drop)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "DROP TEXT SEARCH"));
           }
-          const kind = yield* decodeKind(state, "DROP");
+          const kind = yield* decodeKind(state);
           const ifExists = (yield* take(state, words.ifExists)) !== undefined;
           const found: QualifiedName[] = [];
           do {
