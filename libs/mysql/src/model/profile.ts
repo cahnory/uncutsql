@@ -99,7 +99,7 @@ export interface ModelProfile {
   /**
    * Whether the model registers `DECLARE EXTERNAL TABLE` declarations as external tables. Internal
    * to the model profile, and distinct from the public `Dialect.supportsExternals` capability,
-   * which a later slice sets: MySQL true, MariaDB false.
+   * which a later slice sets publicly after replay support exists.
    */
   readonly supportsExternalTables?: boolean;
   /** Which key parts count when a key covers a foreign key. */
