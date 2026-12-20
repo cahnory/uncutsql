@@ -68,7 +68,7 @@ const lookup = (specs: Readonly<Record<string, Spec>>, name: string): Spec | und
 const space = "[ \\t\\n\\v\\f\\r]*";
 
 /** `parse_bool`: a unique prefix of true, false, yes, no, on or off, or 1 or 0. */
-const parseBool = (text: string): boolean | undefined => {
+export const parseBool = (text: string): boolean | undefined => {
   const lower = text.toLowerCase();
   const prefix = (word: string, least: number) => lower.length >= least && word.startsWith(lower);
   if (prefix("true", 1) || prefix("yes", 1) || lower === "on" || lower === "1") {

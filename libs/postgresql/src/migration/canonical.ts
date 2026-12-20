@@ -51,6 +51,7 @@ import {
 } from "../model/operator-family-writing.ts";
 import { operatorStatements, orderOperators } from "../model/operators.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
+import { byPublication, publicationStatements } from "../model/publications.ts";
 import { transformText } from "../model/routine-transforms.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
 import {
@@ -1301,6 +1302,17 @@ export const canonicalDatabaseSchema = (
     const eventTriggers = (model.eventTriggers ?? [])
       .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    if (model.publications !== undefined && !Array.isArray(model.publications)) {
+      return yield* refuse("Database model contains malformed publications");
+    }
+    // Checks the shape of every publication before it is read; the owner is not state.
+    const publicationWritten = publicationStatements(model.publications ?? []);
+    if ("error" in publicationWritten) {
+      return yield* refuse(publicationWritten.error);
+    }
+    const publications = (model.publications ?? [])
+      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .toSorted(byPublication);
     // Checks the shape of every language before it is read; the owner is not state (as for functions).
     const languageWritten = languageStatements(model.languages ?? []);
     if ("error" in languageWritten) {
@@ -1407,6 +1419,7 @@ export const canonicalDatabaseSchema = (
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
+      ...(publications.length ? { publications } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),

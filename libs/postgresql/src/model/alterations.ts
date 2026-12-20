@@ -25,6 +25,7 @@ import type {
   DatabaseOperator,
   DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSequence,
   DatabaseStatistics,
@@ -154,6 +155,12 @@ import {
   retargetPolicies,
   rewritePolicy,
 } from "./policies.ts";
+import {
+  carryPublications,
+  dropMemberFrom,
+  dropPublicationMembers,
+  publicationsUsingColumn,
+} from "./publications.ts";
 import { transformUsers } from "./routine-transforms.ts";
 import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
@@ -212,6 +219,8 @@ export interface Structure {
   readonly operators?: Map<string, DatabaseOperator>;
   /** The policies, by `policyKey` (ADR 0061 Decision 12). */
   readonly policies?: Map<string, DatabasePolicy>;
+  /** The publications, by name (ADR 0073 Decision 11). */
+  readonly publications?: Map<string, DatabasePublication>;
   readonly relations: Map<string, DatabaseTable>;
   /** The rules, by `ruleKey` (ADR 0061 Decision 11). */
   readonly rules?: Map<string, DatabaseRule>;
@@ -1147,6 +1156,7 @@ export const dropTables = (
   dropRulesOn(state.rules, new Set(dropped));
   dropPoliciesOn(state.policies, new Set(dropped));
   dropStatisticsOn(state.statistics, new Set(dropped));
+  dropPublicationMembers(state.publications, (identity) => dropped.has(tableKey(identity)));
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -3116,6 +3126,17 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   if (rules.refusal !== undefined) {
     return rules.refusal;
   }
+  const publications = carryPublications(state.publications, change, read, {
+    ...table.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  });
+  if (publications.unsupported !== undefined) {
+    return refusal(
+      "IncompatibleChange",
+      `a publication has ${publications.unsupported}, which a rename cannot rewrite yet`,
+    );
+  }
   const next = tableKey({
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
@@ -3208,6 +3229,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     ...(change.schema === undefined ? {} : { schema: change.schema }),
   };
   retargetFrom(state, key, carried);
+  publications.commit();
   rules.commit();
   retargetRules(state.rules, key, carried);
   retargetPolicies(state.policies, key, carried);
@@ -3396,6 +3418,8 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
       .map(([, fn]) => [fn, rewriteRelation(sqlBody(fn), change, read)] as const)
       .filter(([, { mergeWritten, used }]) => mergeWritten && !used)
       .map(([fn]) => label(fn.identity)),
+    /** The publications whose column list or row filter uses the column (ADR 0073 Decision 11.3). */
+    publications: publicationsUsingColumn(state.publications, key, (where) => uses(where), name),
     read,
     /** The rules that read the column, those on its table through `OLD` and `NEW` included. */
     rules: [
@@ -3475,6 +3499,7 @@ export const dropColumn = (
       found.views.map((view) => tableKey(view.identity)),
     );
     removeRules(state, found.rules);
+    dropMemberFrom(state.publications, new Set(found.publications.map((item) => item.name)), key);
     removeForeignKeys(state, found.foreign);
     if (found.functions.size) {
       const refused = dropFunctions(state, found.functions, true);
@@ -3525,6 +3550,10 @@ export const dropColumn = (
   const trigger = found.triggers[0]?.[1];
   if (trigger !== undefined) {
     return depends(`trigger ${trigger.name}`);
+  }
+  const published = found.publications[0];
+  if (published !== undefined) {
+    return depends(`publication of table ${table.name} in publication ${published.name}`);
   }
   const reading = [...found.functions.values()][0];
   if (reading !== undefined) {
@@ -4031,6 +4060,16 @@ const alteredColumn = (
         return refusal(
           "IncompatibleChange",
           `cannot alter type of a column used ${isPolicy(ruled) ? "in a policy definition" : "by a view or rule"}: ${ruleLabel(state, ruled)} depends on column ${name}`,
+          { column: name },
+        );
+      }
+      // PostgreSQL 18.7 refuses a column of a column list too (`ATExecAlterColumnType`, tablecmds.c).
+      const published = columnDependents(state, tableKey(table.identity), table, name)
+        .publications[0];
+      if (published !== undefined) {
+        return refusal(
+          "IncompatibleChange",
+          `cannot alter type of a column used by a publication WHERE clause: publication of table ${table.name} in publication ${published.name} depends on column "${name}"`,
           { column: name },
         );
       }

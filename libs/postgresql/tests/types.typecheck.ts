@@ -32,6 +32,7 @@ import type {
   AlterOperatorClass,
   AlterPolicyChange,
   AlterPolicyRename,
+  AlterPublication,
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
@@ -78,6 +79,7 @@ import type {
   CreateOperatorClass,
   CreateOperatorFamily,
   CreatePolicy,
+  CreatePublication,
   CreateRangeType,
   CreateRule,
   CreateSchema,
@@ -114,6 +116,7 @@ import type {
   DropOperator,
   DropOperatorClass,
   DropPolicy,
+  DropPublication,
   DropRule,
   DropSchema,
   DropSequence,
@@ -207,6 +210,7 @@ assertType<
     | AlterEventTrigger
     | AlterPolicyChange
     | AlterPolicyRename
+    | AlterPublication
     | AlterStatistics
     | AlterRuleRename
     | AlterTextSearch
@@ -265,6 +269,7 @@ assertType<
     | DropOperator
     | DropOperatorClass
     | CreatePolicy
+    | CreatePublication
     | CreateStatistics
     | CreateRule
     | CreateTrigger
@@ -285,6 +290,7 @@ assertType<
     | DropFunction
     | DropIndex
     | DropPolicy
+    | DropPublication
     | DropStatistics
     | DropRule
     | DropSchema

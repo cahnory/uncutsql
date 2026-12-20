@@ -14,6 +14,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -66,6 +67,7 @@ export interface CommentState {
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
+  readonly publications: ReadonlyMap<string, DatabasePublication>;
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   /** Every schema the whole document creates, with the predefined ones. */
   readonly schemas: ReadonlySet<string>;
@@ -356,6 +358,15 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
             `event trigger ${JSON.stringify(target.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
           );
     }
+    case "PUBLICATION": {
+      label = target.name;
+      return state.publications.has(target.name)
+        ? found("publication", target.name)
+        : fail(
+            "UndeclaredPublication",
+            `publication ${JSON.stringify(target.name)} does not exist, or no earlier CREATE PUBLICATION declares it`,
+          );
+    }
     case "POLICY":
     case "RULE": {
       const identity = relationIdentity(target.schema, target.table);
@@ -455,7 +466,6 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     case "FOREIGN DATA WRAPPER":
     case "FOREIGN TABLE":
     case "LANGUAGE":
-    case "PUBLICATION":
     case "ROLE":
     case "SERVER":
     case "SUBSCRIPTION":

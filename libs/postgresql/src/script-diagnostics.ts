@@ -37,6 +37,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
+  const publications = new Set<string>();
   const languages = new Set<string>();
   const operators = new Set<string>();
   const casts = new Set<string>();
@@ -196,6 +197,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         eventTriggers.add(statement.name);
         break;
       }
+      case "CreatePublication": {
+        publications.add(statement.name);
+        break;
+      }
+      case "AlterPublicationRename": {
+        publications.add(statement.to);
+        break;
+      }
       case "AlterEventTriggerRename": {
         eventTriggers.add(statement.to);
         break;
@@ -291,6 +300,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     operatorFamilies,
     operators,
     policies,
+    publications,
     qualified,
     relations,
     rules,
@@ -329,6 +339,14 @@ const external = (statements: readonly Statement[]) => {
         typeof statement.name === "string" &&
         !names.eventTriggers.has(statement.name)
       );
+    }
+    if (code === "UndeclaredPublication") {
+      // The publication may be declared by another document.
+      return statement._tag === "DropPublication"
+        ? statement.names.some((name) => !names.publications.has(name))
+        : "name" in statement &&
+            typeof statement.name === "string" &&
+            !names.publications.has(statement.name);
     }
     if (code === "UndeclaredLanguage") {
       // The language may be declared by another document: a routine names it in its options.

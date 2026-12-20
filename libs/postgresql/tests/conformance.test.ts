@@ -1099,6 +1099,68 @@ const dropTextSearch = {
     "DROP TEXT SEARCH CONFIGURATION c CASCADE RESTRICT",
   ],
 };
+const createPublication = {
+  accepted: [
+    "CREATE PUBLICATION p",
+    "create publication p for all tables",
+    "CREATE PUBLICATION p FOR TABLE t, ONLY s.u, s.x *, v (a, b) WHERE (a > 0)",
+    "CREATE PUBLICATION p FOR TABLE t, TABLES IN SCHEMA a, CURRENT_SCHEMA",
+    "CREATE PUBLICATION p FOR TABLES IN SCHEMA s WITH (publish = 'insert, update', publish_via_partition_root, publish_generated_columns = stored)",
+  ],
+  rejected: [
+    "CREATE PUBLICATION",
+    "CREATE PUBLICATION p FOR",
+    "CREATE PUBLICATION p FOR t",
+    "CREATE PUBLICATION p FOR ALL",
+    "CREATE PUBLICATION p FOR TABLE",
+    "CREATE PUBLICATION p FOR TABLE t WHERE a > 0",
+    "CREATE PUBLICATION p FOR TABLE t (a,)",
+    "CREATE PUBLICATION p FOR TABLES IN SCHEMA",
+    "CREATE PUBLICATION p FOR TABLE t, CURRENT_SCHEMA",
+    "CREATE PUBLICATION p WITH ()",
+    "CREATE PUBLICATION p WITH (bogus = 1)",
+    "CREATE PUBLICATION p WITH (publish = 'insert', publish = 'update')",
+    "CREATE PUBLICATION p WITH (publish = 'delete, other')",
+    "CREATE PUBLICATION p WITH (publish_generated_columns = other)",
+    "CREATE OR REPLACE PUBLICATION p",
+  ],
+};
+const alterPublication = {
+  accepted: [
+    "ALTER PUBLICATION p ADD TABLE t, ONLY u (a) WHERE (a > 0)",
+    "alter publication p set tables in schema s, current_schema",
+    "ALTER PUBLICATION p DROP TABLE t, ONLY u, w *, TABLES IN SCHEMA s",
+    "ALTER PUBLICATION p SET (publish = '', publish_via_partition_root = false)",
+    "ALTER PUBLICATION p OWNER TO CURRENT_ROLE",
+    "ALTER PUBLICATION p RENAME TO q",
+  ],
+  rejected: [
+    "ALTER PUBLICATION p",
+    "ALTER PUBLICATION p ADD",
+    "ALTER PUBLICATION p ADD t",
+    "ALTER PUBLICATION p DROP TABLE t (a)",
+    "ALTER PUBLICATION p DROP TABLE t WHERE (a > 0)",
+    "ALTER PUBLICATION p SET ()",
+    "ALTER PUBLICATION p SET (bogus)",
+    "ALTER PUBLICATION p OWNER",
+    "ALTER PUBLICATION p RENAME q",
+    "ALTER PUBLICATION IF EXISTS p RENAME TO q",
+  ],
+};
+const dropPublication = {
+  accepted: [
+    "DROP PUBLICATION p",
+    "drop publication if exists p, q cascade",
+    "DROP PUBLICATION p RESTRICT",
+  ],
+  rejected: [
+    "DROP PUBLICATION",
+    "DROP PUBLICATION p CASCADE RESTRICT",
+    "DROP PUBLICATION IF p",
+    "DROP PUBLICATION s.p",
+    "DROP PUBLICATION p,",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -1409,6 +1471,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterMaterializedView,
   alterOperator,
   alterPolicy,
+  alterPublication,
   alterRule,
   alterSchema,
   alterSequence: {
@@ -1750,6 +1813,7 @@ const postgresqlCorpus: RuleCorpus = {
   createLanguage,
   createOperator,
   createPolicy,
+  createPublication,
   createRule,
   createSchema: {
     accepted: [
@@ -1928,6 +1992,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropLanguage,
   dropOperator,
   dropPolicy,
+  dropPublication,
   dropRule,
   dropSchema,
   dropSequence,
@@ -2087,6 +2152,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_POLICY.codec": alterPolicy,
   "statements.ALTER_PROCEDURAL.codec": alterLanguage,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
+  "statements.ALTER_PUBLICATION.codec": alterPublication,
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_RULE.codec": alterRule,
   "statements.ALTER_SCHEMA.codec": alterSchema,
@@ -2156,6 +2222,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_OPERATOR.codec": dropOperator,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
+  "statements.DROP_PUBLICATION.codec": dropPublication,
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
   "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
@@ -2201,6 +2268,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
   },
+  "statements.PUBLICATION.codec": createPublication,
   "statements.RULE.codec": createRule,
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],

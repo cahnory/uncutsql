@@ -36,6 +36,7 @@ import type {
   DatabaseOperator,
   DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -185,6 +186,12 @@ import type {
 import type { AlterOption, CreateOption } from "./codecs/options.ts";
 import { policyMessages } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
+import type {
+  AlterPublication,
+  CreatePublication,
+  DropPublication,
+  PublicationObject,
+} from "./codecs/publication.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
@@ -882,6 +889,20 @@ import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 
 registerClassOps({ dropConstraint, dropIndexes, dropTables, dropTypes, setIndexes });
+import {
+  byPublication,
+  changeObjects,
+  filterProblem,
+  initialPublication,
+  publicationDefinition,
+  publicationState,
+  publicationStatements,
+  systemColumnNames,
+  viaRootRefusal,
+  withParameters,
+  withPublicationOwner,
+} from "./model/publications.ts";
+import type { PublicationMember, PublicationState, ResolvedObjects } from "./model/publications.ts";
 import { lacksAssignment, typeLabel, withDeclaredCasts } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
@@ -2066,6 +2087,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterEventTriggerOwner":
     case "AlterEventTriggerRename":
     case "AlterEventTriggerState":
+    case "AlterPublicationObjects":
+    case "AlterPublicationOwner":
+    case "AlterPublicationParameters":
+    case "AlterPublicationRename":
+    case "CreatePublication":
     case "AlterLanguageOwner":
     case "AlterLanguageRename":
     case "CreateAccessMethod":
@@ -2084,6 +2110,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateServer":
       return { name: statement.name };
     case "DropForeignDataWrapper":
+    case "DropPublication":
     case "DropServer":
       return { name: statement.names[0]! };
     case "CreateTransform":
@@ -2502,6 +2529,7 @@ interface ReplayCopy {
   readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly origin: ReadonlyMap<string, number>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
+  readonly publications: ReadonlyMap<string, DatabasePublication>;
   readonly relations: ReadonlyMap<string, DatabaseTable>;
   /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
   readonly removedExtensions: readonly string[];
@@ -6639,6 +6667,19 @@ const replayWalk = (
           if (unlogged === (table.options?.[unloggedOption] === true)) {
             continue;
           }
+          // A table a publication names itself is replicated: it must stay logged (`ATPrepChangePersistence`).
+          if (
+            unlogged &&
+            [...publications.values()].some((item) =>
+              publicationState(item.definition)?.members.some(
+                (member) => tableKey(member.identity) === key,
+              ),
+            )
+          ) {
+            return refuse(
+              `cannot change table "${target.name}" to unlogged because it is part of a publication. Unlogged relations cannot be replicated.`,
+            );
+          }
           // Self-references are ignored, as PostgreSQL does.
           const others = [...relations.values()].filter((item) => tableKey(item.identity) !== key);
           const conflict = unlogged
@@ -8146,6 +8187,7 @@ const replayWalk = (
     };
     // Event triggers, by name (ADR 0061 Decision 10.3). They fire nothing in replay (Decision 10.4).
     const eventTriggers = new Map<string, DatabaseEventTrigger>(from?.eventTriggers);
+    const publications = new Map<string, DatabasePublication>(from?.publications);
     const createEventTrigger = (statement: CreateEventTrigger) => {
       const made = eventTriggerModel(statement, callScope, eventTriggers.has(statement.name));
       if ("refusal" in made) {
@@ -10681,6 +10723,7 @@ const replayWalk = (
       verb: string,
       part: string,
       written: Expression,
+      onType?: (type: unknown) => void,
     ): Expression | undefined => {
       const before = diagnostics.length;
       const place = `the ${part} expression of ${verb}`;
@@ -10724,8 +10767,12 @@ const replayWalk = (
       }
       // The typing of `calls` reports its own problems; the rest are typed here once.
       if (diagnostics.length === before) {
-        for (const found of analysed(wrapped.query).problems) {
+        const analysis = analysed(wrapped.query);
+        for (const found of analysis.problems) {
           report(target, found.code, `${place}: ${found.message}`);
+        }
+        if (diagnostics.length === before) {
+          onType?.(analysis.columns?.[0]?.type);
         }
       }
       return diagnostics.length > before ? undefined : resolved;
@@ -10869,6 +10916,345 @@ const replayWalk = (
         return;
       }
       report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
+    };
+    // Publications, by name (ADR 0073 Decision 11).
+    const missingPublication = (name: string) =>
+      `publication ${JSON.stringify(name)} does not exist`;
+    /**
+     * The relations a publication object names (`OpenTableList`, publicationcmds.c): the table, its
+     * inheritance descendants unless `ONLY`, each checked as `check_publication_add_relation` does
+     * (`add`), with the column list and the row filter resolved. A table named twice is one member.
+     */
+    const publicationObjects = (
+      name: string,
+      verb: string,
+      objects: readonly PublicationObject[],
+      add: boolean,
+    ): ResolvedObjects | undefined => {
+      const identity = { name };
+      const tables: PublicationMember[] = [];
+      const schemas: string[] = [];
+      const seen = new Set<string>();
+      const filtered = new Set<string>();
+      const listed = new Set<string>();
+      const fail = (code: string, message: string) => {
+        report(identity, code, `${verb}: ${message}`);
+        return undefined;
+      };
+      for (const item of objects) {
+        if (item._tag === "PublicationSchema") {
+          const schema = item.current === true ? defaultNamespace : item.schema!;
+          if (add && /^pg_|^information_schema$/.test(schema)) {
+            return fail(
+              "IncompatibleChange",
+              `cannot add schema ${JSON.stringify(schema)} to publication. This operation is not supported for system schemas.`,
+            );
+          }
+          if (!namespaces.has(schema)) {
+            return fail("UndeclaredNamespace", `schema ${JSON.stringify(schema)} does not exist`);
+          }
+          if (!schemas.includes(schema)) {
+            schemas.push(schema);
+          }
+          continue;
+        }
+        const target = relationIdentity(item.schema, item.table);
+        const key = tableKey(target);
+        const table = relations.get(key);
+        if (table === undefined) {
+          consult?.(`relation:${key}`);
+          if (temporaryOf(temporaries, item.schema, item.table) !== undefined) {
+            return fail(
+              "IncompatibleChange",
+              add
+                ? `cannot add relation ${JSON.stringify(target.name)} to publication. This operation is not supported for temporary tables.`
+                : `relation ${JSON.stringify(target.name)} is not part of the publication`,
+            );
+          }
+          const kind = views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "materialized views"
+              : "views"
+            : sequences.has(key)
+              ? "sequences"
+              : indexes.has(key)
+                ? "indexes"
+                : /^pg_|^information_schema$/.test(target.schema!)
+                  ? "system tables"
+                  : undefined;
+          if (kind !== undefined) {
+            return fail(
+              "IncompatibleChange",
+              add
+                ? `cannot add relation ${JSON.stringify(target.name)} to publication. This operation is not supported for ${kind}.`
+                : `relation ${JSON.stringify(target.name)} is not part of the publication`,
+            );
+          }
+          refused(identity, verb, {
+            code: "UndeclaredTable",
+            missing: key,
+            reason: `relation ${JSON.stringify(target.name)} does not exist, or no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+          });
+          return undefined;
+        }
+        const written = table!;
+        // The column list, in the order of the table's columns, as PostgreSQL stores it.
+        let columns: readonly string[] | undefined;
+        if (item.columns !== undefined) {
+          const seenColumns = new Set<string>();
+          for (const column of item.columns) {
+            const found = written.columns.find((candidate) => candidate.name === column);
+            if (found === undefined) {
+              return fail(
+                systemColumnNames.has(column) ? "IncompatibleChange" : "UndeclaredColumn",
+                systemColumnNames.has(column)
+                  ? `cannot use system column ${JSON.stringify(column)} in publication column list`
+                  : `column ${JSON.stringify(column)} of relation ${JSON.stringify(target.name)} does not exist`,
+              );
+            }
+            if (seenColumns.has(column)) {
+              return fail(
+                "IncompatibleChange",
+                `duplicate column ${JSON.stringify(column)} in publication column list`,
+              );
+            }
+            seenColumns.add(column);
+            const generated = found.constraints.find((entry) => entry.kind === "Generated");
+            if (generated !== undefined && generated.properties["storage"] !== "STORED") {
+              return fail(
+                "IncompatibleChange",
+                `cannot use virtual generated column ${JSON.stringify(column)} in publication column list`,
+              );
+            }
+          }
+          columns = written.columns
+            .filter((candidate) => seenColumns.has(candidate.name))
+            .map((candidate) => candidate.name);
+        }
+        let where: Expression | undefined;
+        if (item.where !== undefined) {
+          where = publicationFilter(target, verb, written, item.where);
+          if (where === undefined) {
+            return undefined;
+          }
+        }
+        const family = [
+          { key, table: written },
+          ...(item.only === true || isPartitioned(written)
+            ? []
+            : descendantKeys(relations, key).map((child) => ({
+                key: child,
+                table: relations.get(child)!,
+              }))),
+        ];
+        for (const [index, member] of family.entries()) {
+          if (seen.has(member.key)) {
+            // Only a table the statement names is checked: its descendants are skipped.
+            if (index > 0) {
+              continue;
+            }
+            if (item.where !== undefined || filtered.has(member.key)) {
+              return fail(
+                "IncompatibleChange",
+                `conflicting or redundant WHERE clauses for table ${JSON.stringify(target.name)}`,
+              );
+            }
+            if (item.columns !== undefined || listed.has(member.key)) {
+              return fail(
+                "IncompatibleChange",
+                `conflicting or redundant column lists for table ${JSON.stringify(target.name)}`,
+              );
+            }
+            continue;
+          }
+          seen.add(member.key);
+          if (where !== undefined) {
+            filtered.add(member.key);
+          }
+          if (columns !== undefined) {
+            listed.add(member.key);
+          }
+          if (add) {
+            const kind = isForeignTable(member.table)
+              ? "foreign tables"
+              : member.table.options?.[unloggedOption] === true
+                ? "unlogged tables"
+                : undefined;
+            if (kind !== undefined) {
+              return fail(
+                "IncompatibleChange",
+                `cannot add relation ${JSON.stringify(member.table.name)} to publication. This operation is not supported for ${kind}.`,
+              );
+            }
+          }
+          tables.push({
+            ...(columns === undefined ? {} : { columns }),
+            identity: member.table.identity,
+            ...(where === undefined ? {} : { where: where as unknown as SchemaValue }),
+          });
+        }
+      }
+      return { schemas, tables };
+    };
+    /** A row filter, resolved and checked as `TransformPubWhereClauses` and `check_simple_rowfilter_expr` do. */
+    const publicationFilter = (
+      target: TableIdentity,
+      verb: string,
+      table: DatabaseTable,
+      written: Expression,
+    ): Expression | undefined => {
+      let type: unknown;
+      const resolved = policyExpression(target, verb, "WHERE", written, (found) => {
+        type = found;
+      });
+      if (resolved === undefined) {
+        return undefined;
+      }
+      if (type !== undefined && type !== "untyped" && typeLabel(type as DataType) !== "boolean") {
+        report(
+          target,
+          "IncompatibleChange",
+          `${verb}: argument of PUBLICATION WHERE must be type boolean, not type ${typeLabel(type as DataType)}`,
+        );
+        return undefined;
+      }
+      const problem = filterProblem(resolved, table);
+      if (problem !== undefined) {
+        report(target, problem.code, `${verb}: ${problem.message}`);
+        return undefined;
+      }
+      return resolved;
+    };
+    const partitionedTable = (identity: TableIdentity) =>
+      isPartitioned(relations.get(tableKey(identity)));
+    const createPublication = (statement: CreatePublication) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE PUBLICATION ${statement.name}`;
+      tooLong(identity, `publication ${statement.name}`, [statement.name]);
+      if (publications.has(statement.name)) {
+        report(
+          identity,
+          "DuplicatePublication",
+          `${verb}: publication ${JSON.stringify(statement.name)} already exists`,
+        );
+        return;
+      }
+      let state = initialPublication(statement.parameters, statement.allTables === true);
+      if (statement.objects !== undefined) {
+        const resolved = publicationObjects(statement.name, verb, statement.objects, true);
+        if (resolved === undefined) {
+          return;
+        }
+        const changed = changeObjects(statement.name, state, "ADD", resolved, partitionedTable);
+        if ("refusal" in changed) {
+          report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+          return;
+        }
+        state = changed.state;
+      }
+      publications.set(statement.name, {
+        definition: publicationDefinition(state),
+        name: statement.name,
+      });
+    };
+    const alterPublication = (statement: AlterPublication) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterPublicationRename"
+          ? `ALTER PUBLICATION ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER PUBLICATION ${statement.name}`;
+      const found = publications.get(statement.name);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredPublication",
+          `${verb}: ${missingPublication(statement.name)}, or no earlier CREATE PUBLICATION declares it`,
+        );
+        return;
+      }
+      const state = publicationState(found.definition);
+      if (state === undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${verb}: the publication has a definition UncutSQL cannot read`,
+        );
+        return;
+      }
+      const set = (next: PublicationState) =>
+        publications.set(statement.name, { ...found, definition: publicationDefinition(next) });
+      switch (statement._tag) {
+        case "AlterPublicationRename": {
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (publications.has(statement.to)) {
+            report(
+              identity,
+              "DuplicatePublication",
+              `${verb}: publication ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          tooLong(identity, `publication ${statement.to}`, [statement.to]);
+          publications.delete(statement.name);
+          publications.set(statement.to, { ...found, name: statement.to });
+          return;
+        }
+        case "AlterPublicationOwner":
+          set(
+            withPublicationOwner(state, isOwnerWord(statement.role) ? undefined : statement.role),
+          );
+          return;
+        case "AlterPublicationParameters": {
+          const next = withParameters(state, statement.parameters);
+          if (state.viaRoot && !next.viaRoot) {
+            const refusal = viaRootRefusal(statement.name, next, partitionedTable);
+            if (refusal !== undefined) {
+              report(identity, refusal.refusal.code, `${verb}: ${refusal.refusal.message}`);
+              return;
+            }
+          }
+          set(next);
+          return;
+        }
+        case "AlterPublicationObjects": {
+          const resolved = publicationObjects(
+            statement.name,
+            verb,
+            statement.objects,
+            statement.action !== "DROP",
+          );
+          if (resolved === undefined) {
+            return;
+          }
+          const changed = changeObjects(
+            statement.name,
+            state,
+            statement.action,
+            resolved,
+            partitionedTable,
+          );
+          if ("refusal" in changed) {
+            report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+            return;
+          }
+          set(changed.state);
+          return;
+        }
+      }
+    };
+    const dropPublication = (statement: DropPublication) => {
+      const missing = statement.names.filter((name) => !publications.has(name));
+      if (missing.length > 0 && statement.ifExists !== true) {
+        report(
+          { name: missing[0]! },
+          "UndeclaredPublication",
+          `DROP PUBLICATION ${statement.names.join(", ")}: ${missingPublication(missing[0]!)}, or no earlier CREATE PUBLICATION declares it`,
+        );
+        return;
+      }
+      for (const name of statement.names) {
+        publications.delete(name);
+      }
     };
     // Extended statistics, by schema and name (ADR 0061 Decision 14.2).
     const statistics = new Map<string, DatabaseStatistics>(from?.statistics);
@@ -12265,6 +12651,7 @@ const replayWalk = (
       indexes,
       namespaces,
       policies,
+      publications,
       rules,
       schemas: enumTypes.namespaces,
       sequences,
@@ -12322,6 +12709,8 @@ const replayWalk = (
           return true;
         case "eventTrigger":
           return update(eventTriggers);
+        case "publication":
+          return update(publications);
         case "policy":
           return update(policies);
         case "rule":
@@ -12742,6 +13131,9 @@ const replayWalk = (
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
+      ...(publications.size
+        ? { publications: [...publications.values()].sort(byPublication) }
+        : {}),
       ...(accessMethods.size
         ? { accessMethods: [...accessMethods.values()].sort(byAccessMethod) }
         : {}),
@@ -12995,6 +13387,7 @@ const replayWalk = (
       operatorFamilies,
       operators,
       policies,
+      publications,
       relations,
       rules,
       sequences,
@@ -13441,6 +13834,18 @@ const replayWalk = (
         case "DropPolicy":
           dropPolicy(statement);
           break;
+        case "CreatePublication":
+          createPublication(statement);
+          break;
+        case "AlterPublicationObjects":
+        case "AlterPublicationOwner":
+        case "AlterPublicationParameters":
+        case "AlterPublicationRename":
+          alterPublication(statement);
+          break;
+        case "DropPublication":
+          dropPublication(statement);
+          break;
         case "CreateStatistics":
           createStatistics(statement);
           break;
@@ -13729,6 +14134,7 @@ const replayWalk = (
       operators,
       origin,
       policies,
+      publications,
       relations,
       removedExtensions: [...extensionPositions(statements).keys()].filter(
         (name) => !declaredExtensions.has(name),
@@ -14109,6 +14515,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
       [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
     ) &&
+    // Publications are written by name.
+    schemaValueEqual(
+      [...(model.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
+      [...(restored.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
+    ) &&
     // Access methods are written by name.
     schemaValueEqual(
       [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
@@ -14241,6 +14652,17 @@ export const fromDatabaseSchema = (
     const transformWritten = transformStatements(model.transforms ?? []);
     if ("error" in transformWritten) {
       return yield* refuse(transformWritten.error);
+    }
+    if (model.publications !== undefined && !Array.isArray(model.publications)) {
+      return yield* refuse("Database model contains malformed publications");
+    }
+    const publicationWritten = publicationStatements(model.publications ?? [], (identity) =>
+      [...model.tables].some((table) =>
+        parentsOf(table).some((parent) => parentKey(parent) === tableKey(identity)),
+      ),
+    );
+    if ("error" in publicationWritten) {
+      return yield* refuse(publicationWritten.error);
     }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
@@ -14715,6 +15137,8 @@ export const fromDatabaseSchema = (
       ...policyWritten,
       // Statistics follow their table and every function their expressions call.
       ...statisticsWritten,
+      // Publications follow their tables and schemas (ADR 0073 Decision 11).
+      ...publicationWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // The comments of the objects that carry theirs, once all of them are created.

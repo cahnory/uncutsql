@@ -215,7 +215,6 @@ test("the kinds of later roadmaps are not modelled yet", () => {
     "OPERATOR === (int, int)",
     "OPERATOR CLASS oc USING btree",
     "OPERATOR FAMILY of USING btree",
-    "PUBLICATION pub",
     "ROLE r",
     "SERVER s",
     "SUBSCRIPTION s",

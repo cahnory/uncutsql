@@ -78,6 +78,7 @@ import type {
 } from "./operator-class.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./operator.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
+import type { AlterPublication, CreatePublication, DropPublication } from "./publication.ts";
 import type { WithClause } from "./query/types.ts";
 import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./rule.ts";
@@ -149,6 +150,7 @@ export type Statement =
   | AlterTableMoveAll
   | AlterEventTrigger
   | AlterPolicy
+  | AlterPublication
   | AlterStatistics
   | AlterRuleRename
   | AlterTextSearch
@@ -181,6 +183,7 @@ export type Statement =
   | CreateTemporaryTable
   | CreateEventTrigger
   | CreatePolicy
+  | CreatePublication
   | CreateStatistics
   | CreateRule
   | CreateTrigger
@@ -200,6 +203,7 @@ export type Statement =
   | DropServer
   | DropUserMapping
   | DropPolicy
+  | DropPublication
   | DropStatistics
   | DropRule
   | DropSchema
@@ -266,6 +270,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_PROCEDURAL: StatementMember<AlterLanguage>;
   /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
   readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
+  /** Under `ALTER_PUBLICATION`, the key of the statements read after `ALTER PUBLICATION`. */
+  readonly ALTER_PUBLICATION: StatementMember<AlterPublication>;
   /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
   readonly ALTER_ROUTINE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_RULE`, the key of the statements read after `ALTER RULE`. */
@@ -338,6 +344,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_POLICY: StatementMember<DropPolicy>;
   /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
   readonly DROP_PROCEDURE: StatementMember<DropFunction>;
+  /** Under `DROP_PUBLICATION`, the key of the statements read after `DROP PUBLICATION`. */
+  readonly DROP_PUBLICATION: StatementMember<DropPublication>;
   /** Under `DROP_ROUTINE`, the key of the statements read after `DROP ROUTINE`. */
   readonly DROP_ROUTINE: StatementMember<DropFunction>;
   /** Under `DROP_RULE`, the key of the statements read after `DROP RULE`. */
@@ -375,6 +383,7 @@ export interface PostgresqlStatementMembers {
   readonly POLICY: StatementMember<CreatePolicy>;
   /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
   readonly PROCEDURE: StatementMember<CreateFunction>;
+  readonly PUBLICATION: StatementMember<CreatePublication>;
   readonly RULE: StatementMember<CreateRule>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
@@ -583,6 +592,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   readonly alterPolicy: Codec<AlterPolicy>;
+  readonly alterPublication: Codec<AlterPublication>;
   readonly alterRule: Codec<AlterRuleRename>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -613,6 +623,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createLanguage: Codec<CreateLanguage>;
   readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   readonly createPolicy: Codec<CreatePolicy>;
+  readonly createPublication: Codec<CreatePublication>;
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
@@ -646,6 +657,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropLanguage: Codec<DropLanguage>;
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   readonly dropPolicy: Codec<DropPolicy>;
+  readonly dropPublication: Codec<DropPublication>;
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
@@ -800,6 +812,16 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
   },
   ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
+  ALTER_PUBLICATION: {
+    codec: codecs.alterPublication,
+    modifiers: [],
+    tags: {
+      AlterPublicationObjects: true,
+      AlterPublicationOwner: true,
+      AlterPublicationParameters: true,
+      AlterPublicationRename: true,
+    },
+  },
   ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
   ALTER_RULE: { codec: codecs.alterRule, modifiers: [], tags: { AlterRuleRename: true } },
   ALTER_SCHEMA: {
@@ -938,6 +960,11 @@ export const postgresqlStatementMembers = (codecs: {
   },
   DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
   DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+  DROP_PUBLICATION: {
+    codec: codecs.dropPublication,
+    modifiers: [],
+    tags: { DropPublication: true },
+  },
   DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
   DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
@@ -987,6 +1014,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.createFunction,
     modifiers: ["or", "replace"],
     tags: { CreateFunction: true },
+  },
+  PUBLICATION: {
+    codec: codecs.createPublication,
+    modifiers: [],
+    tags: { CreatePublication: true },
   },
   RULE: { codec: codecs.createRule, modifiers: ["or", "replace"], tags: { CreateRule: true } },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },

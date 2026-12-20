@@ -564,6 +564,19 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           needSchema(current.name);
           declare("schema", current.target);
           break;
+        // A publication needs the tables and schemas it names (ADR 0073 Decision 11.2).
+        case "CreatePublication":
+        case "AlterPublicationObjects":
+          for (const object of current._tag === "CreatePublication"
+            ? (current.objects ?? [])
+            : current.objects) {
+            if (object._tag === "PublicationTable") {
+              needIn("relation", "table", { name: object.table, schema: object.schema });
+            } else if (object.schema !== undefined) {
+              needSchema(object.schema);
+            }
+          }
+          break;
         case "AlterTable":
           needIn("relation", "table", { name: current.table, schema: current.schema });
           for (const action of current.actions) {

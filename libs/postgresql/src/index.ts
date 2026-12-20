@@ -415,6 +415,20 @@ export type {
   PolicyCommand,
 } from "./codecs/policy.ts";
 export type {
+  AlterPublication,
+  AlterPublicationObjects,
+  AlterPublicationOwner,
+  AlterPublicationParameters,
+  AlterPublicationRename,
+  CreatePublication,
+  DropPublication,
+  PublicationObject,
+  PublicationParameters,
+  PublicationSchema,
+  PublicationTable,
+  PublishAction,
+} from "./codecs/publication.ts";
+export type {
   AlterStatistics,
   AlterStatisticsOwner,
   AlterStatisticsRename,

@@ -187,6 +187,12 @@ import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codec
 import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
+import {
+  alterPublicationRule,
+  createPublicationRule,
+  dropPublicationRule,
+} from "./codecs/publication.ts";
+import type { AlterPublication, CreatePublication, DropPublication } from "./codecs/publication.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
@@ -263,6 +269,7 @@ export interface PostgresqlGrammar {
   readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
+  readonly alterPublication: Codec<AlterPublication>;
   /** `ALTER RULE name ON table RENAME TO new`. */
   readonly alterRule: Codec<AlterRuleRename>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
@@ -327,6 +334,7 @@ export interface PostgresqlGrammar {
   readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
+  readonly createPublication: Codec<CreatePublication>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
   readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
@@ -395,6 +403,7 @@ export interface PostgresqlGrammar {
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
+  readonly dropPublication: Codec<DropPublication>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
@@ -681,6 +690,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterPolicy = alterPolicyRule(names, expression);
   const createPolicy = createPolicyRule(names, expression);
   const dropPolicy = dropPolicyRule(names);
+  const alterPublication = alterPublicationRule(names, expression);
+  const createPublication = createPublicationRule(names, expression);
+  const dropPublication = dropPublicationRule(names);
   const alterStatistics = alterStatisticsRule(names);
   const createStatistics = createStatisticsRule(names, expression);
   const dropStatistics = dropStatisticsRule(names);
@@ -813,6 +825,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterMaterializedView,
       alterOperator,
       alterPolicy,
+      alterPublication,
       alterRule,
       alterSchema,
       alterSequence,
@@ -843,6 +856,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createLanguage,
       createOperator,
       createPolicy,
+      createPublication,
       createRule,
       createSchema,
       createSequence,
@@ -876,6 +890,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropLanguage,
       dropOperator,
       dropPolicy,
+      dropPublication,
       dropRule,
       dropSchema,
       dropSequence,
@@ -914,6 +929,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterMaterializedView,
     alterOperator,
     alterPolicy,
+    alterPublication,
     alterRule,
     alterSchema,
     alterSequence,
@@ -946,6 +962,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createLanguage,
     createOperator,
     createPolicy,
+    createPublication,
     createRule,
     createSchema,
     createSequence,
@@ -980,6 +997,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropLanguage,
     dropOperator,
     dropPolicy,
+    dropPublication,
     dropRule,
     dropSchema,
     dropSequence,

@@ -1295,6 +1295,14 @@ const assignment = (
       case "CreateEventTrigger":
       case "DropEventTrigger":
         return eventTriggers.get(statement.name) ?? category("5-functions");
+      // A publication follows its tables, which the late functions follow too.
+      case "AlterPublicationObjects":
+      case "AlterPublicationOwner":
+      case "AlterPublicationParameters":
+      case "AlterPublicationRename":
+      case "CreatePublication":
+      case "DropPublication":
+        return category("9-late-functions");
       case "CreateAccessMethod":
       case "DropAccessMethod":
         return accessMethods.get(statement.name) ?? category("5-functions");

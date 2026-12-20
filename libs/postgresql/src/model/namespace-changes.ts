@@ -42,6 +42,7 @@ import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
 import { classRefs, dropClassUses, renameClassUses } from "./operator-class-uses.ts";
 import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
+import { dropPublicationMembers, renamePublicationSchema } from "./publications.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -307,6 +308,11 @@ export const dropNamespaces = (
     restore();
     return refusal;
   }
+  dropPublicationMembers(
+    state.publications,
+    () => false,
+    (schema) => schemas.has(schema),
+  );
   for (const name of schemas) {
     state.namespaces.delete(name);
     state.comments.delete(JSON.stringify(["namespace", name]));
@@ -415,6 +421,7 @@ const moveResidents = (
       const next = value(item);
       return [tableKey(next.identity), next];
     };
+  renamePublicationSchema(state.publications, from, to);
   rekey(state.relations, identified());
   rekey(state.views, identified());
   rekey(state.sequences, identified());
