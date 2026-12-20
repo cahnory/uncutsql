@@ -10,6 +10,8 @@ import {
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
+  foreignDataObjects,
   functionLabel,
   languageObjects,
   operatorFamilyLabel,
@@ -608,6 +610,11 @@ export const lowerMigrationOf = (
         code: "UnsupportedTextSearch",
         message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the ${rules.model.subsetName} subset has no text search objects yet; remove it`,
         table: item.identity,
+      })),
+      ...foreignDataObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedForeignData",
+        message: `${foreignDataLabel(item)} cannot be written: the ${rules.model.subsetName} subset has no foreign data yet; remove it`,
+        table: { name: item.kind === "userMapping" ? item.server : item.name },
       })),
       ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedRule",

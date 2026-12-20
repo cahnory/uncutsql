@@ -5,6 +5,7 @@ import {
   castKey,
   commentObjects,
   conversionKey,
+  foreignDataKey,
   functionKey,
   functionLabel,
   languageKey,
@@ -36,6 +37,7 @@ import type {
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseLanguage,
@@ -537,6 +539,18 @@ export type OperatorClassChange =
       readonly family: { readonly identity: TableIdentity; readonly method: string };
     };
 
+/** Foreign data is compared by its key, then by definition and options. */
+export type ForeignDataChange =
+  | {
+      readonly _tag: "ForeignDataAdded" | "ForeignDataRemoved";
+      readonly foreignData: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "ForeignDataChanged";
+      readonly after: DatabaseForeignData;
+      readonly before: DatabaseForeignData;
+    };
+
 /** A text search object is compared by kind and identity, then by definition. */
 export type TextSearchObjectChange =
   | {
@@ -620,6 +634,7 @@ export interface DatabaseDiff {
     | OperatorFamilyChange
     | OperatorClassChange
     | TextSearchObjectChange
+    | ForeignDataChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -650,6 +665,11 @@ const textSearchDescription = (item: DatabaseTextSearchObject) => ({
   kind: item.kind,
 });
 
+const foreignDataDescription = (item: DatabaseForeignData) =>
+  item.kind === "userMapping"
+    ? { kind: item.kind, role: item.role, server: item.server }
+    : { kind: item.kind, name: item.name };
+
 const operatorFamilyDescription = (
   family: Pick<DatabaseOperatorFamily, "identity" | "method">,
 ) => ({
@@ -664,86 +684,94 @@ const operatorClassDescription = (
 
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
   const identity =
-    "table" in change
-      ? change.table
-      : "target" in change
-        ? change.target
-        : "view" in change
-          ? change.view.identity
-          : "trigger" in change
-            ? change.trigger.identity
-            : "rule" in change
-              ? change.rule.identity
-              : "policy" in change
-                ? change.policy.identity
-                : "statistics" in change
-                  ? change.statistics.identity
-                  : "namespace" in change
-                    ? change.namespace.identity
-                    : "sequence" in change
-                      ? change.sequence.identity
-                      : "function" in change
-                        ? change.function.identity
-                        : "enum" in change
-                          ? change.enum.identity
-                          : "type" in change
-                            ? change.type.identity
-                            : "domain" in change
-                              ? change.domain.identity
-                              : "collation" in change
-                                ? change.collation.identity
-                                : "extension" in change
-                                  ? { name: change.extension.name }
-                                  : "eventTrigger" in change
-                                    ? { name: change.eventTrigger.name }
-                                    : "language" in change
-                                      ? { name: change.language.name }
-                                      : "transform" in change
-                                        ? {
-                                            language: change.transform.language,
-                                            type: change.transform.type,
-                                          }
-                                        : "accessMethod" in change
-                                          ? { name: change.accessMethod.name }
-                                          : "conversion" in change
-                                            ? change.conversion.identity
-                                            : "textSearch" in change
-                                              ? textSearchDescription(change.textSearch)
-                                              : change._tag === "TextSearchObjectChanged"
-                                                ? textSearchDescription(change.after)
-                                                : "operator" in change
-                                                  ? operatorDescription(change.operator)
-                                                  : "cast" in change
-                                                    ? castDescription(change.cast)
-                                                    : "operatorClass" in change
-                                                      ? operatorClassDescription(
-                                                          change.family,
-                                                          change.operatorClass,
-                                                        )
-                                                      : "before" in change && "family" in change
-                                                        ? operatorClassDescription(
-                                                            change.family,
-                                                            change.after,
-                                                          )
-                                                        : "family" in change
-                                                          ? operatorFamilyDescription(change.family)
-                                                          : "right" in change.after
-                                                            ? operatorDescription(change.after)
-                                                            : "source" in change.after
-                                                              ? castDescription(change.after)
-                                                              : "method" in change.after
-                                                                ? operatorFamilyDescription(
-                                                                    change.after,
-                                                                  )
-                                                                : "language" in change.after
-                                                                  ? {
-                                                                      language:
-                                                                        change.after.language,
-                                                                      type: change.after.type,
-                                                                    }
-                                                                  : "identity" in change.after
-                                                                    ? change.after.identity
-                                                                    : { name: change.after.name };
+    "foreignData" in change
+      ? foreignDataDescription(change.foreignData)
+      : change._tag === "ForeignDataChanged"
+        ? foreignDataDescription(change.after)
+        : "table" in change
+          ? change.table
+          : "target" in change
+            ? change.target
+            : "view" in change
+              ? change.view.identity
+              : "trigger" in change
+                ? change.trigger.identity
+                : "rule" in change
+                  ? change.rule.identity
+                  : "policy" in change
+                    ? change.policy.identity
+                    : "statistics" in change
+                      ? change.statistics.identity
+                      : "namespace" in change
+                        ? change.namespace.identity
+                        : "sequence" in change
+                          ? change.sequence.identity
+                          : "function" in change
+                            ? change.function.identity
+                            : "enum" in change
+                              ? change.enum.identity
+                              : "type" in change
+                                ? change.type.identity
+                                : "domain" in change
+                                  ? change.domain.identity
+                                  : "collation" in change
+                                    ? change.collation.identity
+                                    : "extension" in change
+                                      ? { name: change.extension.name }
+                                      : "eventTrigger" in change
+                                        ? { name: change.eventTrigger.name }
+                                        : "language" in change
+                                          ? { name: change.language.name }
+                                          : "transform" in change
+                                            ? {
+                                                language: change.transform.language,
+                                                type: change.transform.type,
+                                              }
+                                            : "accessMethod" in change
+                                              ? { name: change.accessMethod.name }
+                                              : "conversion" in change
+                                                ? change.conversion.identity
+                                                : "textSearch" in change
+                                                  ? textSearchDescription(change.textSearch)
+                                                  : change._tag === "TextSearchObjectChanged"
+                                                    ? textSearchDescription(change.after)
+                                                    : "operator" in change
+                                                      ? operatorDescription(change.operator)
+                                                      : "cast" in change
+                                                        ? castDescription(change.cast)
+                                                        : "operatorClass" in change
+                                                          ? operatorClassDescription(
+                                                              change.family,
+                                                              change.operatorClass,
+                                                            )
+                                                          : "before" in change && "family" in change
+                                                            ? operatorClassDescription(
+                                                                change.family,
+                                                                change.after,
+                                                              )
+                                                            : "family" in change
+                                                              ? operatorFamilyDescription(
+                                                                  change.family,
+                                                                )
+                                                              : "right" in change.after
+                                                                ? operatorDescription(change.after)
+                                                                : "source" in change.after
+                                                                  ? castDescription(change.after)
+                                                                  : "method" in change.after
+                                                                    ? operatorFamilyDescription(
+                                                                        change.after,
+                                                                      )
+                                                                    : "language" in change.after
+                                                                      ? {
+                                                                          language:
+                                                                            change.after.language,
+                                                                          type: change.after.type,
+                                                                        }
+                                                                      : "identity" in change.after
+                                                                        ? change.after.identity
+                                                                        : {
+                                                                            name: change.after.name,
+                                                                          };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -1158,6 +1186,35 @@ export const validateDatabase = (
       });
     }
     textSearch.add(id);
+  }
+  const foreignData = new Set<string>();
+  for (const item of database.foreignData ?? []) {
+    const id = foreignDataKey(item);
+    if (foreignData.has(id)) {
+      diagnostics.push(
+        item.kind === "userMapping"
+          ? {
+              code: "DuplicateUserMapping",
+              message: `user mapping for "${item.role}" already exists for server "${item.server}"`,
+              side,
+              table: { name: item.server },
+            }
+          : item.kind === "server"
+            ? {
+                code: "DuplicateServer",
+                message: `server "${item.name}" already exists`,
+                side,
+                table: { name: item.name },
+              }
+            : {
+                code: "DuplicateForeignDataWrapper",
+                message: `foreign-data wrapper "${item.name}" already exists`,
+                side,
+                table: { name: item.name },
+              },
+      );
+    }
+    foreignData.add(id);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -2003,6 +2060,53 @@ const diffTextSearch = (
   ];
 };
 
+/** Options are compared by name and value; their written order is not semantic. */
+const foreignDataOptionsEqual = (
+  before: readonly { readonly name: string; readonly value: string }[] = [],
+  after: readonly { readonly name: string; readonly value: string }[] = [],
+): boolean => {
+  const sorted = (options: typeof before) =>
+    [...options].sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+  const left = sorted(before);
+  const right = sorted(after);
+  return (
+    left.length === right.length &&
+    left.every((option, index) => {
+      const other = right[index]!;
+      return option.name === other.name && option.value === other.value;
+    })
+  );
+};
+
+/** Foreign data is compared by its key, then by definition and options. */
+const diffForeignData = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly ForeignDataChange[] => {
+  const old = new Map((before.foreignData ?? []).map((item) => [foreignDataKey(item), item]));
+  const next = new Map((after.foreignData ?? []).map((item) => [foreignDataKey(item), item]));
+  const changes: ForeignDataChange[] = [];
+  for (const [id, item] of old) {
+    if (!next.has(id)) {
+      changes.push({ _tag: "ForeignDataRemoved", foreignData: item });
+    }
+  }
+  for (const [id, item] of next) {
+    const was = old.get(id);
+    if (was === undefined) {
+      changes.push({ _tag: "ForeignDataAdded", foreignData: item });
+    } else if (
+      !schemaValueEqual(was.definition, item.definition) ||
+      !foreignDataOptionsEqual(was.options, item.options)
+    ) {
+      changes.push({ _tag: "ForeignDataChanged", after: item, before: was });
+    }
+  }
+  return changes;
+};
+
 /** Casts are compared by source and target types, then by definition. */
 const diffCasts = (before: DatabaseSchema, after: DatabaseSchema): readonly CastChange[] => {
   const { added, changed, removed } = diffDefinitions(before.casts, after.casts, castKey);
@@ -2411,6 +2515,7 @@ export const diffDatabases = (
     changes.push(...diffCasts(before, after));
     changes.push(...diffOperatorFamilies(before, after));
     changes.push(...diffTextSearch(before, after));
+    changes.push(...diffForeignData(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

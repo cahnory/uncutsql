@@ -88,6 +88,8 @@ export const resolveProcedures = (
         procedure._tag === "AlterOperatorFamily" ||
         "textSearch" in procedure ||
         procedure._tag === "AlterTextSearchObject" ||
+        "foreignData" in procedure ||
+        procedure._tag === "AlterForeignData" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

@@ -92,6 +92,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "UnsupportedRule",
   "UnsupportedExtension",
   "UnsupportedExternal",
+  "UnsupportedForeignData",
   "UnsupportedFunction",
   "UnsupportedGeneratedChange",
   "UnsupportedNamespace",

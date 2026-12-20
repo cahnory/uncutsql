@@ -1,0 +1,12 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "foreignData": [
+      {
+        "definition": {},
+        "kind": "foreignDataWrapper",
+        "name": "remote"
+      }
+    ]
+  }
+}

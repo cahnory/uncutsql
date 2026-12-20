@@ -84,6 +84,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedEventTrigger: true,
   UnsupportedExtension: true,
   UnsupportedExternal: true,
+  UnsupportedForeignData: true,
   UnsupportedFunction: true,
   UnsupportedLanguage: true,
   UnsupportedNamespace: true,

@@ -6,6 +6,7 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
   operatorFamilyLabel,
   operatorLabel,
@@ -1076,6 +1077,17 @@ const fromSchema = (
           .map(
             (item) =>
               `Operator family ${operatorFamilyLabel(item)} cannot be written: the ${rules.subsetName} subset has no operator families`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (model.foreignData?.length) {
+      return yield* refuse(
+        model.foreignData
+          .map(
+            (item) =>
+              `${foreignDataLabel(item)} cannot be written: the ${rules.subsetName} subset has no foreign data yet; remove it`,
           )
           .join("; "),
       );

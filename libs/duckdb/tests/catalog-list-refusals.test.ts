@@ -100,6 +100,17 @@ test("DuckDB refuses an operator family by its label", () => {
   );
 });
 
+test("DuckDB refuses foreign data by its label", () => {
+  refuses(
+    {
+      foreignData: [{ definition: {}, kind: "server", name: "origin" }],
+      tables: [],
+    },
+    "server origin cannot be written: the DuckDB subset has no foreign data yet; remove it",
+    "UnsupportedForeignData",
+  );
+});
+
 test("DuckDB refuses a text search object by its label", () => {
   refuses(
     {

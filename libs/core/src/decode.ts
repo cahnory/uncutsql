@@ -362,6 +362,35 @@ const cast = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+const foreignDataOption = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "value"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* text(item.value, `${path}.value`);
+  });
+
+const foreignData = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    if (item.kind === "userMapping") {
+      yield* fields(item, ["kind", "role", "server", "definition", "options"], path);
+      yield* text(item.role, `${path}.role`);
+      yield* text(item.server, `${path}.server`);
+    } else {
+      if (item.kind !== "foreignDataWrapper" && item.kind !== "server") {
+        return yield* fail(`${path}.kind`, '"foreignDataWrapper", "server" or "userMapping"');
+      }
+      yield* fields(item, ["kind", "name", "definition", "options", "comment"], path);
+      yield* comment(item, path);
+      yield* text(item.name, `${path}.name`);
+    }
+    yield* properties(item.definition, `${path}.definition`);
+    if (Object.hasOwn(item, "options")) {
+      yield* array(item.options, `${path}.options`, foreignDataOption);
+    }
+  });
+
 const rule = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -446,9 +475,13 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "operators",
         "operatorFamilies",
         "textSearch",
+        "foreignData",
       ],
       "$database",
     );
+    if (Object.hasOwn(database, "foreignData")) {
+      yield* array(database.foreignData, "$database.foreignData", foreignData);
+    }
     if (Object.hasOwn(database, "casts")) {
       yield* array(database.casts, "$database.casts", cast);
     }

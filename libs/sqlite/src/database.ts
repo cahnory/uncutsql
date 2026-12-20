@@ -6,6 +6,7 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
   NotModelledYet,
   OpaqueStatement,
@@ -2436,6 +2437,19 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (database.foreignData?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.foreignData
+            .map(
+              (item) =>
+                `${foreignDataLabel(item)} cannot be written: the SQLite subset has no foreign data yet; remove it`,
             )
             .join("; "),
         }),

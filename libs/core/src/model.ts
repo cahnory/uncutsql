@@ -305,6 +305,38 @@ export interface DatabaseTextSearchObject {
   readonly kind: "configuration" | "dictionary" | "parser" | "template";
 }
 
+interface ForeignDataOption {
+  readonly name: string;
+  readonly value: string;
+}
+
+/**
+ * A foreign data wrapper or server (PostgreSQL), named per database, or a user mapping, named by
+ * its role and server. `definition` holds the handler, validator, wrapper, type, version and owner
+ * under dialect keys. `options` are the `OPTIONS` pairs in written order; their order is not
+ * semantic.
+ */
+export type DatabaseForeignData =
+  | {
+      /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+      readonly comment?: string;
+      /** Dialect-normalized handler, validator, type, version and owner. Core never interprets it. */
+      readonly definition: { readonly [key: string]: SchemaValue };
+      readonly kind: "foreignDataWrapper" | "server";
+      readonly name: string;
+      /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+      readonly options?: readonly ForeignDataOption[];
+    }
+  | {
+      /** Dialect-normalized properties of the mapping. Core never interprets it. */
+      readonly definition: { readonly [key: string]: SchemaValue };
+      readonly kind: "userMapping";
+      /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+      readonly options?: readonly ForeignDataOption[];
+      readonly role: string;
+      readonly server: string;
+    };
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -443,6 +475,8 @@ export interface DatabaseSchema {
    */
   readonly externals?: DatabaseExternals;
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly foreignData?: readonly DatabaseForeignData[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly functions?: readonly DatabaseFunction[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly languages?: readonly DatabaseLanguage[];
@@ -490,6 +524,24 @@ export const operatorKey = (
 
 export const castKey = (cast: Pick<DatabaseCast, "source" | "target">): string =>
   JSON.stringify([cast.source, cast.target]);
+
+/** A wrapper or server is keyed by its kind and name; a user mapping by its role and server. */
+export const foreignDataKey = (item: DatabaseForeignData): string =>
+  item.kind === "userMapping"
+    ? JSON.stringify([item.kind, item.role, item.server])
+    : JSON.stringify([item.kind, item.name]);
+
+/** `foreign-data wrapper n`, `server n` or `user mapping for r server s`, for diagnostics. */
+export const foreignDataLabel = (item: DatabaseForeignData): string => {
+  switch (item.kind) {
+    case "foreignDataWrapper":
+      return `foreign-data wrapper ${item.name}`;
+    case "server":
+      return `server ${item.name}`;
+    case "userMapping":
+      return `user mapping for ${item.role} server ${item.server}`;
+  }
+};
 
 /** A text search object is its kind and identity: a parser and a dictionary may share a name. */
 export const textSearchKey = (item: Pick<DatabaseTextSearchObject, "identity" | "kind">): string =>
@@ -708,6 +760,17 @@ export const castObjects = (...databases: readonly DatabaseSchema[]): readonly D
   ).values(),
 ];
 
+/** The foreign data of the models, each listed once by its key. */
+export const foreignDataObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseForeignData[] => [
+  ...new Map(
+    databases
+      .flatMap((database) => database.foreignData ?? [])
+      .map((item) => [foreignDataKey(item), item]),
+  ).values(),
+];
+
 /** The rules of the models, each listed once by its key. */
 export const ruleObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseRule[] => [
   ...new Map(
@@ -788,6 +851,7 @@ export type CommentTarget =
       readonly right: SchemaValue;
     }
   | { readonly kind: "cast"; readonly source: SchemaValue; readonly target: SchemaValue }
+  | { readonly kind: "foreignDataWrapper" | "server"; readonly name: string }
   | {
       readonly identity: TableIdentity;
       readonly kind:
@@ -860,6 +924,10 @@ const commentObject = (target: CommentTarget): CommentObject => {
         { name: JSON.stringify(target.source) },
         `cast (${JSON.stringify(target.source)} AS ${JSON.stringify(target.target)})`,
       );
+    case "foreignDataWrapper":
+      return on({ name: target.name }, `foreign-data wrapper ${target.name}`);
+    case "server":
+      return on({ name: target.name }, `server ${target.name}`);
     case "textSearchConfiguration":
       return on(target.identity, `text search configuration ${dotted(target.identity)}`);
     case "textSearchDictionary":
@@ -959,6 +1027,12 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.casts ?? []) {
     add(item, () => ({ kind: "cast", source: item.source, target: item.target }));
+  }
+  for (const item of database.foreignData ?? []) {
+    // A user mapping has no comment.
+    if (item.kind !== "userMapping") {
+      add(item, () => ({ kind: item.kind, name: item.name }));
+    }
   }
   for (const item of database.textSearch ?? []) {
     add(item, () => ({ identity: item.identity, kind: textSearchTargetKind[item.kind] }));

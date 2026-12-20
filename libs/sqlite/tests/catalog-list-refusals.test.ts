@@ -109,6 +109,31 @@ test("SQLite refuses a text search object by its label", () => {
   );
 });
 
+test("SQLite refuses foreign data by its label", () => {
+  refuses(
+    {
+      foreignData: [
+        {
+          definition: { handler: { name: "postgres_fdw" } },
+          kind: "foreignDataWrapper",
+          name: "remote",
+        },
+      ],
+      tables: [],
+    },
+    "foreign-data wrapper remote cannot be written: the SQLite subset has no foreign data yet; remove it",
+    "UnsupportedForeignData",
+  );
+  refuses(
+    {
+      foreignData: [{ definition: {}, kind: "userMapping", role: "reader", server: "origin" }],
+      tables: [],
+    },
+    "user mapping for reader server origin cannot be written: the SQLite subset has no foreign data yet; remove it",
+    "UnsupportedForeignData",
+  );
+});
+
 test("SQLite refuses a cast by its source and target types", () => {
   refuses(
     {

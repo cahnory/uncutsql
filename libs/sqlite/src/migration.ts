@@ -11,6 +11,8 @@ import {
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
+  foreignDataObjects,
   functionLabel,
   languageObjects,
   operatorFamilyLabel,
@@ -126,6 +128,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedCast"
     | "UnsupportedOperatorFamily"
     | "UnsupportedTextSearch"
+    | "UnsupportedForeignData"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -590,6 +593,11 @@ const lowerMigrationOf = (
         code: "UnsupportedTextSearch" as const,
         message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...foreignDataObjects(previous, next).map((item) => ({
+        code: "UnsupportedForeignData" as const,
+        message: `${foreignDataLabel(item)} cannot be written: the SQLite subset has no foreign data yet; remove it`,
+        table: { name: item.kind === "userMapping" ? item.server : item.name, schema: "main" },
       })),
     );
     sequenceDiagnostics.push(
@@ -1117,6 +1125,8 @@ const lowerMigrationOf = (
         procedure._tag === "AlterOperatorFamily" ||
         "textSearch" in procedure ||
         procedure._tag === "AlterTextSearchObject" ||
+        "foreignData" in procedure ||
+        procedure._tag === "AlterForeignData" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||

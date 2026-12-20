@@ -99,6 +99,17 @@ test("MySQL refuses an operator family by its label", () => {
   );
 });
 
+test("MySQL refuses foreign data by its label", () => {
+  refuses(
+    {
+      foreignData: [{ definition: {}, kind: "server", name: "origin" }],
+      tables: [],
+    },
+    "server origin cannot be written: the MySQL subset has no foreign data yet; remove it",
+    "UnsupportedForeignData",
+  );
+});
+
 test("MySQL refuses a text search object by its label", () => {
   refuses(
     {

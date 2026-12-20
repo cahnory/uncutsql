@@ -20,6 +20,7 @@ import type {
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseLanguage,
   DatabaseNamespace,
@@ -162,6 +163,15 @@ export type MigrationProcedure =
       readonly _tag: "AlterTextSearchObject";
       readonly after: DatabaseTextSearchObject;
       readonly before: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "CreateForeignData" | "DropForeignData";
+      readonly foreignData: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "AlterForeignData";
+      readonly after: DatabaseForeignData;
+      readonly before: DatabaseForeignData;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -395,6 +405,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "TextSearchObjectChanged":
         return { _tag: "AlterTextSearchObject", after: change.after, before: change.before };
+      case "ForeignDataAdded":
+      case "ForeignDataRemoved":
+        return {
+          _tag: change._tag === "ForeignDataAdded" ? "CreateForeignData" : "DropForeignData",
+          foreignData: change.foreignData,
+        };
+      case "ForeignDataChanged":
+        return { _tag: "AlterForeignData", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -779,6 +797,16 @@ export const planDownMigration = (
               ? "DropTextSearchObject"
               : "CreateTextSearchObject",
         });
+        break;
+      case "CreateForeignData":
+      case "DropForeignData":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateForeignData" ? "DropForeignData" : "CreateForeignData",
+        });
+        break;
+      case "AlterForeignData":
+        procedures.push(swap(step));
         break;
       case "AlterTextSearchObject":
         procedures.push(swap(step));

@@ -315,6 +315,31 @@ value. `textSearchKey` is the kind and the identity; `textSearchLabel` is `text 
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedTextSearch`).
 
+### Foreign data
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.foreignData` holds `DatabaseForeignData`: `{ kind: "foreignDataWrapper" | "server",
+name, definition, options?, comment? }` or `{ kind: "userMapping", role, server, definition,
+options? }`. `definition` holds the dialect's handler, validator, wrapper, type, version and owner
+under keys core never reads. `options` is an ordered list of `{ name, value }`, absent when empty.
+Absent and `[]` are the same value. `foreignDataKey` is the kind and the name, or the kind, role and
+server of a user mapping; `foreignDataLabel` is `foreign-data wrapper <name>`, `server <name>` or
+`user mapping for <role> server <server>`.
+
+- `validateDatabase`: `DuplicateForeignDataWrapper`, `DuplicateServer` and `DuplicateUserMapping`,
+  worded as PostgreSQL does (`foreign-data wrapper "x" already exists`, `server "x" already exists`,
+  `user mapping for "r" already exists for server "s"`).
+- `diffDatabases` pairs by key: `ForeignDataAdded`, `ForeignDataRemoved` and `ForeignDataChanged`
+  (the definition or the options differ). Options are compared by name and value; their written
+  order is not compared, but two equal names with other values are a change.
+- Comments: `CommentTarget` `{ kind: "foreignDataWrapper" | "server", name }`. A user mapping has no
+  comment and no comment target.
+- Procedures: `CreateForeignData`, `DropForeignData` and `AlterForeignData`; `planDownMigration`
+  swaps them. `foreignDataObjects(...models)` lists each object once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedForeignData`, `<label> cannot be written: the <dialect> subset has no foreign data
+  yet; remove it`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
