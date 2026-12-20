@@ -110,7 +110,7 @@ import { materializedViewIndexTests } from "./native/materialized-view-indexes.t
 import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
-import { operatorClassTests } from "./native/operator-classes.ts";
+import { operatorClassDependencyTests, operatorClassTests } from "./native/operator-classes.ts";
 import { operatorTests } from "./native/operators.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
 import { partitionWritesTests } from "./native/partition-writes.ts";
@@ -2188,6 +2188,7 @@ conversionTests(native, server);
 textSearchTests(native, server);
 operatorTests(native, server);
 operatorClassTests(native, server);
+operatorClassDependencyTests(native, server);
 procedureTests(native, server);
 aggregateTests(native, server);
 aggregateChangeTests(native, server);

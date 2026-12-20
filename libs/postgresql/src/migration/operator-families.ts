@@ -96,12 +96,15 @@ const typesOf = (member: {
 export const operatorFamilyOperations = ({
   accessMethods,
   after,
+  afterAccessMethods,
   before,
   recreatedMethods,
 }: {
   /** The access methods of the before model, for what the members of a class belong to. */
   readonly accessMethods: readonly DatabaseAccessMethod[];
   readonly after: readonly DatabaseOperatorFamily[];
+  /** The access methods of the after model, for the classes written. */
+  readonly afterAccessMethods: readonly DatabaseAccessMethod[];
   readonly before: readonly DatabaseOperatorFamily[];
   readonly recreatedMethods: ReadonlySet<string>;
 }): OperatorFamilyOperations => {
@@ -313,7 +316,10 @@ export const operatorFamilyOperations = ({
     }
   }
 
-  const statements = operatorFamilyStatements(written);
+  const statements = operatorFamilyStatements(
+    written,
+    new Map(afterAccessMethods.map((item) => [item.name, item])),
+  );
   const operations = ("error" in statements ? [] : statements.statements).flatMap(
     (statement): { method: string; operation: MigrationOperation }[] => {
       switch (statement._tag) {

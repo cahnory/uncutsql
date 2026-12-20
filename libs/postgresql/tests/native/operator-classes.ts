@@ -9,7 +9,7 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { schema, toDatabaseSchema } from "../../src/index.ts";
+import { canonicalDatabaseSchema, schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
 import type { Native } from "./expand-contract.ts";
 import { values } from "./expand-contract.ts";
@@ -939,5 +939,168 @@ export const operatorClassTests = (native: Native, server: NativeServer): void =
       }
     }
     assert.deepEqual(failures, []);
+  });
+};
+
+// What a member of a class depends on (ADR 0073 Decision 2.6): `class` when it has an `INTERNAL`
+// dependency on the class, `family` otherwise, per method (`amadjustmembers`).
+const options = "gtsvector_options(internal)";
+const supports = (numbers: readonly number[], optionsAt: number): string =>
+  numbers
+    .map((number) => `FUNCTION ${number} ${number === optionsAt ? options : "btint4cmp(int, int)"}`)
+    .join(", ");
+
+const depends: readonly {
+  readonly expect: readonly string[];
+  readonly options?: number;
+  readonly sql: string;
+}[] = [
+  {
+    // Required: consistent, union, penalty, picksplit, same. Optional: the others.
+    expect: [
+      ...[1, 2, 5, 6, 7].map((n) => `function ${n} point>point class`),
+      ...[3, 4, 8, 9, 10, 11, 12].map((n) => `function ${n} point>point family`),
+      "operator 1 point>point family",
+    ],
+    options: 10,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 1 <<, ${supports([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 10)}`,
+  },
+  {
+    // A required function is the class's whatever its types; operators, also ordering ones, are the family's.
+    expect: [
+      "function 1 point>box class",
+      "function 8 point>box family",
+      "operator 11 point>box family",
+      "operator 15 point>point order family",
+    ],
+    sql: `CREATE OPERATOR FAMILY s USING btree; CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 15 <->(point, point) FOR ORDER BY s, OPERATOR 11 <@(point, box), FUNCTION 1 (point, box) btint4cmp(int, int), FUNCTION 8 (point, box) btint4cmp(int, int)`,
+  },
+  {
+    // Required: extract value and extract query; compare, consistent, triconsistent and options are soft.
+    expect: [
+      ...[2, 3].map((n) => `function ${n} integer>integer class`),
+      ...[1, 4, 5, 6, 7].map((n) => `function ${n} integer>integer family`),
+      "operator 1 integer>integer family",
+    ],
+    options: 7,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE int USING gin AS OPERATOR 1 =, ${supports([1, 2, 3, 4, 5, 6, 7], 7)}`,
+  },
+  {
+    // Required: 1 to 5. Optional: compress and options.
+    expect: [
+      ...[1, 2, 3, 4, 5].map((n) => `function ${n} integer>integer class`),
+      ...[6, 7].map((n) => `function ${n} integer>integer family`),
+      "operator 1 integer>integer family",
+    ],
+    options: 7,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE int USING spgist AS OPERATOR 1 <, ${supports([1, 2, 3, 4, 5, 6, 7], 7)}`,
+  },
+  {
+    // Only the same-type operator and comparison function; the cross-type ones and the other
+    // support functions are the family's.
+    expect: [
+      "function 1 integer>bigint family",
+      "function 1 integer>integer class",
+      "function 2 integer>bigint family",
+      "function 2 integer>integer family",
+      "function 3 integer>bigint family",
+      "function 3 integer>integer family",
+      "function 4 integer>integer family",
+      "function 5 integer>integer family",
+      "operator 1 integer>bigint family",
+      "operator 1 integer>integer class",
+      "operator 3 integer>bigint family",
+    ],
+    options: 5,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 1 <(int, bigint), OPERATOR 3 =(int, bigint), FUNCTION 1 btint4cmp(int, int), FUNCTION 2 btint4sortsupport(internal), FUNCTION 3 in_range(int4, int4, int4, bool, bool), FUNCTION 4 btequalimage(oid), FUNCTION 5 ${options}, FUNCTION 1 (int, bigint) btint48cmp(int, bigint), FUNCTION 3 in_range(int4, int4, int8, bool, bool), FUNCTION 2 (int, bigint) btint4sortsupport(internal)`,
+  },
+  {
+    expect: [
+      "function 1 integer>integer class",
+      "function 2 integer>integer family",
+      "function 3 integer>integer family",
+      "operator 1 integer>integer class",
+    ],
+    options: 3,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE int USING hash AS OPERATOR 1 =, FUNCTION 1 hashint4(int), FUNCTION 2 hashint4extended(int, bigint), FUNCTION 3 ${options}`,
+  },
+  {
+    expect: [
+      "function 1 integer>bigint family",
+      "function 2 integer>bigint family",
+      "operator 1 integer>bigint family",
+    ],
+    sql: "CREATE OPERATOR CLASS c FOR TYPE int USING hash AS OPERATOR 1 =(int, bigint), FUNCTION 1 (int, bigint) hashint8(bigint), FUNCTION 2 (int, bigint) hashint8extended(bigint, bigint)",
+  },
+  {
+    // BRIN has no `amadjustmembers`: everything is the class's, cross-type members too.
+    expect: [
+      "function 1 integer>bigint class",
+      ...[1, 2, 3, 4, 5].map((n) => `function ${n} integer>integer class`),
+      "operator 1 integer>bigint class",
+      "operator 1 integer>integer class",
+    ],
+    options: 5,
+    sql: `CREATE OPERATOR CLASS c FOR TYPE int USING brin AS OPERATOR 1 <, OPERATOR 1 <(int, bigint), ${supports([1, 2, 3, 4, 5], 5)}, FUNCTION 1 (int, bigint) btint48cmp(int, bigint)`,
+  },
+];
+
+const memberLines = (
+  definition: Record<string, unknown>,
+  owner: "class" | "family",
+): readonly string[] => [
+  ...(
+    (definition["postgresql:operators"] as readonly Record<string, unknown>[] | undefined) ?? []
+  ).map(
+    (member) =>
+      `operator ${member["strategy"]} ${text(member["left"])}>${text(member["right"])}${member["orderFamily"] === undefined ? "" : " order"} ${owner}`,
+  ),
+  ...(
+    (definition["postgresql:functions"] as readonly Record<string, unknown>[] | undefined) ?? []
+  ).map(
+    (member) =>
+      `function ${member["support"]} ${text(member["left"])}>${text(member["right"])} ${owner}`,
+  ),
+];
+
+export const operatorClassDependencyTests = (native: Native, server: NativeServer): void => {
+  native("operator classes: members depend on the class or on the family", async () => {
+    for (const item of depends) {
+      await server.withDatabase(async (client) => {
+        await client.query(item.sql);
+        const rows = await values(
+          client,
+          `SELECT 'operator ' || a.amopstrategy || ' ' || a.amoplefttype::regtype || '>' || a.amoprighttype::regtype
+                  || CASE WHEN a.amoppurpose = 'o' THEN ' order' ELSE '' END
+                  || CASE WHEN EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_amop'::regclass
+                       AND d.objid = a.oid AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')
+                     THEN ' class' ELSE ' family' END
+           FROM pg_amop a JOIN pg_opfamily f ON f.oid = a.amopfamily WHERE f.opfnamespace = 'public'::regnamespace
+           UNION ALL
+           SELECT 'function ' || p.amprocnum || ' ' || p.amproclefttype::regtype || '>' || p.amprocrighttype::regtype
+                  || CASE WHEN EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_amproc'::regclass
+                       AND d.objid = p.oid AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')
+                     THEN ' class' ELSE ' family' END
+           FROM pg_amproc p JOIN pg_opfamily f ON f.oid = p.amprocfamily WHERE f.opfnamespace = 'public'::regnamespace`,
+        );
+        const engine = rows.map((row) => String(row[0])).toSorted();
+        assert.deepEqual(engine, item.expect.toSorted(), item.sql);
+        // The rule `splitClass` applies agrees with the engine: the model of the class, canonical,
+        // keeps the members the engine ties to the class and moves the others to the family.
+        const canonical = Effect.runSync(canonicalDatabaseSchema(modelOf(item.sql)));
+        const family = canonical.operatorFamilies?.find((entry) => entry.classes !== undefined);
+        const ours = [
+          ...memberLines(family!.definition, "family"),
+          ...(family!.classes ?? []).flatMap((own) => memberLines(own.definition, "class")),
+        ];
+        // The engine gives an options function of CREATE OPERATOR CLASS the class's type, replay none.
+        const typed = (line: string) => !line.startsWith(`function ${item.options} `);
+        assert.deepEqual(
+          ours.filter(typed).toSorted(),
+          item.expect.filter(typed).toSorted(),
+          `model of ${item.sql}`,
+        );
+      });
+    }
   });
 };

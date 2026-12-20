@@ -46,6 +46,7 @@ import {
 } from "../model/indexes.ts";
 import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { canonicalMembers } from "../model/operator-family-members.ts";
 import {
   operatorFamilyStatements,
   orderOperatorFamilies,
@@ -1408,11 +1409,16 @@ export const canonicalDatabaseSchema = (
       definition: withoutOwner(item.definition),
     }));
     // Checks the shape of every family and class before it is read; the owners are not state.
-    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? []);
+    const methodsByName = new Map((model.accessMethods ?? []).map((item) => [item.name, item]));
+    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? [], methodsByName);
     if ("error" in familyWritten) {
       return yield* refuse(familyWritten.error);
     }
-    const operatorFamilies = orderOperatorFamilies(model.operatorFamilies ?? []).map((family) => ({
+    // The members a class does not own are the family's, as the engine's catalog has them.
+    const operatorFamilies = canonicalMembers(
+      orderOperatorFamilies(model.operatorFamilies ?? []),
+      methodsByName,
+    ).map((family) => ({
       ...family,
       definition: withoutOwner(family.definition),
       ...(family.classes === undefined

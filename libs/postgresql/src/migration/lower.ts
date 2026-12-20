@@ -2136,6 +2136,7 @@ export const lowerMigration = (
     const families = operatorFamilyOperations({
       accessMethods: before.accessMethods ?? [],
       after: after.operatorFamilies ?? [],
+      afterAccessMethods: after.accessMethods ?? [],
       before: before.operatorFamilies ?? [],
       recreatedMethods,
     });

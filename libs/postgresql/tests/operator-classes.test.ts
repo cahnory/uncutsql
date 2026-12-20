@@ -8,7 +8,12 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import {
+  canonicalDatabaseSchema,
+  fromDatabaseSchema,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -178,6 +183,56 @@ test("fromDatabaseSchema writes families, classes and loose members and reads th
       ),
     ),
   );
+});
+
+test("canonical members: a class keeps what it owns, its family has the rest, an empty class is written with them", () => {
+  const sql = "CREATE OPERATOR CLASS c FOR TYPE point USING gist AS OPERATOR 1 <<, OPERATOR 2 >>;";
+  const replayed = model(sql);
+  // Replay keeps the members in the class; the engine ties a GiST operator to the family.
+  assert.equal(
+    (
+      replayed.operatorFamilies![0]!.classes![0]!.definition[
+        "postgresql:operators"
+      ] as readonly unknown[]
+    ).length,
+    2,
+  );
+  const canonical = Effect.runSync(canonicalDatabaseSchema(replayed));
+  const [family] = canonical.operatorFamilies!;
+  assert.equal(family!.classes![0]!.definition["postgresql:operators"], undefined);
+  assert.deepEqual(
+    (family!.definition["postgresql:operators"] as readonly { strategy: number }[]).map(
+      (member) => member.strategy,
+    ),
+    [1, 2],
+  );
+  // The class has no member of its own: it is written with the loose members of its family that
+  // have its type, and the family adds nothing.
+  const text = String(
+    Effect.runSync(schemaDocument.encode(Effect.runSync(fromDatabaseSchema(canonical)) as never)),
+  );
+  assert.ok(
+    text.includes("CREATE OPERATOR CLASS public.c FOR TYPE POINT USING gist AS OPERATOR 1"),
+    text,
+  );
+  assert.ok(!text.includes("ALTER OPERATOR FAMILY"), text);
+  assert.deepEqual(Effect.runSync(canonicalDatabaseSchema(model(text))), canonical);
+  // A class that finds no member of its type in its family is refused.
+  const [first] = family!.definition["postgresql:operators"] as readonly object[];
+  const elsewhere = Effect.runSync(
+    Effect.result(
+      fromDatabaseSchema({
+        ...canonical,
+        operatorFamilies: [
+          {
+            ...family!,
+            definition: { "postgresql:operators": [{ ...first, left: { name: "box" } }] },
+          },
+        ],
+      }),
+    ),
+  );
+  assert.ok(Result.isFailure(elsewhere));
 });
 
 test("a class without FAMILY uses the family of its name or creates it", () => {

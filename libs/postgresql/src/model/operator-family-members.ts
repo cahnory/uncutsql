@@ -8,8 +8,8 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import { builtinAccessMethods } from "./builtin-catalog.ts";
 import type { DataType } from "./data-type.ts";
+import { ownershipOf } from "./operator-family-ownership.ts";
 import {
   functionsKey,
   list,
@@ -20,43 +20,9 @@ import {
 import type { ModelFunctionMember, ModelOperatorMember } from "./operator-family-writing.ts";
 import { resolutionType } from "./type-resolution.ts";
 
-/*
- * What the members of operator families and classes depend on (ADR 0073 Decision 2.6), as
- * PostgreSQL 18.7 records it in `pg_depend` (checked natively, `tests/native/operator-classes.ts`):
- *
- * - A member that `CREATE OPERATOR CLASS` creates with the class's input type on both sides belongs to
- *   the class (`INTERNAL`) and uses its operator or function (`NORMAL`): dropping the operator or
- *   function is refused, and with `CASCADE` drops the whole class. For operators this holds in
- *   btree, hash, BRIN and the index methods declared with their handlers, not in GiST, GIN and
- *   SP-GiST, whose operators belong to the family. A support function belongs to the class
- *   whatever the method.
- * - Every other member (cross-type, `ALTER OPERATOR FAMILY … ADD`, an options function without
- *   types, an ordering operator) belongs to the family and has an `AUTO` dependency on its operator,
- *   function, types and sort family: it goes with any of them, with or without `CASCADE`, and
- *   `DROP OPERATOR CLASS` leaves it in the family.
- */
+// What the members of a class belong to is in `operator-family-ownership.ts` (ADR 0073 Decision 2.6).
 
 type Accessing = ReadonlyMap<string, DatabaseAccessMethod>;
-
-/** The methods whose operators belong to the family, not to the class. */
-const familyOnlyMethods: ReadonlySet<string> = new Set(["gin", "gist", "spgist"]);
-
-/** Whether the operators a class of `method` creates belong to the class. */
-const classOwnsOperators = (method: string, accessMethods: Accessing): boolean => {
-  const builtin = builtinAccessMethods().find((item) => item.name === method);
-  const handler = accessMethods.get(method)?.definition["postgresql:handler"];
-  const like =
-    builtin?.name ??
-    (isRecord(handler) && handler["schema"] === "pg_catalog"
-      ? builtinAccessMethods().find(
-          (item) => item.type === "index" && item.handler === handler["name"],
-        )?.name
-      : undefined);
-  return like === undefined || !familyOnlyMethods.has(like);
-};
-
-const same = (a: SchemaValue | undefined, b: SchemaValue | undefined): boolean =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const typeOf = (type: SchemaValue | undefined): string | undefined =>
   isRecord(type) ? resolutionType(type as unknown as DataType) : undefined;
@@ -74,21 +40,52 @@ const splitClass = (
   item: DatabaseOperatorClass,
   accessMethods: Accessing,
 ): Split => {
-  const type = item.definition[typeKey];
-  const owns = classOwnsOperators(family.method, accessMethods);
+  const owns = ownershipOf(family.method, item.definition[typeKey], accessMethods);
   const operators = list<ModelOperatorMember>(item.definition, operatorsKey);
   const functions = list<ModelFunctionMember>(item.definition, functionsKey);
-  const ownedOperator = (member: ModelOperatorMember) =>
-    owns && member.orderFamily === undefined && same(member.left, type) && same(member.right, type);
-  const ownedFunction = (member: ModelFunctionMember) =>
-    member.left !== undefined && same(member.left, type) && same(member.right, type);
   return {
-    looseFunctions: functions.filter((member) => !ownedFunction(member)),
-    looseOperators: operators.filter((member) => !ownedOperator(member)),
-    ownedFunctions: functions.filter(ownedFunction),
-    ownedOperators: operators.filter(ownedOperator),
+    looseFunctions: functions.filter((member) => !owns.function(member)),
+    looseOperators: operators.filter((member) => !owns.operator(member)),
+    ownedFunctions: functions.filter(owns.function),
+    ownedOperators: operators.filter(owns.operator),
   };
 };
+
+const memberKey = (member: unknown): string => JSON.stringify(member);
+
+/**
+ * The families as the driver reads them from the engine: a class keeps the members it owns, and the
+ * members that belong to the family alone move into the family's lists, deduplicated and sorted as
+ * the model sorts them.
+ */
+export const canonicalMembers = (
+  families: readonly DatabaseOperatorFamily[],
+  accessMethods: Accessing,
+): readonly DatabaseOperatorFamily[] =>
+  families.map((family) => {
+    if (family.classes === undefined || family.classes.length === 0) {
+      return family;
+    }
+    const operators = [...list<ModelOperatorMember>(family.definition, operatorsKey)];
+    const functions = [...list<ModelFunctionMember>(family.definition, functionsKey)];
+    const classes = family.classes.map((item) => {
+      const split = splitClass(family, item, accessMethods);
+      operators.push(...split.looseOperators);
+      functions.push(...split.looseFunctions);
+      return {
+        ...item,
+        definition: withMembers(item.definition, split.ownedOperators, split.ownedFunctions),
+      };
+    });
+    const unique = <T>(members: readonly T[]): readonly T[] => [
+      ...new Map(members.map((member) => [memberKey(member), member])).values(),
+    ];
+    return {
+      ...family,
+      classes,
+      definition: withMembers(family.definition, unique(operators), unique(functions)),
+    };
+  });
 
 /** The function `reference` names, among the signatures of declared functions. */
 export const isMemberFunction = (

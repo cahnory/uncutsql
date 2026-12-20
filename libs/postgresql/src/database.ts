@@ -640,7 +640,7 @@ import {
   dropOperatorClass,
 } from "./model/operator-families.ts";
 import type { FamilyScope, Outcome } from "./model/operator-families.ts";
-import { followOperator } from "./model/operator-family-members.ts";
+import { canonicalMembers, followOperator } from "./model/operator-family-members.ts";
 import {
   operatorFamilyStatements,
   orderOperatorFamilies,
@@ -14763,10 +14763,17 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderOperators(model.operators ?? []) as unknown as SchemaValue,
       orderOperators(restored.operators ?? []) as unknown as SchemaValue,
     ) &&
-    // Operator families are written by schema, name and method, their classes inside.
+    // Operator families are written by schema, name and method, their classes inside; the members
+    // a class does not own are the family's whichever statement writes them.
     schemaValueEqual(
-      orderOperatorFamilies(model.operatorFamilies ?? []) as unknown as SchemaValue,
-      orderOperatorFamilies(restored.operatorFamilies ?? []) as unknown as SchemaValue,
+      canonicalMembers(
+        orderOperatorFamilies(model.operatorFamilies ?? []),
+        new Map((model.accessMethods ?? []).map((item) => [item.name, item])),
+      ) as unknown as SchemaValue,
+      canonicalMembers(
+        orderOperatorFamilies(restored.operatorFamilies ?? []),
+        new Map((restored.accessMethods ?? []).map((item) => [item.name, item])),
+      ) as unknown as SchemaValue,
     ) &&
     // Casts are written by source and target.
     schemaValueEqual(
@@ -14859,7 +14866,10 @@ export const fromDatabaseSchema = (
     if ("error" in operatorWritten) {
       return yield* refuse(operatorWritten.error);
     }
-    const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? []);
+    const familyWritten = operatorFamilyStatements(
+      model.operatorFamilies ?? [],
+      new Map((model.accessMethods ?? []).map((item) => [item.name, item])),
+    );
     if ("error" in familyWritten) {
       return yield* refuse(familyWritten.error);
     }

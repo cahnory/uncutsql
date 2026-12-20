@@ -238,3 +238,42 @@ native("extract writes families and classes and applies on an empty database", (
     });
   }),
 );
+
+// Members a class does not own (ADR 0073 Decision 2.6): replay keeps what a class writes inside it,
+// the engine ties some of it to the family, and the canonical form moves it there.
+const unowned = [
+  "CREATE TABLE t (a integer, p point)",
+  "CREATE FUNCTION pcmp(point, point) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 0'",
+  "CREATE FUNCTION cmp(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT $1 - $2'",
+  // GiST: the operator and the optional distance function belong to the family, the required one to the class.
+  "CREATE OPERATOR CLASS gist_all FOR TYPE point USING gist AS OPERATOR 1 <<, FUNCTION 1 pcmp(point, point), FUNCTION 8 pcmp(point, point)",
+  // GiST with operators only: the class holds nothing in the engine's catalog.
+  "CREATE OPERATOR CLASS gist_operators FOR TYPE point USING gist AS OPERATOR 1 >>, OPERATOR 2 <<|",
+  // GiST with an ordering operator.
+  "CREATE OPERATOR FAMILY sorter USING btree",
+  "CREATE OPERATOR CLASS gist_order FOR TYPE point USING gist AS OPERATOR 1 |>>, OPERATOR 15 <-> (point, point) FOR ORDER BY sorter, FUNCTION 1 pcmp(point, point)",
+  // btree: the cross-type operator and function belong to the family.
+  "CREATE OPERATOR CLASS bt_cross FOR TYPE integer USING btree AS OPERATOR 1 <, OPERATOR 1 < (integer, bigint), FUNCTION 1 cmp(integer, integer), FUNCTION 1 (integer, bigint) btint48cmp(integer, bigint)",
+];
+
+native("a class whose members belong to its family: apply, inspect and extract agree", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    const desired = await replayedModel(unowned.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...unowned)], desired, verify));
+    const read = await inspectedModel(client);
+    const canonical = await Effect.runPromise(canonicalDatabaseSchema(desired));
+    assert.deepEqual(read.operatorFamilies, canonical.operatorFamilies);
+    const empty = canonical.operatorFamilies?.find(
+      (family) => family.identity.name === "gist_operators",
+    );
+    assert.equal(empty?.classes?.[0]?.definition["postgresql:operators"], undefined);
+    assert.equal((empty!.definition["postgresql:operators"] as readonly unknown[]).length, 2);
+    const result = await Effect.runPromise(extract(url, { managedSchemas: ["public"] }));
+    assert.deepEqual(result.omitted, []);
+    await server.withDatabase(async (other) => {
+      await applyExtracted((await server.cluster()).url(other.database!), result.parts);
+      assert.deepEqual((await inspectedModel(other)).operatorFamilies, read.operatorFamilies);
+    });
+  }),
+);

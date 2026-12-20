@@ -1,5 +1,5 @@
 import { operatorClassKey, operatorFamilyKey } from "@uncutsql/core";
-import type { DatabaseOperatorFamily, SchemaValue } from "@uncutsql/core";
+import type { DatabaseAccessMethod, DatabaseOperatorFamily, SchemaValue } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { ClassItem } from "../codecs/operator-class.ts";
@@ -7,6 +7,7 @@ import type { Statement } from "../codecs/schema.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { typeSyntax } from "./functions.ts";
 import { ownerOption } from "./identity.ts";
+import { ownershipOf } from "./operator-family-ownership.ts";
 
 // The model form of operator families and classes and its statements (see `operator-families.ts`).
 
@@ -144,11 +145,16 @@ const itemsOf = (definition: FamilyValue): readonly ClassItem[] | undefined => {
 /**
  * The statements that write `families` (ADR 0073 Decision 4): every family, then every class with the
  * members it was created with (without `FAMILY` when its family has its schema and name), then the
- * loose members as `ALTER OPERATOR FAMILY … ADD`, then the owners. A definition that is not the model
- * of this dialect, or a class the statements cannot rebuild, is `{ error }`.
+ * loose members as `ALTER OPERATOR FAMILY … ADD`, then the owners. A class that holds no member and
+ * no storage type, as the engine's catalog gives when all its members belong to its family, is written
+ * with the loose members of its family that have its input type on the left and that `accessMethods`
+ * say its own statement would not own: PostgreSQL puts them in the family whichever statement writes
+ * them. Classes are taken in written order, the first one borrows them. A definition that is not the
+ * model of this dialect, or a class the statements cannot rebuild, is `{ error }`.
  */
 export const operatorFamilyStatements = (
   families: readonly DatabaseOperatorFamily[],
+  accessMethods: ReadonlyMap<string, DatabaseAccessMethod>,
 ): { readonly error: string } | { readonly statements: readonly Statement[] } => {
   const ordered = orderOperatorFamilies(families);
   const created: Statement[] = [];
@@ -173,9 +179,10 @@ export const operatorFamilyStatements = (
     if (own === undefined) {
       return bad("members");
     }
-    if (own.length > 0) {
-      loose.push({ _tag: "AlterOperatorFamilyAdd", ...where, items: own, method: family.method });
-    }
+    // The loose members of the family that no empty class borrows.
+    let operators = list<ModelOperatorMember>(family.definition, operatorsKey);
+    let functions = list<ModelFunctionMember>(family.definition, functionsKey);
+    const classStatements: Statement[] = [];
     if (typeof owner === "string") {
       owners.push({
         _tag: "AlterOperatorFamilyOwner",
@@ -203,8 +210,24 @@ export const operatorFamilyStatements = (
           error: `Operator class ${item.identity.name} has a definition PostgreSQL does not represent`,
         };
       }
+      let borrowed: readonly ClassItem[] = [];
+      if (members.length === 0 && storage === undefined) {
+        const owns = ownershipOf(family.method, item.definition[typeKey], accessMethods);
+        const onType = (left: SchemaValue | undefined) =>
+          JSON.stringify(left ?? null) === JSON.stringify(item.definition[typeKey] ?? null);
+        const takenOperators = operators.filter(
+          (member) => onType(member.left) && !owns.operator(member),
+        );
+        const takenFunctions = functions.filter(
+          (member) => onType(member.left) && !owns.function(member),
+        );
+        operators = operators.filter((member) => !takenOperators.includes(member));
+        functions = functions.filter((member) => !takenFunctions.includes(member));
+        borrowed = itemsOf(withMembers({}, takenOperators, takenFunctions)) ?? [];
+      }
       const all: ClassItem[] = [
         ...members,
+        ...borrowed,
         ...(storage === undefined ? [] : [{ kind: "storage" as const, type: { type: storage } }]),
       ];
       if (all.length === 0) {
@@ -213,7 +236,7 @@ export const operatorFamilyStatements = (
         };
       }
       const same = item.identity.schema === identity.schema && item.identity.name === identity.name;
-      classes.push({
+      classStatements.push({
         _tag: "CreateOperatorClass",
         ...(item.definition[classDefaultKey] === true ? { default: true as const } : {}),
         ...(same ? {} : { family: where }),
@@ -232,6 +255,11 @@ export const operatorFamilyStatements = (
           schema: item.identity.schema,
         });
       }
+    }
+    classes.push(...classStatements);
+    const rest = itemsOf(withMembers({}, operators, functions)) ?? [];
+    if (rest.length > 0) {
+      loose.push({ _tag: "AlterOperatorFamilyAdd", ...where, items: rest, method: family.method });
     }
   }
   return { statements: [...created, ...classes, ...loose, ...owners] };
