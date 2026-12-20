@@ -10,11 +10,16 @@ import type { OperandType } from "./codecs/operator.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { isUserTypeName } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
+import {
+  builtinTextSearchConfigurations,
+  builtinTextSearchDictionaries,
+} from "./model/builtin-catalog.ts";
 import { mapUserTypes } from "./model/enums.ts";
 import { typeValue } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
 import { schemaName, schemaPlan } from "./model/schema-elements.ts";
+import { textSearchConstants, writtenTextSearchName } from "./model/text-search-uses.ts";
 
 type Kind =
   | "cast"
@@ -114,6 +119,36 @@ const textSearchKinds = {
 const textSearchSchemaKey = (written: Written): string =>
   tableKey(relationIdentity(written.schema, written.name));
 
+/** The configurations and dictionaries `regconfig` and `regdictionary` constants name under `node`. */
+const textSearchNames = (
+  node: unknown,
+): readonly { readonly kind: "configuration" | "dictionary"; readonly written: Written }[] => {
+  const found: { kind: "configuration" | "dictionary"; written: Written }[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (typeof value === "object" && value !== null) {
+      for (const constant of textSearchConstants(value as Record<string, unknown>, [])) {
+        const written = writtenTextSearchName(constant.text);
+        const builtin = (
+          constant.kind === "configuration"
+            ? builtinTextSearchConfigurations()
+            : builtinTextSearchDictionaries()
+        ).some((item) => item.name === written?.name);
+        if (
+          written !== undefined &&
+          !(builtin && (written.schema === undefined || written.schema === "pg_catalog"))
+        ) {
+          found.push({ kind: constant.kind, written });
+        }
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(node);
+  return found;
+};
+
 /** The key of the cast between two types, as replay keys the types. */
 const castSchemaKey = (source: TypeName, target: TypeName): string =>
   JSON.stringify([operandKey({ type: source }), operandKey({ type: target })]);
@@ -190,6 +225,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         needIn("type", "type", type);
         return type;
       });
+
+      // The configurations and dictionaries its expressions name in `regconfig` constants (Decision
+      // 7.5; a built-in one needs no key). A call to a declared function is not read for them.
+      for (const { kind, written } of textSearchNames(current)) {
+        needSchema(written.schema);
+        needTextSearch(textSearchKinds[kind], kind, written);
+      }
 
       switch (current._tag) {
         case "CreateTable":

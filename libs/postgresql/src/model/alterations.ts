@@ -94,6 +94,7 @@ import {
   functionDependents,
   functionResultColumns,
   operatorDependents,
+  textSearchDependents,
 } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { sqlBody, withSqlBody } from "./functions.ts";
@@ -156,6 +157,7 @@ import {
   unloggedOption,
 } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
+import { namedTextSearchKeys, textSearchScopeOf } from "./text-search-uses.ts";
 import { textSearchUsers } from "./text-search.ts";
 import {
   actionTriggersKey,
@@ -1856,6 +1858,57 @@ export const dropOperators = (
     operator: (member) => gone.some((item) => isMemberOperator(item, member)),
   });
   keys.forEach((key) => removeOperator(operators, key));
+  return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
+};
+
+/**
+ * `DROP TEXT SEARCH CONFIGURATION | DICTIONARY` of the objects `wanted` (by `textSearchKey`, with
+ * the description PostgreSQL's messages use): all or none. Without `cascade` a stored expression
+ * that names one in a `regconfig` or `regdictionary` constant refuses it (`cannot drop … because
+ * other objects depend on it`). With it, the views, defaults, constraints, indexes and the like go
+ * too, and the routines whose body names it. A domain's constraint or default, and the partition
+ * key of a table, stay unmodelled and refuse.
+ */
+export const dropTextSearchUses = (
+  state: Structure & { readonly functions: Map<string, DatabaseFunction> },
+  wanted: ReadonlyMap<string, string>,
+  cascade: boolean,
+): Refusal | undefined => {
+  const model = modelOf(state);
+  const dependents = textSearchDependents(model);
+  for (const [key, written] of wanted) {
+    const first = (dependents.get(key) ?? []).find(
+      (item) =>
+        !cascade ||
+        item.kind === "domain constraint" ||
+        item.kind === "domain default" ||
+        item.kind === "partition key",
+    );
+    if (first !== undefined) {
+      return refusal(
+        "DependentObject",
+        `cannot drop ${written} because other objects depend on it (${dependentLabel(first)} depends on ${written}${cascade ? ", and CASCADE does not drop it in this model" : ""})`,
+      );
+    }
+  }
+  const keys = new Set(wanted.keys());
+  const scope = textSearchScopeOf(model);
+  const functions = model.functions;
+  const reaches: Reaches = (node) =>
+    new Set([...namedTextSearchKeys(node, scope, functions)].filter((key) => keys.has(key)));
+  const routines = new Map<string, string>();
+  for (const key of keys) {
+    for (const item of dependents.get(key) ?? []) {
+      if (item.function === undefined) {
+        const refused = removeCaller(state, item, keys, reaches);
+        if (refused !== undefined) {
+          return refused;
+        }
+      } else {
+        routines.set(item.function, label(state.functions.get(item.function)!.identity));
+      }
+    }
+  }
   return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
 };
 

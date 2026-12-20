@@ -819,6 +819,90 @@ const cases: readonly Case[] = [
     ours: 'text search configuration "english" is built in',
     sql: "ALTER TEXT SEARCH CONFIGURATION english RENAME TO english2",
   },
+  // regconfig and regdictionary constants (Decision 7.5): the object must exist, and is a dependency.
+  {
+    sql: "CREATE VIEW v AS SELECT to_tsvector('english', 'x') AS a, ts_lexize('simple', 'x') AS b",
+  },
+  { before: cfg, sql: "CREATE VIEW v AS SELECT 'c'::regconfig AS a, regconfig 'public.c' AS b" },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nocfg" does not exist'],
+    sql: "CREATE VIEW v AS SELECT to_tsvector('nocfg', 'x') AS a",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nocfg" does not exist'],
+    sql: "CREATE VIEW v AS SELECT 'NoCfg'::regconfig AS a",
+  },
+  {
+    code: "UndeclaredTextSearchDictionary",
+    refused: ["42704", 'text search dictionary "nodict" does not exist'],
+    sql: "CREATE VIEW v AS SELECT ts_lexize('nodict', 'x') AS a",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "c" does not exist'],
+    sql: "CREATE VIEW v AS SELECT regconfig 'c' AS a",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nosuch.c" does not exist'],
+    sql: "CREATE VIEW v AS SELECT 'nosuch.c'::regconfig AS a",
+  },
+  {
+    code: "UndeclaredTextSearchConfiguration",
+    refused: ["42704", 'text search configuration "nocfg" does not exist'],
+    sql: "CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector('nocfg', a)) STORED)",
+  },
+  // The names a constant spells are folded and unquoted as the engine reads them.
+  { before: cfg, sql: "CREATE VIEW v AS SELECT '\"c\"'::regconfig AS a, ' C '::regconfig AS b" },
+  // DROP of a configuration or dictionary that a stored expression names.
+  ...[
+    ["view v", "CREATE VIEW v AS SELECT 'c'::regconfig AS a", "view public.v"],
+    [
+      "generated column",
+      "CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector('c', a)) STORED)",
+      "generated column g of table public.t",
+    ],
+    [
+      "index",
+      "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (to_tsvector('c', a))",
+      "index i of table public.t",
+    ],
+    [
+      "default",
+      "CREATE TABLE t (a text DEFAULT to_tsvector('c', 'x')::text)",
+      "the default of column a of table public.t",
+    ],
+    [
+      "check",
+      "CREATE TABLE t (a text, CONSTRAINT k CHECK (to_tsvector('c', a) IS NOT NULL))",
+      "check constraint k of table public.t",
+    ],
+  ].map(([, sql, label]): Case => ({
+    before: `${cfg}; ${sql}`,
+    code: "DependentObject",
+    ours: `${label} depends on text search configuration c`,
+    prefix: true,
+    refused: [
+      "2BP01",
+      "cannot drop text search configuration c because other objects depend on it",
+    ],
+    sql: "DROP TEXT SEARCH CONFIGURATION c",
+  })),
+  {
+    before: `${dictionary}; CREATE VIEW v AS SELECT ts_lexize('d', 'x') AS a`,
+    code: "DependentObject",
+    ours: "view public.v depends on text search dictionary d",
+    prefix: true,
+    refused: ["2BP01", "cannot drop text search dictionary d because other objects depend on it"],
+    sql: "DROP TEXT SEARCH DICTIONARY d",
+  },
+  // CASCADE drops them.
+  {
+    before: `${cfg}; CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector('c', a)) STORED); CREATE INDEX i ON t USING gin (to_tsvector('c', a)); CREATE VIEW v AS SELECT 'c'::regconfig AS a`,
+    sql: "DROP TEXT SEARCH CONFIGURATION c CASCADE",
+  },
 ];
 
 /** The text search objects of the catalog that no extension owns, as `kind schema.name: details`. */
@@ -1056,6 +1140,66 @@ export const textSearchTests = (native: Native, server: NativeServer): void => {
       ]) {
         await sameStored(server, sql);
       }
+    },
+  );
+
+  native(
+    "regconfig constants: CASCADE drops what names the object, a rename is shown",
+    async () => {
+      const setup = `${cfg}; CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector('c', a)) STORED); CREATE INDEX i ON t USING gin (to_tsvector('c', a)); CREATE VIEW v AS SELECT 'c'::regconfig AS a, to_tsvector('c', 'x') AS b`;
+      // The generated column, the index and the view after DROP … CASCADE.
+      await server.withDatabase(async (client) => {
+        await client.query(setup);
+        await client.query("DROP TEXT SEARCH CONFIGURATION c CASCADE");
+        const left = await client.query(
+          "SELECT (SELECT count(*) FROM pg_attribute WHERE attrelid = 't'::regclass AND attname = 'g' AND NOT attisdropped) AS columns, (SELECT count(*) FROM pg_class WHERE relname IN ('i', 'v')) AS others",
+        );
+        assert.deepEqual(left.rows, [{ columns: "0", others: "0" }]);
+        const ours = modelOf(`${setup}; DROP TEXT SEARCH CONFIGURATION c CASCADE`);
+        assert.deepEqual(
+          (ours.tables ?? []).flatMap((table) =>
+            (table.columns ?? []).map((column) => column.name),
+          ),
+          ["a"],
+        );
+        assert.deepEqual(ours.tables?.[0]?.indexes ?? [], []);
+        assert.deepEqual(ours.views ?? [], []);
+      });
+      // A rename and a move show in what the engine prints.
+      await server.withDatabase(async (client) => {
+        await client.query(setup);
+        await client.query("CREATE SCHEMA s");
+        const shown = async () =>
+          (
+            await client.query(
+              "SELECT pg_get_viewdef('v'::regclass) AS view, pg_get_indexdef('i'::regclass) AS index, (SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 't'::regclass) AS generated",
+            )
+          ).rows[0] as {
+            readonly generated: string;
+            readonly index: string;
+            readonly view: string;
+          };
+        const first = await shown();
+        assert.match(first.view, /'c'::regconfig/);
+        assert.match(first.index, /to_tsvector\('c'::regconfig, a\)/);
+        assert.match(first.generated, /to_tsvector\('c'::regconfig, a\)/);
+        await client.query("ALTER TEXT SEARCH CONFIGURATION c RENAME TO d");
+        const renamed = await shown();
+        assert.match(renamed.view, /'d'::regconfig/);
+        assert.match(renamed.index, /to_tsvector\('d'::regconfig, a\)/);
+        assert.match(renamed.generated, /to_tsvector\('d'::regconfig, a\)/);
+        await client.query("ALTER TEXT SEARCH CONFIGURATION d SET SCHEMA s");
+        const moved = await shown();
+        assert.match(moved.view, /'s\.d'::regconfig/);
+        assert.match(moved.index, /to_tsvector\('s\.d'::regconfig, a\)/);
+        assert.match(moved.generated, /to_tsvector\('s\.d'::regconfig, a\)/);
+        // The model rewrites the constants as the engine prints them.
+        const ours = modelOf(
+          `${setup}; CREATE SCHEMA s; ALTER TEXT SEARCH CONFIGURATION c RENAME TO d; ALTER TEXT SEARCH CONFIGURATION d SET SCHEMA s;`,
+        );
+        const text = JSON.stringify([ours.views, ours.tables]);
+        assert.ok(text.includes('"value":"s.d"') && !text.includes('"value":"c"'), text);
+      });
     },
   );
 

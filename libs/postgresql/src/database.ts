@@ -223,6 +223,7 @@ import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggreg
 import {
   alterRoutine,
   followOperatorUses,
+  followTextSearchUses,
   keptByReplace,
   writtenRoutineName,
 } from "./model/alter-function.ts";
@@ -260,6 +261,7 @@ import {
   dropOperators,
   dropSequences,
   dropTables,
+  dropTextSearchUses,
   dropTrigger,
   dropViews,
   holderOfName,
@@ -2744,9 +2746,15 @@ const replayWalk = (
       if (
         resolved.problems.length === 0 &&
         typedPositions.has(position) &&
-        (["FunctionCall", "BinaryExpression", "UnaryExpression", "CastExpression"] as const).some(
-          (tag) => taggedNodes(resolved.node, tag).length > 0,
-        )
+        (
+          [
+            "FunctionCall",
+            "BinaryExpression",
+            "UnaryExpression",
+            "CastExpression",
+            "TypedLiteral",
+          ] as const
+        ).some((tag) => taggedNodes(resolved.node, tag).length > 0)
       ) {
         const table = position === "default" ? undefined : over?.();
         const registered =
@@ -9077,6 +9085,17 @@ const replayWalk = (
         );
         return;
       }
+      // The expressions that name it keep naming it (PostgreSQL holds them by OID).
+      const followers = followTextSearchUses(structure, item, moved);
+      if (followers.conflicts.length > 0) {
+        report(
+          identity,
+          "NotModelledYet",
+          `${verb}: ${[...new Set(followers.conflicts)].join(", ")} may name text search ${kind} ${shownName(item.identity)} in a constant that the model does not tell from another use: the constants cannot follow`,
+        );
+        return;
+      }
+      followers.commit();
       textSearch.delete(key);
       textSearch.set(textSearchKey({ identity: moved, kind }), movedTextSearch(item, moved));
       // What names the object follows it: the dictionaries of a template, the configurations of a
@@ -9145,6 +9164,30 @@ const replayWalk = (
           );
           return;
         }
+      }
+      // A stored expression that names one in a `regconfig` or `regdictionary` constant depends on it too,
+      // and so on what goes with it.
+      const dropped = new Map(found.map((item) => [textSearchKey(item), item]));
+      if (statement.cascade === true) {
+        for (const item of dropped.values()) {
+          for (const user of textSearchUsers(textSearch.values(), item)) {
+            dropped.set(textSearchKey(user), user);
+          }
+        }
+      }
+      const refusal = dropTextSearchUses(
+        structure,
+        new Map(
+          [...dropped].map(([key, item]) => [
+            key,
+            `text search ${item.kind} ${shownName(item.identity)}`,
+          ]),
+        ),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
       }
       for (const item of found) {
         removeTextSearch(structure, textSearchKey(item));

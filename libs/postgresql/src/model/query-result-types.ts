@@ -4,7 +4,7 @@
 // with these output rules in place of its own.
 import { Result } from "effect";
 
-import { extensionObjects, tableKey } from "@uncutsql/core";
+import { extensionObjects, tableKey, textSearchKey } from "@uncutsql/core";
 import type {
   DatabaseDomain,
   DatabaseFunction,
@@ -60,6 +60,9 @@ import { specialCall } from "./special-calls.ts";
 import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
 import type { JsonTyping } from "./sql-json.ts";
 import { checkIsDocument, xmlColumnNames, xmlTableColumns, xmlTags, xmlType } from "./sql-xml.ts";
+import { namedKind, writtenTextSearchName } from "./text-search-uses.ts";
+import type { TextSearchNamed } from "./text-search-uses.ts";
+import { textSearchSource } from "./text-search.ts";
 import {
   castPair,
   castRefusal,
@@ -344,7 +347,9 @@ export interface ExpressionProblem {
     | "IncompatibleChange"
     | "UndeclaredColumn"
     | "UndeclaredFunction"
-    | "UndeclaredOperator";
+    | "UndeclaredOperator"
+    | "UndeclaredTextSearchConfiguration"
+    | "UndeclaredTextSearchDictionary";
   readonly message: string;
 }
 
@@ -613,6 +618,17 @@ const resultRules = (
       types,
       problem,
       labels,
+      (parameters) => {
+        if (parameters.length !== args.length) {
+          return;
+        }
+        args.forEach((argument, at) => {
+          const kind = namedKind({ name: parameters[at] });
+          if (kind !== undefined && argument._tag === "StringLiteral") {
+            checkTextSearchName(kind, argument.value);
+          }
+        });
+      },
     );
     // `type(value)`, when no function of that name matches, casts.
     return (
@@ -629,6 +645,34 @@ const resultRules = (
   const operatorProblem = declaresUnlistedExtension([...declaredExtensions.values()])
     ? undefined
     : problem;
+
+  /**
+   * A string constant that PostgreSQL reads as the name of a configuration or a dictionary (cast to
+   * `regconfig` or `regdictionary`, or passed where a call takes one; ADR 0073 Decision 7.5): the
+   * object must exist, among the built-in, declared and catalog-extension ones. A number and a
+   * name of another catalog are not read, and a schema that does not exist is the same refusal; an unlisted extension may provide any.
+   */
+  const checkTextSearchName = (kind: TextSearchNamed, text: string): void => {
+    const written = writtenTextSearchName(text);
+    if (written === undefined || declaresUnlistedExtension([...declaredExtensions.values()])) {
+      return;
+    }
+    const scope = {
+      extensions: [...declaredExtensions.values()],
+      objects: new Map(
+        (structure.textSearch ?? []).map((item) => [textSearchKey(item), item] as const),
+      ),
+    };
+    if (textSearchSource(kind, written, scope) === undefined) {
+      problem({
+        code:
+          kind === "configuration"
+            ? "UndeclaredTextSearchConfiguration"
+            : "UndeclaredTextSearchDictionary",
+        message: `text search ${kind} "${written.schema === undefined ? "" : `${written.schema}.`}${written.name}" does not exist`,
+      });
+    }
+  };
 
   /** The result of the function `operator` runs, as a resolution type; `undefined` when unknown. */
   const operatorFunctionResult = (operator: DatabaseOperator): string | undefined => {
@@ -830,6 +874,16 @@ const resultRules = (
       case "CastExpression": {
         if (isRegclass(expression.type)) {
           return undefined;
+        }
+        const named = namedKind(expression.type);
+        if (named !== undefined) {
+          const operand =
+            expression._tag === "TypedLiteral" ? expression.value : expression.expression;
+          if (typeof operand === "string") {
+            checkTextSearchName(named, operand);
+          } else if (operand._tag === "StringLiteral") {
+            checkTextSearchName(named, operand.value);
+          }
         }
         const type = toDataType(expression.type);
         if (!Result.isSuccess(type)) {

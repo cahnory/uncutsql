@@ -58,6 +58,7 @@ import { transformId, transformText } from "./routine-transforms.ts";
 import { ruleParts } from "./rules.ts";
 import { statisticsExpressions } from "./statistics.ts";
 import { partitionByOption } from "./table-options.ts";
+import { namedTextSearchKeys, textSearchScopeOf } from "./text-search-uses.ts";
 import { textSearchFunctionShapes, textSearchFunctionUses } from "./text-search.ts";
 import { isTransformFunction, transformFunctions } from "./transforms.ts";
 import { resolutionType } from "./type-resolution.ts";
@@ -1086,6 +1087,25 @@ export const calledOperatorKeys = (
   };
   visit(node);
   return keys;
+};
+
+/**
+ * The objects that name each declared text search configuration and dictionary in a `regconfig` or
+ * `regdictionary` constant (ADR 0073 Decision 7.5), by `textSearchKey`: the stored expressions of
+ * {@link storedExpressions}. The argument of a call counts when a candidate takes the type there.
+ */
+export const textSearchDependents = (
+  model: DatabaseSchema,
+): ReadonlyMap<string, readonly FunctionDependent[]> => {
+  const scope = textSearchScopeOf(model);
+  const functions = model.functions ?? [];
+  const result = new Map<string, FunctionDependent[]>();
+  storedExpressions(model, (node, dependent) => {
+    for (const key of namedTextSearchKeys(node, scope, functions)) {
+      result.set(key, [...(result.get(key) ?? []), dependent]);
+    }
+  });
+  return result;
 };
 
 /** The declared index methods of the model, by name. */

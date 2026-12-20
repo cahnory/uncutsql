@@ -1030,3 +1030,197 @@ test("schema dependencies: a configuration needs its parser, source and dictiona
     ["textSearchConfiguration"],
   );
 });
+
+const table = (expression: string) =>
+  `CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector(${expression}, a)) STORED);`;
+
+test("regconfig and regdictionary constants resolve to built-in, declared and extension objects", () => {
+  accepted(
+    "CREATE TABLE t (a text, g tsvector GENERATED ALWAYS AS (to_tsvector('english', a)) STORED);",
+  );
+  accepted("CREATE VIEW v AS SELECT to_tsvector('pg_catalog.English', 'x') AS a;");
+  accepted("CREATE VIEW v AS SELECT ts_lexize('simple', 'x') AS a;");
+  accepted(`${cfg} ${table("'c'")}`);
+  accepted(
+    `${cfg} CREATE VIEW v AS SELECT 'c'::regconfig AS a, regconfig 'public.c' AS b, CAST('"c"' AS regconfig) AS c;`,
+  );
+  accepted("CREATE EXTENSION unaccent; CREATE VIEW v AS SELECT ts_lexize('unaccent', 'x') AS a;");
+  accepted(
+    "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); CREATE VIEW v AS SELECT ts_lexize('d', 'x') AS a;",
+  );
+  // What is computed at run time, a number and the one-argument forms are not checked.
+  accepted(
+    "CREATE TABLE t (a text, c text, g tsvector GENERATED ALWAYS AS (to_tsvector(c::regconfig, a)) STORED);",
+  );
+  accepted("CREATE VIEW v AS SELECT to_tsvector('nothing here') AS a, '12345'::regconfig AS b;");
+});
+
+test("an unknown regconfig or regdictionary constant is refused with the engine's message", () => {
+  refused(
+    "CREATE VIEW v AS SELECT to_tsvector('nocfg', 'x') AS a;",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+  refused(
+    table("'NoCfg'"),
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+  refused(
+    "CREATE VIEW v AS SELECT 'nocfg'::regconfig AS a;",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+  refused(
+    "CREATE VIEW v AS SELECT regconfig 'pg_catalog.nocfg' AS a;",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "pg_catalog.nocfg" does not exist',
+  );
+  refused(
+    "CREATE VIEW v AS SELECT CAST('nodict' AS regdictionary) AS a;",
+    "UndeclaredTextSearchDictionary",
+    'text search dictionary "nodict" does not exist',
+  );
+  refused(
+    "CREATE VIEW v AS SELECT ts_lexize('nodict', 'x') AS a;",
+    "UndeclaredTextSearchDictionary",
+    'text search dictionary "nodict" does not exist',
+  );
+  refused(
+    "CREATE VIEW v AS SELECT 'nosuch.c'::regconfig AS a;",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nosuch.c" does not exist',
+  );
+  // A configuration is not a dictionary, and a declared one is not found before it is declared.
+  refused(
+    `${cfg} CREATE VIEW v AS SELECT ts_lexize('c', 'x') AS a;`,
+    "UndeclaredTextSearchDictionary",
+    'text search dictionary "c" does not exist',
+  );
+  refused(
+    `CREATE VIEW v AS SELECT 'c'::regconfig AS a; ${cfg}`,
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "c" does not exist',
+  );
+  // Also in the other stored expressions.
+  refused(
+    "CREATE TABLE t (a text, CHECK (to_tsvector('nocfg', a) IS NOT NULL));",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+  refused(
+    "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (to_tsvector('nocfg', a));",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+  refused(
+    "CREATE TABLE t (a text DEFAULT 'nocfg'::regconfig::text);",
+    "UndeclaredTextSearchConfiguration",
+    'text search configuration "nocfg" does not exist',
+  );
+});
+
+test("a configuration a stored expression names is a dependency of DROP, and CASCADE drops it", () => {
+  const name = "text search configuration c";
+  const dependent = (sql: string, label: string) =>
+    refused(
+      `${cfg} ${sql} DROP TEXT SEARCH CONFIGURATION c;`,
+      "DependentObject",
+      `cannot drop ${name} because other objects depend on it (${label} depends on ${name})`,
+    );
+  dependent(table("'c'"), "generated column g of table public.t");
+  dependent("CREATE VIEW v AS SELECT 'c'::regconfig AS a;", "view public.v");
+  dependent(
+    "CREATE TABLE t (a text DEFAULT to_tsvector('c', 'x')::text);",
+    "the default of column a of table public.t",
+  );
+  dependent(
+    "CREATE TABLE t (a text, CONSTRAINT k CHECK (to_tsvector('c', a) IS NOT NULL));",
+    "check constraint k of table public.t",
+  );
+  dependent(
+    "CREATE TABLE t (a text); CREATE INDEX i ON t USING gin (to_tsvector('c', a));",
+    "index i of table public.t",
+  );
+  const dropped = model(
+    `${cfg} ${table("'c'")} CREATE INDEX i ON t USING gin (to_tsvector('c', a)); CREATE VIEW v AS SELECT regconfig 'c' AS a; DROP TEXT SEARCH CONFIGURATION c CASCADE;`,
+  );
+  assert.equal(dropped.textSearch, undefined);
+  assert.deepEqual(
+    (dropped.tables ?? []).flatMap((item) => item.columns ?? []).map((item) => item.name),
+    ["a"],
+  );
+  assert.deepEqual(
+    (dropped.tables ?? []).flatMap((item) => item.indexes ?? []),
+    [],
+  );
+  assert.deepEqual(dropped.views ?? [], []);
+  // A dictionary, and a configuration that goes with it.
+  const withDictionary = `CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION c (COPY = english); ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING FOR word WITH d;`;
+  refused(
+    `${withDictionary} CREATE VIEW v AS SELECT ts_lexize('d', 'x') AS a; DROP TEXT SEARCH DICTIONARY d CASCADE; DROP TEXT SEARCH CONFIGURATION c;`,
+    "UndeclaredTextSearchConfiguration",
+    "does not exist",
+  );
+  assert.deepEqual(
+    (
+      model(
+        `${withDictionary} CREATE VIEW v AS SELECT to_tsvector('c', 'x') AS a; DROP TEXT SEARCH DICTIONARY d CASCADE;`,
+      ).views ?? []
+    ).length,
+    0,
+  );
+  refused(
+    `${withDictionary} CREATE VIEW v AS SELECT to_tsvector('c', 'x') AS a; DROP TEXT SEARCH DICTIONARY d;`,
+    "DependentObject",
+    "text search configuration c depends on text search dictionary d",
+  );
+});
+
+test("RENAME and SET SCHEMA rewrite the constants of the stored expressions", () => {
+  const views = (sql: string) => (model(sql).views ?? []).map((item) => JSON.stringify(item.query));
+  const [before] = views(`${cfg} CREATE VIEW v AS SELECT to_tsvector('c', 'x') AS a;`);
+  const [renamed] = views(
+    `${cfg} CREATE VIEW v AS SELECT to_tsvector('c', 'x') AS a; ALTER TEXT SEARCH CONFIGURATION c RENAME TO d;`,
+  );
+  assert.ok(before!.includes('"value":"c"'));
+  assert.ok(renamed!.includes('"value":"d"') && !renamed!.includes('"value":"c"'));
+  const [moved] = views(
+    `${cfg} CREATE SCHEMA s; CREATE VIEW v AS SELECT 'c'::regconfig AS a; ALTER TEXT SEARCH CONFIGURATION c SET SCHEMA s;`,
+  );
+  assert.ok(moved!.includes('"value":"s.c"'), moved);
+  // Back into public, the name is unqualified again, and the dictionary of a call follows too.
+  const [back] = views(
+    `${cfg} CREATE SCHEMA s; CREATE VIEW v AS SELECT regconfig 'c' AS a; ALTER TEXT SEARCH CONFIGURATION c SET SCHEMA s; ALTER TEXT SEARCH CONFIGURATION s.c SET SCHEMA public;`,
+  );
+  assert.ok(back!.includes('"value":"c"'), back);
+  const [dictionary] = views(
+    "CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = simple); CREATE VIEW v AS SELECT ts_lexize('d', 'x') AS a; ALTER TEXT SEARCH DICTIONARY d RENAME TO e;",
+  );
+  assert.ok(dictionary!.includes('"value":"e"'), dictionary);
+  // A generated column and an index follow, and the model still replays.
+  accepted(
+    `${cfg} ${table("'c'")} CREATE INDEX i ON t USING gin (to_tsvector('c', a)); ALTER TEXT SEARCH CONFIGURATION c RENAME TO d;`,
+  );
+  refused(
+    `${cfg} ${table("'c'")} ALTER TEXT SEARCH CONFIGURATION c RENAME TO d; DROP TEXT SEARCH CONFIGURATION d;`,
+    "DependentObject",
+    "generated column g of table public.t depends on text search configuration d",
+  );
+});
+
+test("schema dependencies: expressions that name a configuration or a dictionary need its key", () => {
+  const needs = (sql: string) =>
+    dialect.schemaDependencies!(Effect.runSync(dialect.parse(sql))).needs.map((item) => [
+      item.key.kind,
+      item.key.key,
+    ]);
+  assert.deepEqual(needs("CREATE VIEW v AS SELECT to_tsvector('english', 'x') AS a;"), []);
+  assert.deepEqual(needs("CREATE VIEW v AS SELECT to_tsvector('c', 'x') AS a;"), [
+    ["textSearchConfiguration", key("public", "c")],
+  ]);
+  assert.deepEqual(needs("CREATE VIEW v AS SELECT 's.d'::regdictionary AS a;"), [
+    ["schema", "s"],
+    ["textSearchDictionary", key("s", "d")],
+  ]);
+});

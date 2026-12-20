@@ -670,6 +670,8 @@ const resultTy = (result: string, fixed: Fixed | undefined): Ty | undefined => {
 interface Resolved<Value> {
   readonly candidate: Candidate<Value>;
   readonly fixed: Fixed | undefined;
+  /** The parameter types the call resolves to: the candidate's, or where the viable ones agree. */
+  readonly parameters: readonly (string | undefined)[];
   /** Whether the candidate is the one PostgreSQL picks, not one the viable ones agree on. */
   readonly picked: boolean;
   readonly type: Ty | undefined;
@@ -702,13 +704,27 @@ const resolve = <Value>(
     );
   if (chosen !== undefined) {
     const fixed = fixedOf(chosen);
-    return { candidate: chosen, fixed, picked: true, type: resultTy(chosen.result, fixed) };
+    return {
+      candidate: chosen,
+      fixed,
+      parameters: chosen.params,
+      picked: true,
+      type: resultTy(chosen.result, fixed),
+    };
   }
   // Whichever candidate PostgreSQL picks, they agree on the type.
   const results = survivors.map((candidate) => resultTy(candidate.result, undefined));
   const [first] = results;
   return survivors.length > 0 && first !== undefined && results.every((result) => result === first)
-    ? { candidate: survivors[0]!, fixed: undefined, picked: false, type: first }
+    ? {
+        candidate: survivors[0]!,
+        fixed: undefined,
+        parameters: survivors[0]!.params.map((param, at) =>
+          survivors.every((candidate) => candidate.params[at] === param) ? param : undefined,
+        ),
+        picked: false,
+        type: first,
+      }
     : undefined;
 };
 
@@ -998,6 +1014,7 @@ export const functionResult = (
   args: readonly Typed[],
   refuse?: (refusal: Refusal) => void,
   labels?: readonly ArgumentLabel[],
+  resolvedParameters?: (parameters: readonly (string | undefined)[]) => void,
 ): Typed => {
   const count = args.length;
   // A call with names or `VARIADIC` takes no variadic expansion and binds by name.
@@ -1056,6 +1073,9 @@ export const functionResult = (
     tys,
     tys.filter((arg): arg is Ty => arg !== "?"),
   );
+  if (found !== undefined) {
+    resolvedParameters?.(found.parameters);
+  }
   const named =
     (extras.catalog && builtinFunctions().some((fn) => fn.name === extras.name)) ||
     // The arity of an unlabeled call is checked before, with its own message.

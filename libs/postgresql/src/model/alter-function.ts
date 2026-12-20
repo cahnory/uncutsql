@@ -2,10 +2,11 @@
 // the entry, `SET` and `RESET` as `proconfig` takes them, renames and moves with the callers that
 // follow, the owner, and the dependency on an extension. Checked natively on PostgreSQL 18.7
 // (`tests/native/alter-function.ts`).
-import { functionKey, functionLabel } from "@uncutsql/core";
+import { functionKey, functionLabel, textSearchKey } from "@uncutsql/core";
 import type {
   DatabaseFunction,
   DatabaseOperator,
+  DatabaseTextSearchObject,
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
@@ -50,6 +51,7 @@ import {
 } from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { transformText } from "./routine-transforms.ts";
+import { namedDeclared, textSearchConstants, textSearchConstantText } from "./text-search-uses.ts";
 import { textSearchFunctionUses, withFunction } from "./text-search.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { ownerKey } from "./types.ts";
@@ -507,6 +509,43 @@ export const followOperatorUses = (
         : { ...rest, explicit: true, schema };
     },
   });
+
+/**
+ * Rewrites the `regconfig` and `regdictionary` constants of every stored expression that name the
+ * text search object `from`, so that they name it as `to` (ADR 0073 Decision 7.5): PostgreSQL
+ * holds them by OID and prints the name qualified unless its schema is on the search path. A
+ * constant that may be one only (a call whose candidates differ at that argument) is named in
+ * `conflicts` and nothing is rewritten.
+ */
+export const followTextSearchUses = (
+  state: TypeStructure,
+  from: DatabaseTextSearchObject,
+  to: TableIdentity,
+): Callers => {
+  const functions = [...state.functions.values()];
+  const scope = { extensions: [], objects: state.textSearch ?? new Map() };
+  const text = textSearchConstantText(to);
+  return followStored(state, {
+    matches: (node) => textSearchConstants(node, functions).length > 0,
+    rewrite: (node) => {
+      let next: Properties = node;
+      for (const constant of textSearchConstants(node, functions)) {
+        const named = namedDeclared(constant, scope);
+        if (named === undefined || textSearchKey(named) !== textSearchKey(from)) {
+          continue;
+        }
+        if (!constant.sure) {
+          return "conflict";
+        }
+        // The constants of one call are rewritten one at a time, each from the node so far.
+        next = textSearchConstants(next, functions)
+          .find((item) => item.kind === constant.kind && item.text === constant.text)!
+          .replace(text) as Properties;
+      }
+      return next;
+    },
+  });
+};
 
 /**
  * The definition of `fn` once renamed to `name`. A rename leaves prosrc alone: a C routine with no
