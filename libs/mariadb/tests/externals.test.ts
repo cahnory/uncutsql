@@ -210,7 +210,7 @@ test("a case-variant managed namespace changes nothing under the closed profile 
   for (const [schema, managed] of [
     ["auth", "Auth"],
     ["Auth", "auth"],
-  ]) {
+  ] as const) {
     const model = scopedExternal(schema, managed);
     for (const value of [model, JSON.parse(JSON.stringify(model)) as DatabaseSchema]) {
       const results: Result.Result<unknown, Error>[] = [
