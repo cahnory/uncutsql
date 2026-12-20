@@ -24,6 +24,7 @@ import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.t
 import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { renameReferences } from "../model/enum-renames.ts";
 import type { TypeTarget } from "../model/enum-renames.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
 import { attributesOf } from "../model/types.ts";
@@ -1666,6 +1667,7 @@ export const typeChange: TypeChangeSupport = {
           : typeLabel(typeOf(after.column)),
     };
   },
+  holdsNoData: isForeignTable,
   typeAttributes: (type) =>
     type.kind === "composite" ? attributesOf(type).map((item) => item.name) : undefined,
   usesType: (column, type, schema) =>

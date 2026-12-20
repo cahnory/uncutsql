@@ -900,3 +900,136 @@ test("a built-in support function takes its volatility from the catalog", () => 
     ).sideWrites;
   assert.deepEqual(sideWrites("int4pl"), []);
 });
+
+const foreignBase = `CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;
+CREATE FOREIGN TABLE ft (id integer NOT NULL, n integer CHECK (n > 0)) SERVER s;
+CREATE TABLE t (id integer, n integer);
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (1, 1); RETURN NEW; END $$;
+CREATE TRIGGER g AFTER INSERT ON ft FOR EACH ROW EXECUTE FUNCTION tf();
+CREATE TABLE p (id integer, n integer) PARTITION BY RANGE (id);
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10);
+CREATE FOREIGN TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20) SERVER s;
+`;
+const foreignLast = (sql: string, count = 1) =>
+  flows(`${foreignBase}${sql}`).slice(-count) as readonly StatementFlow[];
+
+test("a read of a foreign table is opaque, also after a write to it (ADR 0073 Decision 9.3)", () => {
+  const [, read] = foreignLast(
+    "INSERT INTO ft VALUES (1, 2); INSERT INTO t SELECT id, n FROM ft WHERE n > 1;",
+    2,
+  ) as readonly [DataFlow, DataFlow];
+  assert.deepEqual(read.rows.shape, { _tag: "Opaque" });
+  assert.deepEqual(
+    read.assignments.map((item) => item.value._tag),
+    ["Opaque", "Opaque"],
+  );
+  assert.deepEqual(
+    read.rows.sources.map((item) => item.name),
+    ["ft"],
+  );
+  // Through a view, a CTE and a join.
+  for (const query of [
+    "CREATE VIEW v AS SELECT id, n FROM ft; INSERT INTO t SELECT id, n FROM v;",
+    "INSERT INTO t WITH c AS (SELECT id, n FROM ft) SELECT id, n FROM c;",
+    "INSERT INTO t SELECT ft.id, ft.n FROM ft JOIN t u ON u.id = ft.id;",
+    "INSERT INTO t SELECT id, n FROM ONLY ft;",
+  ]) {
+    const [flow] = foreignLast(query) as readonly [DataFlow];
+    assert.deepEqual(flow.rows.shape, { _tag: "Opaque" }, query);
+    assert.deepEqual(
+      flow.assignments.map((item) => item.value._tag),
+      ["Opaque", "Opaque"],
+      query,
+    );
+  }
+});
+
+test("a write on a foreign table has it as target and writes no local table (Decision 9.4)", () => {
+  const written = (sql: string) => foreignLast(sql)[0] as DataFlow;
+  for (const [sql, write] of [
+    ["UPDATE ft SET n = 1;", "update"],
+    ["DELETE FROM ft WHERE id = 1;", "delete"],
+    ["TRUNCATE ft;", "truncate"],
+  ] as const) {
+    const flow = written(sql);
+    assert.equal(flow.write, write);
+    assert.equal(flow.target?.name, "ft");
+    assert.equal(flow.mayAbort, true);
+    assert.deepEqual(flow.sideWrites, [], sql);
+  }
+  const insert = written("INSERT INTO ft VALUES (1, 2);");
+  assert.equal(insert.target?.name, "ft");
+  assert.equal(insert.mayAbort, true);
+  assert.deepEqual(
+    insert.assignments.map((item) => item.column),
+    ["id", "n"],
+  );
+});
+
+test("a local trigger on a foreign table is a side write, the foreign table itself is none", () => {
+  const insert = foreignLast("INSERT INTO ft VALUES (1, 2);")[0] as DataFlow;
+  assert.equal(insert.sideWrites, "every table");
+  assert.deepEqual(
+    insert.costs?.map((cost) => cost._tag),
+    ["TriggersFire"],
+  );
+  assert.deepEqual((foreignLast("INSERT INTO t VALUES (1, 2);")[0] as DataFlow).sideWrites, []);
+});
+
+test("a write routed to a foreign partition is a flow of that partition with no side write", () => {
+  const [local, foreign] = foreignLast(
+    "UPDATE p SET n = 5 WHERE id = 3;",
+    2,
+  ) as readonly DataFlow[];
+  assert.deepEqual([local!.target?.name, foreign!.target?.name], ["p1", "p2"]);
+  assert.deepEqual([local!.sideWrites, foreign!.sideWrites], [[], []]);
+  const routed = flows(`${foreignBase}INSERT INTO p VALUES (12, 1);`).slice(-2) as DataFlow[];
+  assert.deepEqual(
+    routed.map((flow) => flow.target?.name),
+    ["p1", "p2"],
+  );
+});
+
+test("dropping, recreating or changing a foreign table loses and converts no local data (Decision 9.5)", () => {
+  const steps = (sql: string) =>
+    (foreignLast(sql)[0] as { steps: readonly StructureStep[] }).steps.map((step) => step._tag);
+  for (const sql of [
+    "DROP FOREIGN TABLE ft;",
+    "DROP SERVER s CASCADE;",
+    "DROP FOREIGN DATA WRAPPER w CASCADE;",
+    "ALTER FOREIGN TABLE ft ALTER COLUMN n TYPE bigint;",
+    "ALTER FOREIGN TABLE ft DROP COLUMN n;",
+  ]) {
+    assert.deepEqual(steps(sql), [], sql);
+  }
+  // The foreign partition is no loss when its parent goes; the local one is.
+  assert.deepEqual(steps("DROP TABLE p;"), ["TableDropped", "TableDropped"]);
+  assert.deepEqual(steps("DROP SCHEMA public CASCADE;"), [
+    "TableDropped",
+    "TableDropped",
+    "TableDropped",
+  ]);
+  assert.deepEqual(steps("ALTER TABLE p ALTER COLUMN n TYPE bigint;"), [
+    "ColumnConverted",
+    "ColumnConverted",
+  ]);
+});
+
+test("no loss or fit question for dropping, recreating or retyping a foreign table", () => {
+  const ask = (before: string, after: string) =>
+    Effect.runSync(prepareMigrationDecisions(model(before), model(after), dialect.typeChange))
+      .decisions;
+  const head = "CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;";
+  const table = (type: string, server = "s") =>
+    `CREATE FOREIGN TABLE ft (id integer, n ${type}) SERVER ${server};`;
+  const two = `${head} CREATE SERVER s2 FOREIGN DATA WRAPPER w;`;
+  assert.deepEqual(ask(`${head} ${table("integer")}`, head), []);
+  assert.deepEqual(ask(`${head} ${table("integer")}`, `${head} ${table("text")}`), []);
+  assert.deepEqual(ask(`${two} ${table("integer")}`, `${two} ${table("integer", "s2")}`), []);
+  assert.deepEqual(
+    ask(`${head} ${table("integer")}`, `${head} CREATE FOREIGN TABLE ft (id integer) SERVER s;`),
+    [],
+  );
+  // A local table still asks.
+  assert.notDeepEqual(ask("CREATE TABLE t (id integer);", ""), []);
+});

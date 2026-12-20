@@ -248,7 +248,11 @@ const typeChangeReviews = (
       ...(renames?.types ? { typeRenames: renames.types } : {}),
     };
     const classification = support.classify(change);
-    if (classification === undefined || classification === "lossless") {
+    if (
+      classification === undefined ||
+      classification === "lossless" ||
+      support.holdsNoData?.(tableBefore) === true
+    ) {
       return;
     }
     const { source, target } = support.displayTypes(change);
@@ -477,6 +481,13 @@ const questions = (
       );
       // A string two added tables produce names neither of them.
       const candidates = names.filter((name) => names.indexOf(name) === names.lastIndexOf(name));
+      const removed = parent?.schema.tables.find(
+        (item) => tableKey(item.identity) === tableKey(change.table),
+      );
+      // A table with no data of its own has nothing to lose: no rename to choose, no question.
+      if (candidates.length === 0 && removed && support?.holdsNoData?.(removed) === true) {
+        return [];
+      }
       return [
         {
           candidates,
@@ -495,6 +506,9 @@ const questions = (
     const candidates = change.changes
       .filter((item) => item._tag === "ColumnAdded")
       .map((item) => item.column.key);
+    if (candidates.length === 0 && support?.holdsNoData?.(change.before) === true) {
+      return [];
+    }
     return change.changes
       .filter((item) => item._tag === "ColumnRemoved")
       .map((item) => ({

@@ -118,6 +118,7 @@ import {
 import type { Descends, NamesOf } from "./derived-tables.ts";
 import { extensionDropLosses } from "./extension-changes.ts";
 import { listMembers } from "./extension-members.ts";
+import { isForeignTable } from "./foreign-tables.ts";
 import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
 import { schemaDropper, schemaDropTables } from "./namespace-changes.ts";
@@ -472,6 +473,15 @@ const alterSteps = (
     }
     const table = from.identity;
     const descendant = at !== key;
+    // A foreign table holds no local data: its columns lose, convert and fill nothing (Decision 9.5).
+    if (
+      isForeignTable(from) &&
+      action._tag !== "RenameTable" &&
+      action._tag !== "SetSchema" &&
+      action._tag !== "RenameColumn"
+    ) {
+      return [];
+    }
     if (!descendant && skippedAction(from, action, statement.actions)) {
       return [];
     }
@@ -575,7 +585,10 @@ const attributeSteps = (
     return () => [];
   }
   const attributesBefore = attributesOf(before);
-  const holders = columnsHolding(structure, key);
+  // A foreign table holds no local data (ADR 0073 Decision 9.5).
+  const holders = columnsHolding(structure, key).filter(
+    ({ table }) => !isForeignTable(structure.relations.get(tableKey(table))),
+  );
   const typed = new Map(
     typedTablesOf(structure, identity).all.map((table) => [table, structure.relations.get(table)!]),
   );
@@ -775,9 +788,9 @@ const structureSteps = (
         const dropped = [...new Set([key, ...gone])];
         const partitions = dropped.flatMap((item) => partitionKeys(structure.relations, item));
         const all = [...new Set([...gone, ...partitions])];
-        return [table, ...all.map((item) => structure.relations.get(item)!)].map(
-          (item): StructureStep => ({ _tag: "TableDropped", table: item.identity }),
-        );
+        return [table, ...all.map((item) => structure.relations.get(item)!)]
+          .filter((item) => !isForeignTable(item))
+          .map((item): StructureStep => ({ _tag: "TableDropped", table: item.identity }));
       });
       return () => steps;
     }
@@ -797,7 +810,9 @@ const structureSteps = (
           ifExists: true,
           names: statement.schemas,
         },
-      ).map((table): StructureStep => ({ _tag: "TableDropped", table }));
+      )
+        .filter((table) => !isForeignTable(structure.relations.get(tableKey(table))))
+        .map((table): StructureStep => ({ _tag: "TableDropped", table }));
       return () => steps;
     }
     case "DropExtension": {
@@ -825,7 +840,9 @@ const structureSteps = (
           column,
           table,
         })),
-        ...tables.map((table): StructureStep => ({ _tag: "TableDropped", table })),
+        ...tables
+          .filter((table) => !isForeignTable(structure.relations.get(tableKey(table))))
+          .map((table): StructureStep => ({ _tag: "TableDropped", table })),
       ];
       return () => steps;
     }
@@ -930,6 +947,8 @@ const fromSources = (
   const sources: TableIdentity[] = [];
   let derived = false;
   let inherited = false;
+  // Another system holds the rows of a foreign table (ADR 0073 Decision 9.3).
+  let foreign = false;
   /** The relations of the subqueries under `node`. */
   const nested = (node: unknown) => {
     rewriteReferences(node, (found, cte) => {
@@ -973,10 +992,12 @@ const fromSources = (
     }
     const identity = identityOf(temporaries, from);
     const key = tableKey(identity);
+    foreign ||= isForeignTable(structure.relations.get(key));
     derived ||=
-      identity.schema !== temporarySchema &&
-      !structure.relations.has(key) &&
-      !externalTable(structure, key);
+      foreign ||
+      (identity.schema !== temporarySchema &&
+        !structure.relations.has(key) &&
+        !externalTable(structure, key));
     // Without `ONLY` the table is a `UNION ALL` of itself and its descendants, rows opaque
     // (ADR 0056 Decision 4.3); a partitioned table holds no row, its leaf partitions do.
     const tree = treeRelations(structure.relations, temporaries);
@@ -993,17 +1014,19 @@ const fromSources = (
   if (item) {
     visit(item);
   }
-  return { derived: derived || inherited, inherited, sources };
+  return { derived: derived || inherited, foreign, inherited, sources };
 };
 
 /** Whether a table reference reads descendants: it has some and is written without `ONLY`. */
 const descendsIn =
   ({ structure, temporaries }: Pick<ReplayState, "structure" | "temporaries">): Descends =>
   (reference) =>
-    treeDescendantKeys(
-      treeRelations(structure.relations, temporaries),
-      tableKey(identityOf(temporaries, reference)),
-    ).length > 0;
+    isForeignTable(structure.relations.get(tableKey(identityOf(temporaries, reference)))) ||
+    (reference.only !== true &&
+      treeDescendantKeys(
+        treeRelations(structure.relations, temporaries),
+        tableKey(identityOf(temporaries, reference)),
+      ).length > 0);
 
 /** The table at the statement as a scope; `undefined` for a view or an unknown relation. */
 const scopedTable = (
@@ -1152,7 +1175,8 @@ const insertedValue = (
     plainCore(query!) &&
     from?._tag === "TableReference" &&
     !grouped(core!) &&
-    !fromSources(from, state).inherited
+    !fromSources(from, state).inherited &&
+    !fromSources(from, state).foreign
       ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias, from.columnAliases)
       : undefined;
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(from)));
