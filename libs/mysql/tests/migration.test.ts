@@ -88,6 +88,8 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "UnsupportedLanguage",
   "UnsupportedOperator",
   "UnsupportedOperatorFamily",
+  "UnsupportedPublication",
+  "UnsupportedSubscription",
   "UnsupportedTextSearch",
   "UnsupportedRule",
   "UnsupportedExtension",

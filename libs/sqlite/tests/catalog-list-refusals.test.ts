@@ -40,6 +40,22 @@ test("SQLite refuses a transform by type and language", () => {
   );
 });
 
+test("SQLite refuses a publication by name", () => {
+  refuses(
+    { publications: [{ definition: {}, name: "pub" }], tables: [] },
+    "Publication pub cannot be written: the SQLite subset has no publications yet; remove it",
+    "UnsupportedPublication",
+  );
+});
+
+test("SQLite refuses a subscription by name", () => {
+  refuses(
+    { subscriptions: [{ definition: {}, name: "sub" }], tables: [] },
+    "Subscription sub cannot be written: the SQLite subset has no subscriptions yet; remove it",
+    "UnsupportedSubscription",
+  );
+});
+
 test("SQLite refuses an access method by name", () => {
   refuses(
     { accessMethods: [{ definition: {}, kind: "table", name: "columnar" }], tables: [] },

@@ -916,6 +916,12 @@ export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
     ...list(model.accessMethods).flatMap((item) =>
       commentStatements(item.comment, () => ({ kind: "ACCESS METHOD", name: item.name })),
     ),
+    ...list(model.publications).flatMap((item) =>
+      commentStatements(item.comment, () => ({ kind: "PUBLICATION", name: item.name })),
+    ),
+    ...list(model.subscriptions).flatMap((item) =>
+      commentStatements(item.comment, () => ({ kind: "SUBSCRIPTION", name: item.name })),
+    ),
     ...list(model.conversions).flatMap((item) =>
       commentStatements(item.comment, () => ({
         kind: "CONVERSION",

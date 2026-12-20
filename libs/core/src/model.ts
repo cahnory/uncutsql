@@ -337,6 +337,30 @@ export type DatabaseForeignData =
       readonly server: string;
     };
 
+/** A publication (PostgreSQL). Names are unique per database. */
+export interface DatabasePublication {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized tables, schemas, row filters, column lists, parameters and owner. Core
+   * compares it with `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly name: string;
+}
+
+/** A subscription (PostgreSQL). Names are unique per database. */
+export interface DatabaseSubscription {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized connection, publications, parameters and owner. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly name: string;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -489,11 +513,15 @@ export interface DatabaseSchema {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly publications?: readonly DatabasePublication[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly rules?: readonly DatabaseRule[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly sequences?: readonly DatabaseSequence[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly statistics?: readonly DatabaseStatistics[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly subscriptions?: readonly DatabaseSubscription[];
   readonly tables: readonly DatabaseTable[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly textSearch?: readonly DatabaseTextSearchObject[];
@@ -709,6 +737,24 @@ export const accessMethodObjects = (
   ).values(),
 ];
 
+/** The publications of the models, each listed once by its name. */
+export const publicationObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabasePublication[] => [
+  ...new Map(
+    databases.flatMap((database) => database.publications ?? []).map((item) => [item.name, item]),
+  ).values(),
+];
+
+/** The subscriptions of the models, each listed once by its name. */
+export const subscriptionObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseSubscription[] => [
+  ...new Map(
+    databases.flatMap((database) => database.subscriptions ?? []).map((item) => [item.name, item]),
+  ).values(),
+];
+
 /** The conversions of the models, each listed once by its key. */
 export const conversionObjects = (
   ...databases: readonly DatabaseSchema[]
@@ -840,7 +886,10 @@ export type CommentTarget =
     }
   | { readonly kind: "trigger"; readonly name: string; readonly target: TableIdentity }
   | { readonly kind: "eventTrigger"; readonly name: string }
-  | { readonly kind: "accessMethod" | "language"; readonly name: string }
+  | {
+      readonly kind: "accessMethod" | "language" | "publication" | "subscription";
+      readonly name: string;
+    }
   | { readonly kind: "transform"; readonly language: string; readonly type: SchemaValue }
   | { readonly identity: TableIdentity; readonly kind: "conversion" }
   /** `left` is absent for a prefix operator. */
@@ -910,6 +959,10 @@ const commentObject = (target: CommentTarget): CommentObject => {
       return on({ name: target.name }, `access method ${target.name}`);
     case "language":
       return on({ name: target.name }, `language ${target.name}`);
+    case "publication":
+      return on({ name: target.name }, `publication ${target.name}`);
+    case "subscription":
+      return on({ name: target.name }, `subscription ${target.name}`);
     case "transform":
       return on(
         { name: target.language },
@@ -1013,6 +1066,12 @@ const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarg
   }
   for (const item of database.accessMethods ?? []) {
     add(item, () => ({ kind: "accessMethod", name: item.name }));
+  }
+  for (const item of database.publications ?? []) {
+    add(item, () => ({ kind: "publication", name: item.name }));
+  }
+  for (const item of database.subscriptions ?? []) {
+    add(item, () => ({ kind: "subscription", name: item.name }));
   }
   for (const item of database.conversions ?? []) {
     add(item, () => ({ identity: item.identity, kind: "conversion" }));

@@ -19,8 +19,10 @@ import {
   operatorLabel,
   operatorObjects,
   policyObjects,
+  publicationObjects,
   ruleObjects,
   statisticsObjects,
+  subscriptionObjects,
   tableKey,
   textSearchLabel,
   textSearchObjects,
@@ -472,6 +474,16 @@ export const lowerMigration = (
       ...accessMethodObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedAccessMethod",
         message: `Access method ${item.name} cannot be written: the DuckDB subset has no access methods yet; remove the access method`,
+        table: { name: item.name },
+      })),
+      ...publicationObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedPublication",
+        message: `Publication ${item.name} cannot be written: the DuckDB subset has no publications yet; remove it`,
+        table: { name: item.name },
+      })),
+      ...subscriptionObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedSubscription",
+        message: `Subscription ${item.name} cannot be written: the DuckDB subset has no subscriptions yet; remove it`,
         table: { name: item.name },
       })),
       ...conversionObjects(before, after).map((item): MigrationDiagnostic => ({

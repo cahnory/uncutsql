@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done    |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done    |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done        |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done        |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | 🔄 In progress |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -94,6 +94,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class C1,C2,C3,C4,C5,C6,C7 done
+    class C8 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -220,6 +221,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Design:** ADR 0073 Decisions 9 and 10; ADR 0056 Decisions 4 and 5; ADR 0053 Decision 6.
 
 ### PGC-08 — Publications and subscriptions
+
+**Status (2026-12-20):** PGC-08-1 adds the core lists `publications` and `subscriptions` (`libs/core/DEVELOPMENT.md`, "Publications and subscriptions"); SQLite, MySQL, MariaDB and DuckDB refuse them; PostgreSQL writes their comments but does not create them yet.
 
 - [ ] `CREATE PUBLICATION` with `FOR ALL TABLES`, tables (`ONLY`, `*`, column lists, row filters), `TABLES IN SCHEMA` (`CURRENT_SCHEMA`), `WITH (…)`; `ALTER PUBLICATION` (`ADD`, `SET`, `DROP`, `SET (…)`, `OWNER TO`, `RENAME TO`); `DROP PUBLICATION` with lists and options; the checks of Decision 11.2 (the relation-kind refusal and the deduplication) and the dependencies of Decision 11.3.
 - [ ] Data statements: `UPDATE`, `DELETE`, `MERGE` and `INSERT … ON CONFLICT DO UPDATE` on a published table without a usable replica identity are refused at the statement (Decision 11.4).

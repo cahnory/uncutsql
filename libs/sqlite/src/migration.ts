@@ -21,8 +21,10 @@ import {
   operatorObjects,
   pairedColumns,
   policyObjects,
+  publicationObjects,
   ruleObjects,
   statisticsObjects,
+  subscriptionObjects,
   textSearchLabel,
   textSearchObjects,
   transformObjects,
@@ -124,6 +126,8 @@ export interface MigrationDiagnostic {
     | "UnsupportedTransform"
     | "UnsupportedAccessMethod"
     | "UnsupportedConversion"
+    | "UnsupportedPublication"
+    | "UnsupportedSubscription"
     | "UnsupportedOperator"
     | "UnsupportedCast"
     | "UnsupportedOperatorFamily"
@@ -567,6 +571,16 @@ const lowerMigrationOf = (
       ...accessMethodObjects(previous, next).map((item) => ({
         code: "UnsupportedAccessMethod" as const,
         message: `Access method ${item.name} cannot be written: the SQLite subset has no access methods yet; remove the access method`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...publicationObjects(previous, next).map((item) => ({
+        code: "UnsupportedPublication" as const,
+        message: `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...subscriptionObjects(previous, next).map((item) => ({
+        code: "UnsupportedSubscription" as const,
+        message: `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
         table: { name: item.name, schema: "main" },
       })),
       ...conversionObjects(previous, next).map((item) => ({
@@ -1133,6 +1147,10 @@ const lowerMigrationOf = (
         procedure._tag === "AlterPolicy" ||
         "statistics" in procedure ||
         procedure._tag === "AlterStatistics" ||
+        "publication" in procedure ||
+        procedure._tag === "AlterPublication" ||
+        "subscription" in procedure ||
+        procedure._tag === "AlterSubscription" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

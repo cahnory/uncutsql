@@ -269,7 +269,8 @@ const eventTrigger = (value: unknown, path: string): Check =>
     yield* semanticValue(item.definition, `${path}.definition`);
   });
 
-const language = (value: unknown, path: string): Check =>
+/** A named object whose definition is properties: languages, publications and subscriptions. */
+const namedProperties = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
     yield* fields(item, ["name", "definition", "comment"], path);
@@ -466,7 +467,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "conversions",
         "rules",
         "policies",
+        "publications",
         "statistics",
+        "subscriptions",
         "enums",
         "types",
         "domains",
@@ -495,13 +498,19 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
       yield* array(database.operatorFamilies, "$database.operatorFamilies", operatorFamily);
     }
     if (Object.hasOwn(database, "languages")) {
-      yield* array(database.languages, "$database.languages", language);
+      yield* array(database.languages, "$database.languages", namedProperties);
     }
     if (Object.hasOwn(database, "transforms")) {
       yield* array(database.transforms, "$database.transforms", transform);
     }
     if (Object.hasOwn(database, "accessMethods")) {
       yield* array(database.accessMethods, "$database.accessMethods", accessMethod);
+    }
+    if (Object.hasOwn(database, "publications")) {
+      yield* array(database.publications, "$database.publications", namedProperties);
+    }
+    if (Object.hasOwn(database, "subscriptions")) {
+      yield* array(database.subscriptions, "$database.subscriptions", namedProperties);
     }
     if (Object.hasOwn(database, "conversions")) {
       yield* array(database.conversions, "$database.conversions", databaseConversion);

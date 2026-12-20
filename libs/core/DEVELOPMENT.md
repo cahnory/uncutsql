@@ -340,6 +340,25 @@ server of a user mapping; `foreignDataLabel` is `foreign-data wrapper <name>`, `
   (`UnsupportedForeignData`, `<label> cannot be written: the <dialect> subset has no foreign data
   yet; remove it`).
 
+### Publications and subscriptions
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.publications` holds `DatabasePublication { name, definition, comment? }` and
+`DatabaseSchema.subscriptions` holds `DatabaseSubscription { name, definition, comment? }`. Both are
+keyed by name per database; absent and `[]` are the same value.
+
+- `validateDatabase`: `DuplicatePublication` (`publication "<name>" already exists`) and
+  `DuplicateSubscription` (`subscription "<name>" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `PublicationAdded`, `PublicationRemoved`,
+  `PublicationChanged` and the three `Subscription…` entries. Comments: `CommentTarget`
+  `{ kind: "publication" | "subscription", name }`, labelled `publication <name>` and
+  `subscription <name>`.
+- Procedures: `CreatePublication`, `DropPublication` and `AlterPublication`, and the same for
+  subscriptions; `planDownMigration` swaps them. `publicationObjects(...models)` and
+  `subscriptionObjects(...models)` list them once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the lists in `fromDatabaseSchema` and in lowering
+  (`UnsupportedPublication`, `UnsupportedSubscription`).
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

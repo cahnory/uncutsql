@@ -28,10 +28,12 @@ import type {
   DatabaseOperatorClass,
   DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
   DatabaseTextSearchObject,
   DatabaseTransform,
@@ -172,6 +174,24 @@ export type MigrationProcedure =
       readonly _tag: "AlterForeignData";
       readonly after: DatabaseForeignData;
       readonly before: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "CreatePublication" | "DropPublication";
+      readonly publication: DatabasePublication;
+    }
+  | {
+      readonly _tag: "AlterPublication";
+      readonly after: DatabasePublication;
+      readonly before: DatabasePublication;
+    }
+  | {
+      readonly _tag: "CreateSubscription" | "DropSubscription";
+      readonly subscription: DatabaseSubscription;
+    }
+  | {
+      readonly _tag: "AlterSubscription";
+      readonly after: DatabaseSubscription;
+      readonly before: DatabaseSubscription;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -371,6 +391,22 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "CastChanged":
         return { _tag: "AlterCast", after: change.after, before: change.before };
+      case "PublicationAdded":
+      case "PublicationRemoved":
+        return {
+          _tag: change._tag === "PublicationAdded" ? "CreatePublication" : "DropPublication",
+          publication: change.publication,
+        };
+      case "PublicationChanged":
+        return { _tag: "AlterPublication", after: change.after, before: change.before };
+      case "SubscriptionAdded":
+      case "SubscriptionRemoved":
+        return {
+          _tag: change._tag === "SubscriptionAdded" ? "CreateSubscription" : "DropSubscription",
+          subscription: change.subscription,
+        };
+      case "SubscriptionChanged":
+        return { _tag: "AlterSubscription", after: change.after, before: change.before };
       case "OperatorFamilyAdded":
       case "OperatorFamilyRemoved":
         return {
@@ -765,6 +801,26 @@ export const planDownMigration = (
         });
         break;
       case "AlterCast":
+        procedures.push(swap(step));
+        break;
+      case "CreatePublication":
+      case "DropPublication":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreatePublication" ? "DropPublication" : "CreatePublication",
+        });
+        break;
+      case "AlterPublication":
+        procedures.push(swap(step));
+        break;
+      case "CreateSubscription":
+      case "DropSubscription":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateSubscription" ? "DropSubscription" : "CreateSubscription",
+        });
+        break;
+      case "AlterSubscription":
         procedures.push(swap(step));
         break;
       case "CreateOperatorFamily":

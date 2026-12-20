@@ -1049,6 +1049,27 @@ const fromSchema = (
           .join("; "),
       );
     }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (model.publications?.length) {
+      return yield* refuse(
+        model.publications
+          .map(
+            (item) =>
+              `Publication ${item.name} cannot be written: the ${rules.subsetName} subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    if (model.subscriptions?.length) {
+      return yield* refuse(
+        model.subscriptions
+          .map(
+            (item) =>
+              `Subscription ${item.name} cannot be written: the ${rules.subsetName} subset has no subscriptions yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
     // ADR 0073 Decision 2.1: operators and casts are refused by name.
     if (model.operators?.length) {
       return yield* refuse(

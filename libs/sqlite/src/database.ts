@@ -2404,6 +2404,31 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (database.publications?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.publications
+            .map(
+              (item) =>
+                `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.subscriptions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.subscriptions
+            .map(
+              (item) =>
+                `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0073 Decision 2.1: operators and casts are refused by name.
     if (database.operators?.length) {
       return yield* Effect.fail(

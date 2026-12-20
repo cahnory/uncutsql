@@ -104,6 +104,9 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("language", target.name);
       case "accessMethod":
         return slot("accessMethod", target.name);
+      case "publication":
+      case "subscription":
+        return slot(target.kind, target.name);
       case "transform":
         return slot("transform", JSON.stringify(target.type), target.language);
       case "conversion":
@@ -659,6 +662,18 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
   for (const item of after.accessMethods ?? []) {
     write(slot("accessMethod", item.name), item.comment, () => ({
       kind: "ACCESS METHOD",
+      name: item.name,
+    }));
+  }
+  for (const item of after.publications ?? []) {
+    write(slot("publication", item.name), item.comment, () => ({
+      kind: "PUBLICATION",
+      name: item.name,
+    }));
+  }
+  for (const item of after.subscriptions ?? []) {
+    write(slot("subscription", item.name), item.comment, () => ({
+      kind: "SUBSCRIPTION",
       name: item.name,
     }));
   }
