@@ -105,6 +105,40 @@ const deriveTableKeys = (table: DatabaseTable): TableKeys => {
   return { columns, keys, table };
 };
 
+/**
+ * The keys of an external table as a foreign-key parent (MYF-03 S2b, ADR 0065 Decision 10.4
+ * Option A): its declared column keys, and one candidate per `PrimaryKey`/`Unique` constraint
+ * whose `properties.columns` are declared column keys. The declaration's keys are full-column and
+ * ordered by construction, so a candidate never has a prefix part; a key naming an undeclared (or
+ * ambiguous) column is dropped, as in `deriveTableKeys`. External tables get no resolution entry
+ * of their own: they only serve as parents.
+ */
+const deriveExternalTableKeys = (table: DatabaseTable): TableKeys => {
+  const columns = new Map<string, boolean>();
+  for (const column of list(table.columns)) {
+    columns.set(column.key, !columns.has(column.key));
+  }
+  const keys: KeyCandidate[] = [];
+  for (const constraint of list(table.constraints)) {
+    if (
+      (constraint?.kind === "PrimaryKey" || constraint?.kind === "Unique") &&
+      isRecord(constraint.properties)
+    ) {
+      const declared = names(constraint.properties["columns"]);
+      if (declared !== undefined && declared.every((column) => columns.get(column) === true)) {
+        keys.push({
+          key: {
+            columns: declared,
+            kind: constraint.kind === "PrimaryKey" ? "primary" : "unique",
+          },
+          prefix: false,
+        });
+      }
+    }
+  }
+  return { columns, keys, table };
+};
+
 interface TargetProblem {
   readonly code: "ambiguous-target" | "arity-mismatch" | "ineligible-target" | "missing-target";
   readonly message: string;
@@ -153,11 +187,16 @@ const resolveTargetColumns = (
       };
 };
 
-/** The keys of every table and its foreign keys, resolved against `{ name, schema? }` targets. */
+/**
+ * The keys of every table and its foreign keys, resolved against `{ name, schema? }` targets:
+ * managed tables and the external tables of the model, which serve as parents only and get no
+ * entry of their own (MYF-03 S2b).
+ */
 export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution => {
   const tables = list(schema.tables).map(deriveTableKeys);
+  const externals = list(schema.externals?.tables).map(deriveExternalTableKeys);
   const parents = new Map<string, TableKeys | null>();
-  for (const table of tables) {
+  for (const table of [...tables, ...externals]) {
     const key = tableKey(table.table.identity);
     parents.set(key, parents.has(key) ? null : table);
   }

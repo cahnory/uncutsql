@@ -1,0 +1,1060 @@
+// The reference resolution of authored external tables (MYF-03 S2b, ADR 0065 Decision 10.4 Option
+// A): a declaration the walk has reached is visible to foreign keys and view FROM clauses, in
+// source order, and a foreign key's parent match uses the declaration's Option A
+// `properties.columns` keys exactly — ordered column keys and arity, no permutation, leading
+// subset, prefix, functional part, nonunique key or implicit primary-key resolution. Managed
+// statements still never mutate an external table, and externals stay out of the semantic
+// relations. Seeds, the canonical writer, onExternalUse and the driver check are later slices.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Result } from "effect";
+
+import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
+
+import { dialect, mysqlModel, resolveSemanticSchema } from "../src/index.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
+const parse = (text: string) => run(dialect.parse(text));
+
+const modelOf = (text: string): DatabaseSchema => run(dialect.toDatabaseSchema(parse(text)));
+
+/** The diagnostics of one document, or of combined documents, that the model rejects. */
+const diagnosticsOf = (...documents: readonly string[]) => {
+  const parts = documents.map(parse);
+  const ast = parts.length === 1 ? parts[0]! : dialect.combineSchemas!(parts);
+  const result = run(Effect.result(dialect.toDatabaseSchema(ast)));
+  assert.ok(Result.isFailure(result), `${documents.join(" | ")} is accepted`);
+  return (result.failure as SchemaDiffError).diagnostics;
+};
+
+const codes = (text: string) => diagnosticsOf(text).map((item) => item.code);
+
+/** The single foreign key of the named table of a model. */
+const foreignKeyOf = (model: DatabaseSchema, name: string) => {
+  const table = model.tables.find((item) => item.name === name);
+  assert.ok(table, name);
+  const foreignKeys = table.constraints.filter((item) => item.kind === "ForeignKey");
+  assert.equal(foreignKeys.length, 1);
+  return foreignKeys[0]!;
+};
+
+test("a CREATE TABLE foreign key resolves against a visible external parent's exact key", () => {
+  // Cross-database: the child is in the connection database, the parent in an undeclared one.
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+  `);
+  assert.deepEqual(
+    model.tables.map((table) => table.identity),
+    [{ name: "c" }],
+  );
+  assert.deepEqual(
+    model.externals?.tables?.map((table) => table.identity),
+    [{ name: "p", schema: "ext" }],
+  );
+  assert.deepEqual(foreignKeyOf(model, "c").properties, {
+    columns: ["x"],
+    database: "ext",
+    referencedColumns: ["id"],
+    table: "p",
+  });
+  // An exact composite primary key, and an exact composite UNIQUE key.
+  for (const declaration of [
+    "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b))",
+    "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, UNIQUE (a, b))",
+  ]) {
+    const composite = modelOf(`${declaration};
+      CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES ext.p (a, b));`);
+    assert.deepEqual(foreignKeyOf(composite, "c").properties["referencedColumns"], ["a", "b"]);
+  }
+});
+
+test("the Option A key match refuses wrong order, leading subset, arity, nonunique and missing columns", () => {
+  const parent = "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b))";
+  // Wrong order: a permutation of the key is not the key.
+  assert.deepEqual(
+    diagnosticsOf(`${parent};
+      CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES ext.p (b, a))`).map(
+      ({ code, message, statement, table }) => ({ code, message, statement, table }),
+    ),
+    [
+      {
+        code: "MissingReferencedKey",
+        message: "A foreign key of c: table ext.p has no primary key or unique index on (b, a)",
+        statement: 1,
+        table: { name: "c" },
+      },
+    ],
+  );
+  // Leading subset: fewer columns than the key, in order, is not the key either.
+  assert.deepEqual(
+    codes(`${parent}; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (a))`),
+    ["MissingReferencedKey"],
+  );
+  // Arity: the child and reference column counts differ.
+  assert.deepEqual(
+    diagnosticsOf(`${parent};
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (a, b))`).map(
+      ({ code, message, statement }) => ({ code, message, statement }),
+    ),
+    [
+      {
+        code: "IncompatibleChange",
+        message: "A foreign key of c: the foreign key and its reference differ in column count",
+        statement: 1,
+      },
+    ],
+  );
+  // Nonunique: the referenced columns carry no primary or unique key.
+  assert.deepEqual(
+    codes(
+      "DECLARE EXTERNAL TABLE ext.p (a INT, b INT); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (a))",
+    ),
+    ["MissingReferencedKey"],
+  );
+  // Missing column: the parent does not declare a referenced column.
+  assert.deepEqual(
+    diagnosticsOf(
+      "DECLARE EXTERNAL TABLE ext.p (a INT PRIMARY KEY); CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (z))",
+    ).map(({ code, column, message, missing, statement }) => ({
+      code,
+      column,
+      message,
+      missing,
+      statement,
+    })),
+    [
+      {
+        code: "UndeclaredColumn",
+        column: "z",
+        message: "A foreign key of c: z is not a column of ext.p",
+        missing: { column: "z", table: { name: "p", schema: "ext" } },
+        statement: 1,
+      },
+    ],
+  );
+});
+
+test("a forward reference to a later external fails at the referencing statement", () => {
+  // CREATE TABLE: unlike the managed missing-parent leniency, a later external declaration is
+  // named by the diagnostic, located at the referencing statement.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id)); DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)",
+    ).map(({ code, message, statement, table }) => ({ code, message, statement, table })),
+    [
+      {
+        code: "UndeclaredTable",
+        message:
+          "A foreign key of c refers to table ext.p, which no earlier CREATE TABLE or DECLARE EXTERNAL TABLE declares",
+        statement: 0,
+        table: { name: "c" },
+      },
+    ],
+  );
+  // ALTER TABLE: the existing missing-parent diagnostic covers a later external.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE TABLE c (x INT); ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.p (id); DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)",
+    ).map(({ code, message, missing, statement }) => ({ code, message, missing, statement })),
+    [
+      {
+        code: "UndeclaredTable",
+        message:
+          "ALTER TABLE c ADD FOREIGN KEY: table ext.p is not declared by an earlier statement",
+        missing: { table: { name: "p", schema: "ext" } },
+        statement: 1,
+      },
+    ],
+  );
+  // A view FROM clause fails too, through the existing qualifier diagnostic.
+  assert.deepEqual(
+    codes(
+      "CREATE VIEW v AS SELECT id FROM ext.p; DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)",
+    ),
+    ["UndeclaredNamespace"],
+  );
+  // Across combined documents, located in the referencing document.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id))",
+      "DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)",
+    ).map(({ code, document, statement }) => ({ code, document, statement })),
+    [{ code: "UndeclaredTable", document: 0, statement: 0 }],
+  );
+  // The reverse document order resolves.
+  const parts = [
+    parse("DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)"),
+    parse("CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id))"),
+  ];
+  const result = run(Effect.result(dialect.toDatabaseSchema(dialect.combineSchemas!(parts))));
+  assert.ok(Result.isSuccess(result), "the external document first is accepted");
+});
+
+test("a forward case-variant reference to a later external is a located CaseMismatch", () => {
+  // CREATE TABLE, table-name spelling: a later external declaration case-matching the target is
+  // reported at the referencing statement, not silently lenient.
+  const created = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id));
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    created.map(({ code, statement }) => [code, statement]),
+    [
+      ["CaseMismatch", 1],
+      ["ExternalInManagedNamespace", 2],
+    ],
+  );
+  assert.equal(
+    created[0]!.message,
+    "A foreign key of ext.c refers to table ext.P, declared as p: the spellings differ only by case",
+  );
+  // CREATE TABLE, database spelling.
+  const database = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES EXT.p (id));
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.equal(database[0]!.code, "CaseMismatch");
+  assert.equal(
+    database[0]!.message,
+    "A foreign key of ext.c refers to database EXT, declared as ext: the spellings differ only by case",
+  );
+  assert.equal(database[0]!.statement, 1);
+  // A view FROM clause.
+  const view = diagnosticsOf(`
+    CREATE VIEW v AS SELECT id FROM ext.P;
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    view.map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "CaseMismatch",
+        message: "View v reads ext.P, declared as p: the spellings differ only by case",
+        statement: 0,
+      },
+    ],
+  );
+  // An ALTER TABLE foreign key.
+  const altered = diagnosticsOf(`
+    CREATE TABLE c (x INT);
+    ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.P (id);
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    altered.map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "ALTER TABLE c ADD FOREIGN KEY: table ext.P is declared as ext.p: the spellings differ only by case",
+        statement: 1,
+      },
+    ],
+  );
+  // Across combined documents, the diagnostic keeps its document and statement origin.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id))",
+      "DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)",
+    ).map(({ code, document, statement }) => [code, document, statement]),
+    [["CaseMismatch", 0, 0]],
+  );
+  // A forward exact-key reference keeps its existing diagnostics: UndeclaredTable in CREATE TABLE.
+  assert.deepEqual(
+    codes(`
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `),
+    ["UndeclaredTable"],
+  );
+});
+
+test("a self-reference follows the same external resolution path as other references", () => {
+  // Forward exact-self: a later external declaration of the child's own key is a forward reference
+  // and fails at the CREATE TABLE, not only at the later declaration.
+  const forward = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (id));
+    DECLARE EXTERNAL TABLE ext.c (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    forward.map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredTable", 1],
+      ["ExternalInManagedNamespace", 2],
+    ],
+  );
+  assert.equal(
+    forward[0]!.message,
+    "A foreign key of ext.c refers to table ext.c, which no earlier CREATE TABLE or DECLARE EXTERNAL TABLE declares",
+  );
+  // Reached exact-self: the reached external of the child's key runs key validation.
+  const reached = diagnosticsOf(`
+    CREATE DATABASE ext;
+    DECLARE EXTERNAL TABLE ext.c (a INT PRIMARY KEY);
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (z));
+  `);
+  assert.deepEqual(
+    reached.map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 1],
+      ["UndeclaredColumn", 2],
+    ],
+  );
+  assert.deepEqual(reached[1]!.missing, { column: "z", table: { name: "c", schema: "ext" } });
+  assert.equal(reached[1]!.message, "A foreign key of ext.c: z is not a column of ext.c");
+  // A reached exact-self whose column exists but carries no key fails the key match.
+  const noKey = diagnosticsOf(`
+    CREATE DATABASE ext;
+    DECLARE EXTERNAL TABLE ext.c (a INT PRIMARY KEY, b INT);
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (b));
+  `);
+  assert.equal(noKey[1]!.code, "MissingReferencedKey");
+  assert.equal(noKey[1]!.statement, 2);
+  // A reached exact-self whose key matches validates cleanly.
+  assert.deepEqual(
+    codes(`
+      CREATE DATABASE ext;
+      DECLARE EXTERNAL TABLE ext.c (x INT PRIMARY KEY);
+      CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (x));
+    `),
+    ["ExternalInManagedNamespace"],
+  );
+  // Combined documents keep their origins in both directions.
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE DATABASE ext; CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (id))",
+      "DECLARE EXTERNAL TABLE ext.c (id INT PRIMARY KEY)",
+    ).map(({ code, document, statement }) => [code, document, statement]),
+    [
+      ["UndeclaredTable", 0, 1],
+      ["ExternalInManagedNamespace", 1, 0],
+    ],
+  );
+  assert.deepEqual(
+    diagnosticsOf(
+      "CREATE DATABASE ext; DECLARE EXTERNAL TABLE ext.c (a INT PRIMARY KEY)",
+      "CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.c (z))",
+    ).map(({ code, document, statement }) => [code, document, statement]),
+    [
+      ["ExternalInManagedNamespace", 0, 1],
+      ["UndeclaredColumn", 1, 0],
+    ],
+  );
+  // Genuine managed self-references, with no external declaration case-matching, are preserved:
+  // unqualified and qualified stay silent through the base path's own self-check.
+  modelOf("CREATE TABLE c (x INT PRIMARY KEY, y INT, FOREIGN KEY (y) REFERENCES c (x))");
+  modelOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.c (x INT PRIMARY KEY, y INT, FOREIGN KEY (y) REFERENCES ext.c (x));
+  `);
+  // A case-variant self-reference keeps the base path's own CaseMismatch.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE TABLE ext.c (x INT PRIMARY KEY, y INT, FOREIGN KEY (y) REFERENCES ext.C (x));
+    `).map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A foreign key of ext.c refers to table ext.C, declared as c: the spellings differ only by case",
+        statement: 1,
+      },
+    ],
+  );
+});
+
+test("a case-variant reference to a reached external is a located CaseMismatch, not a missing object", () => {
+  const declaration = "DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)";
+  // The table-name spelling, in a CREATE TABLE foreign key.
+  assert.deepEqual(
+    diagnosticsOf(`${declaration};
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id))`).map(
+      ({ code, message, statement, table }) => ({ code, message, statement, table }),
+    ),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A foreign key of c refers to table ext.P, declared as p: the spellings differ only by case",
+        statement: 1,
+        table: { name: "c" },
+      },
+    ],
+  );
+  // The database spelling, in a CREATE TABLE foreign key.
+  assert.deepEqual(
+    diagnosticsOf(`${declaration};
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES EXT.p (id))`).map(
+      ({ code, message, statement }) => ({ code, message, statement }),
+    ),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A foreign key of c refers to database EXT, declared as ext: the spellings differ only by case",
+        statement: 1,
+      },
+    ],
+  );
+  // Both spellings in a view FROM clause.
+  assert.deepEqual(
+    diagnosticsOf(`${declaration}; CREATE VIEW v AS SELECT id FROM ext.P`).map(
+      ({ code, message, statement }) => ({ code, message, statement }),
+    ),
+    [
+      {
+        code: "CaseMismatch",
+        message: "View v reads ext.P, declared as p: the spellings differ only by case",
+        statement: 1,
+      },
+    ],
+  );
+  assert.deepEqual(
+    diagnosticsOf(`${declaration}; CREATE VIEW v AS SELECT id FROM EXT.p`).map(
+      ({ code, message, statement }) => ({ code, message, statement }),
+    ),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A FROM table of view v refers to database EXT, declared as ext: the spellings differ only by case",
+        statement: 1,
+      },
+    ],
+  );
+  // Both spellings in an ALTER TABLE foreign key.
+  for (const [reference, message] of [
+    [
+      "ext.P",
+      "ALTER TABLE c ADD FOREIGN KEY: table ext.P is declared as ext.p: the spellings differ only by case",
+    ],
+    [
+      "EXT.p",
+      "ALTER TABLE c ADD FOREIGN KEY: table EXT.p is declared as ext.p: the spellings differ only by case",
+    ],
+  ] as const) {
+    assert.deepEqual(
+      diagnosticsOf(`${declaration};
+        CREATE TABLE c (x INT);
+        ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ${reference} (id)`).map(
+        ({ code, message: text, statement }) => ({ code, message: text, statement }),
+      ),
+      [{ code: "CaseMismatch", message, statement: 2 }],
+      reference,
+    );
+  }
+  // A refused declaration in a managed database is still reached: the reference that previously
+  // fell through silently is a CaseMismatch at the referencing statement.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id));
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 1],
+      ["CaseMismatch", 2],
+    ],
+  );
+  // Across combined documents, the diagnostic keeps its document and statement origin.
+  assert.deepEqual(
+    diagnosticsOf(declaration, "CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id))").map(
+      ({ code, document, statement }) => [code, document, statement],
+    ),
+    [["CaseMismatch", 1, 0]],
+  );
+  // Exact-key resolution and folded column keys are unaffected: an uppercase column reference
+  // still resolves against the folded key.
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (ID INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (ID));
+  `);
+  assert.deepEqual(foreignKeyOf(model, "c").properties["referencedColumns"], ["id"]);
+});
+
+test("the managed CREATE TABLE leniency is preserved for targets no external declaration names", () => {
+  // A missing managed parent stays silent, and so does a parent declared later.
+  const missing = modelOf("CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (id))");
+  assert.deepEqual(foreignKeyOf(missing, "c").properties, {
+    columns: ["x"],
+    referencedColumns: ["id"],
+    table: "p",
+  });
+  const forward = modelOf(`
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (id));
+    CREATE TABLE p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    forward.tables.map((table) => table.name),
+    ["c", "p"],
+  );
+  // A qualified target in an undeclared database keeps its existing qualifier diagnostic, with no
+  // external declaration anywhere.
+  assert.deepEqual(codes("CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id))"), [
+    "UndeclaredNamespace",
+  ]);
+});
+
+test("a later managed declaration of the same key keeps the base behavior over a later external", () => {
+  // The mixed later-managed/later-external case: the forward-reference diagnostic yields to the
+  // managed declaration, so the base behavior is preserved.
+  // Same-database child: the base is silent, and the later external adds only its own scope
+  // diagnostic.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES p (id));
+      CREATE TABLE ext.p (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [["ExternalInManagedNamespace", 3]],
+  );
+  // Cross-database child: the base qualifier diagnostic is preserved, not replaced by the
+  // forward-reference diagnostic.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+      CREATE TABLE ext.p (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [["UndeclaredNamespace", 0]],
+  );
+  // Without the managed declaration, the later external is still a forward reference.
+  assert.deepEqual(
+    codes(`
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `),
+    ["UndeclaredTable"],
+  );
+});
+
+test("only a later managed declaration keeps the leniency over a forward external", () => {
+  // An earlier managed declaration that a DROP removed does not suppress the forward external:
+  // the reference fails at its own statement.
+  const dropped = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.p (id INT PRIMARY KEY);
+    DROP TABLE ext.p;
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    dropped.map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredTable", 3],
+      ["ExternalInManagedNamespace", 4],
+    ],
+  );
+  assert.equal(
+    dropped[0]!.message,
+    "A foreign key of ext.c refers to table ext.p, which no earlier CREATE TABLE or DECLARE EXTERNAL TABLE declares",
+  );
+  // A RENAME away is analogous.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE TABLE ext.p (id INT PRIMARY KEY);
+      RENAME TABLE ext.p TO ext.q;
+      CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredTable", 3],
+      ["ExternalInManagedNamespace", 4],
+    ],
+  );
+  // A later managed declaration case-matching the target keeps the base leniency, even when the
+  // later external matches the target's exact key.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id));
+      CREATE TABLE ext.p (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 3],
+      ["CaseCollision", 3],
+    ],
+  );
+});
+
+test("an ALTER TABLE foreign key on a managed child resolves an external parent by the same rules", () => {
+  // Exact composite primary and unique keys resolve.
+  for (const declaration of [
+    "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b))",
+    "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, UNIQUE (a, b))",
+  ]) {
+    const model = modelOf(`${declaration};
+      CREATE TABLE c (x INT, y INT);
+      ALTER TABLE c ADD FOREIGN KEY (x, y) REFERENCES ext.p (a, b);`);
+    assert.deepEqual(foreignKeyOf(model, "c").properties["referencedColumns"], ["a", "b"]);
+  }
+  const start =
+    "DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b)); CREATE TABLE c (x INT, y INT)";
+  for (const [actions, code, message] of [
+    [
+      "ADD FOREIGN KEY (x, y) REFERENCES ext.p (b, a)",
+      "MissingReferencedKey",
+      "ALTER TABLE c ADD FOREIGN KEY: table ext.p has no primary key or unique index on (b, a)",
+    ],
+    [
+      "ADD FOREIGN KEY (x) REFERENCES ext.p (a, b)",
+      "IncompatibleChange",
+      "ALTER TABLE c ADD FOREIGN KEY: the foreign key and its reference differ in column count",
+    ],
+    [
+      "ADD FOREIGN KEY (x, y) REFERENCES ext.p (a, z)",
+      "UndeclaredColumn",
+      "ALTER TABLE c ADD FOREIGN KEY: z is not a column of ext.p",
+    ],
+    [
+      "ADD FOREIGN KEY (x, y) REFERENCES ext.q (a, b)",
+      "UndeclaredTable",
+      "ALTER TABLE c ADD FOREIGN KEY: table ext.q is not declared by an earlier statement",
+    ],
+  ] as const) {
+    assert.deepEqual(
+      diagnosticsOf(`${start}; ALTER TABLE c ${actions}`).map(
+        ({ code: found, message: text, statement }) => ({ code: found, message: text, statement }),
+      ),
+      [{ code, message, statement: 2 }],
+      actions,
+    );
+  }
+});
+
+test("a reached managed view takes precedence over an external declaration of the same key", () => {
+  // ALTER TABLE: the base diagnostic for a view target is preserved when an external declaration
+  // of the view's key is inserted before the child, instead of the external resolving.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE VIEW ext.p AS SELECT 1 AS id;
+      CREATE TABLE c (x INT);
+      ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.p (id);
+    `).map(({ code, message, missing, statement }) => ({ code, message, missing, statement })),
+    [
+      {
+        code: "UndeclaredTable",
+        message:
+          "ALTER TABLE c ADD FOREIGN KEY: table ext.p is not declared by an earlier statement",
+        missing: { table: { name: "p", schema: "ext" } },
+        statement: 3,
+      },
+    ],
+  );
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE VIEW ext.p AS SELECT 1 AS id;
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT);
+      ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.p (id);
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 2],
+      ["UndeclaredTable", 4],
+    ],
+  );
+  // CREATE TABLE: likewise, the base diagnostic for a view target is preserved.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE VIEW ext.p AS SELECT 1 AS id;
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    `).map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A foreign key of c refers to table ext.p, declared as p: the spellings differ only by case",
+        statement: 2,
+      },
+    ],
+  );
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE DATABASE ext;
+      CREATE VIEW ext.p AS SELECT 1 AS id;
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 2],
+      ["CaseMismatch", 3],
+    ],
+  );
+});
+
+test("a reached managed relation or view case-matching the target keeps the base diagnostic", () => {
+  // CREATE TABLE: the base CaseMismatch for a managed case-variant parent is preserved when an
+  // external declaration exact-matching the reference is inserted before the child.
+  const base = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+  `);
+  assert.deepEqual(
+    base.map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "CaseMismatch",
+        message:
+          "A foreign key of ext.c refers to table ext.p, declared as P: the spellings differ only by case",
+        statement: 2,
+      },
+    ],
+  );
+  const withExternal = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.P (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE TABLE ext.c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+  `);
+  assert.deepEqual(
+    withExternal.map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 2],
+      ["CaseCollision", 2],
+      ["CaseMismatch", 3],
+    ],
+  );
+  assert.equal(withExternal[2]!.message, base[0]!.message);
+  // ALTER TABLE: the base UndeclaredTable is preserved.
+  const alterBase = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);
+    ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.p (id);
+  `);
+  assert.deepEqual(
+    alterBase.map(({ code, message, statement }) => ({ code, message, statement })),
+    [
+      {
+        code: "UndeclaredTable",
+        message:
+          "ALTER TABLE c ADD FOREIGN KEY: table ext.p is not declared by an earlier statement",
+        statement: 3,
+      },
+    ],
+  );
+  const alterExternal = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.P (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);
+    ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.p (id);
+  `);
+  assert.deepEqual(
+    alterExternal.map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 2],
+      ["CaseCollision", 2],
+      ["UndeclaredTable", 4],
+    ],
+  );
+  assert.equal(alterExternal[2]!.message, alterBase[0]!.message);
+  // A view FROM clause: the base CaseMismatch is preserved.
+  const viewExternal = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.P (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.p;
+  `);
+  assert.deepEqual(
+    viewExternal.map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 2],
+      ["CaseCollision", 2],
+      ["CaseMismatch", 3],
+    ],
+  );
+  assert.equal(
+    viewExternal[2]!.message,
+    "View v reads ext.p, declared as P: the spellings differ only by case",
+  );
+  // The database spelling is case-aware too: a live managed relation case-matching the target's
+  // database keeps the base qualifier diagnostic.
+  const databaseSpelling = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.p (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE EXT.p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES EXT.p (id));
+  `);
+  assert.deepEqual(
+    databaseSpelling.map(({ code, statement }) => [code, statement]),
+    [
+      ["CaseMismatch", 2],
+      ["CaseMismatch", 3],
+    ],
+  );
+  assert.equal(
+    databaseSpelling[1]!.message,
+    "A foreign key of c refers to database EXT, declared as ext: the spellings differ only by case",
+  );
+});
+
+test("unqualified foreign-key targets inherit the child table's database, never an external", () => {
+  // A qualified child's unqualified target resolves in the child's managed database, where the
+  // managed parent wins; the external elsewhere is not read.
+  const inherited = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE DATABASE app;
+    CREATE TABLE app.p (id INT PRIMARY KEY);
+    CREATE TABLE app.c (x INT, FOREIGN KEY (x) REFERENCES p (id));
+  `);
+  assert.deepEqual(foreignKeyOf(inherited, "c").properties, {
+    columns: ["x"],
+    database: "app",
+    referencedColumns: ["id"],
+    table: "p",
+  });
+  // A connection-database child's unqualified target has no database and reads no external table.
+  const connection = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (id));
+  `);
+  assert.deepEqual(foreignKeyOf(connection, "c").properties, {
+    columns: ["x"],
+    referencedColumns: ["id"],
+    table: "p",
+  });
+  // ALTER TABLE likewise: the unqualified target is the connection database's, not ext.p's.
+  assert.deepEqual(
+    codes(`
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT);
+      ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES p (id);
+    `),
+    ["UndeclaredTable"],
+  );
+});
+
+test("a view FROM clause reads a visible external table, and nothing else changes", () => {
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.p;
+  `);
+  assert.deepEqual(
+    model.views?.map((view) => view.identity),
+    [{ name: "v" }],
+  );
+  assert.deepEqual(
+    model.externals?.tables?.map((table) => table.identity),
+    [{ name: "p", schema: "ext" }],
+  );
+  // The view's column list is kept as written, unchecked against the external table.
+  const listed = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE VIEW v (a) AS SELECT id FROM ext.p;
+  `);
+  assert.deepEqual(
+    listed.views?.map((view) => view.columns),
+    [["a"]],
+  );
+  // Across combined documents, the external document first.
+  const parts = [
+    parse("DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY)"),
+    parse("CREATE VIEW v AS SELECT id FROM ext.p"),
+  ];
+  const combined = run(Effect.result(dialect.toDatabaseSchema(dialect.combineSchemas!(parts))));
+  assert.ok(Result.isSuccess(combined), "the view reads the external across documents");
+  // An unqualified FROM name stays in the connection database: the refused unqualified
+  // declaration is not visible, and the view reports its existing unknown-table diagnostic.
+  assert.deepEqual(
+    diagnosticsOf(
+      "DECLARE EXTERNAL TABLE p (id INT PRIMARY KEY); CREATE VIEW v AS SELECT id FROM p",
+    ).map(({ code, statement }) => [code, statement]),
+    [
+      ["ExternalInManagedNamespace", 0],
+      ["UnknownTable", 1],
+    ],
+  );
+});
+
+test("source-order visibility: a reference sees the declarations reached before it", () => {
+  // A reference between two declarations of one key sees the first: it resolves against the
+  // first shape, and the second declaration is only reported as its duplicate.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+      DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b));
+    `).map(({ code, statement }) => [code, statement]),
+    [["DuplicateExternal", 2]],
+  );
+  // A reference after both declarations still sees the first: the second shape's columns are
+  // unknown to it, and the duplicate is reported at its own statement.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b));
+      CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES ext.p (a, b));
+    `).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredColumn", 2],
+      ["DuplicateExternal", 1],
+    ],
+  );
+  // A managed relation of the same key wins over a visible external.
+  assert.deepEqual(
+    codes(`
+      CREATE DATABASE ext;
+      CREATE TABLE ext.p (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    `),
+    ["ExternalInManagedNamespace"],
+  );
+});
+
+test("external references are reads: managed statements never mutate the external table", () => {
+  // The child foreign key and the view resolve, and ALTER, DROP, RENAME and CREATE INDEX on the
+  // external itself remain refused with their existing diagnostics.
+  const start = `
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    CREATE VIEW v AS SELECT id FROM ext.p;
+  `;
+  assert.deepEqual(codes(`${start} ALTER TABLE ext.p ADD COLUMN y INT`), ["UndeclaredNamespace"]);
+  assert.deepEqual(codes(`${start} DROP TABLE ext.p`), ["UndeclaredNamespace"]);
+  assert.deepEqual(codes(`${start} RENAME TABLE ext.p TO ext.q`), ["UndeclaredNamespace"]);
+  assert.deepEqual(codes(`${start} CREATE INDEX i ON ext.p (id)`), ["UndeclaredNamespace"]);
+  // The external model is untouched by the managed statements around it.
+  const model = modelOf(`${start} ALTER TABLE c ADD COLUMN y INT`);
+  assert.deepEqual(model.externals?.tables, [
+    {
+      columns: [
+        {
+          // An inline key adds no implicit NOT NULL, as the S2a model states.
+          constraints: [],
+          dataType: { name: "int" },
+          key: "id",
+          name: "id",
+        },
+      ],
+      constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+      identity: { name: "p", schema: "ext" },
+      name: "p",
+      options: {},
+    },
+  ]);
+});
+
+test("the semantic resolution treats an external table as a parent only, never a relation", () => {
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b));
+    CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES ext.p (a, b));
+  `);
+  const resolution = run(resolveSemanticSchema(model));
+  // The external table gets no relation entry; the foreign key resolves against its identity.
+  assert.deepEqual(
+    resolution.schema.relations.map((relation) => relation.identity),
+    [{ name: "c" }],
+  );
+  const child = resolution.schema.relations[0]!;
+  assert.ok("foreignKeys" in child);
+  assert.deepEqual(child.foreignKeys, [
+    {
+      columns: ["x", "y"],
+      target: {
+        columns: ["a", "b"],
+        status: "resolved",
+        table: { name: "p", schema: "ext" },
+      },
+    },
+  ]);
+  assert.deepEqual(resolution.diagnostics, []);
+});
+
+test("the semantic parent match against an external keeps the exact key rules", () => {
+  const base = modelOf(`
+    DECLARE EXTERNAL TABLE ext.p (a INT, b INT, PRIMARY KEY (a, b));
+    CREATE TABLE c (x INT, y INT, FOREIGN KEY (x, y) REFERENCES ext.p (a, b));
+  `);
+  const withForeignKey = (
+    change: (properties: Record<string, unknown>) => Record<string, unknown>,
+  ): DatabaseSchema => ({
+    ...base,
+    tables: base.tables.map((table) => ({
+      ...table,
+      constraints: table.constraints.map((item) =>
+        item.kind === "ForeignKey"
+          ? ({ ...item, properties: change({ ...item.properties }) } as never)
+          : item,
+      ),
+    })),
+  });
+  for (const [change, code] of [
+    [
+      (properties: Record<string, unknown>) => ({ ...properties, referencedColumns: ["b", "a"] }),
+      "ineligible-target",
+    ],
+    [
+      (properties: Record<string, unknown>) => ({ ...properties, referencedColumns: ["a"] }),
+      "arity-mismatch",
+    ],
+    [
+      (properties: Record<string, unknown>) => ({ ...properties, referencedColumns: ["a", "z"] }),
+      "missing-target",
+    ],
+    [(properties: Record<string, unknown>) => ({ ...properties, table: "nope" }), "missing-target"],
+  ] as const) {
+    const resolution = run(resolveSemanticSchema(withForeignKey(change)));
+    assert.deepEqual(
+      resolution.diagnostics.map((diagnostic) => diagnostic.code),
+      [`mysql.foreign-key.${code}`],
+    );
+    const child = resolution.schema.relations[0]!;
+    assert.ok("foreignKeys" in child);
+    assert.equal(child.foreignKeys[0]!.target.status, "unresolved");
+  }
+  // The wrong-order diagnostic keeps its existing wording, against the external identity.
+  const resolution = run(
+    resolveSemanticSchema(
+      withForeignKey((properties) => ({ ...properties, referencedColumns: ["b", "a"] })),
+    ),
+  );
+  assert.deepEqual(resolution.diagnostics[0], {
+    code: "mysql.foreign-key.ineligible-target",
+    message:
+      'Foreign key on ["x","y"] referencing `ext`.`p` ["b","a"]. Reference, in order, all columns of the parent primary key or of a unique index without prefix or functional parts.',
+    severity: "error",
+    subjects: [
+      { identity: { name: "c" }, kind: "relation" },
+      { identity: { name: "p", schema: "ext" }, kind: "relation" },
+    ],
+  });
+});
+
+test("a profile without external support keeps references on the managed path", () => {
+  const closed = mysqlModel({ supportsExternalTables: false });
+  const result = run(
+    Effect.result(
+      closed.toDatabaseSchema(
+        parse(`
+          CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+          DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+        `),
+      ),
+    ),
+  );
+  assert.ok(Result.isFailure(result), "the declaration is accepted");
+  // No visibility and no forward-reference pre-scan: the existing qualifier diagnostic and the
+  // unsupported declaration, nothing from the reference resolution.
+  assert.deepEqual(
+    (result.failure as SchemaDiffError).diagnostics.map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 0],
+      ["UnsupportedExternal", 1],
+    ],
+  );
+});

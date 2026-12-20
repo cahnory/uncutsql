@@ -13,6 +13,13 @@ import type { ForeignKeyElement } from "../codecs/create-table/types.ts";
 import { constraintNames } from "./constraint-names.ts";
 import type { NamedConstraint } from "./constraint-names.ts";
 import { keyPartColumns } from "./constraints.ts";
+import {
+  caseVariantExternal,
+  checkExternalReference,
+  externalReferenceCaseKey,
+  forwardExternalDeclaration,
+} from "./externals.ts";
+import type { ReferenceContext } from "./externals.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 import { checkIndexName, coveringTerms, covers, supportIndexes, surviving } from "./indexes.ts";
 import type { LiveKey } from "./indexes.ts";
@@ -480,12 +487,23 @@ export const checkNeededKeys = (
   }
 };
 
-/** Reports why a new foreign key's parent table, columns or key are missing. */
+/**
+ * Reports why a new foreign key's parent table, columns or key are missing. `tables` are the
+ * managed tables the statement can reference, `table` included. `context` holds what lies beyond
+ * them (MYF-03 S2b): the reached external declarations, which resolve as parents under the Option
+ * A key rules (`checkExternalReference`); the live managed relations and views, case-folded, which
+ * take precedence over any external lookup so the base managed diagnostic is preserved; and the
+ * dated declaration events, for forward references. A reached or later external whose database or
+ * name spelling differs only by case is a CaseMismatch, not a resolution and not a missing object.
+ * A target in none of these — a later external declaration with an exact key included — is
+ * undeclared.
+ */
 export const checkReference = (
   constraint: Constraint,
   table: DatabaseTable,
   tables: readonly DatabaseTable[],
   report: Report,
+  context: ReferenceContext,
 ): void => {
   const target = relationIdentity(
     constraint.properties["database"] as string | undefined,
@@ -498,6 +516,29 @@ export const checkReference = (
       : tables.find((item) => tableKey(item.identity) === key);
   const label = relationLabel(target);
   if (parent === undefined) {
+    if (!context.managedCaseKeys.has(externalReferenceCaseKey(target))) {
+      const external = context.externals.byKey.get(key);
+      if (external !== undefined) {
+        checkExternalReference(constraint, external, report);
+        return;
+      }
+      const variant = caseVariantExternal(context.externals, target);
+      if (variant !== undefined) {
+        report(
+          "CaseMismatch",
+          `table ${label} is declared as ${relationLabel(variant.identity)}: the spellings differ only by case`,
+        );
+        return;
+      }
+      const forward = forwardExternalDeclaration(context.events, context.position, target);
+      if (forward !== undefined && !forward.exact) {
+        report(
+          "CaseMismatch",
+          `table ${label} is declared as ${relationLabel(forward.event.identity)}: the spellings differ only by case`,
+        );
+        return;
+      }
+    }
     report("UndeclaredTable", `table ${label} is not declared by an earlier statement`, undefined, {
       table: target,
     });

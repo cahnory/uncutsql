@@ -30,6 +30,7 @@ import {
   primaryKeyModel,
   sortColumnConstraints,
 } from "./constraints.ts";
+import type { ReferenceContext } from "./externals.ts";
 import {
   charsetOption,
   charsetOptions,
@@ -203,14 +204,18 @@ export const renameReferencedColumns = (
 /**
  * The table after the actions of one statement, or `undefined` after reporting why the statement
  * cannot apply. `declared` are all the declared tables, this one included, for the foreign keys
- * that reference it; `held` its generated keys. Drops and index renames apply first
- * (`model/key-alterations.ts`), then the columns, then what the statement adds.
+ * that reference it; `context` holds what new foreign keys resolve against beyond them (MYF-03
+ * S2b): the reached external declarations under the Option A key rules, the live managed relations
+ * and views case-folded, which take precedence over any external lookup, and the dated declaration
+ * events for forward references. `held` are its generated keys. Drops and index renames apply
+ * first (`model/key-alterations.ts`), then the columns, then what the statement adds.
  */
 export const alterTableModel = (
   original: DatabaseTable,
   held: readonly LiveKey[],
   actions: readonly AlterTableAction[],
   declared: readonly DatabaseTable[],
+  context: ReferenceContext,
   report: Report,
   rules: ModelRules,
 ): AlteredTable | undefined => {
@@ -903,8 +908,12 @@ export const alterTableModel = (
       );
     }
     const item = newConstraints.filter((entry) => entry.kind === "ForeignKey")[index]!;
-    checkReference(item, after.table, tables, (code, message, column, missing) =>
-      refuse(action, code, message, column, missing),
+    checkReference(
+      item,
+      after.table,
+      tables,
+      (code, message, column, missing) => refuse(action, code, message, column, missing),
+      context,
     );
   }
   const keyDrop = actions.find(

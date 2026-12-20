@@ -39,7 +39,14 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
-import { externalTableModel } from "./model/externals.ts";
+import {
+  caseVariantExternal,
+  checkExternalReference,
+  externalReferenceCaseKey,
+  externalTableModel,
+  forwardExternalDeclaration,
+} from "./model/externals.ts";
+import type { DeclarationEvent } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
@@ -201,6 +208,63 @@ const toSchema = (
     // The exact tableKeys of the external declarations already made: an exact duplicate adds only
     // its DuplicateExternal, not another case collision.
     const externalKeys = new Set<string>();
+    /**
+     * The external tables a reference can resolve to (MYF-03 S2b): the qualified declarations the
+     * walk has already reached, indexed by exact table key and by case-folded database and name,
+     * the first declaration winning in both. A registry separate from the managed relations and
+     * views: reading a visible external table is a read, never a mutation, and an unqualified
+     * declaration is refused and never visible, so an unqualified reference stays in the
+     * connection database.
+     */
+    const visibleExternals = {
+      byCaseKey: new Map<string, DatabaseTable>(),
+      byKey: new Map<string, DatabaseTable>(),
+    };
+    /**
+     * The document's dated declaration events (MYF-03 S2b): every qualified authored external
+     * declaration and every managed relation declaration — CREATE TABLE, CREATE VIEW and RENAME
+     * TABLE destinations, as `schemaDependencies` declares them — with its statement position.
+     * Forward-reference decisions use only the events later than the reference, so an earlier
+     * declaration that a DROP or RENAME removed cannot suppress a forward external, and a later
+     * managed declaration keeps the base forward leniency.
+     */
+    const declarationEvents: readonly DeclarationEvent[] = statements.flatMap(
+      (statement, position): readonly DeclarationEvent[] => {
+        switch (statement._tag) {
+          case "DeclareExternalTable":
+            return rules.supportsExternalTables && statement.database !== undefined
+              ? [
+                  {
+                    external: true,
+                    identity: relationIdentity(statement.database, statement.name),
+                    position,
+                  },
+                ]
+              : [];
+          case "CreateTable":
+          case "CreateView":
+            return [
+              {
+                external: false,
+                identity: relationIdentity(statement.database, statement.name),
+                position,
+              },
+            ];
+          case "RenameTable":
+            return statement.renames.map((item) => ({
+              external: false,
+              identity: relationIdentity(item.to.database, item.to.name),
+              position,
+            }));
+          default:
+            return [];
+        }
+      },
+    );
+    // The live managed relations and views, case-folded by database and name, recomputed at each
+    // statement: references within a statement see the state before it, and a live managed
+    // relation or view case-matching a target takes precedence over any external lookup.
+    let managedCaseKeys: ReadonlySet<string> = new Set();
     // The database spellings already reported as case-mismatched by an external declaration:
     // as with managed relations, the mismatch is reported once per written name.
     const externalCaseMismatch = new Set<string>();
@@ -404,7 +468,8 @@ const toSchema = (
       const inherited =
         statement.database === undefined ? undefined : namespaces.get(statement.database)?.pair;
       const { live, table } = tableModel(statement, identity, inherited, local, rules);
-      // Foreign-key targets: declared databases, and the declared spelling of known tables.
+      // Foreign-key targets: declared databases, the declared spelling of known tables, and the
+      // external tables the walk has already reached.
       for (const item of table.constraints) {
         if (item.kind !== "ForeignKey") {
           continue;
@@ -413,6 +478,56 @@ const toSchema = (
           item.properties["database"] as string | undefined,
           item.properties["table"] as string,
         );
+        const key = tableKey(target);
+        // External resolution comes after the managed relations and views — a live one
+        // case-matching the target included, which keeps the base path below — and before the
+        // qualifier check: an external table's database needs no CREATE DATABASE. A reached
+        // declaration resolves by exact key; a reached or later declaration whose database or name
+        // spelling differs only by case is a CaseMismatch, neither a resolution nor a missing
+        // object; a qualified target only a later external declaration names exactly is a forward
+        // reference and fails here, unless a later managed declaration case-matches, where the
+        // base forward leniency stays. A self-reference follows the same path: the table being
+        // created is not yet live and its own declaration event is not later than the reference,
+        // so only an external declaration case-matching it resolves or fails here, and a genuine
+        // managed self-reference falls through to the base path's own self-check.
+        if (
+          target.schema !== undefined &&
+          !relations.has(key) &&
+          !views.has(key) &&
+          !managedCaseKeys.has(externalReferenceCaseKey(target))
+        ) {
+          const external = visibleExternals.byKey.get(key);
+          if (external !== undefined) {
+            checkExternalReference(item, external, (code, message, column, missing) =>
+              report(identity, code, `A foreign key of ${label}: ${message}`, column, missing),
+            );
+            continue;
+          }
+          const caseMismatch = (declared: TableIdentity) =>
+            local(
+              "CaseMismatch",
+              declared.schema !== target.schema
+                ? `A foreign key of ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
+                : `A foreign key of ${label} refers to table ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
+            );
+          const variant = caseVariantExternal(visibleExternals, target);
+          if (variant !== undefined) {
+            caseMismatch(variant.identity);
+            continue;
+          }
+          const forward = forwardExternalDeclaration(declarationEvents, position, target);
+          if (forward !== undefined) {
+            if (forward.exact) {
+              local(
+                "UndeclaredTable",
+                `A foreign key of ${label} refers to table ${relationLabel(target)}, which no earlier CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
+              );
+            } else {
+              caseMismatch(forward.event.identity);
+            }
+            continue;
+          }
+        }
         // The table's own database is checked above.
         if (
           target.schema !== undefined &&
@@ -421,7 +536,6 @@ const toSchema = (
         ) {
           continue;
         }
-        const key = tableKey(target);
         if (relations.has(key) || key === tableKey(identity)) {
           continue;
         }
@@ -573,6 +687,22 @@ const toSchema = (
         }
       }
       externalDeclarations.push({ position, scopeReported, table });
+      // Reference resolution reads the declarations the walk has reached, in source order. An
+      // unqualified declaration is refused (the connection database is always managed) and never
+      // becomes visible, so unqualified references stay in the connection database; a qualified
+      // one is visible by its exact key whatever its scope diagnostic, which fails the document
+      // on its own. The first declaration of a key wins, as a managed relation keeps its first
+      // CREATE TABLE.
+      if (identity.schema !== undefined) {
+        const key = tableKey(identity);
+        if (!visibleExternals.byKey.has(key)) {
+          visibleExternals.byKey.set(key, table);
+          const folded = externalReferenceCaseKey(identity);
+          if (!visibleExternals.byCaseKey.has(folded)) {
+            visibleExternals.byCaseKey.set(folded, table);
+          }
+        }
+      }
     };
 
     // The index lives in its table's database and joins the table's model.
@@ -623,13 +753,46 @@ const toSchema = (
         qualifier(identity, statement.database, `View ${label}`);
       }
       for (const target of queryRelations(statement.query)) {
+        const key = tableKey(target);
+        // A visible external table is read in its own database, which needs no CREATE DATABASE,
+        // after the managed relations and views — a live one case-matching the target included,
+        // which keeps the base path below. A reached or later declaration whose database or name
+        // spelling differs only by case is a CaseMismatch, neither a read nor a missing object. An
+        // unqualified name stays in the connection database and never reads an external table.
+        // View column lists remain unchecked.
+        if (
+          target.schema !== undefined &&
+          !relations.has(key) &&
+          !views.has(key) &&
+          !managedCaseKeys.has(externalReferenceCaseKey(target))
+        ) {
+          if (visibleExternals.byKey.has(key)) {
+            continue;
+          }
+          const caseMismatch = (declared: TableIdentity) =>
+            local(
+              "CaseMismatch",
+              declared.schema !== target.schema
+                ? `A FROM table of view ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
+                : `View ${label} reads ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
+            );
+          const variant = caseVariantExternal(visibleExternals, target);
+          if (variant !== undefined) {
+            caseMismatch(variant.identity);
+            continue;
+          }
+          const forward = forwardExternalDeclaration(declarationEvents, position, target);
+          if (forward !== undefined && !forward.exact) {
+            caseMismatch(forward.event.identity);
+            continue;
+          }
+        }
         if (
           target.schema !== undefined &&
           !qualifier(identity, target.schema, `A FROM table of view ${label}`)
         ) {
           continue;
         }
-        const key = tableKey(target);
         if (relations.has(key) || views.has(key) || failed.has(key)) {
           continue;
         }
@@ -817,6 +980,7 @@ const toSchema = (
         generated.get(key) ?? [],
         statement.actions,
         [...relations.values()],
+        { events: declarationEvents, externals: visibleExternals, managedCaseKeys, position },
         (code, message, column, missing) => report(identity, code, message, column, missing),
         rules,
       );
@@ -977,6 +1141,11 @@ const toSchema = (
     for (const [index, statement] of statements.entries()) {
       const before = diagnostics.length;
       position = index;
+      managedCaseKeys = new Set(
+        [...relations.values(), ...views.values()].map((item) =>
+          externalReferenceCaseKey(item.identity),
+        ),
+      );
       switch (statement._tag) {
         case "AlterDatabase":
           alterDatabase(statement);
