@@ -296,6 +296,8 @@ import {
   dropTextSearchUses,
   dropTrigger,
   dropViews,
+  foreignAttachIndexRefusal,
+  foreignAttachKeyRefusal,
   foreignPartitionRefusal,
   holderOfName,
   identitiesAfterPersistence,
@@ -7136,6 +7138,15 @@ const replayWalk = (
         if ("problem" in placed) {
           refused(target, verb, placed.problem);
         } else {
+          const foreignPartition = isForeignTable(partition);
+          // A foreign partition cannot take the unique indexes of its parent (checked before the triggers).
+          const indexProblem = foreignPartition
+            ? foreignAttachIndexRefusal(structure, key, partition.name)
+            : undefined;
+          if (indexProblem !== undefined) {
+            refused(target, verb, indexProblem);
+            return;
+          }
           // The row triggers of the parent are cloned: a trigger of the same name refuses.
           const plan = triggerClonePlan(
             structure,
@@ -7145,6 +7156,11 @@ const replayWalk = (
           );
           if ("refusal" in plan) {
             refused(target, verb, plan.refusal);
+            return;
+          }
+          const keyProblem = foreignPartition ? foreignAttachKeyRefusal(structure, key) : undefined;
+          if (keyProblem !== undefined) {
+            refused(target, verb, keyProblem);
             return;
           }
           const failure = inheritIndexesAndKeys(structure, key, partitionKey, () =>

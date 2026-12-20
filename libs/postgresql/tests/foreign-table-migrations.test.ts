@@ -73,6 +73,21 @@ test("foreign tables are dropped before their server, without IF EXISTS, CASCADE
   assert.ok(!/IF EXISTS|CASCADE|WARNING/.test(sql));
 });
 
+test("a local child of a dropped foreign table is detached before the foreign drop (2BP01)", () => {
+  const lines = generated(
+    `${servers} CREATE FOREIGN TABLE ft (a integer) SERVER s; CREATE TABLE c () INHERITS (ft);`,
+    servers,
+  );
+  assert.deepEqual(
+    lines.filter((line) => /^(ALTER|DROP)/.test(line)),
+    [
+      "ALTER TABLE public.c NO INHERIT public.ft;",
+      "DROP FOREIGN TABLE public.ft;",
+      "DROP TABLE public.c;",
+    ],
+  );
+});
+
 test("columns, constraints, options and the owner change with ALTER FOREIGN TABLE", () => {
   const before = `${servers} CREATE FOREIGN TABLE ft (
       id integer OPTIONS (column_name 'a', keep 'k') NOT NULL, old text,

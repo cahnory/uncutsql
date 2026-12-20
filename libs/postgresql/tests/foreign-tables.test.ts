@@ -253,6 +253,35 @@ test("indexes and unique keys with foreign partitions are refused", () => {
   );
 });
 
+test("ATTACH PARTITION of a foreign table refuses the unique indexes and keys of the parent", () => {
+  const attach = `ALTER TABLE p ATTACH PARTITION ft FOR VALUES IN (1)`;
+  // The foreign table has every column of the parent (a partition takes all of them).
+  const foreign = `CREATE FOREIGN TABLE ft (a int, b text) SERVER s`;
+  const single = `CREATE FOREIGN TABLE ft (a int) SERVER s`;
+  refused(
+    `${partitioned} CREATE UNIQUE INDEX ON p (a); ${foreign}; ${attach}`,
+    "WrongObjectKind",
+    'cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.',
+  );
+  refused(
+    `${server} CREATE TABLE p (a int PRIMARY KEY) PARTITION BY LIST (a); CREATE FOREIGN TABLE ft (a int NOT NULL) SERVER s; ${attach}`,
+    "WrongObjectKind",
+    'cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.',
+  );
+  refused(
+    `${server} CREATE TABLE p (a int, CONSTRAINT pu UNIQUE (a)) PARTITION BY LIST (a); ${single}; ${attach}`,
+    "WrongObjectKind",
+    'cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.',
+  );
+  refused(
+    `${server} CREATE TABLE r (a int PRIMARY KEY); CREATE TABLE p (a int) PARTITION BY LIST (a); ALTER TABLE p ADD FOREIGN KEY (a) REFERENCES r (a); ${single}; ${attach}`,
+    "WrongObjectKind",
+    "foreign key constraints are not supported on foreign tables",
+  );
+  accepted(`${partitioned} ${foreign}; ${attach}`);
+  accepted(`${partitioned} CREATE INDEX ON p (a); ${foreign}; ${attach}`);
+});
+
 test("a foreign table is dropped as one", () => {
   accepted(`${server} CREATE FOREIGN TABLE ft (a int) SERVER s; DROP FOREIGN TABLE ft`);
   accepted(

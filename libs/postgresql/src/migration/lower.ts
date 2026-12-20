@@ -100,7 +100,7 @@ import {
   termColumn,
   withoutAlterOptions,
 } from "../model/indexes.ts";
-import { parentsFirst } from "../model/inheritance.ts";
+import { parentsFirst, parentsOf } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
 import { languageFunctionNames } from "../model/languages.ts";
 import { materializedPropertyStatements } from "../model/materialized-views.ts";
@@ -5396,12 +5396,28 @@ export const lowerMigration = (
     // A conversion goes before its function and its schema.
     operations.push(...conversions.drops);
     // A foreign table goes before its server (ADR 0073 Decision 9.5: it holds no local data).
-    const droppedForeign = dropped.filter((identity) =>
-      isForeignTable(
-        before.tables.find(
-          (table) => resolvedTableKey(table.identity) === resolvedTableKey(identity),
-        ),
-      ),
+    const beforeTable = (identity: TableIdentity) =>
+      before.tables.find(
+        (table) => resolvedTableKey(table.identity) === resolvedTableKey(identity),
+      );
+    const droppedForeign = dropped.filter((identity) => isForeignTable(beforeTable(identity)));
+    // A local child of a dropped foreign table is detached from it first: PostgreSQL refuses to drop
+    // the parent while the child inherits from it (2BP01).
+    const droppedForeignKeys = new Set(droppedForeign.map(resolvedTableKey));
+    const detachedChildren = dropped.flatMap((child) => {
+      const table = beforeTable(child);
+      return droppedForeignKeys.has(resolvedTableKey(child)) || table === undefined
+        ? []
+        : parentsOf(table)
+            .filter((parent) => droppedForeignKeys.has(resolvedTableKey(parent)))
+            .map((parent) => ({ child, parent }));
+    });
+    drop(
+      detachedChildren.map(({ child, parent }) => ({
+        _tag: "AlterTable",
+        action: { _tag: "NoInherit", parent: resolvedIdentity(parent) },
+        table: resolvedIdentity(child),
+      })),
     );
     if (droppedForeign.length) {
       drop([{ _tag: "DropTables", foreign: true, tables: droppedForeign }]);

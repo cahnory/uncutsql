@@ -89,7 +89,8 @@ To apply those migrations, also install
 - **`ALTER TABLE [IF EXISTS] [ONLY] parent ATTACH PARTITION table { FOR VALUES … | DEFAULT }`**
   and **`DETACH PARTITION table [CONCURRENTLY | FINALIZE]`**, each alone in its statement. `ATTACH`
   checks the table's columns and constraints against the parent's and the bound as PostgreSQL does,
-  with its messages, and costs a check scan of the table and of the `DEFAULT` partition. `DETACH`
+  with its messages, and costs a check scan of the table and of the `DEFAULT` partition. A foreign
+  table cannot be attached to a parent with a unique index or key, or with a foreign key. `DETACH`
   makes the columns and constraints the table's own; `CONCURRENTLY` also leaves the partition
   constraint as a `CHECK`. The rows are not checked against the bound. The driver refuses `CONCURRENTLY` and
   `FINALIZE` before running, naming the statement.

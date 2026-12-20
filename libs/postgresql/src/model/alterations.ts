@@ -1749,6 +1749,12 @@ const hasUniqueIndex = (state: Structure, key: string): boolean =>
     (item) => item.constraint !== undefined && hasOwnIndex(item.kind),
   );
 
+/** What PostgreSQL refuses of a parent with foreign keys when a foreign table is its partition. */
+const foreignKeyPartitionRefusal = (parent: DatabaseTable): Refusal | undefined =>
+  foreignKeyReferences(parent).length > 0
+    ? refusal("WrongObjectKind", "foreign key constraints are not supported on foreign tables")
+    : undefined;
+
 /**
  * What PostgreSQL refuses when a foreign table becomes a partition of `parentKey` by
  * `CREATE FOREIGN TABLE … PARTITION OF` (`DefineRelation`, `CloneForeignKeyConstraints`, 18.7):
@@ -1766,10 +1772,36 @@ export const foreignPartitionRefusal = (
       `cannot create foreign partition of partitioned table ${name}. Table ${name} contains indexes that are unique.`,
     );
   }
-  return foreignKeyReferences(parent).length > 0
-    ? refusal("WrongObjectKind", "foreign key constraints are not supported on foreign tables")
-    : undefined;
+  return foreignKeyPartitionRefusal(parent);
 };
+
+/**
+ * What PostgreSQL refuses when `ALTER TABLE … ATTACH PARTITION` takes a foreign table
+ * (`AttachPartitionEnsureIndexes`, 18.7): unique indexes and keys of the parent, which the
+ * foreign partition cannot have. Checked after the bound, before the triggers are cloned.
+ */
+export const foreignAttachIndexRefusal = (
+  state: Structure,
+  parentKey: string,
+  partitionName: string,
+): Refusal | undefined => {
+  if (!hasUniqueIndex(state, parentKey)) {
+    return undefined;
+  }
+  const parent = JSON.stringify(state.relations.get(parentKey)!.name);
+  return refusal(
+    "WrongObjectKind",
+    `cannot attach foreign table ${JSON.stringify(partitionName)} as partition of partitioned table ${parent}. Partitioned table ${parent} contains unique indexes.`,
+  );
+};
+
+/**
+ * What PostgreSQL refuses when `ALTER TABLE … ATTACH PARTITION` takes a foreign table and the
+ * parent has foreign keys (`CloneForeignKeyConstraints`, 18.7). Checked before the indexes of the
+ * parent are inherited.
+ */
+export const foreignAttachKeyRefusal = (state: Structure, parentKey: string): Refusal | undefined =>
+  foreignKeyPartitionRefusal(state.relations.get(parentKey)!);
 
 /**
  * What PostgreSQL refuses of a unique index or key on the partitioned table `ownerKey` when a

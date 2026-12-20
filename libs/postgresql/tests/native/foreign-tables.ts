@@ -154,6 +154,34 @@ const cases: readonly Case[] = [
     ],
     sql: "CREATE FOREIGN TABLE fp PARTITION OF p FOR VALUES IN (1) SERVER s",
   },
+  {
+    before: `${partitioned}; CREATE UNIQUE INDEX ON p (a); CREATE FOREIGN TABLE ft (a int, b text) SERVER s`,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.',
+    ],
+    sql: "ALTER TABLE p ATTACH PARTITION ft FOR VALUES IN (1)",
+  },
+  {
+    before: `${base}; CREATE TABLE p (a int PRIMARY KEY) PARTITION BY LIST (a); CREATE FOREIGN TABLE ft (a int NOT NULL) SERVER s`,
+    code: "WrongObjectKind",
+    refused: [
+      "42809",
+      'cannot attach foreign table "ft" as partition of partitioned table "p". Partitioned table "p" contains unique indexes.',
+    ],
+    sql: "ALTER TABLE p ATTACH PARTITION ft FOR VALUES IN (1)",
+  },
+  {
+    before: `${base}; CREATE TABLE r (a int PRIMARY KEY); CREATE TABLE p (a int) PARTITION BY LIST (a); ALTER TABLE p ADD FOREIGN KEY (a) REFERENCES r (a); CREATE FOREIGN TABLE ft (a int) SERVER s`,
+    code: "WrongObjectKind",
+    refused: ["42809", "foreign key constraints are not supported on foreign tables"],
+    sql: "ALTER TABLE p ATTACH PARTITION ft FOR VALUES IN (1)",
+  },
+  {
+    before: `${partitioned}; CREATE FOREIGN TABLE ft (a int, b text) SERVER s`,
+    sql: "ALTER TABLE p ATTACH PARTITION ft FOR VALUES IN (1)",
+  },
   // DROP.
   { before: withTable, sql: "DROP FOREIGN TABLE ft" },
   { before: withTable, sql: "DROP FOREIGN TABLE IF EXISTS ft, nosuch" },
