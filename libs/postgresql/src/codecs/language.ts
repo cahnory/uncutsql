@@ -11,6 +11,8 @@ import {
   decodeQualifiedName,
   encodeQualifiedName,
   finish,
+  flag,
+  isFlag,
   need,
   phrase,
   reader,
@@ -82,12 +84,6 @@ const words = {
   trusted: keyword("TRUSTED"),
   validator: keyword("VALIDATOR"),
 };
-
-const flag = <K extends string>(key: K, on: boolean): { readonly [P in K]?: true } =>
-  (on ? { [key]: true } : {}) as { readonly [P in K]?: true };
-
-/** Whether a boolean flag of a node is absent or `true`. */
-const isFlag = (value: unknown): boolean => value === undefined || value === true;
 
 /** Builds `CREATE LANGUAGE`. */
 export const createLanguageRule = (names: PostgresNames): Codec<CreateLanguage> =>

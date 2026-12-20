@@ -23,6 +23,7 @@ import type {
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
+  AlterForeignDataWrapperStatement,
   AlterFunctionStatement,
   AlterIndexStatement,
   AlterLanguage,
@@ -34,6 +35,7 @@ import type {
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
+  AlterServerStatement,
   AlterStatistics,
   AlterTable,
   AlterTableMoveAll,
@@ -66,6 +68,7 @@ import type {
   CreateEnumType,
   CreateEventTrigger,
   CreateExtension,
+  CreateForeignDataWrapper,
   CreateFunction,
   CreateIndex,
   CreateLanguage,
@@ -77,6 +80,7 @@ import type {
   CreateRule,
   CreateSchema,
   CreateSequence,
+  CreateServer,
   CreateShellType,
   CreateStatistics,
   CreateTable,
@@ -99,6 +103,7 @@ import type {
   DropDomain,
   DropEventTrigger,
   DropExtension,
+  DropForeignDataWrapper,
   DropFunction,
   DropIndex,
   DropLanguage,
@@ -108,6 +113,7 @@ import type {
   DropRule,
   DropSchema,
   DropSequence,
+  DropServer,
   DropStatistics,
   DropTable,
   DropTextSearch,
@@ -182,7 +188,9 @@ assertType<
     Statement,
     | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterForeignDataWrapperStatement
     | AlterLanguage
+    | AlterServerStatement
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
@@ -226,7 +234,9 @@ assertType<
     | CreateSequence
     | CreateTable
     | CreateEventTrigger
+    | CreateForeignDataWrapper
     | CreateLanguage
+    | CreateServer
     | CreateAccessMethod
     | DropAccessMethod
     | CreateTextSearch
@@ -256,7 +266,9 @@ assertType<
     | DeclareExternalType
     | AlterExtension
     | DropEventTrigger
+    | DropForeignDataWrapper
     | DropLanguage
+    | DropServer
     | DropExtension
     | DropFunction
     | DropIndex

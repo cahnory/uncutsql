@@ -39,6 +39,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const languages = new Set<string>();
   const operators = new Set<string>();
   const casts = new Set<string>();
+  const foreignDataWrappers = new Set<string>();
+  const servers = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
   /** Parsers, templates and dictionaries, as `kind:name`. */
@@ -223,6 +225,22 @@ export const declaredNames = (statements: readonly Statement[]) => {
         languages.add(statement.to);
         break;
       }
+      case "CreateForeignDataWrapper": {
+        foreignDataWrappers.add(statement.name);
+        break;
+      }
+      case "AlterForeignDataWrapperRename": {
+        foreignDataWrappers.add(statement.to);
+        break;
+      }
+      case "CreateServer": {
+        servers.add(statement.name);
+        break;
+      }
+      case "AlterServerRename": {
+        servers.add(statement.to);
+        break;
+      }
       case "CreateTextSearchConfiguration":
       case "CreateTextSearchParser":
       case "CreateTextSearchTemplate":
@@ -259,6 +277,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     casts,
     eventTriggers,
     extensions,
+    foreignDataWrappers,
     languages,
     namespaces,
     operatorClasses,
@@ -268,6 +287,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     qualified,
     relations,
     rules,
+    servers,
     textSearch,
     triggers,
   };
@@ -311,6 +331,21 @@ const external = (statements: readonly Statement[]) => {
             ? statement.name
             : undefined;
       return named !== undefined && !names.languages.has(named);
+    }
+    if (code === "UndeclaredForeignDataWrapper" || code === "UndeclaredServer") {
+      // The wrapper or server may be declared by another document: a server names its wrapper.
+      const named =
+        statement._tag === "CreateServer" && code === "UndeclaredForeignDataWrapper"
+          ? statement.wrapper
+          : statement._tag === "DropForeignDataWrapper" || statement._tag === "DropServer"
+            ? statement.names[0]
+            : "name" in statement && typeof statement.name === "string"
+              ? statement.name
+              : undefined;
+      return (
+        named !== undefined &&
+        !(code === "UndeclaredServer" ? names.servers : names.foreignDataWrappers).has(named)
+      );
     }
     if (code === "UndeclaredCast") {
       // The cast may be declared by another document.

@@ -23,11 +23,13 @@ import { textSearchConstants, writtenTextSearchName } from "./model/text-search-
 
 type Kind =
   | "cast"
+  | "foreignDataWrapper"
   | "operator"
   | "operatorClass"
   | "operatorFamily"
   | "relation"
   | "schema"
+  | "server"
   | "textSearchConfiguration"
   | "textSearchDictionary"
   | "textSearchParser"
@@ -293,6 +295,32 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           }
           break;
         }
+        // A wrapper and a server are declared by name, and a server needs its wrapper, which a
+        // document may declare (an extension's needs no key). Their functions are placed by the order
+        // of the statements.
+        case "CreateForeignDataWrapper":
+          declare("foreignDataWrapper", current.name);
+          break;
+        case "AlterForeignDataWrapper":
+        case "AlterForeignDataWrapperOwner":
+          need("foreignDataWrapper", current.name, `foreign-data wrapper ${current.name}`);
+          break;
+        case "AlterForeignDataWrapperRename":
+          need("foreignDataWrapper", current.name, `foreign-data wrapper ${current.name}`);
+          declare("foreignDataWrapper", current.to);
+          break;
+        case "CreateServer":
+          need("foreignDataWrapper", current.wrapper, `foreign-data wrapper ${current.wrapper}`);
+          declare("server", current.name);
+          break;
+        case "AlterServer":
+        case "AlterServerOwner":
+          need("server", current.name, `server ${current.name}`);
+          break;
+        case "AlterServerRename":
+          need("server", current.name, `server ${current.name}`);
+          declare("server", current.to);
+          break;
         // A conversion needs its schema, and the target of `SET SCHEMA`. Its function is not a key
         // of a document (as for a transform): the order of the statements places it.
         case "CreateConversion":

@@ -380,6 +380,21 @@ export type {
   StorageMember,
 } from "./codecs/operator-class.ts";
 export type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperOwner,
+  AlterForeignDataWrapperRename,
+  AlterForeignDataWrapperStatement,
+  AlterServer,
+  AlterServerOwner,
+  AlterServerRename,
+  AlterServerStatement,
+  CreateForeignDataWrapper,
+  CreateServer,
+  DropForeignDataWrapper,
+  DropServer,
+} from "./codecs/foreign-data.ts";
+export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
+export type {
   AlterLanguage,
   AlterLanguageOwner,
   AlterLanguageRename,

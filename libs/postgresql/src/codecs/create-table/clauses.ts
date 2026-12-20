@@ -21,6 +21,13 @@ import type {
  * decode call only.
  */
 
+/** `{ [key]: true }` when `on`, else nothing: a flag of a node is absent or `true`. */
+export const flag = <K extends string>(key: K, on: boolean): { readonly [P in K]?: true } =>
+  (on ? { [key]: true } : {}) as { readonly [P in K]?: true };
+
+/** Whether a boolean flag of a node is absent or `true`. */
+export const isFlag = (value: unknown): boolean => value === undefined || value === true;
+
 /** Gives a statement codec a syntax node named after the tag of the value it reads. */
 export const tagged = <A extends { readonly _tag: string }>(statement: Codec<A>): Codec<A> =>
   make<A>({

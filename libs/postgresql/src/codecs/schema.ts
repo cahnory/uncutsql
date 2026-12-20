@@ -55,6 +55,14 @@ import type {
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
 import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
+import type {
+  AlterForeignDataWrapperStatement,
+  AlterServerStatement,
+  CreateForeignDataWrapper,
+  CreateServer,
+  DropForeignDataWrapper,
+  DropServer,
+} from "./foreign-data.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
 import type {
@@ -125,7 +133,9 @@ export type Statement =
   | AlterExtension
   | AlterFunctionStatement
   | AlterIndexStatement
+  | AlterForeignDataWrapperStatement
   | AlterLanguage
+  | AlterServerStatement
   | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
@@ -153,7 +163,9 @@ export type Statement =
   | CreateAggregate
   | CreateFunction
   | CreateIndex
+  | CreateForeignDataWrapper
   | CreateLanguage
+  | CreateServer
   | CreateSchema
   | CreateSequence
   | CreateTable
@@ -173,7 +185,9 @@ export type Statement =
   | DropExtension
   | DropFunction
   | DropIndex
+  | DropForeignDataWrapper
   | DropLanguage
+  | DropServer
   | DropPolicy
   | DropStatistics
   | DropRule
@@ -223,6 +237,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_EVENT: StatementMember<AlterEventTrigger>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtension>;
+  /** Under `ALTER_FOREIGN`, the key of the statements read after `ALTER FOREIGN`. */
+  readonly ALTER_FOREIGN: StatementMember<AlterForeignDataWrapperStatement>;
   /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
   readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
@@ -247,6 +263,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SCHEMA: StatementMember<AlterSchema>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
+  /** Under `ALTER_SERVER`, the key of the statements read after `ALTER SERVER`. */
+  readonly ALTER_SERVER: StatementMember<AlterServerStatement>;
   /** Under `ALTER_STATISTICS`, the key of the statements read after `ALTER STATISTICS`. */
   readonly ALTER_STATISTICS: StatementMember<AlterStatistics>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
@@ -293,6 +311,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_EVENT: StatementMember<DropEventTrigger>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
+  /** Under `DROP_FOREIGN`, the key of the statements read after `DROP FOREIGN`. */
+  readonly DROP_FOREIGN: StatementMember<DropForeignDataWrapper>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
@@ -313,6 +333,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_SCHEMA: StatementMember<DropSchema>;
   /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
   readonly DROP_SEQUENCE: StatementMember<DropSequence>;
+  /** Under `DROP_SERVER`, the key of the statements read after `DROP SERVER`. */
+  readonly DROP_SERVER: StatementMember<DropServer>;
   /** Under `DROP_STATISTICS`, the key of the statements read after `DROP STATISTICS`. */
   readonly DROP_STATISTICS: StatementMember<DropStatistics>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
@@ -328,6 +350,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly EVENT: StatementMember<CreateEventTrigger>;
   readonly EXTENSION: StatementMember<CreateExtension>;
+  /** Under `FOREIGN`, the key of the statements read after `CREATE FOREIGN`. */
+  readonly FOREIGN: StatementMember<CreateForeignDataWrapper>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly LANGUAGE: StatementMember<CreateLanguage>;
@@ -339,6 +363,7 @@ export interface PostgresqlStatementMembers {
   readonly RULE: StatementMember<CreateRule>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
+  readonly SERVER: StatementMember<CreateServer>;
   /** Under `STATEMENT_<WORD>`, the key of the statements that start with that word. */
   readonly STATEMENT_BEGIN: StatementMember<Begin>;
   readonly STATEMENT_COMMIT: StatementMember<Commit>;
@@ -511,6 +536,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
+  readonly alterForeignDataWrapper: Codec<AlterForeignDataWrapperStatement>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterLanguage: Codec<AlterLanguage>;
@@ -520,6 +546,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterRule: Codec<AlterRuleRename>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
+  readonly alterServer: Codec<AlterServerStatement>;
   readonly alterStatistics: Codec<AlterStatistics>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
@@ -538,6 +565,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createDomain: Codec<CreateDomain>;
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
+  readonly createForeignDataWrapper: Codec<CreateForeignDataWrapper>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
   readonly createLanguage: Codec<CreateLanguage>;
@@ -546,6 +574,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
+  readonly createServer: Codec<CreateServer>;
   readonly createStatistics: Codec<CreateStatistics>;
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
@@ -567,6 +596,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropDomain: Codec<DropDomain>;
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
+  readonly dropForeignDataWrapper: Codec<DropForeignDataWrapper>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
@@ -575,6 +605,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
+  readonly dropServer: Codec<DropServer>;
   readonly dropStatistics: Codec<DropStatistics>;
   readonly dropTable: Codec<DropTable>;
   readonly dropTextSearch: Codec<DropTextSearch>;
@@ -654,6 +685,15 @@ export const postgresqlStatementMembers = (codecs: {
       AlterExtensionUpdate: true,
     },
   },
+  ALTER_FOREIGN: {
+    codec: codecs.alterForeignDataWrapper,
+    modifiers: [],
+    tags: {
+      AlterForeignDataWrapper: true,
+      AlterForeignDataWrapperOwner: true,
+      AlterForeignDataWrapperRename: true,
+    },
+  },
   ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
   ALTER_INDEX: {
     codec: codecs.alterIndex,
@@ -725,6 +765,11 @@ export const postgresqlStatementMembers = (codecs: {
       AlterSequenceSetPersistence: true,
       AlterSequenceSetSchema: true,
     },
+  },
+  ALTER_SERVER: {
+    codec: codecs.alterServer,
+    modifiers: [],
+    tags: { AlterServer: true, AlterServerOwner: true, AlterServerRename: true },
   },
   ALTER_STATISTICS: {
     codec: codecs.alterStatistics,
@@ -813,6 +858,11 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
   DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
+  DROP_FOREIGN: {
+    codec: codecs.dropForeignDataWrapper,
+    modifiers: [],
+    tags: { DropForeignDataWrapper: true },
+  },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
   DROP_LANGUAGE: {
@@ -831,6 +881,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
   DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
   DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
+  DROP_SERVER: { codec: codecs.dropServer, modifiers: [], tags: { DropServer: true } },
   DROP_STATISTICS: {
     codec: codecs.dropStatistics,
     modifiers: [],
@@ -844,6 +895,11 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
   EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
+  FOREIGN: {
+    codec: codecs.createForeignDataWrapper,
+    modifiers: [],
+    tags: { CreateForeignDataWrapper: true },
+  },
   FUNCTION: {
     codec: codecs.createFunction,
     modifiers: ["or", "replace"],
@@ -874,6 +930,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["temp", "temporary", "unlogged"],
     tags: { CreateSequence: true },
   },
+  SERVER: { codec: codecs.createServer, modifiers: [], tags: { CreateServer: true } },
   STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
   STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
   STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },

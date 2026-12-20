@@ -1004,6 +1004,31 @@ const assignment = (
         : [],
     ),
   );
+  // A foreign data wrapper is written after its handler and validator, and a server with its
+  // wrapper (Decisions 8.1 and 8.2 of ADR 0073).
+  const wrappers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateForeignDataWrapper"
+        ? [
+            [
+              item.name,
+              [item.handler, item.validator].some(
+                (fn) => fn !== undefined && lateFunctions.has(key(fn.name, fn.schema)),
+              )
+                ? category("9-late-functions")
+                : category("5-functions"),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const servers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateServer"
+        ? [[item.name, wrappers.get(item.wrapper) ?? category("5-functions")] as const]
+        : [],
+    ),
+  );
   // An access method is written with its handler, after it (Decision 6.3 of ADR 0073).
   const accessMethods = new Map(
     statements.flatMap((item) =>
@@ -1376,6 +1401,20 @@ const assignment = (
       case "CreateLanguage":
       case "DropLanguage":
         return languages.get(statement.name) ?? category("5-functions");
+      case "AlterForeignDataWrapper":
+      case "AlterForeignDataWrapperOwner":
+      case "AlterForeignDataWrapperRename":
+      case "CreateForeignDataWrapper":
+        return wrappers.get(statement.name) ?? category("5-functions");
+      case "DropForeignDataWrapper":
+        return wrappers.get(statement.names[0]!) ?? category("5-functions");
+      case "AlterServer":
+      case "AlterServerOwner":
+      case "AlterServerRename":
+      case "CreateServer":
+        return servers.get(statement.name) ?? category("5-functions");
+      case "DropServer":
+        return servers.get(statement.names[0]!) ?? category("5-functions");
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":

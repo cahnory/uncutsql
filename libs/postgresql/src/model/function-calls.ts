@@ -41,6 +41,7 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
+import { wrapperFunctionShapes, wrapperReference } from "./foreign-data.ts";
 import {
   callableFunctions,
   declaredResultColumns,
@@ -696,12 +697,25 @@ export interface ResolvedLanguageFunction {
   readonly problem?: CallProblem;
 }
 
+/** A type as the catalog names it, with `[]` for each array dimension; `undefined` for a type that is not plain. */
+const typeText = (type: unknown): string | undefined =>
+  isRecord(type) && type["kind"] === undefined && typeof type["name"] === "string"
+    ? type["name"].startsWith("_")
+      ? // The catalog names an array type after its element: `_text` is `text[]`.
+        `${type["name"].slice(1)}[]`
+      : `${type["name"]}${"[]".repeat(typeof type["dimensions"] === "number" ? type["dimensions"] : 0)}`
+    : undefined;
+
 const sameTypes = (found: readonly unknown[], wanted: readonly string[]): boolean =>
   found.length === wanted.length &&
-  found.every(
-    (type, at) =>
-      isRecord(type) && catalogName(type["name"]) === wanted[at] && type["kind"] === undefined,
-  );
+  found.every((type, at) => {
+    const text = typeText(type);
+    return text !== undefined && catalogName(text) === wanted[at];
+  });
+
+/** Whether `fn` is the overload that the `handler` or the `validator` of a wrapper names (ADR 0073 Decision 8.1). */
+export const isWrapperFunction = (fn: DatabaseFunction, role: "handler" | "validator"): boolean =>
+  sameTypes(fn.signature, wrapperFunctionShapes[role].arguments);
 
 /** Whether `fn` is the overload that parameter `parameter` of a parser or template runs (ADR 0073 Decision 7.1). */
 export const isTextSearchFunction = (
@@ -822,6 +836,7 @@ export type FunctionDependentKind =
   | "domain constraint"
   | "domain default"
   | "event trigger"
+  | "foreign-data wrapper"
   | "operator"
   | "operator class"
   | "partition key"
@@ -856,6 +871,8 @@ export interface FunctionDependent {
   readonly eventTrigger?: string;
   /** The key of the family (`operatorFamilyKey`) of an `operator class`. */
   readonly family?: string;
+  /** The name of a foreign-data wrapper, which `identity` names too. */
+  readonly foreignData?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
   /** The table, view, domain or function that holds the reference; the target of a trigger. */
@@ -1243,6 +1260,28 @@ export const functionDependents = (
         .map(functionKey),
       { eventTrigger: item.name, identity: { name: item.name }, kind: "event trigger" },
     );
+  }
+  for (const item of model.foreignData ?? []) {
+    if (item.kind !== "foreignDataWrapper") {
+      continue;
+    }
+    // A wrapper runs its handler, which takes no argument, and its validator of `(text[], oid)`.
+    for (const role of ["handler", "validator"] as const) {
+      const ref = wrapperReference(item, role);
+      if (ref !== undefined) {
+        addKeys(
+          functions
+            .filter(
+              (fn) =>
+                fn.name === ref.name &&
+                fn.identity.schema === ref.schema &&
+                isWrapperFunction(fn, role),
+            )
+            .map(functionKey),
+          { foreignData: item.name, identity: { name: item.name }, kind: "foreign-data wrapper" },
+        );
+      }
+    }
   }
   for (const item of model.conversions ?? []) {
     // A conversion runs the overload of six arguments.

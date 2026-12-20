@@ -679,6 +679,96 @@ const dropTransform = {
     "DROP TRANSFORM IF FOR int LANGUAGE l",
   ],
 };
+const createForeignDataWrapper = {
+  accepted: [
+    "CREATE FOREIGN DATA WRAPPER w",
+    "create foreign data wrapper w validator s.v handler h options (a '1', set 'x')",
+    "CREATE FOREIGN DATA WRAPPER w NO HANDLER NO VALIDATOR",
+  ],
+  rejected: [
+    "CREATE FOREIGN DATA WRAPPER",
+    "CREATE FOREIGN DATA WRAPPER w HANDLER",
+    "CREATE FOREIGN DATA WRAPPER w HANDLER a NO HANDLER",
+    "CREATE FOREIGN DATA WRAPPER w VALIDATOR a VALIDATOR b",
+    "CREATE FOREIGN DATA WRAPPER w OPTIONS ()",
+    "CREATE FOREIGN DATA WRAPPER w OPTIONS (a)",
+    "CREATE FOREIGN DATA WRAPPER w OPTIONS (ADD a '1')",
+    "CREATE FOREIGN DATA WRAPPER IF NOT EXISTS w",
+    "CREATE FOREIGN DATA WRAPPER s.w",
+  ],
+};
+const alterForeignDataWrapper = {
+  accepted: [
+    "ALTER FOREIGN DATA WRAPPER w HANDLER h",
+    "alter foreign data wrapper w no validator options (add a '1', set b '2', drop c, d '3')",
+    "ALTER FOREIGN DATA WRAPPER w OWNER TO CURRENT_USER",
+    "ALTER FOREIGN DATA WRAPPER w RENAME TO x",
+  ],
+  rejected: [
+    "ALTER FOREIGN DATA WRAPPER w",
+    "ALTER FOREIGN DATA WRAPPER w OPTIONS ()",
+    "ALTER FOREIGN DATA WRAPPER w OPTIONS (DROP a 'x')",
+    "ALTER FOREIGN DATA WRAPPER w OPTIONS (SET a)",
+    "ALTER FOREIGN DATA WRAPPER w OWNER TO",
+    "ALTER FOREIGN DATA WRAPPER w RENAME x",
+    "ALTER FOREIGN DATA WRAPPER w SET SCHEMA s",
+  ],
+};
+const dropForeignDataWrapper = {
+  accepted: [
+    "DROP FOREIGN DATA WRAPPER w",
+    "drop foreign data wrapper if exists w, x cascade",
+    "DROP FOREIGN DATA WRAPPER w RESTRICT",
+  ],
+  rejected: [
+    "DROP FOREIGN DATA WRAPPER",
+    "DROP FOREIGN DATA WRAPPER w CASCADE RESTRICT",
+    "DROP FOREIGN DATA WRAPPER IF w",
+    "DROP FOREIGN DATA WRAPPER s.w",
+  ],
+};
+const createServer = {
+  accepted: [
+    "CREATE SERVER s FOREIGN DATA WRAPPER w",
+    "create server if not exists s type 't' version '1' foreign data wrapper w options (a '1')",
+    "CREATE SERVER s VERSION NULL FOREIGN DATA WRAPPER w",
+  ],
+  rejected: [
+    "CREATE SERVER",
+    "CREATE SERVER s",
+    "CREATE SERVER s FOREIGN DATA WRAPPER",
+    "CREATE SERVER s VERSION '1' TYPE 't' FOREIGN DATA WRAPPER w",
+    "CREATE SERVER s TYPE FOREIGN DATA WRAPPER w",
+    "CREATE SERVER s FOREIGN DATA WRAPPER w OPTIONS ()",
+    "CREATE SERVER s FOREIGN DATA WRAPPER s.w",
+  ],
+};
+const alterServer = {
+  accepted: [
+    "ALTER SERVER s VERSION '2'",
+    "alter server s version null options (set a '1')",
+    "ALTER SERVER s OPTIONS (ADD a '1')",
+    "ALTER SERVER s OWNER TO r",
+    "ALTER SERVER s RENAME TO t",
+  ],
+  rejected: [
+    "ALTER SERVER",
+    "ALTER SERVER s",
+    "ALTER SERVER s VERSION",
+    "ALTER SERVER s OPTIONS ()",
+    "ALTER SERVER s OWNER TO",
+    "ALTER SERVER s SET SCHEMA t",
+  ],
+};
+const dropServer = {
+  accepted: ["DROP SERVER s", "drop server if exists s, t cascade", "DROP SERVER s RESTRICT"],
+  rejected: [
+    "DROP SERVER",
+    "DROP SERVER s CASCADE RESTRICT",
+    "DROP SERVER IF s",
+    "DROP SERVER s.t",
+  ],
+};
 const createLanguage = {
   accepted: [
     "CREATE LANGUAGE l HANDLER h",
@@ -1207,6 +1297,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterDomain,
   alterEventTrigger,
   alterExtension,
+  alterForeignDataWrapper,
   alterLanguage,
   alterMaterializedView,
   alterOperator,
@@ -1239,6 +1330,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD CHECK (a > 0)",
     ],
   },
+  alterServer,
   alterStatistics,
   alterTable: {
     accepted: [
@@ -1484,6 +1576,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createForeignDataWrapper,
   createFunction: {
     accepted: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
@@ -1591,6 +1684,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SEQUENCE s (INCREMENT 1)",
     ],
   },
+  createServer,
   createStatistics,
   createTable: {
     accepted: [
@@ -1717,6 +1811,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropDomain,
   dropEventTrigger,
   dropExtension,
+  dropForeignDataWrapper,
   dropFunction,
   dropIndex,
   dropLanguage,
@@ -1725,6 +1820,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropRule,
   dropSchema,
   dropSequence,
+  dropServer,
   dropStatistics,
   dropTable,
   dropTextSearch,
@@ -1856,6 +1952,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
+  "statements.ALTER_FOREIGN.codec": alterForeignDataWrapper,
   "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
   "statements.ALTER_INDEX.codec": {
     accepted: [
@@ -1884,6 +1981,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART RESTART"],
   },
+  "statements.ALTER_SERVER.codec": alterServer,
   "statements.ALTER_STATISTICS.codec": alterStatistics,
   "statements.ALTER_TABLE.codec": {
     accepted: [
@@ -1937,6 +2035,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,
+  "statements.DROP_FOREIGN.codec": dropForeignDataWrapper,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_LANGUAGE.codec": dropLanguage,
@@ -1947,6 +2046,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
+  "statements.DROP_SERVER.codec": dropServer,
   "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_TABLE.codec": dropTable,
   "statements.DROP_TEXT.codec": dropTextSearch,
@@ -1959,6 +2059,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE EXTENSION citext", "CREATE EXTENSION citext CASCADE"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext FROM unpackaged"],
   },
+  "statements.FOREIGN.codec": createForeignDataWrapper,
   "statements.FUNCTION.codec": {
     accepted: [
       "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS ''",
@@ -1994,6 +2095,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE SEQUENCE s", "CREATE SEQUENCE IF NOT EXISTS app.s AS smallint CYCLE"],
     rejected: ["CREATE TABLE t ()", "CREATE SEQUENCE"],
   },
+  "statements.SERVER.codec": createServer,
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
   "statements.STATEMENT_DELETE.codec": deleteStatement,

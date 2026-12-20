@@ -20,10 +20,12 @@ import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { conversionFunction } from "./conversions.ts";
 import { castFunction, castText, isCastFunction } from "./declared-casts.ts";
+import { wrapperReference } from "./foreign-data.ts";
 import {
   callReaches,
   eventTriggerFunction,
   isTextSearchFunction,
+  isWrapperFunction,
   operatorUseOf,
   returnsSet,
 } from "./function-calls.ts";
@@ -334,6 +336,38 @@ const followStored = (
               },
             }
           : item;
+      },
+    );
+  }
+  if (move !== undefined && state.foreignData !== undefined) {
+    const { from, to } = move;
+    // A wrapper runs its handler, which takes no argument, and its validator of `(text[], oid)`.
+    store(
+      state.foreignData,
+      (item) => `foreign-data wrapper ${item.kind === "userMapping" ? "" : item.name}`,
+      (item) => {
+        let next = item;
+        for (const [role, key] of [
+          ["handler", "postgresql:handler"],
+          ["validator", "postgresql:validator"],
+        ] as const) {
+          const ref = item.kind === "foreignDataWrapper" ? wrapperReference(item, role) : undefined;
+          if (
+            ref !== undefined &&
+            ref.name === from.name &&
+            ref.schema === from.identity.schema &&
+            isWrapperFunction(from, role)
+          ) {
+            next = {
+              ...next,
+              definition: {
+                ...next.definition,
+                [key]: { name: to.name, schema: to.identity.schema! },
+              },
+            };
+          }
+        }
+        return next;
       },
     );
   }

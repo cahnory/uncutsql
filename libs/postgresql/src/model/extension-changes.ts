@@ -30,6 +30,7 @@ import {
   dropIndexes,
   dropViews,
   indexHolder,
+  removeServer,
   removeTextSearch,
   removeViews,
   saved,
@@ -51,6 +52,7 @@ import {
 import type { ExtensionEntry } from "./extensions/entry.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { writtenClassExtension } from "./extensions/indexes.ts";
+import { extensionServers } from "./foreign-data.ts";
 import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
@@ -413,6 +415,10 @@ const userOf = (
   if (dictionary !== undefined) {
     return dictionary.label;
   }
+  const server = extensionServers(state.foreignData?.values() ?? [], extension.name)[0];
+  if (server !== undefined) {
+    return `server ${server.server}`;
+  }
   const entry = extensionByName(extension.name);
   if (entry === undefined) {
     return undefined;
@@ -464,6 +470,8 @@ interface Dependents {
   readonly indexes: readonly TableIdentity[];
   readonly policies: readonly DatabasePolicy[];
   readonly rules: readonly DatabaseRule[];
+  /** The servers on a wrapper of the extension. */
+  readonly servers: readonly string[];
   readonly statistics: readonly DatabaseStatistics[];
   readonly views: readonly string[];
 }
@@ -489,6 +497,9 @@ const dependentsOf = (
     indexes: [...indexes],
     policies: [] as DatabasePolicy[],
     rules: [] as DatabaseRule[],
+    servers: extensionServers(state.foreignData?.values() ?? [], extension.name).map(
+      (item) => item.server,
+    ),
     statistics: [] as DatabaseStatistics[],
     views: [] as string[],
   };
@@ -606,6 +617,7 @@ const dropOne = (
     indexes: plain,
     policies: [],
     rules: [],
+    servers: [],
     statistics: [],
     views: [],
   };
@@ -623,7 +635,11 @@ const dropOne = (
             ? `${user} depends on language ${writtenName(name)}`
             : dictionaryUsers(without, extension).some((item) => user === item.label)
               ? `${user} depends on text search template ${dictionaryUsers(without, extension).find((item) => user === item.label)!.template}`
-              : `${user} depends on extension ${writtenName(name)}`,
+              : extensionServers(state.foreignData?.values() ?? [], name).some(
+                    (item) => user === `server ${item.server}`,
+                  )
+                ? `${user} depends on foreign-data wrapper ${extensionServers(state.foreignData?.values() ?? [], name).find((item) => user === `server ${item.server}`)!.wrapper}`
+                : `${user} depends on extension ${writtenName(name)}`,
         }
       );
     }
@@ -633,6 +649,7 @@ const dropOne = (
     removeClassWithUses(state, operatorFamilyKey(family), item.identity);
   }
   dependents.dictionaries.forEach((key) => removeTextSearch(state, key));
+  dependents.servers.forEach((server) => removeServer(state, server));
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
   dependents.statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));

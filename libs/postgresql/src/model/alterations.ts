@@ -19,6 +19,7 @@ import type {
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseOperator,
@@ -88,6 +89,7 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { serverId, wrapperId, wrapperServers } from "./foreign-data.ts";
 import {
   calledFunctionKeys,
   calledOperatorKeys,
@@ -193,6 +195,8 @@ export interface Structure {
   readonly eventTriggers?: Map<string, DatabaseEventTrigger>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
+  /** The foreign data wrappers and servers, by `foreignDataKey` (ADR 0073 Decision 8). */
+  readonly foreignData?: Map<string, DatabaseForeignData>;
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   /** The operator families with their classes, by `operatorFamilyKey` (ADR 0073 Decision 4). */
@@ -1575,6 +1579,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `event trigger ${dependent.eventTrigger}`;
     case "cast":
       return dependent.identity.name;
+    case "foreign-data wrapper":
+      return `foreign-data wrapper ${dependent.foreignData}`;
     case "conversion":
       return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
     case "text search parser":
@@ -1674,6 +1680,29 @@ export const removeTextSearch = (state: Structure, key: string): Refusal | undef
   return undefined;
 };
 
+/**
+ * Drops the foreign data wrapper `name` and what depends on it, as `CASCADE` does: its servers. The
+ * user mappings of a server (PGC-06-3) and the foreign tables on it (PGC-07) go through
+ * `removeServer`.
+ */
+export const removeWrapper = (state: Structure, name: string): Refusal | undefined => {
+  const foreignData = state.foreignData;
+  if (foreignData === undefined) {
+    return undefined;
+  }
+  foreignData.delete(wrapperId(name));
+  for (const server of wrapperServers(foreignData.values(), name)) {
+    removeServer(state, server.name);
+  }
+  return undefined;
+};
+
+/** Drops the server `name`; its user mappings and foreign tables go with it once they are modelled. */
+export const removeServer = (state: Structure, name: string): Refusal | undefined => {
+  state.foreignData?.delete(serverId(name));
+  return undefined;
+};
+
 /** The keys of the dropped objects (functions or operators) that an expression reaches. */
 type Reaches = (node: unknown) => ReadonlySet<string>;
 
@@ -1702,6 +1731,8 @@ const removeCaller = (
     case "conversion":
       state.conversions?.delete(caller.conversion!);
       return undefined;
+    case "foreign-data wrapper":
+      return removeWrapper(state, caller.foreignData!);
     case "text search parser":
     case "text search template":
       return removeTextSearch(state, caller.textSearch!);
@@ -1777,6 +1808,7 @@ const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFu
   conversions: [...(state.conversions?.values() ?? [])],
   domains: [...(state.domains?.values() ?? [])],
   eventTriggers: [...(state.eventTriggers?.values() ?? [])],
+  foreignData: [...(state.foreignData?.values() ?? [])],
   functions: [...state.functions.values()],
   namespaces: [],
   operatorFamilies: [...(state.operatorFamilies?.values() ?? [])],

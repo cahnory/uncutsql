@@ -35,6 +35,7 @@ import { createEnumStatements, orderEnums } from "../model/enums.ts";
 import { eventTriggerStatements } from "../model/event-triggers.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
+import { foreignDataStatements, orderForeignData } from "../model/foreign-data.ts";
 import { defaultNamespace, ownerOption } from "../model/identity.ts";
 import {
   attachedToOption,
@@ -1318,6 +1319,15 @@ export const canonicalDatabaseSchema = (
       ...item,
       definition: withoutOwner(item.definition),
     }));
+    // Checks the shape of every wrapper and server before it is read; the owner is not state.
+    const foreignDataWritten = foreignDataStatements(model.foreignData ?? [], new Set());
+    if ("error" in foreignDataWritten) {
+      return yield* refuse(foreignDataWritten.error);
+    }
+    const foreignData = orderForeignData(model.foreignData ?? []).map((item) => ({
+      ...item,
+      definition: withoutOwner(item.definition),
+    }));
     // Checks the shape of every operator before it is read; the owner is not state.
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
@@ -1385,6 +1395,7 @@ export const canonicalDatabaseSchema = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(textSearch.length ? { textSearch } : {}),
+      ...(foreignData.length ? { foreignData } : {}),
       ...(operators.length ? { operators } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),

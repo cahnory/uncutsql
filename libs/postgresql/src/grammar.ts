@@ -136,6 +136,22 @@ import {
 } from "./codecs/expression/postgresql-members.ts";
 import { precedence } from "./codecs/expression/precedence.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import {
+  alterForeignDataWrapperRule,
+  alterServerRule,
+  createForeignDataWrapperRule,
+  createServerRule,
+  dropForeignDataWrapperRule,
+  dropServerRule,
+} from "./codecs/foreign-data.ts";
+import type {
+  AlterForeignDataWrapperStatement,
+  AlterServerStatement,
+  CreateForeignDataWrapper,
+  CreateServer,
+  DropForeignDataWrapper,
+  DropServer,
+} from "./codecs/foreign-data.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import { postgresNames } from "./codecs/lexical.ts";
@@ -225,6 +241,8 @@ export interface PostgresqlGrammar {
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
+  /** `ALTER FOREIGN DATA WRAPPER name`: its functions, `OPTIONS`, `OWNER TO` and `RENAME TO`. */
+  readonly alterForeignDataWrapper: Codec<AlterForeignDataWrapperStatement>;
   readonly alterLanguage: Codec<AlterLanguage>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
@@ -238,6 +256,8 @@ export interface PostgresqlGrammar {
   readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
+  /** `ALTER SERVER name`: `VERSION`, `OPTIONS`, `OWNER TO` and `RENAME TO`. */
+  readonly alterServer: Codec<AlterServerStatement>;
   /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
   readonly alterStatistics: Codec<AlterStatistics>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
@@ -278,6 +298,8 @@ export interface PostgresqlGrammar {
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
+  /** `CREATE FOREIGN DATA WRAPPER name [HANDLER h | NO HANDLER] [VALIDATOR v | NO VALIDATOR] [OPTIONS (…)]`. */
+  readonly createForeignDataWrapper: Codec<CreateForeignDataWrapper>;
   readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
@@ -295,6 +317,8 @@ export interface PostgresqlGrammar {
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
   readonly createSequence: Codec<CreateSequence>;
+  /** `CREATE SERVER [IF NOT EXISTS] name [TYPE 't'] [VERSION 'v'] FOREIGN DATA WRAPPER w [OPTIONS (…)]`. */
+  readonly createServer: Codec<CreateServer>;
   /** `CREATE STATISTICS [IF NOT EXISTS] [name] [(kinds)] ON terms FROM table`. */
   readonly createStatistics: Codec<CreateStatistics>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
@@ -341,6 +365,8 @@ export interface PostgresqlGrammar {
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
+  /** `DROP FOREIGN DATA WRAPPER [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropForeignDataWrapper: Codec<DropForeignDataWrapper>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
@@ -356,6 +382,8 @@ export interface PostgresqlGrammar {
   readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
+  /** `DROP SERVER [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropServer: Codec<DropServer>;
   /** `DROP STATISTICS [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropStatistics: Codec<DropStatistics>;
   /** `DROP TABLE [schema.]name [, …]`. */
@@ -632,6 +660,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterEventTrigger = alterEventTriggerRule(names);
   const createEventTrigger = createEventTriggerRule(names);
   const dropEventTrigger = dropEventTriggerRule(names);
+  const alterForeignDataWrapper = alterForeignDataWrapperRule(names);
+  const createForeignDataWrapper = createForeignDataWrapperRule(names);
+  const dropForeignDataWrapper = dropForeignDataWrapperRule(names);
+  const alterServer = alterServerRule(names);
+  const createServer = createServerRule(names);
+  const dropServer = dropServerRule(names);
   const alterLanguage = alterLanguageRule(names);
   const createLanguage = createLanguageRule(names);
   const dropLanguage = dropLanguageRule(names);
@@ -725,6 +759,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterDomain,
       alterEventTrigger,
       alterExtension,
+      alterForeignDataWrapper,
       alterFunction,
       alterIndex,
       alterLanguage,
@@ -734,6 +769,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterRule,
       alterSchema,
       alterSequence,
+      alterServer,
       alterStatistics,
       alterTable,
       alterTableMoveAll,
@@ -752,6 +788,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createDomain,
       createEventTrigger,
       createExtension,
+      createForeignDataWrapper,
       createFunction,
       createIndex,
       createLanguage,
@@ -760,6 +797,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createRule,
       createSchema,
       createSequence,
+      createServer,
       createStatistics,
       createTable,
       createTableAs,
@@ -781,6 +819,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropDomain,
       dropEventTrigger,
       dropExtension,
+      dropForeignDataWrapper,
       dropFunction,
       dropIndex,
       dropLanguage,
@@ -789,6 +828,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropRule,
       dropSchema,
       dropSequence,
+      dropServer,
       dropStatistics,
       dropTable,
       dropTextSearch,
@@ -815,6 +855,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterDomain,
     alterEventTrigger,
     alterExtension,
+    alterForeignDataWrapper,
     alterLanguage,
     alterMaterializedView,
     alterOperator,
@@ -822,6 +863,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterRule,
     alterSchema,
     alterSequence,
+    alterServer,
     alterStatistics,
     alterTable,
     alterTextSearch,
@@ -842,6 +884,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createDomain,
     createEventTrigger,
     createExtension,
+    createForeignDataWrapper,
     createFunction,
     createIndex,
     createLanguage,
@@ -850,6 +893,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createRule,
     createSchema,
     createSequence,
+    createServer,
     createStatistics,
     createTable,
     createTableAs,
@@ -872,6 +916,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropDomain,
     dropEventTrigger,
     dropExtension,
+    dropForeignDataWrapper,
     dropFunction,
     dropIndex,
     dropLanguage,
@@ -880,6 +925,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropRule,
     dropSchema,
     dropSequence,
+    dropServer,
     dropStatistics,
     dropTable,
     dropTextSearch,

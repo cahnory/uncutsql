@@ -27,6 +27,7 @@ import type {
   DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseLanguage,
@@ -149,6 +150,15 @@ import type {
   DropEventTrigger,
 } from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperStatement,
+  AlterServerStatement,
+  CreateForeignDataWrapper,
+  CreateServer,
+  DropForeignDataWrapper,
+  DropServer,
+} from "./codecs/foreign-data.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
 import type {
@@ -164,6 +174,7 @@ import type {
   OperandType,
   OperatorSignature,
 } from "./codecs/operator.ts";
+import type { AlterOption, CreateOption } from "./codecs/options.ts";
 import { policyMessages } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
@@ -275,7 +286,9 @@ import {
   moveView,
   ownedSequencesAfterPersistence,
   relationKindOf,
+  removeServer,
   removeTextSearch,
+  removeWrapper,
   renameColumn,
   renameConstraint,
   renameIdentitySequence,
@@ -446,7 +459,32 @@ import {
   orderExternals,
 } from "./model/externals.ts";
 import {
+  alteredServer,
+  alteredWrapper,
+  applyOptions,
+  foreignDataStatements,
+  orderForeignData,
+  renamedForeignData,
+  serverId,
+  serverModel,
+  serverWrapper,
+  withForeignDataOwner,
+  withWrapperName,
+  wrapperFunctionShapes,
+  wrapperId,
+  wrapperModel,
+  wrapperReference,
+  wrapperServers,
+  wrapperSource,
+} from "./model/foreign-data.ts";
+import type {
+  NamedForeignData,
+  WrapperFunctionReference,
+  WrapperScope,
+} from "./model/foreign-data.ts";
+import {
   callName,
+  isWrapperFunction,
   mayBeComposite,
   qualifyBuiltinCalls,
   resolveCalls,
@@ -2002,7 +2040,18 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DropAccessMethod":
     case "DropEventTrigger":
     case "DropLanguage":
+    case "AlterForeignDataWrapper":
+    case "AlterForeignDataWrapperOwner":
+    case "AlterForeignDataWrapperRename":
+    case "CreateForeignDataWrapper":
+    case "AlterServer":
+    case "AlterServerOwner":
+    case "AlterServerRename":
+    case "CreateServer":
       return { name: statement.name };
+    case "DropForeignDataWrapper":
+    case "DropServer":
+      return { name: statement.names[0]! };
     case "CreateTransform":
     case "DropTransform":
       return {
@@ -2402,6 +2451,7 @@ interface ReplayCopy {
   readonly externalTables: readonly DatabaseTable[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
   readonly failed: ReadonlySet<string>;
+  readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly languages: ReadonlyMap<string, DatabaseLanguage>;
@@ -2528,6 +2578,8 @@ const replayWalk = (
     const conversions = new Map<string, DatabaseConversion>(from?.conversions);
     // Declared text search parsers, templates and dictionaries by `textSearchKey` (ADR 0073 Decision 7); the built-in and extension ones are not here.
     const textSearch = new Map<string, DatabaseTextSearchObject>(from?.textSearch);
+    // Declared foreign data wrappers and servers by `foreignDataKey` (ADR 0073 Decision 8); the wrappers of catalog extensions are not here.
+    const foreignData = new Map<string, DatabaseForeignData>(from?.foreignData);
     // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
     const operators = new Map<string, DatabaseOperator>(from?.operators);
     // Declared operator families by `operatorFamilyKey`, with their classes (ADR 0073 Decision 4).
@@ -9417,6 +9469,310 @@ const replayWalk = (
       }
       languages.delete(statement.name);
     };
+    // Foreign data wrappers and servers (ADR 0073 Decisions 8.1, 8.2 and 8.4), in the order of
+    // `CreateForeignDataWrapper`, `AlterForeignDataWrapper`, `CreateForeignServer` and
+    // `AlterForeignServer` (`foreigncmds.c`). User mappings follow in PGC-06-3.
+    const wrapperScope = (): WrapperScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      foreignData,
+    });
+    /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
+    const wrapperFunctions = (
+      statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
+      identity: TableIdentity,
+      verb: string,
+    ): { -readonly [K in "handler" | "validator"]?: WrapperFunctionReference } | undefined => {
+      const found: { -readonly [K in "handler" | "validator"]?: WrapperFunctionReference } = {};
+      for (const role of ["handler", "validator"] as const) {
+        const written = statement[role];
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveLanguageFunction(
+          written,
+          wrapperFunctionShapes[role],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (resolved.problem !== undefined) {
+          report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+          return undefined;
+        }
+        found[role] = resolved.function!;
+      }
+      return found;
+    };
+    /** The options after `list`, or `undefined` once the refusal is reported. */
+    const optionsAfter = (
+      current: NonNullable<NamedForeignData["options"]>,
+      list: readonly (AlterOption | CreateOption)[],
+      identity: TableIdentity,
+      verb: string,
+    ): NonNullable<NamedForeignData["options"]> | undefined => {
+      const applied = applyOptions(current, list);
+      if ("problem" in applied) {
+        report(identity, applied.problem.code, `${verb}: ${applied.problem.message}`);
+        return undefined;
+      }
+      return applied.options;
+    };
+    const createWrapper = (statement: CreateForeignDataWrapper) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE FOREIGN DATA WRAPPER ${statement.name}`;
+      if (wrapperSource(statement.name, wrapperScope()) !== undefined) {
+        report(
+          identity,
+          "DuplicateForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const functionsFound = wrapperFunctions(statement, identity, verb);
+      if (functionsFound === undefined) {
+        return;
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        wrapperId(statement.name),
+        wrapperModel(statement.name, functionsFound, options),
+      );
+    };
+    /** The wrapper a statement names, after reporting why it names none. */
+    const alterableWrapper = (name: string, verb: string): NamedForeignData | undefined => {
+      const identity = { name };
+      const source = wrapperSource(name, wrapperScope());
+      if (source === undefined) {
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${name}" does not exist`,
+        );
+        return undefined;
+      }
+      if (source.kind !== "declared") {
+        // A wrapper of an extension is no object of a schema file (Decision 14.4).
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${name}" is provided by extension ${source.extension}, which no schema file declares`,
+        );
+        return undefined;
+      }
+      return source.wrapper;
+    };
+    const alterWrapper = (statement: AlterForeignDataWrapperStatement) => {
+      const identity = { name: statement.name };
+      const head = `ALTER FOREIGN DATA WRAPPER ${statement.name}`;
+      const verb =
+        statement._tag === "AlterForeignDataWrapperRename"
+          ? `${head} RENAME TO ${statement.to}`
+          : statement._tag === "AlterForeignDataWrapperOwner"
+            ? `${head} OWNER TO`
+            : head;
+      const wrapper = alterableWrapper(statement.name, verb);
+      if (wrapper === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterForeignDataWrapperOwner") {
+        foreignData.set(
+          wrapperId(statement.name),
+          withForeignDataOwner(wrapper, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterForeignDataWrapperRename") {
+        // Renaming to its own name is a duplicate too.
+        if (wrapperSource(statement.to, wrapperScope()) !== undefined) {
+          report(
+            identity,
+            "DuplicateForeignDataWrapper",
+            `${verb}: foreign-data wrapper "${statement.to}" already exists`,
+          );
+          return;
+        }
+        // PostgreSQL stores the OID: the servers follow the rename.
+        for (const server of wrapperServers(foreignData.values(), statement.name)) {
+          foreignData.set(serverId(server.name), withWrapperName(server, statement.to));
+        }
+        foreignData.delete(wrapperId(statement.name));
+        foreignData.set(wrapperId(statement.to), renamedForeignData(wrapper, statement.to));
+        return;
+      }
+      const functionsFound = wrapperFunctions(statement, identity, verb);
+      if (functionsFound === undefined) {
+        return;
+      }
+      const options = optionsAfter(wrapper.options ?? [], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        wrapperId(statement.name),
+        alteredWrapper(wrapper, statement, functionsFound, options),
+      );
+    };
+    const dropWrappers = (statement: DropForeignDataWrapper) => {
+      const identity = { name: statement.names[0]! };
+      const verb = `DROP FOREIGN DATA WRAPPER ${statement.names.join(", ")}`;
+      const dropped = new Set<string>();
+      for (const name of statement.names) {
+        const source = wrapperSource(name, wrapperScope());
+        if (source === undefined) {
+          if (statement.ifExists !== true) {
+            report(
+              identity,
+              "UndeclaredForeignDataWrapper",
+              `${verb}: foreign-data wrapper "${name}" does not exist`,
+            );
+            return;
+          }
+        } else if (source.kind === "extension") {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop foreign-data wrapper ${name} because extension ${source.extension} requires it`,
+          );
+          return;
+        } else if (source.kind === "declared") {
+          dropped.add(name);
+        }
+      }
+      if (statement.cascade !== true) {
+        for (const name of dropped) {
+          const [server] = wrapperServers(foreignData.values(), name);
+          if (server !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: server ${server.name} depends on foreign-data wrapper ${name}`,
+            );
+            return;
+          }
+        }
+      }
+      for (const name of dropped) {
+        removeWrapper(structure, name);
+      }
+    };
+    const createForeignServer = (statement: CreateServer) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE SERVER ${statement.name}`;
+      const existing = foreignData.get(serverId(statement.name));
+      if (existing !== undefined) {
+        if (statement.ifNotExists === true) {
+          const applied = applyOptions([], statement.options ?? []);
+          const { [ownerOption]: _owner, ...kept } = existing.definition as Record<
+            string,
+            SchemaValue
+          >;
+          const same =
+            !("problem" in applied) &&
+            schemaValueEqual(
+              { ...existing, definition: kept } as unknown as SchemaValue,
+              serverModel(
+                statement.name,
+                statement.wrapper,
+                statement,
+                applied.options,
+              ) as unknown as SchemaValue,
+            );
+          if (!same) {
+            report(
+              identity,
+              "IgnoredIfNotExists",
+              `CREATE SERVER IF NOT EXISTS ${statement.name} differs from the existing server and would be skipped`,
+            );
+          }
+          return;
+        }
+        report(identity, "DuplicateServer", `${verb}: server "${statement.name}" already exists`);
+        return;
+      }
+      if (serverWrapper(statement.wrapper, wrapperScope()) === "undeclared") {
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${statement.wrapper}" does not exist`,
+        );
+        return;
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        serverId(statement.name),
+        serverModel(statement.name, statement.wrapper, statement, options),
+      );
+    };
+    /** The server a statement names, after reporting why it names none. */
+    const alterableServer = (name: string, verb: string): NamedForeignData | undefined => {
+      const found = foreignData.get(serverId(name));
+      if (found === undefined || found.kind === "userMapping") {
+        report({ name }, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
+        return undefined;
+      }
+      return found;
+    };
+    const alterForeignServer = (statement: AlterServerStatement) => {
+      const identity = { name: statement.name };
+      const head = `ALTER SERVER ${statement.name}`;
+      const verb =
+        statement._tag === "AlterServerRename"
+          ? `${head} RENAME TO ${statement.to}`
+          : statement._tag === "AlterServerOwner"
+            ? `${head} OWNER TO`
+            : head;
+      const server = alterableServer(statement.name, verb);
+      if (server === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterServerOwner") {
+        foreignData.set(
+          serverId(statement.name),
+          withForeignDataOwner(server, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterServerRename") {
+        if (foreignData.has(serverId(statement.to))) {
+          report(identity, "DuplicateServer", `${verb}: server "${statement.to}" already exists`);
+          return;
+        }
+        // The user mappings and foreign tables of the server follow the rename once they are modelled.
+        foreignData.delete(serverId(statement.name));
+        foreignData.set(serverId(statement.to), renamedForeignData(server, statement.to));
+        return;
+      }
+      const options = optionsAfter(server.options ?? [], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(serverId(statement.name), alteredServer(server, statement, options));
+    };
+    const dropServers = (statement: DropServer) => {
+      const identity = { name: statement.names[0]! };
+      const verb = `DROP SERVER ${statement.names.join(", ")}`;
+      const dropped: string[] = [];
+      for (const name of statement.names) {
+        if (!foreignData.has(serverId(name))) {
+          if (statement.ifExists !== true) {
+            report(identity, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
+            return;
+          }
+        } else {
+          dropped.push(name);
+        }
+      }
+      // What depends on a server (its user mappings and foreign tables) is dropped or refused here
+      // once PGC-06-3 and PGC-07 model it.
+      for (const name of dropped) {
+        removeServer(structure, name);
+      }
+    };
     // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
     // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
     const rules = new Map<string, DatabaseRule>(from?.rules);
@@ -11933,6 +12289,9 @@ const replayWalk = (
         ? { conversions: [...orderConversions([...conversions.values()])] }
         : {}),
       ...(textSearch.size ? { textSearch: [...orderTextSearch([...textSearch.values()])] } : {}),
+      ...(foreignData.size
+        ? { foreignData: [...orderForeignData([...foreignData.values()])] }
+        : {}),
       ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
       ...(operatorFamilies.size
         ? { operatorFamilies: [...orderOperatorFamilies([...operatorFamilies.values()])] }
@@ -12210,6 +12569,7 @@ const replayWalk = (
       eventTriggers,
       externalEnums: documentEnums,
       externalTables: documentTables,
+      foreignData,
       functions,
       indexes,
       operatorFamilies,
@@ -12776,6 +13136,28 @@ const replayWalk = (
         case "DropLanguage":
           dropLanguage(statement);
           break;
+        case "CreateForeignDataWrapper":
+          createWrapper(statement);
+          break;
+        case "AlterForeignDataWrapper":
+        case "AlterForeignDataWrapperOwner":
+        case "AlterForeignDataWrapperRename":
+          alterWrapper(statement);
+          break;
+        case "DropForeignDataWrapper":
+          dropWrappers(statement);
+          break;
+        case "CreateServer":
+          createForeignServer(statement);
+          break;
+        case "AlterServer":
+        case "AlterServerOwner":
+        case "AlterServerRename":
+          alterForeignServer(statement);
+          break;
+        case "DropServer":
+          dropServers(statement);
+          break;
         case "CreateView":
           createView(statement);
           break;
@@ -12897,6 +13279,7 @@ const replayWalk = (
       externalTables,
       externalTypes,
       failed,
+      foreignData,
       functions,
       indexes,
       languages,
@@ -13300,6 +13683,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderTextSearch(model.textSearch ?? []) as unknown as SchemaValue,
       orderTextSearch(restored.textSearch ?? []) as unknown as SchemaValue,
     ) &&
+    // Wrappers and servers are written by kind and name.
+    schemaValueEqual(
+      orderForeignData(model.foreignData ?? []) as unknown as SchemaValue,
+      orderForeignData(restored.foreignData ?? []) as unknown as SchemaValue,
+    ) &&
     // Operators are written by schema, name and operand types; a shell no full operator names is refused.
     schemaValueEqual(
       orderOperators(model.operators ?? []) as unknown as SchemaValue,
@@ -13580,6 +13968,31 @@ export const fromDatabaseSchema = (
     );
     // A function whose body reads a relation follows the tables and views (`lateFunctionKeys`).
     const lateKeys = lateFunctionKeys(orderedFunctions);
+    // A foreign data wrapper follows its handler and validator, a server its wrapper (Decision 8).
+    const lateWrappers = new Set(
+      (model.foreignData ?? []).flatMap((item) =>
+        item.kind === "foreignDataWrapper" &&
+        (["handler", "validator"] as const).some((role) => {
+          const ref = wrapperReference(item, role);
+          return (
+            ref !== undefined &&
+            orderedFunctions.some(
+              (fn) =>
+                fn.name === ref.name &&
+                fn.identity.schema === ref.schema &&
+                isWrapperFunction(fn, role) &&
+                lateKeys.has(functionKey(fn)),
+            )
+          );
+        })
+          ? [item.name]
+          : [],
+      ),
+    );
+    const foreignWritten = foreignDataStatements(model.foreignData ?? [], lateWrappers);
+    if ("error" in foreignWritten) {
+      return yield* refuse(foreignWritten.error);
+    }
     // Functions on a cycle through transforms are written without their clause, then replaced with it
     // (ADR 0073 Decision 6.9).
     const stagedFunctions = cycleFunctions(orderedFunctions, model.transforms ?? []);
@@ -13820,6 +14233,8 @@ export const fromDatabaseSchema = (
       ...accessMethodWritten.statements,
       // A conversion follows its function and its schema.
       ...conversionWritten.statements,
+      // A wrapper follows its handler and validator, a server its wrapper.
+      ...foreignWritten.early,
       // A parser or template follows its functions, a dictionary its template.
       ...textSearchWritten.statements,
       // An operator follows the functions and types it names.
@@ -13835,6 +14250,7 @@ export const fromDatabaseSchema = (
       ...owners,
       ...viewGroups.flat(),
       ...lateFunctions.flat(),
+      ...foreignWritten.late,
       ...domainSplit.deferred
         .filter(({ calls }) => [...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),
