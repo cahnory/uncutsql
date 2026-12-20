@@ -193,6 +193,7 @@ native("a database without domains and collations has no row for them in its fin
       "identitySequences",
       "indexes",
       "languages",
+      "operatorFamilies",
       "operators",
       "relations",
       "schemas",

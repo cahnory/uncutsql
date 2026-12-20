@@ -1,8 +1,9 @@
-import { tableKey } from "@uncutsql/core";
+import { operatorFamilyKey, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseIndex,
   DatabaseOperatorFamily,
+  DatabaseSchema,
   DatabaseTable,
   DatabaseType,
   SchemaValue,
@@ -22,6 +23,7 @@ import { removeClass } from "./operator-family-members.ts";
 import { opclassKey, opclassSchemaKey, subtypeKey } from "./range-types.ts";
 import { partitionByOption } from "./table-options.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { viewIndexes } from "./view-indexes.ts";
 
 /**
  * The drops a cascade runs, given by `database.ts` at load: `alterations.ts` and `type-changes.ts`
@@ -101,8 +103,14 @@ export const classChanges = (
   };
 };
 
+/** What the uses of a class are read from: a replay state, or a model (`modelClassUses`). */
+type ClassState = Pick<Structure, "indexes" | "operatorFamilies" | "relations"> & {
+  readonly types?: ReadonlyMap<string, DatabaseType>;
+  readonly views: ReadonlyMap<string, { readonly identity: TableIdentity }>;
+};
+
 /** The scope of the declared classes of a replay state. */
-const scopeOf = (state: Structure): ClassScope => ({ families: state.operatorFamilies });
+const scopeOf = (state: ClassState): ClassScope => ({ families: state.operatorFamilies });
 
 /**
  * The class a term or a type names for `method`: the written one, or the default of the column's
@@ -186,34 +194,41 @@ const rangeClass = (
   );
 };
 
-/** The objects that use a class of `targets`. */
-interface ClassUses {
-  readonly constraints: readonly { readonly key: string; readonly name: string }[];
-  readonly indexes: readonly TableIdentity[];
-  readonly tables: readonly TableIdentity[];
-  readonly types: readonly TableIdentity[];
+/** The objects that use a class of `targets`, each with the target it uses. */
+export interface ClassUses {
+  readonly constraints: readonly {
+    readonly class: ClassRef;
+    readonly key: string;
+    readonly name: string;
+  }[];
+  readonly indexes: readonly (TableIdentity & { readonly class: ClassRef })[];
+  readonly tables: readonly (TableIdentity & { readonly class: ClassRef })[];
+  readonly types: readonly (TableIdentity & { readonly class: ClassRef })[];
 }
 
 /** The objects of the state that use one of `targets`, by kind, each with the class it uses. */
 const classUses = (
-  state: Structure,
+  state: ClassState,
   targets: readonly ClassRef[],
 ): ClassUses & { readonly first: (ClassRef & { readonly user: string }) | undefined } => {
   const scope = scopeOf(state);
   const hit = (found: ClassRef | undefined) =>
     found === undefined ? undefined : targets.find((item) => sameRef(item, found));
   let first: (ClassRef & { readonly user: string }) | undefined;
+  /** The target a use names, once the term is the first that does. */
+  let current: ClassRef | undefined;
   const note = (found: ClassRef | undefined, user: string) => {
     const target = hit(found);
     if (target !== undefined && first === undefined) {
       first = { ...target, user };
     }
+    current ??= target;
     return target !== undefined;
   };
-  const indexes: TableIdentity[] = [];
-  const constraints: { key: string; name: string }[] = [];
-  const tables: TableIdentity[] = [];
-  const types: TableIdentity[] = [];
+  const indexes: (TableIdentity & { class: ClassRef })[] = [];
+  const constraints: { class: ClassRef; key: string; name: string }[] = [];
+  const tables: (TableIdentity & { class: ClassRef })[] = [];
+  const types: (TableIdentity & { class: ClassRef })[] = [];
   const label = ({ name, schema }: TableIdentity): string =>
     schema === defaultNamespace ? name : `${schema}.${name}`;
   for (const { index, table } of state.indexes.values()) {
@@ -223,12 +238,13 @@ const classUses = (
       name: index.name,
       schema: (state.relations.get(table) ?? state.views.get(table)!).identity.schema!,
     };
+    current = undefined;
     if (
       termsOf(index.terms as unknown as SchemaValue).some((term) =>
         note(resolved(scope, method, term, columnType(owner, term)), `index ${label(identity)}`),
       )
     ) {
-      indexes.push(identity);
+      indexes.push({ ...identity, class: current! });
     }
   }
   for (const [key, table] of state.relations) {
@@ -238,6 +254,7 @@ const classUses = (
         continue;
       }
       const method = String(item.properties["method"] ?? "btree");
+      current = undefined;
       if (
         termsOf(item.properties["elements"]).some((term) =>
           note(
@@ -246,10 +263,11 @@ const classUses = (
           ),
         )
       ) {
-        constraints.push({ key, name });
+        constraints.push({ class: current!, key, name });
       }
     }
     const partition = partitionKey(table);
+    current = undefined;
     if (
       partition !== undefined &&
       partition.key.some((term) =>
@@ -259,18 +277,57 @@ const classUses = (
         ),
       )
     ) {
-      tables.push(table.identity);
+      tables.push({ ...table.identity, class: current! });
     }
   }
   for (const type of state.types?.values() ?? []) {
+    current = undefined;
     if (
       type.kind === "range" &&
       note(rangeClass(scope, type.definition), `type ${label(type.identity)}`)
     ) {
-      types.push(type.identity);
+      types.push({ ...type.identity, class: current! });
     }
   }
   return { constraints, first, indexes, tables, types };
+};
+
+/**
+ * The objects of a model that use one of `targets` (a migration's before or after model): the
+ * indexes of tables and materialized views, exclusion constraints, partition keys and range types.
+ */
+export const modelClassUses = (model: DatabaseSchema, targets: readonly ClassRef[]): ClassUses => {
+  const relations = new Map(model.tables.map((table) => [tableKey(table.identity), table]));
+  const views = new Map((model.views ?? []).map((view) => [tableKey(view.identity), view]));
+  const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
+  for (const table of model.tables) {
+    for (const index of table.indexes ?? []) {
+      indexes.set(tableKey({ name: index.name, schema: table.identity.schema! }), {
+        index,
+        table: tableKey(table.identity),
+      });
+    }
+  }
+  for (const view of model.views ?? []) {
+    for (const index of viewIndexes(view)) {
+      indexes.set(tableKey({ name: index.name, schema: view.identity.schema! }), {
+        index,
+        table: tableKey(view.identity),
+      });
+    }
+  }
+  return classUses(
+    {
+      indexes,
+      operatorFamilies: new Map(
+        (model.operatorFamilies ?? []).map((item) => [operatorFamilyKey(item), item]),
+      ),
+      relations,
+      types: new Map((model.types ?? []).map((type) => [tableKey(type.identity), type])),
+      views,
+    },
+    targets,
+  );
 };
 
 /**

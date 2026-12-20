@@ -30,8 +30,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 
 - **Managed schemas only.** The driver reads `public` and the schemas your migrations create.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
-  reported as drift. In a managed schema, an object UncutSQL does not support (such as an
-  operator class or a text search configuration) is refused by name.
+  reported as drift. In a managed schema, an object UncutSQL does not support (such as a
+  text search configuration) is refused by name.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.

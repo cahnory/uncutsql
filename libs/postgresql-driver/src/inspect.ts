@@ -3,7 +3,13 @@
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
 import { Data, Effect } from "effect";
 
-import { functionKey, tableKey as identityKey, triggerKey } from "@uncutsql/core";
+import {
+  functionKey,
+  tableKey as identityKey,
+  operatorClassKey,
+  operatorFamilyKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseAccessMethod,
@@ -19,6 +25,8 @@ import type {
   DatabaseLanguage,
   DatabaseNamespace,
   DatabaseOperator,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
@@ -152,8 +160,6 @@ export const extensionComment = (extension: string): string => `NULLIF(
  * catalog, namespace column and name column.
  */
 export const unmodeledCatalogs = [
-  ["operator class", "pg_opclass", "opcnamespace", "opcname"],
-  ["operator family", "pg_opfamily", "opfnamespace", "opfname"],
   ["text search configuration", "pg_ts_config", "cfgnamespace", "cfgname"],
   ["text search dictionary", "pg_ts_dict", "dictnamespace", "dictname"],
   ["text search parser", "pg_ts_parser", "prsnamespace", "prsname"],
@@ -238,6 +244,50 @@ export const constraintIndexTable = (
   JOIN pg_constraint k ON k.conindid = x.indexrelid AND k.conrelid = x.indrelid
     AND k.contype IN ('p', 'u', 'x')
   WHERE x.indexrelid = ${relation}.oid LIMIT 1)`;
+
+/** A type of an operator family member, as the other live types are read. */
+const memberType = (oid: string): string => `json_build_object('type', format_type(${oid}, NULL),
+  'extensionType', ${extensionTypeOf(oid)}, 'enumType', ${enumTypeOf(oid)},
+  'domainType', ${domainTypeOf(oid)}, 'compositeType', ${compositeTypeOf(oid)})`;
+
+/**
+ * The members of a family or class (ADR 0073 Decision 2.6): a member is the class's when it has an
+ * `INTERNAL` dependency on a class, and the family's otherwise, so that `ALTER OPERATOR FAMILY … ADD`
+ * members and the members of other types or of GiST, GIN and SP-GiST classes are read as the family's.
+ * `owner` is the `oid` of the family or class.
+ */
+const memberQueries = (owner: string, held: "class" | "family"): string => {
+  const owns = (catalog: string, member: string) => {
+    const dependency = `SELECT 1 FROM pg_depend d WHERE d.classid = '${catalog}'::regclass
+      AND d.objid = ${member}.oid AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i'`;
+    return held === "class"
+      ? `${member}.oid IN (SELECT d.objid FROM pg_depend d WHERE d.classid = '${catalog}'::regclass
+          AND d.refclassid = 'pg_opclass'::regclass AND d.refobjid = ${owner} AND d.deptype = 'i')`
+      : `${member}.${catalog === "pg_amop" ? "amopfamily" : "amprocfamily"} = ${owner}
+          AND NOT EXISTS (${dependency})`;
+  };
+  return `json_build_object(
+    'operators', (SELECT json_agg(json_build_object(
+        'strategy', a.amopstrategy::int,
+        'operator', (SELECT json_build_object('schema', on_.nspname, 'name', o.oprname)
+          FROM pg_operator o JOIN pg_namespace on_ ON on_.oid = o.oprnamespace
+          WHERE o.oid = a.amopopr),
+        'left', ${memberType("a.amoplefttype")}, 'right', ${memberType("a.amoprighttype")},
+        'orderFamily', (SELECT json_build_object('schema', sn.nspname, 'name', sf.opfname)
+          FROM pg_opfamily sf JOIN pg_namespace sn ON sn.oid = sf.opfnamespace
+          WHERE a.amoppurpose = 'o' AND sf.oid = a.amopsortfamily)))
+      FROM pg_amop a WHERE ${owns("pg_amop", "a")}),
+    'functions', (SELECT json_agg(json_build_object(
+        'support', a.amprocnum::int,
+        'left', CASE WHEN a.amproclefttype <> 0 THEN ${memberType("a.amproclefttype")} END,
+        'right', CASE WHEN a.amproclefttype <> 0 THEN ${memberType("a.amprocrighttype")} END,
+        'function', (SELECT json_build_object('schema', fn.nspname, 'name', p.proname, 'arguments',
+            (SELECT COALESCE(json_agg(${memberType("u.type")} ORDER BY u.i), '[]'::json)
+              FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY u(type, i)))
+          FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
+          WHERE p.oid = a.amproc)))
+      FROM pg_amproc a WHERE ${owns("pg_amproc", "a")}))`;
+};
 
 const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
@@ -535,6 +585,7 @@ const queries = (scope: readonly string[]) => ({
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
+      am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")} AS "methodUser",
       pg_get_indexdef(x.indexrelid) AS definition,
       -- pg_get_indexdef writes ONLY for every partitioned index, attached or not.
       format('CREATE %sINDEX %I ON %s%I.%I USING %I (',
@@ -557,6 +608,7 @@ const queries = (scope: readonly string[]) => ({
           'opclassSql', quote_ident(oc.opcname),
           'opclassSchema', ocn.nspname,
           'opclassSchemaSql', quote_ident(ocn.nspname),
+          'opclassUser', oc.oid >= 16384 AND ${notExtensionOwned("pg_opclass", "oc.oid")},
           'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
           'opclassExtensionSchema', ${owningExtension(
             "pg_opclass",
@@ -621,6 +673,35 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
     FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
     ORDER BY n.nspname`,
+  // The user operator classes, with their family, input and storage types and the members they own.
+  operatorClasses: `
+    SELECT ${unitAddress("pg_opclass", "c.oid")} AS unit, n.nspname AS schema, c.opcname AS name,
+      am.amname AS method, c.opcdefault AS "default",
+      (SELECT json_build_object('schema', fn.nspname, 'name', f.opfname) FROM pg_opfamily f
+        JOIN pg_namespace fn ON fn.oid = f.opfnamespace WHERE f.oid = c.opcfamily) AS family,
+      ${memberType("c.opcintype")} AS type,
+      CASE WHEN c.opckeytype <> 0 AND c.opckeytype <> c.opcintype
+        THEN ${memberType("c.opckeytype")} END AS storage,
+      ${memberQueries("c.oid", "class")} AS members,
+      ${description("pg_opclass", "c.oid")} AS comment
+    FROM pg_opclass c
+    JOIN pg_namespace n ON n.oid = c.opcnamespace
+    JOIN pg_am am ON am.oid = c.opcmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opclass", "c.oid")}
+    ORDER BY n.nspname COLLATE "C", c.opcname COLLATE "C", am.amname COLLATE "C"`,
+  // ADR 0073 Decision 4: the user operator families, the `pg_opfamily` rows of managed schemas that
+  // are not extension members, with the members that no class owns (the loose ones, without an
+  // `INTERNAL` dependency on a class).
+  operatorFamilies: `
+    SELECT ${unitAddress("pg_opfamily", "f.oid")} AS unit, n.nspname AS schema, f.opfname AS name,
+      am.amname AS method,
+      ${memberQueries("f.oid", "family")} AS members,
+      ${description("pg_opfamily", "f.oid")} AS comment
+    FROM pg_opfamily f
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    ORDER BY n.nspname COLLATE "C", f.opfname COLLATE "C", am.amname COLLATE "C"`,
   // ADR 0073 Decision 2.1: the user operators, the `pg_operator` rows of managed schemas that are
   // not extension members, shells (`oprcode = 0`) included: the operand types, the function, the
   // estimators and the two links named by schema and name, and the flags.
@@ -756,7 +837,8 @@ const queries = (scope: readonly string[]) => ({
               'opclassSql', quote_ident(oc.opcname),
               'opclassSchema', ocn.nspname,
               'opclassSchemaSql', quote_ident(ocn.nspname),
-              'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
+              'opclassUser', oc.oid >= 16384 AND ${notExtensionOwned("pg_opclass", "oc.oid")},
+          'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
               'opclassExtensionSchema', ${owningExtension(
                 "pg_opclass",
                 "oc.oid",
@@ -1846,6 +1928,8 @@ interface TermRow {
   readonly opclassSchemaSql: string;
   /** The operator class name as `pg_get_indexdef` writes it when it is visible (`quote_ident`). */
   readonly opclassSql: string;
+  /** A class the schema files declare (ADR 0073 Decision 4.3). */
+  readonly opclassUser?: boolean;
   readonly option: number;
   readonly text: string;
 }
@@ -1864,8 +1948,9 @@ const indexMethods: ReadonlySet<unknown> = new Set([
  * Whether the method is built in, or one a catalog extension provides and owns. Any other method
  * is refused by name.
  */
-const isModelMethod = (method: string, extension: unknown): boolean =>
+const isModelMethod = (method: string, extension: unknown, user: unknown): boolean =>
   indexMethods.has(method) ||
+  user === true ||
   (extension !== null && accessMethodExtension(method)?.name === extension);
 
 /**
@@ -1873,10 +1958,11 @@ const isModelMethod = (method: string, extension: unknown): boolean =>
  * namespace (ADR 0026 Decision 6).
  */
 const isModelClass = (method: string, term: TermRow): boolean =>
-  term.opclassExtension === null
+  term.opclassUser === true ||
+  (term.opclassExtension === null
     ? term.opclassSchema === "pg_catalog" && isOperatorClassOf(method as IndexMethod, term.opclass)
     : term.opclassSchema === term.opclassExtensionSchema &&
-      extensionOperatorClass(method, term.opclass)?.extension.name === term.opclassExtension;
+      extensionOperatorClass(method, term.opclass)?.extension.name === term.opclassExtension);
 
 /**
  * The canonical model of an index. The explicit collation of each term, which only the
@@ -1896,7 +1982,7 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     const method = text(row["method"]);
     const include = (row["include"] ?? []) as readonly { column: string; sql: string }[];
     if (
-      !isModelMethod(method, row["methodExtension"]) ||
+      !isModelMethod(method, row["methodExtension"], row["methodUser"]) ||
       Number(row["count"]) - Number(row["keyCount"]) !== include.length ||
       row["nullsNotDistinct"] === true ||
       !definition.startsWith(header)
@@ -2635,6 +2721,111 @@ const liveOperatorModel = (row: Row): DatabaseOperator | undefined => {
   };
 };
 
+/** The members of a live family or class, sorted as the model keeps them; `undefined` for a type outside the model. */
+const liveMembers = (value: unknown): { readonly [key: string]: SchemaValue } | undefined => {
+  const found = value as {
+    functions: readonly Record<string, any>[] | null;
+    operators: readonly Record<string, any>[] | null;
+  };
+  const type = (item: any) =>
+    item === null
+      ? undefined
+      : (liveType(
+          text(item.type),
+          0,
+          item.extensionType,
+          item.enumType,
+          item.domainType,
+          item.compositeType,
+        ) as unknown as SchemaValue | undefined);
+  let missing = false;
+  const typed = (item: any) => {
+    const result = type(item);
+    missing ||= item !== null && result === undefined;
+    return result;
+  };
+  const byNumber = (number: (member: any) => number) => (left: any, right: any) =>
+    number(left) - number(right) ||
+    compareCodePoints(JSON.stringify(left.left ?? null), JSON.stringify(right.left ?? null)) ||
+    compareCodePoints(JSON.stringify(left.right ?? null), JSON.stringify(right.right ?? null));
+  const operators = (found.operators ?? [])
+    .map((item) => ({
+      left: typed(item["left"]),
+      operator: { name: text(item["operator"].name), schema: text(item["operator"].schema) },
+      ...(item["orderFamily"] === null
+        ? {}
+        : {
+            orderFamily: {
+              name: text(item["orderFamily"].name),
+              schema: text(item["orderFamily"].schema),
+            },
+          }),
+      right: typed(item["right"]),
+      strategy: Number(item["strategy"]),
+    }))
+    .toSorted(byNumber((member) => member.strategy));
+  const functions = (found.functions ?? [])
+    .map((item) => ({
+      function: {
+        arguments: (item["function"].arguments as readonly any[]).map(typed),
+        name: text(item["function"].name),
+        schema: text(item["function"].schema),
+      },
+      ...(item["left"] === null ? {} : { left: typed(item["left"]), right: typed(item["right"]) }),
+      support: Number(item["support"]),
+    }))
+    .toSorted(byNumber((member) => member.support));
+  return missing
+    ? undefined
+    : ({
+        ...(operators.length ? { "postgresql:operators": operators } : {}),
+        ...(functions.length ? { "postgresql:functions": functions } : {}),
+      } as unknown as { readonly [key: string]: SchemaValue });
+};
+
+/**
+ * The model of a live user operator family or class (ADR 0073 Decision 4): a family with the
+ * members of no class, each class with the type, default flag, storage type and members it owns.
+ * The owner is not state. `undefined` for a type outside the model.
+ */
+const liveClassModel = (row: Row): DatabaseOperatorClass | undefined => {
+  const members = liveMembers(row["members"]);
+  const type = row["type"] as Record<string, unknown>;
+  const input = liveType(
+    text(type["type"]),
+    0,
+    type["extensionType"],
+    type["enumType"],
+    type["domainType"],
+    type["compositeType"],
+  );
+  const storage = row["storage"] as Record<string, unknown> | null;
+  const key =
+    storage === null
+      ? undefined
+      : liveType(
+          text(storage["type"]),
+          0,
+          storage["extensionType"],
+          storage["enumType"],
+          storage["domainType"],
+          storage["compositeType"],
+        );
+  if (members === undefined || input === undefined || (storage !== null && key === undefined)) {
+    return undefined;
+  }
+  return {
+    ...commentOf(row),
+    definition: {
+      ...members,
+      "postgresql:type": input as unknown as SchemaValue,
+      ...(row["default"] === true ? { "postgresql:default": true } : {}),
+      ...(key === undefined ? {} : { "postgresql:storage": key as unknown as SchemaValue }),
+    },
+    identity: { name: text(row["name"]), schema: text(row["schema"]) },
+  };
+};
+
 /**
  * The model of a live user cast (ADR 0073 Decision 2.1): the two types, the function with its input
  * argument types for `WITH FUNCTION`, otherwise the method, and the context unless explicit.
@@ -3158,6 +3349,62 @@ const buildModel = (
               ),
             ];
       });
+    const liveClasses = rows.operatorClasses
+      .filter((row) => !isOmitted(collection, row))
+      .flatMap((row) => {
+        const model = liveClassModel(row);
+        return model === undefined
+          ? []
+          : [
+              {
+                class: unitOf(
+                  collection,
+                  row,
+                  "operator class",
+                  model,
+                  row["schema"],
+                  `${text(row["name"])} USING ${text(row["method"])}`,
+                ),
+                family: row["family"] as { name: string; schema: string },
+                method: text(row["method"]),
+              },
+            ];
+      });
+    const operatorFamilies = rows.operatorFamilies
+      .filter((row) => !isOmitted(collection, row))
+      .flatMap((row) => {
+        const members = liveMembers(row["members"]);
+        if (members === undefined) {
+          return [];
+        }
+        const [schema, name, method] = [
+          text(row["schema"]),
+          text(row["name"]),
+          text(row["method"]),
+        ];
+        const classes = liveClasses
+          .filter(
+            (item) =>
+              item.method === method && item.family.name === name && item.family.schema === schema,
+          )
+          .map((item) => item.class)
+          .toSorted((left, right) =>
+            compareCodePoints(operatorClassKey(method, left), operatorClassKey(method, right)),
+          );
+        const family: DatabaseOperatorFamily = {
+          ...(classes.length ? { classes } : {}),
+          ...commentOf(row),
+          definition: members,
+          identity: { name, schema },
+          method,
+        };
+        return [
+          unitOf(collection, row, "operator family", family, schema, `${name} USING ${method}`),
+        ];
+      })
+      .toSorted((left, right) =>
+        compareCodePoints(operatorFamilyKey(left), operatorFamilyKey(right)),
+      );
     const casts = rows.casts
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3268,6 +3515,7 @@ const buildModel = (
       ...(accessMethods.length ? { accessMethods } : {}),
       ...(conversions.length ? { conversions } : {}),
       ...(operators.length ? { operators } : {}),
+      ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
     };

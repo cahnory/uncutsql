@@ -322,6 +322,19 @@ const commentSlots = (phase: CommentPhase) => {
           ),
         );
         break;
+      case "CreateOperatorFamily":
+      case "CreateOperatorClass":
+        created.add(
+          slot(
+            operation._tag === "CreateOperatorFamily" ? "operatorFamily" : "operatorClass",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+            operation.definition.method,
+          ),
+        );
+        break;
       case "CreateTransform":
         // `CREATE OR REPLACE TRANSFORM` keeps the comment of the transform it replaces.
         if (operation.definition.orReplace !== true) {

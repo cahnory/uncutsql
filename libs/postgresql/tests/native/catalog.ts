@@ -340,6 +340,68 @@ const queries = {
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind = 'm' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // User operator families, classes and their members (ADR 0073 Decision 4), outside pg_catalog and
+  // not extension members; no object identifier is read. Each row of `pg_opfamily` and `pg_opclass`
+  // has its method, owner and comment, a class its family, types and default flag; a member row of
+  // `pg_amop` or `pg_amproc` the operator or function, its types, purpose and sort family, and the
+  // class it belongs to (the `INTERNAL` dependency), if any.
+  operatorClasses: `
+    SELECT n.nspname AS schema, c.opcname AS name, am.amname AS method,
+      fn.nspname || '.' || f.opfname AS family, format_type(c.opcintype, NULL) AS type,
+      c.opcdefault AS "default", NULLIF(format_type(c.opckeytype, NULL), '-') AS storage,
+      NULLIF(pg_get_userbyid(c.opcowner), current_user) AS owner,
+      obj_description(c.oid, 'pg_opclass') AS comment
+    FROM pg_opclass c
+    JOIN pg_namespace n ON n.oid = c.opcnamespace
+    JOIN pg_am am ON am.oid = c.opcmethod
+    JOIN pg_opfamily f ON f.oid = c.opcfamily
+    JOIN pg_namespace fn ON fn.oid = f.opfnamespace
+    WHERE ${userSchema("n.nspname")} AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_opclass'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+    ORDER BY 1, 2, 3`,
+  operatorFamilies: `
+    SELECT n.nspname AS schema, f.opfname AS name, am.amname AS method,
+      NULLIF(pg_get_userbyid(f.opfowner), current_user) AS owner,
+      obj_description(f.oid, 'pg_opfamily') AS comment
+    FROM pg_opfamily f
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${userSchema("n.nspname")} AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_opfamily'::regclass AND d.objid = f.oid AND d.deptype = 'e')
+    ORDER BY 1, 2, 3`,
+  operatorFamilyFunctions: `
+    SELECT n.nspname AS schema, f.opfname AS family, am.amname AS method,
+      a.amprocnum AS support, format_type(a.amproclefttype, NULL) AS "left",
+      format_type(a.amprocrighttype, NULL) AS "right", a.amproc::regprocedure::text AS function,
+      (SELECT cn.nspname || '.' || oc.opcname FROM pg_depend d
+        JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+        WHERE d.classid = 'pg_amproc'::regclass AND d.objid = a.oid
+          AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i') AS class
+    FROM pg_amproc a
+    JOIN pg_opfamily f ON f.oid = a.amprocfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${userSchema("n.nspname")} AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_opfamily'::regclass AND d.objid = f.oid AND d.deptype = 'e')
+    ORDER BY 1, 2, 3, 4, 5, 6`,
+  operatorFamilyOperators: `
+    SELECT n.nspname AS schema, f.opfname AS family, am.amname AS method,
+      a.amopstrategy AS strategy, format_type(a.amoplefttype, NULL) AS "left",
+      format_type(a.amoprighttype, NULL) AS "right", a.amopopr::regoperator::text AS operator,
+      a.amoppurpose AS purpose,
+      (SELECT sn.nspname || '.' || sf.opfname FROM pg_opfamily sf
+        JOIN pg_namespace sn ON sn.oid = sf.opfnamespace WHERE sf.oid = a.amopsortfamily) AS "sortFamily",
+      (SELECT cn.nspname || '.' || oc.opcname FROM pg_depend d
+        JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+        WHERE d.classid = 'pg_amop'::regclass AND d.objid = a.oid
+          AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i') AS class
+    FROM pg_amop a
+    JOIN pg_opfamily f ON f.oid = a.amopfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${userSchema("n.nspname")} AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_opfamily'::regclass AND d.objid = f.oid AND d.deptype = 'e')
+    ORDER BY 1, 2, 3, 4, 5, 6`,
   // User operators (ADR 0073 Decision 2.1), shells included (oprcode = 0), outside pg_catalog and
   // not extension members: operands, function, links, estimators, flags, owner and comment.
   operators: `

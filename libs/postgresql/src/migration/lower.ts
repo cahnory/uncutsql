@@ -3,6 +3,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
+  operatorClassKey,
   operatorKey,
   policyKey,
   ruleKey,
@@ -99,6 +100,9 @@ import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
 import { languageFunctionNames } from "../model/languages.ts";
 import { materializedPropertyStatements } from "../model/materialized-views.ts";
+import { modelClassUses } from "../model/operator-class-uses.ts";
+import type { ClassRef } from "../model/operator-class-uses.ts";
+import { isMemberFunction, isMemberOperator } from "../model/operator-family-members.ts";
 import { isOperatorFunction, operatorFunctions } from "../model/operators.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
@@ -217,6 +221,7 @@ import {
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
+import { operatorFamilyOperations } from "./operator-families.ts";
 import { operatorName, operatorOperations } from "./operators.ts";
 import { attachOperation } from "./partition-indexes.ts";
 import type { AttachedCreate } from "./partition-indexes.ts";
@@ -2097,6 +2102,57 @@ export const lowerMigration = (
       procedures,
     });
     const recreatedMethods: ReadonlySet<string> = new Set(methods.recreates.keys());
+    // Operator families and classes (ADR 0073 Decisions 2.5 and 6.8): the indexes and exclusion
+    // constraints that use a class dropped here are dropped before it and written again after.
+    const families = operatorFamilyOperations({
+      accessMethods: before.accessMethods ?? [],
+      after: after.operatorFamilies ?? [],
+      before: before.operatorFamilies ?? [],
+      recreatedMethods,
+    });
+    const classKeyOf = (item: ClassRef) =>
+      operatorClassKey(item.method, { identity: { name: item.name, schema: item.schema } });
+    const classHits = families.gone.length ? modelClassUses(before, families.gone) : undefined;
+    const classIndexes = new Map(
+      (classHits?.indexes ?? []).map((item) => [
+        resolvedTableKey({ name: item.name, schema: item.schema! }),
+        item.class,
+      ]),
+    );
+    const classConstraints = new Map(
+      (classHits?.constraints ?? []).map((item) => [
+        JSON.stringify([item.key, item.name]),
+        item.class,
+      ]),
+    );
+    // The indexes and exclusion constraints of dropped tables that use a class dropped here go first:
+    // PostgreSQL drops the tables once the class and the operators are gone.
+    const classTableDrops: MigrationOperation[] = before.tables.flatMap((table) => {
+      if (!droppedKeys.has(resolvedTableKey(table.identity))) {
+        return [];
+      }
+      return [
+        ...(table.indexes ?? []).flatMap((index): MigrationOperation[] =>
+          classIndexes.has(resolvedTableKey({ name: index.name, schema: table.identity.schema! }))
+            ? [{ _tag: "DropIndex", index: { name: index.name, schema: table.identity.schema! } }]
+            : [],
+        ),
+        ...(table.constraints ?? []).flatMap((item): MigrationOperation[] =>
+          item.kind === "Exclude" &&
+          classConstraints.has(
+            JSON.stringify([resolvedTableKey(table.identity), String(item.properties["name"])]),
+          )
+            ? [
+                {
+                  _tag: "AlterTable",
+                  action: { _tag: "DropConstraint", name: String(item.properties["name"]) },
+                  table: resolvedIdentity(table.identity),
+                },
+              ]
+            : [],
+        ),
+      ];
+    });
     /** `SET ACCESS METHOD heap` of the relations that use a recreated method before and after. */
     const methodReleases: MigrationOperation[] = [];
     /** `SET ACCESS METHOD m` of the relations that use a recreated method after. */
@@ -2978,8 +3034,20 @@ export const lowerMigration = (
           item.kind === "Check" &&
           readsRetyped(item.properties["expression"]),
       );
+      // ADR 0073 Decision 4.3: an exclusion constraint that uses a class dropped here is dropped
+      // and added again.
+      const rebuiltExcludes = beforeSet.filter(
+        (item) =>
+          !uses(item) &&
+          item.kind === "Exclude" &&
+          classConstraints.has(JSON.stringify([oldKey, String(item.properties["name"])])),
+      );
       const kept = beforeSet.filter(
-        (item) => !uses(item) && !rebuiltChecks.includes(item) && !retypedChecks.includes(item),
+        (item) =>
+          !uses(item) &&
+          !rebuiltChecks.includes(item) &&
+          !retypedChecks.includes(item) &&
+          !rebuiltExcludes.includes(item),
       );
       const desired = afterSet.filter((item) => !inline.some((entry) => same(entry, item)));
       const nameOf = (item: Constraint): string => String(item.properties["name"]);
@@ -3030,6 +3098,7 @@ export const lowerMigration = (
       const droppedConstraints = [
         ...beforeSet.filter(uses),
         ...rebuiltChecks,
+        ...rebuiltExcludes,
         ...retypedChecks,
         ...unmatched,
       ];
@@ -3093,6 +3162,16 @@ export const lowerMigration = (
         noteRebuilt(
           callsTo(item.properties["expression"], rebuildingFunctions),
           `CHECK constraint ${originalName(item)} of ${label(oldId)}`,
+        );
+      }
+      for (const item of rebuiltExcludes) {
+        noteRebuilt(
+          [
+            classKeyOf(
+              classConstraints.get(JSON.stringify([oldKey, String(item.properties["name"])]))!,
+            ),
+          ],
+          `exclusion constraint ${originalName(item)} of ${label(oldId)}`,
         );
       }
       const droppedNames = new Set(
@@ -3328,7 +3407,13 @@ export const lowerMigration = (
       for (const index of renamed.indexes ?? []) {
         const calls = callsTo([index.terms, index.where], rebuildingFunctions);
         const reads = readsRetypedColumn(index);
-        if ((!calls.length && !reads) || droppedIndexes.has(index.name)) {
+        const usedClass = classIndexes.get(
+          resolvedTableKey({ name: index.name, schema: oldId.schema }),
+        );
+        if (
+          (!calls.length && !reads && usedClass === undefined) ||
+          droppedIndexes.has(index.name)
+        ) {
           continue;
         }
         dropIndex(index.name);
@@ -3343,6 +3428,9 @@ export const lowerMigration = (
           yield* createIndex(target);
         }
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
+        if (usedClass !== undefined) {
+          noteRebuilt([classKeyOf(usedClass)], `index ${oldId.schema}.${index.name}`);
+        }
       }
 
       // A retype rebuilds the indexes that use the column, without statistics targets or extension
@@ -4437,6 +4525,103 @@ export const lowerMigration = (
           }
         }
       }
+      // ADR 0073 Decisions 2.5 and 4.3: what this migration cannot place around a family or class.
+      const operatorGone = (member: Parameters<typeof isMemberOperator>[1]) =>
+        beforeOperators.some(
+          (item) => operators.gone.has(operatorKey(item)) && isMemberOperator(item, member),
+        );
+      const functionGone = (member: {
+        readonly function: Parameters<typeof isMemberFunction>[1];
+      }) =>
+        beforeFunctions.some(
+          (fn) => goneFunctions.has(functionKey(fn)) && isMemberFunction(fn, member.function),
+        );
+      for (const item of families.kept) {
+        const named =
+          item.operators.find(operatorGone)?.operator ??
+          item.functions.find(functionGone)?.function;
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `${item.label} has a member that runs ${named.schema}.${named.name}, which this migration recreates before it can change the member; change them in separate migrations`,
+            table: { name: item.label },
+          });
+        }
+      }
+      for (const message of families.undroppable) {
+        refused.push({ code: "UnsupportedFunction", message, table: { name: "operator family" } });
+      }
+      const readsRelations = lateFunctionKeys([...afterFunctions.values()]);
+      const lateOperators = new Set(
+        (after.operators ?? [])
+          .filter((item) =>
+            operatorFunctions(item).some(({ ref, types }) =>
+              [...afterFunctions.values()].some(
+                (fn) => readsRelations.has(functionKey(fn)) && isOperatorFunction(fn, ref, types),
+              ),
+            ),
+          )
+          .map(operatorKey),
+      );
+      for (const item of families.created) {
+        const late =
+          item.functions.some((member) =>
+            [...afterFunctions.values()].some(
+              (fn) => readsRelations.has(functionKey(fn)) && isMemberFunction(fn, member.function),
+            ),
+          ) ||
+          item.operators.some((member) =>
+            (after.operators ?? []).some(
+              (candidate) =>
+                lateOperators.has(operatorKey(candidate)) && isMemberOperator(candidate, member),
+            ),
+          );
+        if (late) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `${item.label} names a function that reads relations, which is created after the indexes that may use the class; change them in separate migrations`,
+            table: { name: item.label },
+          });
+        }
+      }
+      for (const found of classHits?.tables ?? []) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by the partition key of ${label(found)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+          table: resolvedIdentity(found),
+        });
+      }
+      for (const found of classHits?.types ?? []) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by the range type ${label(found)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+          table: resolvedIdentity(found),
+        });
+      }
+      for (const found of classHits?.indexes ?? []) {
+        const owner = (before.views ?? []).find(
+          (view) =>
+            view.identity.schema === found.schema &&
+            !viewDrops.includes(resolvedTableKey(view.identity)) &&
+            viewIndexes(view).some((index) => index.name === found.name),
+        );
+        if (owner !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by index ${found.schema}.${found.name} of materialized view ${label(owner.identity)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+            table: resolvedIdentity(owner.identity),
+          });
+        }
+      }
+      if (families.createdClasses.length) {
+        for (const found of modelClassUses(after, families.createdClasses).types) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Range type ${label(found)} uses operator class ${found.class.schema}.${found.class.name} USING ${found.class.method}, which this migration creates after the type; change them in separate migrations`,
+            table: resolvedIdentity(found),
+          });
+        }
+      }
       if (refused.length) {
         return yield* fail(refused);
       }
@@ -5011,7 +5196,13 @@ export const lowerMigration = (
     // Decision 6.7: the old parents go before any change would recurse to them or drop them.
     drop(inheritance?.detach ?? []);
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
-    drop([...releasedProperties, ...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
+    drop([
+      ...releasedProperties,
+      ...steps.drops,
+      ...foreignKeyDrops,
+      ...constraintDrops,
+      ...classTableDrops,
+    ]);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
@@ -5034,6 +5225,8 @@ export const lowerMigration = (
     drop([...identityDrops, ...earlyColumnDrops]);
     // A conversion goes before its function and its schema.
     operations.push(...conversions.drops);
+    // A family or class goes after its dependents and before its operators and functions.
+    operations.push(...families.drops);
     // An operator goes after its dependents and before its functions and types.
     operations.push(...operators.drops);
     // A cast goes before its function and types, once its dependents are released.
@@ -5433,6 +5626,7 @@ export const lowerMigration = (
           }),
       );
       (runsLate ? lateCreates : operations).push(...operators.creates);
+      operations.push(...families.creates);
       const castRunsLate = casts.created.some((item) => {
         const reference = castFunction(item);
         return (
@@ -5455,6 +5649,16 @@ export const lowerMigration = (
         }
       }
     }
+    for (const item of families.createdClasses) {
+      const rebuilt = rebuiltDependents.get(classKeyOf(item));
+      if (rebuilt !== undefined) {
+        warnings.push({
+          code: "FunctionDependentsRebuilt",
+          message: `Operator class ${item.schema}.${item.name} USING ${item.method} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}`,
+          table: { name: item.name, schema: item.schema },
+        });
+      }
+    }
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
@@ -5469,6 +5673,7 @@ export const lowerMigration = (
       ...methodSettings.moved,
       ...methodRestores,
       ...methods.drops,
+      ...families.afterMethods,
     );
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
@@ -5802,6 +6007,8 @@ export const lowerMigration = (
             ...methods.creates,
             ...conversions.creates,
             ...operators.creates,
+            ...families.creates,
+            ...families.afterMethods,
             ...casts.creates,
             ...[...methods.recreates.values()].map((item) => item.create),
           ],

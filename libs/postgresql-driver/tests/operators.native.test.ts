@@ -1,7 +1,7 @@
 // Operators in the driver (ADR 0073 Decisions 2.1, 3.1 and 3.2, PGC-03-7): `inspectDatabase` reads
 // the `pg_operator` rows of managed schemas that are not extension members, shells included, as
 // replay records them, the fingerprint covers them, a migration creates, changes and drops
-// operators in its transaction (the script allowlist takes `OPERATOR`, not `OPERATOR CLASS`), and
+// operators in its transaction (the script allowlist takes `OPERATOR`), and
 // `extract` writes them back after their function. The environment variables of `native.test.ts`
 // apply.
 import assert from "node:assert/strict";
@@ -192,23 +192,6 @@ native("apply creates, alters and drops operators and compares the catalog rows"
       ),
     );
     assert.deepEqual(await rows(), []);
-  }),
-);
-
-native("the script allowlist refuses OPERATOR CLASS and OPERATOR FAMILY", () =>
-  server.withDatabase(async (client) => {
-    const url = (await server.cluster()).url(client.database!);
-    for (const statement of [
-      "CREATE OPERATOR FAMILY f USING btree",
-      "DROP OPERATOR FAMILY f USING btree",
-    ]) {
-      const outcome = await Effect.runPromise(
-        Effect.result(
-          applyMigrations(url, [source(1, statement)], await replayedModel(""), verify),
-        ),
-      );
-      assert.equal(outcome._tag, "Failure");
-    }
   }),
 );
 

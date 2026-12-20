@@ -7,6 +7,10 @@ import { Effect } from "effect";
 
 import {
   functionKey,
+  operatorClassKey,
+  operatorClassLabel,
+  operatorFamilyKey,
+  operatorFamilyLabel,
   operatorKey,
   operatorLabel,
   sortExtractOmissions,
@@ -223,6 +227,21 @@ const entriesOf = (
   add("access method", model.accessMethods, named, named);
   add("conversion", model.conversions, identified, qualified);
   add("operator", model.operators, operatorKey, operatorLabel);
+  // A family is compared without its classes, which are entries of their own.
+  add(
+    "operator family",
+    model.operatorFamilies?.map(({ classes: _classes, ...family }) => family),
+    operatorFamilyKey,
+    operatorFamilyLabel,
+  );
+  for (const family of model.operatorFamilies ?? []) {
+    add(
+      "operator class",
+      family.classes,
+      (item) => operatorClassKey(family.method, item),
+      (item) => operatorClassLabel({ identity: item.identity, method: family.method }),
+    );
+  }
   const castLabel = ({ source, target }: DatabaseCast) =>
     `from ${JSON.stringify(source)} to ${JSON.stringify(target)}`;
   add("cast", model.casts, castLabel, castLabel);

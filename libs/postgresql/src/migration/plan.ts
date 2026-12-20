@@ -72,6 +72,12 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import type { AlterLanguageOwner, CreateLanguage } from "../codecs/language.ts";
 import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "../codecs/operator-class.ts";
+import type {
   AlterOperatorOwner,
   AlterOperatorSet,
   CreateOperator,
@@ -260,6 +266,14 @@ export type MigrationOperation =
   | { readonly _tag: "AlterOperator"; readonly statement: AlterOperatorOwner | AlterOperatorSet }
   /** Never `IF EXISTS` or `CASCADE`; after its dependents, before its functions and types. */
   | { readonly _tag: "DropOperator"; readonly operator: OperatorSignature }
+  /** `CREATE OPERATOR FAMILY`, after the operators and access methods it names (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreateOperatorFamily"; readonly definition: CreateOperatorFamily }
+  /** `CREATE OPERATOR CLASS`, after its operators, functions, types and access method. */
+  | { readonly _tag: "CreateOperatorClass"; readonly definition: CreateOperatorClass }
+  /** `ALTER OPERATOR FAMILY … ADD | DROP | OWNER TO` and `ALTER OPERATOR CLASS … OWNER TO`. */
+  | { readonly _tag: "AlterOperatorClass"; readonly statement: AlterOperatorClass }
+  /** Never `IF EXISTS` or `CASCADE`; after the objects that use it, before its operators and functions. */
+  | { readonly _tag: "DropOperatorClass"; readonly statement: DropOperatorClass }
   /** `CREATE CAST`, after the function and types it names (ADR 0073 Decision 2.5). */
   | { readonly _tag: "CreateCast"; readonly definition: CreateCast }
   /** Never `IF EXISTS` or `CASCADE`; before its function and types. */

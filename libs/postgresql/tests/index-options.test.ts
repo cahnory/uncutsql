@@ -73,10 +73,10 @@ test("a non-default method is the postgresql:method option and is written back",
 
 test("fromDatabaseSchema refuses a foreign option or a malformed method, naming the index", () => {
   assert.match(refused(fromDatabaseSchema(foreign)), expected);
-  for (const method of ["btree", "rum", "GIN", 1]) {
+  for (const method of ["btree", "", 1]) {
     assert.match(
       refused(fromDatabaseSchema(withOptions(plain, { "postgresql:method": method }))),
-      /^Index t_x of public.t has postgresql:method .*, which is not a non-default built-in access method/,
+      /^Index t_x of public.t has postgresql:method .*, which is not the name of an access method other than btree/,
     );
   }
 });

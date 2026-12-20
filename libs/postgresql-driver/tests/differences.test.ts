@@ -130,6 +130,15 @@ const operator: Row = {
   role: null,
   schema: "s",
 };
+const operatorClass = {
+  detail: "for integer",
+  kind: "class",
+  member: "s.f",
+  method: "btree",
+  name: "c",
+  role: null,
+  schema: "s",
+};
 const cast: Row = {
   context: "e",
   function: "app.f",
@@ -295,6 +304,15 @@ const cases: readonly Case[] = [
     entry: "operators",
     object: "operator s.+++(integer, integer)",
     row: operator,
+  },
+  {
+    changed: {
+      line: "detail for integer default instead of for integer; role owner instead of none",
+      row: { ...operatorClass, detail: "for integer default", role: "owner" },
+    },
+    entry: "operatorFamilies",
+    object: "operator class s.c USING btree s.f",
+    row: operatorClass,
   },
   {
     changed: {
@@ -486,6 +504,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "access method am",
       "conversion s.cv",
       "operator s.+++(integer, integer)",
+      "operator class s.c USING btree s.f",
       "cast from integer to bigint",
       "transform for integer language plpgsql",
       "statistics s.st",

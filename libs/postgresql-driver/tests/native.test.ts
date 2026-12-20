@@ -286,21 +286,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "type public.mood is owned by extension plpgsql",
   ],
   [
-    // An access method outside the six built-in ones, as an extension would add.
-    `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
-      CREATE OPERATOR CLASS int4_hash2 DEFAULT FOR TYPE integer USING hash2 AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX h ON t USING hash2 (a)`,
-    "index public.h",
-  ],
-  [
-    // An operator class outside the built-in ones, as an extension or a user would add.
-    `${table} CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX o ON t USING hash (a int4_hash2)`,
-    "index public.o",
-  ],
-  [
     `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
     "index public.o",
   ],
@@ -308,12 +293,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
-  [
-    `CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-      OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
-    "operator class public.int4_hash2",
-  ],
-  ["CREATE OPERATOR FAMILY fam USING btree", "operator family public.fam"],
   [
     "CREATE TEXT SEARCH CONFIGURATION my_cfg (COPY = simple)",
     "text search configuration public.my_cfg",

@@ -183,6 +183,18 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: () => "operator",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
   },
+  operatorFamilies: {
+    ...columns("kind", "schema", "name", "method", "member"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) =>
+      row["kind"] === "family"
+        ? "operator family"
+        : row["kind"] === "class"
+          ? "operator class"
+          : `${row["kind"]} member of operator family`,
+    name: (row) =>
+      `${row["schema"]}.${row["name"]} USING ${row["method"]}${row["member"] === "" ? "" : ` ${row["member"]}`}`,
+  },
   casts: {
     ...columns("source", "target"),
     attributes: sameNames("function", "method", "context"),

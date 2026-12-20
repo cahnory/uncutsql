@@ -1,0 +1,16 @@
+CREATE FUNCTION am_handler1(internal) RETURNS index_am_handler LANGUAGE internal AS 'bthandler';
+CREATE ACCESS METHOD my_index TYPE INDEX HANDLER am_handler1;
+CREATE FUNCTION cmp(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT $1 - $2';
+CREATE FUNCTION lt(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2';
+CREATE FUNCTION le(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <= $2';
+CREATE FUNCTION eq(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2';
+CREATE FUNCTION ge(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 >= $2';
+CREATE FUNCTION gt(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 > $2';
+CREATE OPERATOR <<< (LEFTARG = integer, RIGHTARG = integer, FUNCTION = lt);
+CREATE OPERATOR <<= (LEFTARG = integer, RIGHTARG = integer, FUNCTION = le);
+CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq, COMMUTATOR = ===);
+CREATE OPERATOR >>= (LEFTARG = integer, RIGHTARG = integer, FUNCTION = ge);
+CREATE OPERATOR >>> (LEFTARG = integer, RIGHTARG = integer, FUNCTION = gt);
+CREATE OPERATOR CLASS my_ops FOR TYPE integer USING my_index AS OPERATOR 1 <<<, OPERATOR 2 <<=, OPERATOR 3 ===, OPERATOR 4 >>=, OPERATOR 5 >>>, FUNCTION 1 cmp(integer, integer);
+CREATE TABLE t (a integer, b integer, CONSTRAINT t_ex EXCLUDE USING my_index (b my_ops WITH ===));
+CREATE INDEX t_a ON t USING my_index (a my_ops);

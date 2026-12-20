@@ -86,6 +86,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     functions,
     languages,
     namespaces,
+    operatorFamilies,
     operators,
     sequences,
     statistics,
@@ -125,6 +126,14 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("accessMethods", accessMethods),
     ...optional("conversions", conversions),
     ...optional("operators", operators),
+    ...optional(
+      "operatorFamilies",
+      kept(operatorFamilies ?? []).map((family) => {
+        const { classes, ...rest } = family;
+        const remaining = kept(classes ?? []);
+        return remaining.length ? { ...rest, classes: remaining } : rest;
+      }),
+    ),
     ...optional("casts", casts),
     ...optional("transforms", transforms),
     ...optional("languages", languages),
@@ -173,6 +182,8 @@ export const unitAddresses = (): string => {
     own("pg_am"),
     own("pg_conversion"),
     own("pg_operator"),
+    own("pg_opfamily"),
+    own("pg_opclass"),
     own("pg_cast"),
     own("pg_transform"),
     ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),

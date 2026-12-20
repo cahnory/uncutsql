@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | 🟡 In progress |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending     |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending     |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending     |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending     |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending     |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ⏳ Pending |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ⏳ Pending |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ⏳ Pending |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ⏳ Pending |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ⏳ Pending |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,7 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3 done
-    class C4 active
+    class C1,C2,C3,C4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -162,7 +161,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-04 — Operator classes and families, in index checks
 
-**Status (2026-12-19):** in progress. Planner decision: built-in and extension operator classes and families, text search objects and wrappers are not objects of a schema file. `ALTER` of one, and `CREATE OPERATOR CLASS … FAMILY` of a built-in or extension family, is `Undeclared<Kind>`; `DROP` is `DependentObject` (ADR 0073 Decision 14.4). PGC-04-2 adds the core list `operatorFamilies` with its classes (`libs/core/DEVELOPMENT.md`, "Operator families and classes"); SQLite, MySQL, MariaDB and DuckDB refuse it. PGC-04-4 done: replay follows PostgreSQL 18.7 for what drops, renames and moves of functions, operators, types, access methods, schemas and extensions do to classes and families; a class owns only the members it creates for its own type, the other members go silently with what they name (`libs/postgresql/DEVELOPMENT.md`, "Operator classes and families", Dependencies).
+**Status (2026-12-20): done.** Syntax coverage after PGC-04: `OPERATOR CLASS and OPERATOR FAMILY` is 100.0% covered (20 of 20 forms) and 90.0% modelled (36 of 40 probes): the four probes not modelled are the two `OWNER TO` forms (roles). Planner decisions of the milestone, in short: built-in and extension classes and families are not objects of a schema file (14.4); a class owns only the members it creates for its own type; a changed class, or the classes of a recreated declared index method (6.8), are dropped and created with the indexes and exclusion constraints that use them, and a partition key or range type that uses one is `UnsupportedFunction`. Earlier in the milestone: built-in and extension operator classes and families, text search objects and wrappers are not objects of a schema file. `ALTER` of one, and `CREATE OPERATOR CLASS … FAMILY` of a built-in or extension family, is `Undeclared<Kind>`; `DROP` is `DependentObject` (ADR 0073 Decision 14.4). PGC-04-2 adds the core list `operatorFamilies` with its classes (`libs/core/DEVELOPMENT.md`, "Operator families and classes"); SQLite, MySQL, MariaDB and DuckDB refuse it. PGC-04-4 done: replay follows PostgreSQL 18.7 for what drops, renames and moves of functions, operators, types, access methods, schemas and extensions do to classes and families; a class owns only the members it creates for its own type, the other members go silently with what they name (`libs/postgresql/DEVELOPMENT.md`, "Operator classes and families", Dependencies).
 
 - [x] `CREATE OPERATOR FAMILY`; `CREATE OPERATOR CLASS … [DEFAULT] FOR TYPE … USING … [FAMILY …] AS` with `OPERATOR` (types, `FOR SEARCH`, `FOR ORDER BY`), `FUNCTION` (types, signature), `STORAGE`; the implicit family; member checks per method as PGC-01 lists them (ADR 0073 Decision 4.1).
       Done (PGC-04-3): parsed, replayed against PostgreSQL 18.7's messages, `operatorFamilies` in the model and written by `fromDatabaseSchema` (`libs/postgresql/DEVELOPMENT.md`, "Operator classes and families").
@@ -170,7 +169,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       Done (PGC-04-3): same record; the built-in and extension cases are Decision 14.4's, and the report covers the section, modelled except the two `OWNER TO` forms.
 - [x] Index checks: `UndeclaredOperatorClass` and the default-class lookup resolve declared classes in indexes, exclusion constraints, partition keys and range `SUBTYPE_OPCLASS`; one default per type and method; an index on a declared index method needs a class of that method (Decision 4.3).
       Done (PGC-04-5): classes parse as written and resolve in replay; indexes, exclusions, partition keys and range types depend on their class (drop refuses or cascades), checked natively (`libs/postgresql/DEVELOPMENT.md`, "Operator classes and families", Index checks).
-- [ ] `diff` and `generate`: families, classes and members, after their operators and functions, before the indexes that use them. Migration fixtures applied natively. Includes recreating the indexes and exclusion constraints of a recreated declared index method (ADR 0073 Decision 6.8).
+- [x] `diff` and `generate`: families, classes and members, after their operators and functions, before the indexes that use them. Migration fixtures applied natively. Includes recreating the indexes and exclusion constraints of a recreated declared index method (ADR 0073 Decision 6.8).
+      Done (PGC-04-6): `migration/operator-families.ts`, four native fixtures and the driver read and fingerprint families and classes; `UnsupportedFunction` cases and the driver's limits are in `libs/postgresql/DEVELOPMENT.md`, "Operator classes and families", Generate and driver.
 
 **Acceptance:** the coverage report shows `OPERATOR CLASS and OPERATOR FAMILY` covered, and modelled except the two `OWNER TO` forms (roles). A native test creates an index with a declared default class and compares `pg_index.indclass`.
 **Depends on:** PGC-03

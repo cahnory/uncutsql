@@ -5,7 +5,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DatabaseIndex, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
-import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
+import { isIndexMethod } from "../codecs/create-index.ts";
 import type {
   CreateIndex,
   IndexMethod,
@@ -17,7 +17,7 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { unresolvedNames } from "./column-uses.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
+import { extensionOperatorClass } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
 import {
   declaredClassAccepts,
@@ -520,14 +520,12 @@ export const indexSyntax = (
       }
       const written = options[methodOption];
       if (written !== undefined) {
-        // btree is the default and is never stored, so that equal indexes have equal models.
-        if (
-          typeof written !== "string" ||
-          written === "btree" ||
-          !(isIndexMethod(written) || accessMethodExtension(written) !== undefined)
-        ) {
+        // btree is the default and is never stored, so that equal indexes have equal models. A
+        // built-in, extension or declared method (ADR 0073 Decision 6.3) is any other name; the
+        // caller checks that the written statements map back to the model.
+        if (typeof written !== "string" || written === "" || written === "btree") {
           return yield* refuse(
-            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not a non-default built-in access method (${indexMethods.filter((name) => name !== "btree").join(", ")}) or an extension one`,
+            `Index ${index.name} of ${schema}.${table} has ${methodOption} ${JSON.stringify(written)}, which is not the name of an access method other than btree`,
           );
         }
         method = written;

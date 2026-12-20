@@ -287,6 +287,66 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
     ORDER BY 1`,
+  // ADR 0073 Decision 4: user operator families and classes (managed schemas, not extension
+  // members), as rows of a kind: the object with its method and owner unless it is the running
+  // role, the class properties, and every member with the class that owns it (an `INTERNAL`
+  // dependency) or else the family.
+  operatorFamilies: `
+    SELECT 'family' AS kind, n.nspname AS schema, f.opfname AS name, am.amname AS method,
+      '' AS member, '' AS detail, NULLIF(pg_get_userbyid(f.opfowner), current_user) AS role
+    FROM pg_opfamily f
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    UNION ALL
+    SELECT 'class', n.nspname, c.opcname, am.amname,
+      (SELECT fn.nspname || '.' || f.opfname FROM pg_opfamily f
+        JOIN pg_namespace fn ON fn.oid = f.opfnamespace WHERE f.oid = c.opcfamily),
+      concat_ws(' ', 'for', format_type(c.opcintype, NULL),
+        CASE WHEN c.opcdefault THEN 'default' END,
+        CASE WHEN c.opckeytype <> 0 THEN 'storage ' || format_type(c.opckeytype, NULL) END),
+      NULLIF(pg_get_userbyid(c.opcowner), current_user)
+    FROM pg_opclass c
+    JOIN pg_namespace n ON n.oid = c.opcnamespace
+    JOIN pg_am am ON am.oid = c.opcmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opclass", "c.oid")}
+    UNION ALL
+    SELECT 'operator', n.nspname, f.opfname, am.amname,
+      format('%s (%s, %s)', a.amopstrategy, format_type(a.amoplefttype, NULL),
+        format_type(a.amoprighttype, NULL)),
+      concat_ws(' ', (SELECT on_.nspname || '.' || o.oprname FROM pg_operator o
+          JOIN pg_namespace on_ ON on_.oid = o.oprnamespace WHERE o.oid = a.amopopr),
+        CASE WHEN a.amoppurpose = 'o' THEN 'order by ' || (SELECT sn.nspname || '.' || sf.opfname
+          FROM pg_opfamily sf JOIN pg_namespace sn ON sn.oid = sf.opfnamespace
+          WHERE sf.oid = a.amopsortfamily) END,
+        (SELECT 'of class ' || cn.nspname || '.' || oc.opcname FROM pg_depend d
+          JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+          WHERE d.classid = 'pg_amop'::regclass AND d.objid = a.oid
+            AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')),
+      NULL
+    FROM pg_amop a
+    JOIN pg_opfamily f ON f.oid = a.amopfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    UNION ALL
+    SELECT 'function', n.nspname, f.opfname, am.amname,
+      format('%s (%s, %s)', a.amprocnum, format_type(a.amproclefttype, NULL),
+        format_type(a.amprocrighttype, NULL)),
+      concat_ws(' ', (SELECT fn.nspname || '.' || p.proname || '('
+          || pg_get_function_identity_arguments(p.oid) || ')'
+          FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = a.amproc),
+        (SELECT 'of class ' || cn.nspname || '.' || oc.opcname FROM pg_depend d
+          JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+          WHERE d.classid = 'pg_amproc'::regclass AND d.objid = a.oid
+            AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')),
+      NULL
+    FROM pg_amproc a
+    JOIN pg_opfamily f ON f.oid = a.amprocfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    ORDER BY 1, 2, 3, 4, 5`,
   // ADR 0073 Decision 2.1: user operators (managed schemas, not extension members), shells included
   // (`oprcode = 0`): the operand types, the function, the links and estimators as `schema.name`, the
   // flags and the owner unless it is the running role.

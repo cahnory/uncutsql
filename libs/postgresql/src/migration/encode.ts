@@ -459,6 +459,13 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           _tag: "DropOperator",
           operators: [operation.operator],
         });
+      case "CreateOperatorFamily":
+      case "CreateOperatorClass":
+        return yield* grammar.createOperator.encode(operation.definition);
+      case "AlterOperatorClass":
+        return yield* grammar.alterOperator.encode(operation.statement);
+      case "DropOperatorClass":
+        return yield* grammar.dropOperator.encode(operation.statement);
       case "CreateLanguage":
         return yield* grammar.createLanguage.encode(operation.definition);
       case "AlterLanguage":

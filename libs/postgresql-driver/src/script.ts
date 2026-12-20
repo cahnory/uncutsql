@@ -309,7 +309,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         createsLanguage(tokens) ||
         // ADR 0073 Decision 6.3: `CREATE ACCESS METHOD`.
         (second === "access" && third === "method") ||
-        // ADR 0073 Decision 3.1: `CREATE OPERATOR`, not `CLASS` or `FAMILY` (PGC-04).
+        // ADR 0073 Decisions 3.1 and 4.1: `CREATE OPERATOR [CLASS | FAMILY]`.
         isOperatorStatement(tokens) ||
         // ADR 0073 Decision 5.1: `CREATE CAST`.
         second === "cast" ||
@@ -383,7 +383,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         (second === "procedural" && third === "language") ||
         // ADR 0073 Decision 5.4: `ALTER CONVERSION`.
         second === "conversion" ||
-        // ADR 0073 Decision 3.1: `ALTER OPERATOR`, not `CLASS` or `FAMILY` (PGC-04).
+        // ADR 0073 Decisions 3.1 and 4.2: `ALTER OPERATOR [CLASS | FAMILY]`.
         isOperatorStatement(tokens)
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
@@ -466,16 +466,10 @@ const createsReplaceable = (tokens: readonly Token[]): boolean => {
 };
 
 /**
- * Whether the statement is `CREATE`, `ALTER` or `DROP OPERATOR`, and not `OPERATOR CLASS` or
- * `FAMILY` (PGC-04). A schema named `class` or `family` is told by the dot that follows it.
+ * Whether the statement is `CREATE`, `ALTER` or `DROP OPERATOR`, `OPERATOR CLASS` or `OPERATOR
+ * FAMILY` (ADR 0073 Decisions 3.1, 4.1 and 4.2).
  */
-const isOperatorStatement = (tokens: readonly Token[]): boolean => {
-  if (wordAt(tokens, 1) !== "operator") {
-    return false;
-  }
-  const third = wordAt(tokens, 2);
-  return (third !== "class" && third !== "family") || isSymbol(tokens[3], ".");
-};
+const isOperatorStatement = (tokens: readonly Token[]): boolean => wordAt(tokens, 1) === "operator";
 
 /** Whether the statement is `CREATE [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE` (ADR 0073 Decision 6.1). */
 const createsLanguage = (tokens: readonly Token[]): boolean => {
