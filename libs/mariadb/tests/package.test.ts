@@ -65,6 +65,9 @@ test("the dialect record is named mariadb, has drop guards and no semantic resol
   assert.equal(dialect.toDatabaseSchema, toDatabaseSchema);
   assert.equal("resolveSemanticSchema" in dialect, false);
   assert.equal("emptyDatabaseSchema" in dialect, false);
+  assert.equal("supportsManagedSchemas" in dialect, false);
+  assert.equal("managedSchemaRules" in dialect, false);
+  assert.equal("supportsExternals" in dialect, false);
 });
 
 test("the tokens entry point imports through its subpath", async () => {

@@ -46,7 +46,8 @@ export interface UncutConfig {
    * Catalog names of the schemas UncutSQL manages, case-sensitive; an explicit list is
    * authoritative. Without it: the dialect's predefined names plus the schemas the schema files
    * create. Only the structure (a list of nonempty, unique names) is validated at config time;
-   * the dialect validates the list after load: PostgreSQL requires `public`. PostgreSQL only.
+   * the dialect validates the list after load: PostgreSQL requires `public`, while MySQL allows
+   * `[]` and uses `Database` diagnostics. MySQL's connection database is always managed and unlisted.
    */
   readonly managedSchemas?: readonly string[];
   readonly mappers?: Readonly<Record<string, MapperConfig>>;

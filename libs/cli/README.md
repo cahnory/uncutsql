@@ -70,18 +70,18 @@ partial setup. To set up a configuration with another name, pass `--config db/re
 }
 ```
 
-| Key                   | Meaning                                                                              | Default                             |
-| --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
-| `dialect`             | Dialect module: a package name, a relative or absolute path, or a `file:` URL.       | none (required)                     |
-| `driver`              | Driver module, same forms. Only needed to open a database.                           | none                                |
-| `experimentalDialect` | Accept this experimental dialect, by name. See [Experimental plugins][experimental]. | none                                |
-| `experimentalDriver`  | Accept this experimental driver, by name.                                            | none                                |
-| `schema`              | Schema file or directory.                                                            | none                                |
-| `migrations`          | Directory holding the numbered migrations and `uncutsql.lock.json`.                  | `./migrations`                      |
-| `decisions`           | Decision file read by `generate` and `migration`.                                    | `uncutsql.decisions.json`           |
-| `managedSchemas`      | Schemas that UncutSQL manages (PostgreSQL). See [Managed schemas](#managed-schemas). | `public` and the schemas you create |
-| `mappers`             | Named mapper profiles for code generation. See [Generate code](#generate-code).      | none                                |
-| `generators`          | Named code generators. See [Generate code](#generate-code).                          | none                                |
+| Key                   | Meaning                                                                                                     | Default                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `dialect`             | Dialect module: a package name, a relative or absolute path, or a `file:` URL.                              | none (required)                             |
+| `driver`              | Driver module, same forms. Only needed to open a database.                                                  | none                                        |
+| `experimentalDialect` | Accept this experimental dialect, by name. See [Experimental plugins][experimental].                        | none                                        |
+| `experimentalDriver`  | Accept this experimental driver, by name.                                                                   | none                                        |
+| `schema`              | Schema file or directory.                                                                                   | none                                        |
+| `migrations`          | Directory holding the numbered migrations and `uncutsql.lock.json`.                                         | `./migrations`                              |
+| `decisions`           | Decision file read by `generate` and `migration`.                                                           | `uncutsql.decisions.json`                   |
+| `managedSchemas`      | Schemas or databases that UncutSQL manages (PostgreSQL and MySQL). See [Managed schemas](#managed-schemas). | Dialect defaults and the schemas you create |
+| `mappers`             | Named mapper profiles for code generation. See [Generate code](#generate-code).                             | none                                        |
+| `generators`          | Named code generators. See [Generate code](#generate-code).                                                 | none                                        |
 
 [experimental]: ../../README.md#experimental-plugins
 
@@ -117,24 +117,34 @@ directory, and positional arguments take precedence over these flags.
 
 ### Managed schemas
 
+PostgreSQL and MySQL support managed schemas. For example:
+
 ```json
 { "dialect": "@uncutsql/postgresql", "managedSchemas": ["public", "app"] }
 ```
 
-Without `managedSchemas`, UncutSQL manages `public` and every schema that your schema files
-create. With it, the list is authoritative and `generate`, `diff <schema>` and `codegen` check
-your files against it. Entries are schema names exactly as the database stores them:
-case-sensitive and without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`).
-There is no command-line option.
+Without `managedSchemas`, UncutSQL manages the dialect's predefined schemas and every schema
+that your schema files create. PostgreSQL predefines `public`; MySQL manages the connection
+database and every database that your schema files create. With `managedSchemas`, the list is
+authoritative and `generate`, `diff <schema>` and `codegen` check your files against it.
+PostgreSQL requires `public` in the list. MySQL accepts an empty list, which manages only the
+connection database; that database is always managed, even when it is not listed.
 
-| Error                                                                                   | Fix                                                |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `managedSchemas must be a nonempty list of nonempty schema names`                       | List at least `public`; remove empty entries.      |
-| `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                              |
-| `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public`.                                      |
-| `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                        |
-| `Schema app is in managedSchemas but no schema file creates it`                         | Create the schema in your files, or remove it.     |
-| `managedSchemas is not supported by the sqlite dialect yet`                             | Remove the key; only PostgreSQL supports it today. |
+Entries are schema or database names exactly as the database stores them: case-sensitive and
+without SQL quotes (`"App"` is the schema created by `CREATE SCHEMA "App"`). MySQL diagnostics
+call these entries `Database`. The MySQL dialect is experimental, so its configuration also
+needs `"experimentalDialect": "@uncutsql/mysql"`. There is no command-line option.
+
+| Error                                                                                   | Fix                                            |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `managedSchemas must be a nonempty list of nonempty schema names`                       | Use a list of nonempty names; remove empties.  |
+| `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                          |
+| `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public` (PostgreSQL).                     |
+| `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                    |
+| `Schema app is in managedSchemas but no schema file creates it`                         | Create the schema in your files, or remove it. |
+| `Database app is created by the schema files but is not in managedSchemas; …`           | Add the database to the list (MySQL).          |
+| `Database app is in managedSchemas but no schema file creates it`                       | Create the database, or remove it (MySQL).     |
+| `managedSchemas is not supported by the sqlite dialect yet`                             | Remove the key; this dialect has no support.   |
 
 ## Schema files
 

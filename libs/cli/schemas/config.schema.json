@@ -45,7 +45,7 @@
     },
     "managedSchemas": {
       "type": "array",
-      "description": "Catalog names of the schemas UncutSQL manages, case-sensitive. An explicit list is authoritative; without it, the dialect's predefined names and the schemas the schema files create. Only the structure is validated here: the dialect validates the list after load (PostgreSQL requires public). PostgreSQL only.",
+      "description": "Catalog names of the schemas UncutSQL manages, case-sensitive. An explicit list is authoritative; without it, the dialect's predefined names and the schemas the schema files create. Only the structure is validated here: the dialect validates the list after load (PostgreSQL requires public; MySQL allows an empty list). MySQL's connection database is always managed and unlisted.",
       "items": { "type": "string", "minLength": 1 },
       "uniqueItems": true
     },

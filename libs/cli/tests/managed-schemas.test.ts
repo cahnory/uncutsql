@@ -74,11 +74,12 @@ const fixture = (t: TestContext) => {
   );
   put("schema.sql", "app");
   // `unknown` on purpose: some tests configure a structurally invalid list.
-  const configure = (managedSchemas?: unknown) =>
+  const configure = (managedSchemas?: unknown, experimentalDialect?: string) =>
     put(
       "uncutsql.config.json",
       JSON.stringify({
         dialect: "./dialect.mjs",
+        ...(experimentalDialect === undefined ? {} : { experimentalDialect }),
         generators: { out: { mapper: "app", output: "./out", plugin: "./generator.mjs" } },
         managedSchemas,
         mappers: { app: { plugin: "./mapper.mjs" } },
@@ -213,9 +214,9 @@ for (const [managedSchemas, message] of [
   });
 }
 
-// A fake MySQL-style dialect: the connection database is always managed and has no static name,
-// so no name is predefined and the noun is Database. The real MySQL record does not declare
-// support yet; these tests pin the rules-driven behavior the integration hunk will declare.
+// A fake MySQL-style dialect pins the rules-driven behavior independently of the real record:
+// the connection database is always managed and has no static name, so no name is predefined and
+// the noun is Database. The real MySQL record is exercised separately below.
 const mysqlRules = '{ noun: "Database", predefined: [] }';
 const databaseUnmanaged =
   "Database app is created by the schema files but is not in managedSchemas; add it to managedSchemas or declare its objects external";
@@ -270,6 +271,74 @@ test("a MySQL-rules dialect requires a listed database to be created", async (t)
   mysqlDialect(f);
   f.put("schema.sql", "");
   f.configure(["app"]);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(databaseNotCreated), run.stderr);
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+});
+
+const realMysql = (f: ReturnType<typeof fixture>) =>
+  f.put(
+    "dialect.mjs",
+    `export { dialect } from ${JSON.stringify(new URL("../../mysql/src/index.ts", import.meta.url).href)};`,
+  );
+const createdMysqlSchema = "CREATE DATABASE app; CREATE TABLE app.t (id INT PRIMARY KEY);";
+
+test("the real MySQL dialect manages the connection and created databases by default", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure(undefined, "mysql");
+  const check = f.invoke("check");
+  assert.equal(check.status, 0, check.stderr);
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect treats [] as the unlisted connection database only", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", "CREATE TABLE t (id INT PRIMARY KEY);");
+  f.configure([], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect refuses a created database outside an explicit empty list", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure([], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 1);
+  assert.ok(run.stderr.includes(databaseUnmanaged), run.stderr);
+  assert.ok(!run.stderr.includes("nonempty list"), run.stderr);
+  assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  const result = await f.codegen();
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure.message.includes(databaseUnmanaged), result.failure.message);
+});
+
+test("the real MySQL dialect manages a listed database the schema files create", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", createdMysqlSchema);
+  f.configure(["app"], "mysql");
+  const run = f.invoke("generate");
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(join(f.cwd, "migrations", "000001.up.sql")));
+  assert.ok(Result.isSuccess(await f.codegen()));
+});
+
+test("the real MySQL dialect requires a listed database to be created", async (t) => {
+  const f = fixture(t);
+  realMysql(f);
+  f.put("schema.sql", "");
+  f.configure(["app"], "mysql");
   const run = f.invoke("generate");
   assert.equal(run.status, 1);
   assert.ok(run.stderr.includes(databaseNotCreated), run.stderr);

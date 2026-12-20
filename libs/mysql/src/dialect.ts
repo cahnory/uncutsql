@@ -38,11 +38,13 @@ export const dialect: Dialect<
   experimental: true,
   format: schemaDocument.encode,
   lowerMigration,
+  managedSchemaRules: { noun: "Database", predefined: [] },
   name: "mysql",
   normalizeSchema,
   parse: schemaDocument.decode,
   resolveSemanticSchema,
   schemaDependencies,
   supportsDropGuards: true,
+  supportsManagedSchemas: true,
   toDatabaseSchema,
 };
