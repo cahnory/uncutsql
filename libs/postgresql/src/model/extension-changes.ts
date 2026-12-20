@@ -54,8 +54,10 @@ import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
 import { viewExtensions } from "./materialized-views.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
-import { classesOwning, dropLooseMembers, removeClass } from "./operator-family-members.ts";
+import type { ClassScope } from "./operator-classes.ts";
+import { classesOwning, dropLooseMembers } from "./operator-family-members.ts";
 import type { OwnedUse } from "./operator-family-members.ts";
 import type { ModelFunctionMember, ModelOperatorMember } from "./operator-family-writing.ts";
 import { mapChildren } from "./query-nodes.ts";
@@ -287,6 +289,7 @@ const indexUses = (
   { entry }: Provision,
   columns: DatabaseTable["columns"],
   index: DatabaseIndex,
+  declared: ClassScope,
 ): boolean => {
   const method = String(index.options?.[methodOption] ?? "btree");
   if (accessMethodExtension(method)?.name === entry.name) {
@@ -311,7 +314,7 @@ const indexUses = (
     return (
       type !== undefined &&
       !isEnumDataType(type) &&
-      extensionColumnDefault(method, type)?.extension.name === entry.name
+      extensionColumnDefault(method, type, declared)?.extension.name === entry.name
     );
   });
 };
@@ -388,7 +391,9 @@ const userOf = (
     // view reads already holds (a view with such a column depends on that table's column).
     const table = state.relations.get(key);
     const holder = table ?? state.views.get(key)!;
-    const index = indexes.find((item) => indexUses(provision, table?.columns ?? [], item));
+    const index = indexes.find((item) =>
+      indexUses(provision, table?.columns ?? [], item, { families: state.operatorFamilies }),
+    );
     if (index !== undefined) {
       return `index ${holder.identity.schema}.${index.name}`;
     }
@@ -465,7 +470,10 @@ const dependentsOf = (
     const table = state.relations.get(key);
     for (const index of list) {
       const identity = relationIdentity(indexHolder(state, key).identity.schema, index.name);
-      if (!named.has(tableKey(identity)) && indexUses(provision, table?.columns ?? [], index)) {
+      if (
+        !named.has(tableKey(identity)) &&
+        indexUses(provision, table?.columns ?? [], index, { families: state.operatorFamilies })
+      ) {
         found.indexes.push(identity);
         named.add(tableKey(identity));
       }
@@ -585,12 +593,7 @@ const dropOne = (
     dependents = found;
   }
   for (const { class: item, family } of dependents.classes) {
-    removeClass(
-      state.operatorFamilies,
-      state.accessMethods ?? new Map(),
-      operatorFamilyKey(family),
-      item.identity,
-    );
+    removeClassWithUses(state, operatorFamilyKey(family), item.identity);
   }
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));

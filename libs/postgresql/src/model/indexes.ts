@@ -20,10 +20,13 @@ import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
 import {
+  declaredClassAccepts,
+  findDeclaredClass,
   isDefaultOperatorClass,
   isOperatorClassOf,
   operatorClassNames,
 } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { systemColumns } from "./scopes.ts";
 import {
   indexStorageParameters,
@@ -62,17 +65,23 @@ export const termColumn = (expression: Expression): string | undefined => {
  * Whether the written operator class of `term` is the one PostgreSQL picks without it, so that
  * the model omits it (ADR 0020 Decision 3). A column of unknown type keeps its class.
  */
-const defaultClass = (method: string, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
+const defaultClass = (
+  method: string,
+  term: IndexTerm,
+  columnTypes: ColumnTypes,
+  declared: ClassScope | undefined,
+): boolean => {
   // A class with parameters stays, so that the parameters can be written back.
   if (term.opclass === undefined || term.opclassParameters !== undefined) {
     return false;
   }
+  const { name, schema } = term.opclass;
   const column = termColumn(term.expression);
   if (column === undefined) {
-    return isDefaultOperatorClass(method, term.opclass.name, undefined);
+    return isDefaultOperatorClass(method, name, undefined, declared, schema);
   }
   const type = columnTypes(column);
-  return type !== undefined && isDefaultOperatorClass(method, term.opclass.name, type);
+  return type !== undefined && isDefaultOperatorClass(method, name, type, declared, schema);
 };
 
 /**
@@ -87,6 +96,7 @@ export const indexTermModel = (
   method: string,
   term: IndexTerm,
   columnTypes: ColumnTypes,
+  declared?: ClassScope,
 ): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
@@ -95,7 +105,7 @@ export const indexTermModel = (
     ...(term.collationSchema === undefined ? {} : { collationSchema: term.collationSchema }),
     expression: value(term.expression),
     ...(nulls === (descending ? "FIRST" : "LAST") ? {} : { nulls }),
-    ...(term.opclass === undefined || defaultClass(method, term, columnTypes)
+    ...(term.opclass === undefined || defaultClass(method, term, columnTypes, declared)
       ? {}
       : {
           opclass: term.opclass.name,
@@ -197,6 +207,7 @@ export const methodViolations = (
   statement: CreateIndex,
   columnTypes: ColumnTypes,
   like?: IndexMethod,
+  declared?: ClassScope,
 ): readonly string[] => {
   const method = statement.method ?? "btree";
   const capable = like ?? method;
@@ -219,6 +230,7 @@ export const methodViolations = (
         isOperatorClassOf(method, opclass.name) ||
         !operatorClassNames.has(opclass.name) ||
         extensionOperatorClass(method, opclass.name) !== undefined ||
+        findDeclaredClass(declared, method, opclass) !== undefined ||
         (opclass.schema !== undefined && opclass.schema !== "pg_catalog")
           ? []
           : [`operator class ${opclass.name} does not exist for access method ${method}`],
@@ -232,6 +244,24 @@ export const methodViolations = (
           type &&
           !(isEnumDataType(type) && type.dimensions === undefined)
           ? [`operator class enum_ops does not accept data type ${dataTypeLabel(type)}`]
+          : [];
+      }),
+      statement.terms.flatMap((term) => {
+        // A declared class takes the types its input is, or is binary coercible to.
+        const column = termColumn(term.expression);
+        const type = column === undefined ? undefined : columnTypes(column);
+        const own =
+          term.opclass === undefined ||
+          (term.opclass.schema === undefined && isOperatorClassOf(method, term.opclass.name))
+            ? undefined
+            : findDeclaredClass(declared, method, term.opclass);
+        return term.opclass !== undefined &&
+          own !== undefined &&
+          type !== undefined &&
+          !declaredClassAccepts(declared, own, type)
+          ? [
+              `operator class "${term.opclass.name}" does not accept data type ${dataTypeLabel(type)}`,
+            ]
           : [];
       }),
     );
@@ -274,6 +304,7 @@ export const indexModel = (
   statement: NamedCreateIndex,
   columnTypes: ColumnTypes,
   like?: IndexMethod,
+  declared?: ClassScope,
 ): DatabaseIndex => {
   // The caller refuses a bad list (`indexParameterRefusal`) before modelling the index.
   const checked =
@@ -302,7 +333,7 @@ export const indexModel = (
     name: statement.name,
     ...(Object.keys(options).length === 0 ? {} : { options }),
     terms: statement.terms.map((term) =>
-      indexTermModel(statement.method ?? "btree", term, columnTypes),
+      indexTermModel(statement.method ?? "btree", term, columnTypes, declared),
     ),
     unique: statement.unique,
     where: statement.where === undefined ? null : value(statement.where),
@@ -337,20 +368,20 @@ const termKeys = new Set([
   "order",
 ]);
 
-/** Whether a model class (`opclass`, `opclassSchema`) is one an index of `method` can hold. */
-const isModelClass = (method: string, name: unknown, schema: unknown): boolean => {
+/**
+ * Whether a model class (`opclass`, `opclassSchema`) is one an index of `method` can hold: any
+ * name, as a declared class or one an unlisted extension provides may be (ADR 0073 Decision 4.3);
+ * the schema is stored only when it is not `public` or `pg_catalog`.
+ */
+const isModelClass = (_method: string, name: unknown, schema: unknown): boolean => {
   if (name === undefined) {
     return schema === undefined;
   }
-  if (typeof name !== "string") {
-    return false;
-  }
-  return schema === undefined
-    ? isOperatorClassOf(method, name) || extensionOperatorClass(method, name) !== undefined
-    : typeof schema === "string" &&
-        schema !== "" &&
-        isStoredSchema(schema) &&
-        extensionOperatorClass(method, name) !== undefined;
+  return (
+    typeof name === "string" &&
+    name !== "" &&
+    (schema === undefined || (typeof schema === "string" && isStoredSchema(schema)))
+  );
 };
 
 export const indexTermSyntax = (

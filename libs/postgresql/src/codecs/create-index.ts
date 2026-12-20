@@ -3,8 +3,6 @@ import { Effect } from "effect";
 import { attempt, encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
-import { extensionOperatorClassNames } from "../model/extensions/catalog.ts";
-import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
   comma,
@@ -21,7 +19,6 @@ import {
   phrase,
   reader,
   take,
-  unsupported,
 } from "./create-table/clauses.ts";
 import type { CollationRef, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
@@ -146,11 +143,6 @@ export const decodeIndexMethod = (
   state: Reader,
 ): Effect.Effect<string, ParseError> => need(state, names.columnId);
 
-/** Whether the syntax accepts the class: a catalog class, or a built-in one in `pg_catalog`. */
-const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
-  extensionOperatorClassNames.has(name) ||
-  (operatorClassNames.has(name) && (schema === undefined || schema === "pg_catalog"));
-
 const termShape = "a column, a function call or a parenthesized expression";
 
 /** Builds one index term, also an `ON CONFLICT` target. */
@@ -266,7 +258,7 @@ export const indexTermRule = ({
         }
         if (term.opclass !== undefined) {
           const { name, schema } = term.opclass;
-          if (typeof name !== "string" || !isAcceptedClass(name, schema)) {
+          if (typeof name !== "string" || name === "") {
             return yield* encodeError(`Unknown operator class ${JSON.stringify(term.opclass)}`);
           }
           parts.push(
@@ -308,22 +300,15 @@ const decodeCollation = (
   });
 
 /**
- * `[schema.]opclass` after a term. A name that is neither built-in nor in the extension catalog, a
- * built-in class qualified by another schema than `pg_catalog` (a user-defined one) are rejected
- * with their name (ADR 0020 Decision 3, ADR 0026 Decision 3).
+ * `[schema.]opclass` after a term, kept as written: whether the class exists is for replay to say
+ * (ADR 0073 Decision 4.3).
  */
 const decodeOperatorClass = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<OperatorClassName, ParseError> =>
   Effect.gen(function* () {
-    const start = state.cursor;
     const written = yield* decodeQualifiedName(names, state);
-    const label = `operator class ${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
-    // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
-    if (!isAcceptedClass(written.name, written.schema)) {
-      return yield* rejectAt(start, unsupported(label));
-    }
     return written.schema === undefined
       ? { name: written.name }
       : { name: written.name, schema: written.schema };

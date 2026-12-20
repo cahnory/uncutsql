@@ -16,14 +16,19 @@ import { columnTypeMessage, dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, maxNameBytes, relationIdentity } from "./identity.ts";
 import {
-  defaultOperatorClass,
+  declaredClassAccepts,
+  findDeclaredClass,
+  isDefaultOperatorClass,
   isOperatorClassOf,
   operatorClassAccepts,
 } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { catalogTypname } from "./type-resolution.ts";
 
 export const subtypeKey = "postgresql:subtype";
 export const opclassKey = "postgresql:subtype-opclass";
+/** The schema of a subtype operator class that is not `public`, absent otherwise. */
+export const opclassSchemaKey = "postgresql:subtype-opclass-schema";
 export const canonicalKey = "postgresql:canonical";
 export const subtypeDiffKey = "postgresql:subtype-diff";
 export const multirangeKey = "postgresql:multirange";
@@ -42,6 +47,8 @@ export interface RangeProblem {
 
 /** What replay knows when it reads `CREATE TYPE … AS RANGE`. */
 export interface RangeScope {
+  /** The declared operator classes, which `SUBTYPE_OPCLASS` and the default class resolve against. */
+  readonly classes?: ClassScope;
   readonly collationProblem: (reference: CollationReference) => CollationProblem | undefined;
   /** The functions declared before the statement. */
   readonly functions: () => Iterable<DatabaseFunction>;
@@ -231,19 +238,31 @@ export const rangeModel = (
   }
   const { collation, subtypeOpclass: opclass } = statement;
   if (opclass !== undefined && subtype !== undefined) {
-    const builtin = opclass.schema === undefined || opclass.schema === "pg_catalog";
-    if (!builtin || !isOperatorClassOf("btree", opclass.name)) {
+    const builtin =
+      (opclass.schema === undefined || opclass.schema === "pg_catalog") &&
+      isOperatorClassOf("btree", opclass.name);
+    const own = builtin ? undefined : findDeclaredClass(scope.classes, "btree", opclass);
+    if (!builtin && own === undefined && scope.classes?.unlisted !== true) {
       problem(
         "UndeclaredOperatorClass",
         `${subject}: operator class ${JSON.stringify(reference(opclass))} does not exist for access method "btree"`,
       );
-    } else if (!operatorClassAccepts("btree", opclass.name, subtype)) {
+    } else if (
+      own === undefined
+        ? builtin && !operatorClassAccepts("btree", opclass.name, subtype)
+        : !declaredClassAccepts(scope.classes, own, subtype)
+    ) {
       problem(
         "IncompatibleChange",
         `${subject}: operator class ${JSON.stringify(opclass.name)} does not accept data type ${dataTypeLabel(subtype)}`,
       );
-    } else if (defaultOperatorClass("btree", subtype) !== opclass.name) {
+    } else if (
+      !isDefaultOperatorClass("btree", opclass.name, subtype, scope.classes, opclass.schema)
+    ) {
       definition[opclassKey] = opclass.name;
+      if (own !== undefined && own.identity.schema !== defaultNamespace) {
+        definition[opclassSchemaKey] = own.identity.schema!;
+      }
     }
   }
   if (collation !== undefined) {

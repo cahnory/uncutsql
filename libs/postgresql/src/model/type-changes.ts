@@ -33,7 +33,8 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
-import { dropLooseMembers, removeClass } from "./operator-family-members.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
+import { dropLooseMembers } from "./operator-family-members.ts";
 import { storageKey, typeKey } from "./operator-family-writing.ts";
 import { removeOperator } from "./operators.ts";
 import { policyParts } from "./policies.ts";
@@ -343,12 +344,7 @@ export const dropTypes = (
     }
     casts.forEach((key) => state.casts?.delete(key));
     for (const { class: item, family } of classes) {
-      removeClass(
-        state.operatorFamilies,
-        state.accessMethods ?? new Map(),
-        operatorFamilyKey(family),
-        item.identity,
-      );
+      removeClassWithUses(state, operatorFamilyKey(family), item.identity);
     }
     for (const transform of transforms) {
       state.transforms?.delete(transformId(transform.type, transform.language));

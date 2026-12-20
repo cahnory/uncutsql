@@ -231,7 +231,7 @@ export interface CastTable {
 }
 
 /** Whether PostgreSQL's `IsBinaryCoercible` holds from `from` to `to`; `undefined` where the model cannot tell. */
-const isBinaryCoercible = (
+export const isBinaryCoercible = (
   from: Properties,
   to: Properties,
   scope: CastTypes,

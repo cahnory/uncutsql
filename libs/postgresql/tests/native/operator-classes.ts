@@ -67,7 +67,105 @@ const citextClass =
   "CREATE EXTENSION citext; CREATE OPERATOR CLASS c FOR TYPE citext USING btree AS FUNCTION 1 citext_cmp(citext, citext);";
 const citextLoose = `CREATE EXTENSION citext; ${fam} ALTER OPERATOR FAMILY f USING btree ADD FUNCTION 1 (int, int) citext_cmp(citext, citext);`;
 
+// Index checks (PGC-04-5, ADR 0073 Decision 4.3): classes resolve in indexes, exclusion constraints,
+// partition keys and range types.
+const btreeItems =
+  "OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 btint4cmp(int, int)";
+const table = "CREATE TABLE tb (n int, p point);";
+/** A class `c` for `int` that is not the default, and one for `point` that is. */
+const intClass = `${table} ${opc(btreeItems)};`;
+const pointClass = `${table} CREATE OPERATOR CLASS c DEFAULT FOR TYPE point USING btree AS FUNCTION 1 (point, point) btint4cmp(int, int);`;
+const intIndex = `${intClass} CREATE INDEX i ON tb (n c);`;
+const pointIndex = `${pointClass} CREATE INDEX i ON tb (p);`;
+const exclusion = `${intClass} ALTER TABLE tb ADD CONSTRAINT x EXCLUDE USING btree (n c WITH =);`;
+const partitioned = `${intClass} CREATE TABLE pt (n int) PARTITION BY RANGE (n c);`;
+const rangeType = `${intClass} CREATE TYPE r AS RANGE (SUBTYPE = int, SUBTYPE_OPCLASS = c);`;
+const customMethod = `${table} CREATE ACCESS METHOD am TYPE INDEX HANDLER bthandler; ${opc(btreeItems, "am", "int").replace("CLASS c", "CLASS c DEFAULT")};`;
+const dependsOn = "other objects depend on it";
+
 const cases: readonly Case[] = [
+  // Index checks.
+  { before: pointClass, sql: "CREATE INDEX i ON tb (p)" },
+  { before: pointClass, sql: "CREATE INDEX i ON tb (p c)" },
+  { before: intClass, sql: "CREATE INDEX i ON tb (n c)" },
+  { before: intClass, sql: "CREATE INDEX i ON tb (n public.c)" },
+  { before: intClass, sql: "ALTER TABLE tb ADD EXCLUDE USING btree (n c WITH =)" },
+  { before: intClass, sql: "CREATE TABLE pt (n int) PARTITION BY RANGE (n c)" },
+  { before: intClass, sql: "CREATE TYPE r AS RANGE (SUBTYPE = int, SUBTYPE_OPCLASS = c)" },
+  { before: customMethod, sql: "CREATE INDEX i ON tb USING am (n)" },
+  { before: customMethod, sql: "CREATE INDEX i ON tb USING am (n c)" },
+  {
+    before: pointClass,
+    code: "UndeclaredOperatorClass",
+    refused: ["42704", 'operator class "nope" does not exist for access method "btree"'],
+    sql: "CREATE INDEX i ON tb (p nope)",
+  },
+  {
+    before: `${intClass} CREATE SCHEMA s;`,
+    code: "UndeclaredOperatorClass",
+    refused: ["42704", 'operator class "s.c" does not exist for access method "btree"'],
+    sql: "CREATE INDEX i ON tb (n s.c)",
+  },
+  {
+    before: intClass,
+    code: "UndeclaredOperatorClass",
+    refused: ["42704", 'operator class "nope" does not exist for access method "btree"'],
+    sql: "ALTER TABLE tb ADD EXCLUDE USING btree (n nope WITH =)",
+  },
+  {
+    before: intClass,
+    code: "UndeclaredOperatorClass",
+    refused: ["42704", 'operator class "nope" does not exist for access method "btree"'],
+    sql: "CREATE TABLE pt (n int) PARTITION BY RANGE (n nope)",
+  },
+  {
+    before: intClass,
+    code: "UndeclaredOperatorClass",
+    refused: ["42704", 'operator class "nope" does not exist for access method "btree"'],
+    sql: "CREATE TYPE r AS RANGE (SUBTYPE = int, SUBTYPE_OPCLASS = nope)",
+  },
+  {
+    before: pointClass,
+    code: "UnsupportedIndexMethodOption",
+    refused: ["42804", 'operator class "c" does not accept data type integer'],
+    sql: "CREATE INDEX i ON tb (n c)",
+  },
+  {
+    before: customMethod,
+    code: "UndeclaredOperatorClass",
+    ours: "has no default operator class for access method",
+    refused: ["42704", 'data type point has no default operator class for access method "am"'],
+    sql: "CREATE INDEX i ON tb USING am (p)",
+  },
+  // What depends on a class.
+  ...(
+    [
+      ["btree", intIndex],
+      ["btree", pointIndex],
+      ["btree", exclusion],
+      ["btree", partitioned],
+      ["btree", rangeType],
+      ["am", `${customMethod} CREATE INDEX i ON tb USING am (n);`],
+    ] as const
+  ).flatMap(([using, before]): readonly Case[] => [
+    ...(["CLASS", "FAMILY"] as const).map((kind): Case => ({
+      before,
+      code: "DependentObject",
+      ours: `cannot drop operator ${kind.toLowerCase()} c for access method ${using} because ${dependsOn}`,
+      refused: [
+        "2BP01",
+        `cannot drop operator ${kind.toLowerCase()} c for access method ${using} because ${dependsOn}`,
+      ],
+      sql: `DROP OPERATOR ${kind} c USING ${using}`,
+    })),
+    { before, sql: `DROP OPERATOR CLASS c USING ${using} CASCADE` },
+    { before, sql: `DROP OPERATOR FAMILY c USING ${using} CASCADE` },
+    { before, sql: `ALTER OPERATOR CLASS c USING ${using} RENAME TO d` },
+    {
+      before: `${before} CREATE SCHEMA s;`,
+      sql: `ALTER OPERATOR CLASS c USING ${using} SET SCHEMA s`,
+    },
+  ]),
   // Accepted.
   { sql: opc("OPERATOR 1 <") },
   { sql: opc("OPERATOR 1 < (int, bigint)") },
@@ -761,6 +859,75 @@ export const operatorClassTests = (native: Native, server: NativeServer): void =
             (await stored(client)).map(sortedRows),
             sql,
           );
+        });
+      } catch (error) {
+        failures.push(
+          String((error as Error).message)
+            .split("\n")
+            .slice(0, 16)
+            .join(" | "),
+        );
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+
+  native("operator classes: index terms match pg_index and pg_get_indexdef", async () => {
+    const failures: string[] = [];
+    const written = [
+      pointIndex,
+      `${pointClass} CREATE INDEX i ON tb (p c);`,
+      intIndex,
+      exclusion,
+      `${customMethod} CREATE INDEX i ON tb USING am (n);`,
+      `${customMethod} CREATE INDEX i ON tb USING am (n c);`,
+      `${intClass} CREATE SCHEMA s; ALTER OPERATOR CLASS c USING btree SET SCHEMA s; CREATE INDEX i ON tb (n s.c);`,
+    ];
+    for (const sql of written) {
+      try {
+        await server.withDatabase(async (client) => {
+          await client.query(sql);
+          // The class of each column, none for the default (`pg_get_indexdef` omits it too).
+          const engine = await values(
+            client,
+            `SELECT c.relname,
+                    (SELECT json_agg(CASE WHEN o.opcdefault THEN NULL ELSE o.opcname END ORDER BY u.ord)
+                     FROM unnest(i.indclass::oid[]) WITH ORDINALITY AS u(oid, ord)
+                       JOIN pg_opclass o ON o.oid = u.oid),
+                    pg_get_indexdef(i.indexrelid)
+             FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+             WHERE c.relnamespace = 'public'::regnamespace ORDER BY 1`,
+          );
+          const database = modelOf(sql);
+          const ours = database.tables.flatMap((item) => [
+            ...(item.indexes ?? []).map((index) => [index.name, index.terms] as const),
+            ...(item.constraints ?? []).flatMap((entry) =>
+              entry.kind === "Exclude"
+                ? [[entry.properties["name"], entry.properties["elements"]] as const]
+                : [],
+            ),
+          ]);
+          assert.deepEqual(
+            ours
+              .map(([name, terms]) => [
+                name,
+                (terms as readonly Record<string, unknown>[]).map(
+                  (term) => term["opclass"] ?? null,
+                ),
+              ])
+              .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+            engine.map(([name, classes]) => [name, classes]),
+            sql,
+          );
+          for (const [, classes, definition] of engine) {
+            for (const name of classes as readonly (string | null)[]) {
+              assert.equal(
+                name === null || String(definition).includes(name),
+                true,
+                `${sql}: ${String(definition)}`,
+              );
+            }
+          }
         });
       } catch (error) {
         failures.push(

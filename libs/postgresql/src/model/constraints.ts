@@ -16,6 +16,7 @@ import type {
 import { defaultNamespace } from "./identity.ts";
 import { indexTermModel, indexTermSyntax } from "./indexes.ts";
 import type { ColumnTypes } from "./indexes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { defaultSyntax, sequenceProperties } from "./sequences.ts";
 import { indexStorageParameters, textParameters } from "./storage-parameters.ts";
 import { defaultTablespace } from "./table-options.ts";
@@ -251,8 +252,9 @@ const excludeElementModel = (
   method: string,
   element: ExcludeElement,
   columnTypes: ColumnTypes,
+  declared: ClassScope | undefined,
 ): SchemaValue => ({
-  ...(indexTermModel(method, element, columnTypes) as Properties),
+  ...(indexTermModel(method, element, columnTypes, declared) as Properties),
   operator: element.operator.operator,
   ...(element.operator.schema === undefined ? {} : { operatorSchema: element.operator.schema }),
 });
@@ -265,13 +267,16 @@ export const tableConstraintModel = (
   item: TableConstraint,
   columnTypes: ColumnTypes = () => undefined,
   like?: string,
+  declared?: ClassScope,
 ): Constraint => {
   switch (item._tag) {
     case "Exclude": {
       const method = item.method ?? "btree";
       return constraint(item._tag, {
         ...named(item),
-        elements: item.elements.map((element) => excludeElementModel(method, element, columnTypes)),
+        elements: item.elements.map((element) =>
+          excludeElementModel(method, element, columnTypes, declared),
+        ),
         ...(method === "btree" ? {} : { method }),
         ...keyIndex(item, method, like),
         ...(item.where === undefined ? {} : { where: value(item.where) }),

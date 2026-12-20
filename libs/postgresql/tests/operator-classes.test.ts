@@ -522,3 +522,212 @@ test("a catalog extension's function or type used by a member refuses DROP EXTEN
   );
   assert.deepEqual(names(`${setup} DROP EXTENSION citext CASCADE`), [["c", []]]);
 });
+
+// ADR 0073 Decision 4.3: index checks resolve declared classes.
+const btreeItems =
+  "OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 btint4cmp(integer, integer)";
+const checks = `CREATE TABLE tb (n integer, p point);
+  CREATE OPERATOR CLASS c FOR TYPE integer USING btree AS ${btreeItems};
+  CREATE OPERATOR CLASS pc DEFAULT FOR TYPE point USING btree AS FUNCTION 1 (point, point) btint4cmp(integer, integer);`;
+
+const indexTerms = (sql: string) =>
+  model(sql).tables.flatMap((item) => (item.indexes ?? []).map((index) => index.terms));
+
+test("a class name the schema does not declare parses and replay refuses it", () => {
+  refused(
+    `${checks} CREATE INDEX i ON tb (n nope)`,
+    "UndeclaredOperatorClass",
+    'operator class "nope" does not exist for access method "btree"',
+  );
+  refused(
+    `${checks} CREATE INDEX i ON tb (n s.c)`,
+    "UndeclaredOperatorClass",
+    'operator class "s.c" does not exist for access method "btree"',
+  );
+  refused(
+    `${checks} ALTER TABLE tb ADD EXCLUDE USING btree (n nope WITH =)`,
+    "UndeclaredOperatorClass",
+    'operator class "nope" does not exist for access method "btree"',
+  );
+  refused(
+    `${checks} CREATE TABLE pt (n integer) PARTITION BY RANGE (n nope)`,
+    "UndeclaredOperatorClass",
+    'operator class "nope" does not exist for access method "btree"',
+  );
+  refused(
+    `${checks} CREATE TYPE r AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = nope)`,
+    "UndeclaredOperatorClass",
+    'operator class "nope" does not exist for access method "btree"',
+  );
+  assert.equal(format("CREATE INDEX i ON tb (n s.nope)"), "CREATE INDEX i ON tb (n s.nope);");
+});
+
+test("declared classes resolve in indexes, exclusions, partition keys and range types", () => {
+  accepted(`${checks} CREATE INDEX i ON tb (n c)`);
+  accepted(`${checks} CREATE INDEX i ON tb (n public.c)`);
+  accepted(`${checks} ALTER TABLE tb ADD EXCLUDE USING btree (n c WITH =)`);
+  accepted(`${checks} CREATE TABLE pt (n integer) PARTITION BY RANGE (n c)`);
+  accepted(`${checks} CREATE TYPE r AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = c)`);
+  // A default class, written or not, is not in the model; another is.
+  assert.deepEqual(
+    indexTerms(`${checks} CREATE INDEX i ON tb (p)`)
+      .flat()
+      .map((t) => (t as { opclass?: string }).opclass),
+    [undefined],
+  );
+  assert.deepEqual(
+    indexTerms(`${checks} CREATE INDEX i ON tb (p pc)`)
+      .flat()
+      .map((t) => (t as { opclass?: string }).opclass),
+    [undefined],
+  );
+  assert.deepEqual(
+    indexTerms(`${checks} CREATE INDEX i ON tb (n c)`)
+      .flat()
+      .map((t) => (t as { opclass?: string }).opclass),
+    ["c"],
+  );
+  const moved = `${checks} CREATE SCHEMA s; ALTER OPERATOR CLASS c USING btree SET SCHEMA s; CREATE INDEX i ON tb (n s.c)`;
+  assert.deepEqual(
+    indexTerms(moved)
+      .flat()
+      .map((t) => (t as { opclassSchema?: string }).opclassSchema),
+    ["s"],
+  );
+  // A class that does not take the column's type.
+  refused(
+    `${checks} CREATE INDEX i ON tb (n pc)`,
+    "UnsupportedIndexMethodOption",
+    'operator class "pc" does not accept data type',
+  );
+  refused(
+    `${checks} CREATE TABLE pt (n integer) PARTITION BY RANGE (n pc)`,
+    "IncompatibleChange",
+    'operator class "pc" does not accept data type',
+  );
+});
+
+test("a declared default class is the default of its type: partition keys and statistics", () => {
+  const point = "CREATE TABLE t (p point, n integer);";
+  refused(
+    `${point} CREATE TABLE pt (p point) PARTITION BY RANGE (p)`,
+    "IncompatibleChange",
+    "has no default operator class",
+  );
+  accepted(
+    `${point} CREATE OPERATOR CLASS pc DEFAULT FOR TYPE point USING btree AS FUNCTION 1 (point, point) btint4cmp(integer, integer); CREATE TABLE pt (p point) PARTITION BY RANGE (p)`,
+  );
+});
+
+test("an index on a declared index method needs a class of the method", () => {
+  const method = `CREATE TABLE tb (n integer, p point);
+    CREATE ACCESS METHOD am TYPE INDEX HANDLER bthandler;`;
+  refused(
+    `${method} CREATE INDEX i ON tb USING am (n)`,
+    "UndeclaredOperatorClass",
+    'has no default operator class for access method "am"',
+  );
+  const declared = `${method} CREATE OPERATOR CLASS ac DEFAULT FOR TYPE integer USING am AS ${btreeItems};`;
+  accepted(`${declared} CREATE INDEX i ON tb USING am (n)`);
+  accepted(`${declared} CREATE INDEX i ON tb USING am (n ac)`);
+  refused(
+    `${declared} CREATE INDEX i ON tb USING am (p)`,
+    "UndeclaredOperatorClass",
+    "has no default operator class",
+  );
+  refused(
+    `${declared} CREATE INDEX i ON tb USING am (n int4_ops)`,
+    "UnsupportedIndexMethodOption",
+    "does not exist for access method am",
+  );
+});
+
+test("what uses a class refuses its drop, or goes with it under CASCADE", () => {
+  const users: readonly [string, string][] = [
+    ["index", `${checks} CREATE INDEX i ON tb (n c);`],
+    ["default index", `${checks} CREATE INDEX i ON tb (p);`],
+    ["exclusion", `${checks} ALTER TABLE tb ADD CONSTRAINT x EXCLUDE USING btree (n c WITH =);`],
+    ["partition key", `${checks} CREATE TABLE pt (n integer) PARTITION BY RANGE (n c);`],
+    ["range type", `${checks} CREATE TYPE r AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = c);`],
+  ];
+  for (const [what, before] of users) {
+    const name = what === "default index" ? "pc" : "c";
+    refused(
+      `${before} DROP OPERATOR CLASS ${name} USING btree`,
+      "DependentObject",
+      `cannot drop operator class ${name} for access method btree because other objects depend on it`,
+    );
+    refused(
+      `${before} DROP OPERATOR FAMILY ${name} USING btree`,
+      "DependentObject",
+      `cannot drop operator family ${name} for access method btree because other objects depend on it`,
+    );
+    const after = model(`${before} DROP OPERATOR CLASS ${name} USING btree CASCADE`);
+    assert.deepEqual(
+      [
+        after.tables.flatMap((item) => item.indexes ?? []).length,
+        after.tables
+          .flatMap((item) => item.constraints ?? [])
+          .filter((item) => item.kind === "Exclude").length,
+        after.tables.map((item) => item.identity.name),
+        (after.types ?? []).map((item) => item.identity.name),
+      ],
+      [0, 0, ["tb"], []],
+      what,
+    );
+  }
+  // A class that nothing uses goes alone.
+  accepted(`${checks} DROP OPERATOR CLASS c USING btree`);
+});
+
+test("RENAME and SET SCHEMA of a class rewrite the terms that name it", () => {
+  const before = `${checks} CREATE INDEX i ON tb (n c); ALTER TABLE tb ADD CONSTRAINT x EXCLUDE USING btree (n c WITH =);
+    CREATE TABLE pt (n integer) PARTITION BY RANGE (n c); CREATE TYPE r AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = c);`;
+  const written = (sql: string) => {
+    const found = model(sql);
+    const terms = (value: unknown) =>
+      (value as readonly Record<string, unknown>[]).map((t) => [t["opclass"], t["opclassSchema"]]);
+    const [table, partitioned] = [
+      found.tables.find((item) => item.identity.name === "tb")!,
+      found.tables.find((item) => item.identity.name === "pt")!,
+    ];
+    return [
+      terms(table.indexes![0]!.terms),
+      terms(table.constraints!.find((item) => item.kind === "Exclude")!.properties["elements"]),
+      terms((partitioned.options!["postgresql:partitionBy"] as { key: unknown }).key),
+      [
+        found.types![0]!.definition["postgresql:subtype-opclass"],
+        found.types![0]!.definition["postgresql:subtype-opclass-schema"],
+      ],
+    ];
+  };
+  assert.deepEqual(written(before), [
+    [["c", undefined]],
+    [["c", undefined]],
+    [["c", undefined]],
+    ["c", undefined],
+  ]);
+  assert.deepEqual(written(`${before} ALTER OPERATOR CLASS c USING btree RENAME TO d`), [
+    [["d", undefined]],
+    [["d", undefined]],
+    [["d", undefined]],
+    ["d", undefined],
+  ]);
+  const moved = `${before} CREATE SCHEMA s; ALTER OPERATOR CLASS c USING btree SET SCHEMA s;`;
+  assert.deepEqual(written(moved), [[["c", "s"]], [["c", "s"]], [["c", "s"]], ["c", "s"]]);
+  assert.deepEqual(written(`${moved} ALTER SCHEMA s RENAME TO u`), [
+    [["c", "u"]],
+    [["c", "u"]],
+    [["c", "u"]],
+    ["c", "u"],
+  ]);
+  assert.deepEqual(
+    written(`${moved} ALTER OPERATOR CLASS s.c USING btree SET SCHEMA public`),
+    written(before),
+  );
+  // The drops of what a class needs reach what uses it.
+  const cascaded = model(
+    `${before} CREATE SCHEMA s; ALTER OPERATOR CLASS c USING btree SET SCHEMA s; DROP SCHEMA s CASCADE`,
+  );
+  assert.equal(cascaded.tables.flatMap((item) => item.indexes ?? []).length, 0);
+});

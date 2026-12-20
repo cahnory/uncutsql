@@ -104,13 +104,10 @@ import {
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
-import {
-  dropLooseMembers,
-  isMemberFunction,
-  isMemberOperator,
-  removeClass,
-} from "./operator-family-members.ts";
+import type { ClassScope } from "./operator-classes.ts";
+import { dropLooseMembers, isMemberFunction, isMemberOperator } from "./operator-family-members.ts";
 import { operatorDescription, operatorOperands, removeOperator } from "./operators.ts";
 import {
   cloneFamily,
@@ -781,7 +778,12 @@ interface KeyTerm {
  * and the term has the collation and operator class the element writes. The collation of an
  * expression term without `COLLATE` is not inferred, so any written one is accepted.
  */
-const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): boolean => {
+const inferred = (
+  table: DatabaseTable,
+  element: IndexTerm,
+  term: KeyTerm,
+  declared: ClassScope,
+): boolean => {
   const name = termColumn(term.expression);
   if (
     name !== termColumn(element.expression) ||
@@ -813,7 +815,13 @@ const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): bool
   }
   const written = operatorClass(element.opclass.name);
   return term.opclass === undefined
-    ? isDefaultOperatorClass("btree", written, column?.dataType as unknown as DataType | undefined)
+    ? isDefaultOperatorClass(
+        "btree",
+        written,
+        column?.dataType as unknown as DataType | undefined,
+        declared,
+        element.opclass.schema,
+      )
     : written === operatorClass(term.opclass);
 };
 
@@ -867,15 +875,16 @@ export const arbiterRefusal = (
     ...element,
     expression: compared(element.expression) as Expression,
   }));
+  const declared: ClassScope = { families: state.operatorFamilies };
   const found = candidates.some(
     ({ partial, terms }) =>
       (!partial || target.where !== undefined) &&
       sameSet(columnsIn(terms), columnsIn(elements)) &&
-      elements.every((element) => terms.some((term) => inferred(table, element, term))) &&
+      elements.every((element) => terms.some((term) => inferred(table, element, term, declared))) &&
       terms.every(
         (term) =>
           termColumn(term.expression) !== undefined ||
-          elements.some(({ expression }) => inferred(table, { expression }, term)),
+          elements.some(({ expression }) => inferred(table, { expression }, term, declared)),
       ),
   );
   return found
@@ -1678,13 +1687,7 @@ const removeCaller = (
           );
     case "operator class": {
       // The class goes with its members; the members of the family alone stay.
-      removeClass(
-        state.operatorFamilies,
-        state.accessMethods ?? new Map(),
-        caller.family!,
-        caller.identity,
-      );
-      return undefined;
+      return removeClassWithUses(state, caller.family!, caller.identity);
     }
     case "transform": {
       // The routines that use the transform go with it.

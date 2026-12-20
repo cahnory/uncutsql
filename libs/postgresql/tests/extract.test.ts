@@ -155,7 +155,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
       {
         name: "i",
         schema: "public",
-        text: "CREATE UNIQUE INDEX i ON public.t USING gin (a my_ops)",
+        text: "CREATE UNIQUE INDEX i ON public.t USING gin (a ASC DESC)",
       },
     ],
     triggers: [{ name: "g", schema: "public", table: "t", text: "CREATE TRIGGER g" }],
@@ -184,7 +184,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   for (const line of [
     "unsupported view definition public.v (regclass is not supported except as the cast of a string literal)",
     'unsupported check constraint public.bad_check.k (Expected a CHECK constraint without DEFERRABLE at 1:17, found "DEFERRABLE")',
-    "unsupported index definition public.i (operator class my_ops is not supported)",
+    'unsupported index definition public.i (Expected ")" at 1:52, found "DESC)")',
     "unsupported generated column expression public.bad_generated.b (no definition was read)",
     "unsupported function argument default public.f (2 defaults were read for 1 arguments)",
   ]) {

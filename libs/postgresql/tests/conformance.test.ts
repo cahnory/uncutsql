@@ -1441,6 +1441,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
       "CREATE INDEX i ON t (a) NULLS DISTINCT",
       "CREATE INDEX i ON t (a text_ops(siglen = 8), b)",
+      "CREATE INDEX i ON t USING gin (a my_ops)",
+      "CREATE INDEX i ON t (a public.text_pattern_ops)",
       "CREATE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WITH (fillfactor = 70, deduplicate_items) TABLESPACE x WHERE a > 0",
     ],
     rejected: [
@@ -1448,8 +1450,6 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX s.i ON t (a)",
       "CREATE INDEX i ON t USING (a)",
       "CREATE INDEX i ON t (a + 1)",
-      "CREATE INDEX i ON t USING gin (a my_ops)",
-      "CREATE INDEX i ON t (a public.text_pattern_ops)",
       "CREATE INDEX i ON t (a text_ops(siglen = 8)",
       "CREATE INDEX i ON t (a) TABLESPACE x WITH (fillfactor = 70)",
       "CREATE INDEX i ON t (a) WITH ()",

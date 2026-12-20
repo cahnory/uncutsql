@@ -8,9 +8,11 @@ import { termColumn } from "../indexes.ts";
 import type { ColumnTypes } from "../indexes.ts";
 import {
   extensionColumnDefault,
+  findDeclaredClass,
   isOperatorClassOf,
   operatorClassNames,
 } from "../operator-classes.ts";
+import type { ClassScope } from "../operator-classes.ts";
 import {
   accessMethodExtension,
   extensionOperatorClass,
@@ -57,6 +59,7 @@ const classProblem = (
   method: string,
   { name, schema }: OperatorClassName,
   scope: ExtensionScope,
+  declared: ClassScope | undefined,
 ): string | undefined => {
   const inCatalog = schema === undefined || schema === "pg_catalog";
   if (inCatalog && isOperatorClassOf(method, name)) {
@@ -65,9 +68,20 @@ const classProblem = (
   const text = schema === undefined ? name : `${writtenName(schema)}.${name}`;
   const provided = extensionOperatorClass(method, name);
   if (provided === undefined) {
-    const others = extensionOperatorClassesNamed(name);
-    if (others.length === 0 || (inCatalog && operatorClassNames.has(name))) {
+    if (
+      findDeclaredClass(declared, method, { name, ...(schema === undefined ? {} : { schema }) })
+    ) {
       return undefined;
+    }
+    const others = extensionOperatorClassesNamed(name);
+    if (inCatalog && operatorClassNames.has(name)) {
+      return undefined;
+    }
+    if (others.length === 0) {
+      // A name nothing declares: an unlisted extension may provide it (Decision 15.2 (b)).
+      return declared?.unlisted === true
+        ? undefined
+        : `operator class "${schema === undefined ? name : `${schema}.${name}`}" does not exist for access method "${method}"`;
     }
     const methods = [...new Set(others.map(({ value }) => value.method))];
     return `Operator class ${text} is for access method ${methods.join(" or ")}, not ${method}`;
@@ -121,6 +135,7 @@ export const indexExtensionProblems = (
   statement: CreateIndex,
   scope: ExtensionScope,
   columnTypes: ColumnTypes,
+  declared?: ClassScope,
 ): readonly ExtensionIndexProblem[] => {
   const method = statement.method ?? "btree";
   const unavailable = methodProblem(method, scope);
@@ -131,11 +146,12 @@ export const indexExtensionProblems = (
     const column = termColumn(term.expression);
     const owner = column === undefined ? {} : { column };
     if (term.opclass !== undefined) {
-      const message = classProblem(method, term.opclass, scope);
+      const message = classProblem(method, term.opclass, scope, declared);
       return message === undefined ? [] : [{ code: "UndeclaredOperatorClass", message, ...owner }];
     }
     const type = column === undefined ? undefined : columnTypes(column);
-    const fallback = type === undefined ? undefined : extensionColumnDefault(method, type);
+    const fallback =
+      type === undefined ? undefined : extensionColumnDefault(method, type, declared);
     if (fallback === undefined) {
       return [];
     }

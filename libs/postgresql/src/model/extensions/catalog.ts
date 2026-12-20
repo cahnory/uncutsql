@@ -57,11 +57,6 @@ const defaultClasses = new Map(
     .map((found) => [classKey(found.value.method, found.value.input), found]),
 );
 
-/** The names of every extension operator class, whatever its method. */
-export const extensionOperatorClassNames: ReadonlySet<string> = new Set(
-  operatorClasses.map(({ value }) => value.name),
-);
-
 /** Every extension operator class named `name`, one per method that has it. */
 export const extensionOperatorClassesNamed = (
   name: string,

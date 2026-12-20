@@ -20,6 +20,8 @@ import { declaresUnlistedExtension } from "./extensions/declarations.ts";
 import { methodOption } from "./indexes.ts";
 import type { ColumnTypes } from "./indexes.ts";
 import { termColumn } from "./indexes.ts";
+import { declaredClasses, declaredDefault } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { accessMethodOf, accessMethodOption } from "./table-options.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -43,6 +45,8 @@ export type AccessMethodSource =
 /** What the replay holds that names access methods. */
 export interface AccessMethodScope {
   readonly accessMethods: ReadonlyMap<string, DatabaseAccessMethod>;
+  /** The declared operator classes the replay holds (ADR 0073 Decision 4.3). */
+  readonly classes?: ClassScope;
   /** Every declared extension, managed or external. */
   readonly extensions: readonly DatabaseExtension[];
 }
@@ -155,8 +159,9 @@ export const capabilitiesOf = (
 };
 
 /**
- * What a declared index method lacks: it has no operator classes until PGC-04, so a term without a
- * class has no default one (`GetIndexOpClass`, 42704).
+ * What a declared index method lacks: a term without a class needs a declared default class of the
+ * method for its type (`GetIndexOpClass`, 42704). A written class is checked by
+ * `indexExtensionProblems`.
  */
 export const declaredMethodClassProblems = (
   statement: CreateIndex,
@@ -174,6 +179,14 @@ export const declaredMethodClassProblems = (
     }
     const column = termColumn(term.expression);
     const type = column === undefined ? undefined : (columnTypes(column) as DataType | undefined);
+    // An expression has no known type: any default class of the method may be its own.
+    if (
+      type === undefined
+        ? declaredClasses(scope.classes, method!).some((item) => item.isDefault)
+        : declaredDefault(scope.classes, method!, type) !== undefined
+    ) {
+      return [];
+    }
     const subject = type === undefined ? "the data type" : `data type ${dataTypeLabel(type)}`;
     return [
       {

@@ -40,12 +40,6 @@ const failure = (source: string): string => {
   return String(result.failure);
 };
 
-/** `source` is rejected with a committed error naming `what` as not supported. */
-const unsupported = (source: string, what: string) => {
-  const message = failure(source);
-  assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
-};
-
 const column = (name: string) => ({ _tag: "ColumnReference", column: name }) as const;
 
 test("CREATE INDEX parses its forms and formats them canonically", () => {
@@ -287,13 +281,15 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
   }
 });
 
-test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX i ON t USING gin (a my_ops)", "operator class my_ops");
-  unsupported(`CREATE INDEX i ON t (a "TEXT_OPS")`, "operator class TEXT_OPS");
-  unsupported(
+test("an operator class name is kept as written: replay says whether it exists", () => {
+  for (const written of [
+    "CREATE INDEX i ON t USING gin (a my_ops)",
+    `CREATE INDEX i ON t (a "TEXT_OPS")`,
     "CREATE INDEX i ON t (a public.text_pattern_ops)",
-    "operator class public.text_pattern_ops",
-  );
+    "CREATE INDEX i ON t (a s.my_ops)",
+  ]) {
+    roundTrip(written, written);
+  }
 });
 
 test("WITH, TABLESPACE and operator class parameters round-trip in PostgreSQL's order", () => {
@@ -519,7 +515,6 @@ test("invalid indexes are rejected", () => {
     "CREATE INDEX i ON t (a) WHERE",
     "CREATE INDEX i ON a.b.c (a)",
     "CREATE INDEX i ON t (a ASC DESC)",
-    "CREATE INDEX i ON t (a NULLS)",
     "CREATE INDEX i ON t ((SELECT 1))",
     // INCLUDE takes plain columns only, as in PostgreSQL.
     "CREATE INDEX i ON t (a) INCLUDE ()",

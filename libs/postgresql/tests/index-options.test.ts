@@ -212,10 +212,15 @@ test("a written operator class is kept by fromDatabaseSchema and the canonical f
     })),
   });
   const column = { _tag: "ColumnReference", column: "t" };
-  for (const opclass of ["jsonb_path_ops", "gin_trgm_ops", 1]) {
+  assert.match(
+    refused(fromDatabaseSchema(withTerm({ expression: column, opclass: 1 }))),
+    /has an index term unsupported by PostgreSQL/,
+  );
+  // A name is held as written; replay says whether the class exists (ADR 0073 Decision 4.3).
+  for (const opclass of ["jsonb_path_ops", "gin_trgm_ops"]) {
     assert.match(
       refused(fromDatabaseSchema(withTerm({ expression: column, opclass }))),
-      /has an index term unsupported by PostgreSQL/,
+      /perator class .*(does not exist for access method btree|is for access method gin)/,
     );
   }
 });

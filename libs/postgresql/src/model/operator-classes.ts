@@ -1,9 +1,15 @@
+import type { DatabaseOperatorFamily, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
+
 import type { IndexMethod } from "../codecs/create-index.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionDefaultOperatorClass, extensionOperatorClass } from "./extensions/catalog.ts";
 import type { Provided } from "./extensions/catalog.ts";
 import type { ExtensionOperatorClass } from "./extensions/entry.ts";
+import { defaultNamespace } from "./identity.ts";
+import { classDefaultKey, typeKey } from "./operator-family-writing.ts";
+import { catalogBinaryCoercible, resolutionType } from "./type-resolution.ts";
 
 /**
  * One built-in operator class: its input type (`format_type(opcintype)`) and whether it is the
@@ -252,16 +258,129 @@ export const ambiguousExtensionDefaults: Readonly<Record<string, readonly string
 const textCoercible: ReadonlySet<string> = new Set(["character varying", "citext"]);
 
 /**
+ * What the replay holds that classes resolve against (ADR 0073 Decision 4.3): the declared
+ * families with their classes, and whether a declared extension that the catalog does not list may
+ * provide any class (Decision 15.2 (b)).
+ */
+export interface ClassScope {
+  /** Whether a type is binary coercible to another; `undefined` where the model cannot tell. */
+  readonly coercible?: (from: DataType, to: DataType) => boolean | undefined;
+  readonly families: ReadonlyMap<string, DatabaseOperatorFamily> | undefined;
+  readonly unlisted?: boolean;
+}
+
+/** A declared operator class: where it is, what it takes and whether it is its type's default. */
+export interface DeclaredClass {
+  readonly identity: TableIdentity;
+  readonly input: SchemaValue | undefined;
+  readonly isDefault: boolean;
+}
+
+/** The declared classes of `method`. */
+export const declaredClasses = (
+  scope: ClassScope | undefined,
+  method: string,
+): readonly DeclaredClass[] =>
+  [...(scope?.families?.values() ?? [])].flatMap((family) =>
+    family.method === method
+      ? (family.classes ?? []).map((item) => ({
+          identity: item.identity,
+          input: item.definition[typeKey],
+          isDefault: item.definition[classDefaultKey] === true,
+        }))
+      : [],
+  );
+
+/**
+ * The declared class `written` names for `method`: in its schema, or `pg_catalog` then `public`, as
+ * the search path gives.
+ */
+export const findDeclaredClass = (
+  scope: ClassScope | undefined,
+  method: string,
+  written: { readonly name: string; readonly schema?: string },
+): DeclaredClass | undefined => {
+  const found = declaredClasses(scope, method).filter(
+    (item) => item.identity.name === written.name,
+  );
+  for (const schema of written.schema === undefined
+    ? ["pg_catalog", defaultNamespace]
+    : [written.schema]) {
+    const item = found.find((other) => other.identity.schema === schema);
+    if (item !== undefined) {
+      return item;
+    }
+  }
+  return undefined;
+};
+
+/** Whether a class of input `input` takes a column of `type`: the same type or binary coercible. */
+const takes = (
+  scope: ClassScope | undefined,
+  input: SchemaValue | undefined,
+  type: DataType,
+): boolean | undefined => {
+  if (!isRecord(input)) {
+    return undefined;
+  }
+  const to = input as unknown as DataType;
+  const [source, target] = [resolutionType(type), resolutionType(to)];
+  return source === target
+    ? true
+    : (scope?.coercible?.(type, to) ?? catalogBinaryCoercible(source, target));
+};
+
+/**
+ * Whether the declared class takes a column of `type`, as PostgreSQL's `IsBinaryCoercible` says; a
+ * class or a type the model cannot compare is taken to accept it.
+ */
+export const declaredClassAccepts = (
+  scope: ClassScope | undefined,
+  item: DeclaredClass,
+  type: DataType,
+): boolean => takes(scope, item.input, type) !== false;
+
+/**
+ * The declared default class of `method` for `type`, as `GetDefaultOpClass` picks it: the class of
+ * exactly that type, else one whose input the type is binary coercible to.
+ */
+export const declaredDefault = (
+  scope: ClassScope | undefined,
+  method: string,
+  type: DataType,
+  exactOnly = false,
+): DeclaredClass | undefined => {
+  const defaults = declaredClasses(scope, method).filter((item) => item.isDefault);
+  const exact = defaults.find(
+    (item) =>
+      isRecord(item.input) &&
+      resolutionType(item.input as unknown as DataType) === resolutionType(type),
+  );
+  return (
+    exact ??
+    (exactOnly ? undefined : defaults.find((item) => takes(scope, item.input, type) === true))
+  );
+};
+
+/**
  * The built-in class PostgreSQL picks for a column of `type` without a written class, or
  * `undefined` when the method has no built-in one for it. An array uses the `anyarray` class, a range type the `anyrange` one,
  * a multirange type the `anymultirange` one, and `character varying` the `text` one, to which it
- * is binary coercible.
+ * is binary coercible. A declared default class (`declared`) counts too.
  */
-export const defaultOperatorClass = (method: string, type: DataType): string | undefined => {
+export const defaultOperatorClass = (
+  method: string,
+  type: DataType,
+  declared?: ClassScope,
+): string | undefined => {
   const input = classInput(type);
-  return Object.entries(classesOf(method)).find(
-    ([, [found, isDefault]]) => isDefault && found === input,
-  )?.[0];
+  return (
+    declaredDefault(declared, method, type, true)?.identity.name ??
+    Object.entries(classesOf(method)).find(
+      ([, [found, isDefault]]) => isDefault && found === input,
+    )?.[0] ??
+    declaredDefault(declared, method, type)?.identity.name
+  );
 };
 
 /** The input type of the built-in classes that take a column of `type`. */
@@ -309,8 +428,9 @@ export const operatorClassAccepts = (method: string, name: string, type: DataTyp
 export const extensionColumnDefault = (
   method: string,
   type: DataType,
+  declared?: ClassScope,
 ): Provided<ExtensionOperatorClass> | undefined =>
-  type.dimensions !== undefined || defaultOperatorClass(method, type) !== undefined
+  type.dimensions !== undefined || defaultOperatorClass(method, type, declared) !== undefined
     ? undefined
     : isEnumDataType(type)
       ? extensionDefaultOperatorClass(method, "anyenum")
@@ -326,11 +446,25 @@ export const isDefaultOperatorClass = (
   method: string,
   name: string,
   type: DataType | undefined,
+  declared?: ClassScope,
+  schema?: string,
 ): boolean => {
+  const own = findDeclaredClass(declared, method, {
+    name,
+    ...(schema === undefined ? {} : { schema }),
+  });
+  if (own !== undefined && !(schema === undefined && isOperatorClassOf(method, name))) {
+    // A declared class is the default of its type (an expression term has no known type).
+    return (
+      type !== undefined &&
+      own.isDefault &&
+      declaredDefault(declared, method, type)?.identity === own.identity
+    );
+  }
   if (type !== undefined) {
     return (
-      (defaultOperatorClass(method, type) ?? extensionColumnDefault(method, type)?.value.name) ===
-      name
+      (defaultOperatorClass(method, type, declared) ??
+        extensionColumnDefault(method, type, declared)?.value.name) === name
     );
   }
   if (isOperatorClassOf(method, name)) {
@@ -344,6 +478,8 @@ export const isDefaultOperatorClass = (
 
 /** What the schema declares about the types a lookup of the default class meets. */
 export interface DeclaredTypes {
+  /** The declared classes, whose defaults count. */
+  readonly classes?: ClassScope;
   /** The base type a domain names; `undefined` when the domain is not declared. */
   readonly domainBase: (type: DataType) => DataType | undefined;
   /** Whether `type` is a base type declared with `CREATE TYPE (INPUT = …)`, which has no class. */
@@ -382,9 +518,25 @@ export const hasDefaultBtreeClass = (type: DataType, declared: DeclaredTypes): b
     return true;
   }
   return (
-    defaultOperatorClass("btree", type) !== undefined ||
-    extensionColumnDefault("btree", type) !== undefined ||
+    defaultOperatorClass("btree", type, declared.classes) !== undefined ||
+    extensionColumnDefault("btree", type, declared.classes) !== undefined ||
     (btreeCoercible(type) !== undefined &&
-      defaultOperatorClass("btree", btreeCoercible(type)!) !== undefined)
+      defaultOperatorClass("btree", btreeCoercible(type)!, declared.classes) !== undefined)
   );
 };
+
+/**
+ * The declared class PostgreSQL's `GetDefaultOpClass` picks for `type` in `method`, or `undefined`
+ * where a built-in or extension default is picked instead: an exact declared one first, then the
+ * built-in and extension defaults, then a declared one the type is binary coercible to.
+ */
+export const declaredDefaultClass = (
+  scope: ClassScope | undefined,
+  method: string,
+  type: DataType,
+): DeclaredClass | undefined =>
+  declaredDefault(scope, method, type, true) ??
+  (defaultOperatorClass(method, type) !== undefined ||
+  extensionColumnDefault(method, type) !== undefined
+    ? undefined
+    : declaredDefault(scope, method, type));

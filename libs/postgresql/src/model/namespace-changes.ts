@@ -38,6 +38,7 @@ import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { classRefs, dropClassUses, renameClassUses } from "./operator-class-uses.ts";
 import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
@@ -150,6 +151,22 @@ const dropHeld = (
   }
   // The families and classes of the schemas go with the members that name them as a sort family.
   const methods = state.accessMethods ?? new Map();
+  // What uses a class that goes (an index, an exclusion constraint, a partition key, a range type) goes too.
+  dropClassUses(
+    state,
+    classRefs(
+      [...(state.operatorFamilies?.values() ?? [])].map((family) =>
+        schemas.has(family.identity.schema!)
+          ? family
+          : {
+              ...family,
+              classes: (family.classes ?? []).filter((item) => schemas.has(item.identity.schema!)),
+            },
+      ),
+    ),
+    "",
+    true,
+  );
   for (const [key, family] of state.operatorFamilies ?? []) {
     if (schemas.has(family.identity.schema!)) {
       state.operatorFamilies!.delete(key);
@@ -336,6 +353,12 @@ const moveResidents = (
   to: string,
 ): Refusal | undefined => {
   const schemas = new Set([from]);
+  // The terms that write a class of the schema write its new name.
+  for (const ref of classRefs(state.operatorFamilies?.values() ?? [])) {
+    if (ref.schema === from) {
+      renameClassUses(state, ref, { ...ref, schema: to });
+    }
+  }
   for (const key of keysIn(state.relations, schemas)) {
     const refusal = moveTable(state, key, to);
     if (refusal !== undefined) {

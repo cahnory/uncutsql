@@ -270,6 +270,7 @@ import {
   renameViewColumn,
   saved,
   setConstraintInheritance,
+  setIndexes,
   setSequencePersistence,
   setTriggerState,
   validateConstraint,
@@ -348,6 +349,7 @@ import {
   castStatements,
   createCast,
   existingCast,
+  isBinaryCoercible,
   orderCasts,
   typeFacts,
 } from "./model/declared-casts.ts";
@@ -403,6 +405,7 @@ import {
   memberStatements,
 } from "./model/extension-members.ts";
 import {
+  declaresUnlistedExtension,
   defaultExtension,
   extensionModel,
   extensionPositions,
@@ -527,7 +530,14 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  classChanges,
+  dropClassUses,
+  registerClassOps,
+  renameClassUses,
+} from "./model/operator-class-uses.ts";
 import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
+import type { ClassScope } from "./model/operator-classes.ts";
 import {
   alterOperatorClass,
   createOperatorClass,
@@ -745,6 +755,8 @@ import {
 } from "./model/triggers.ts";
 import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
+
+registerClassOps({ dropConstraint, dropIndexes, dropTables, dropTypes, setIndexes });
 import { lacksAssignment, typeLabel, withDeclaredCasts } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
@@ -814,6 +826,8 @@ interface TableHooks {
     /** The table the expression is typed over, when the position has columns in scope. */
     over?: () => DatabaseTable | undefined,
   ) => T;
+  /** The declared operator classes, for the classes an `EXCLUDE` writes (ADR 0073 Decision 4.3). */
+  readonly classes: () => ClassScope;
   /** What PostgreSQL refuses in `COLLATE` on a column of `type`: no such collation, or a type with none. */
   readonly collation: (
     reference: CollationReference,
@@ -1109,6 +1123,7 @@ const tableModel = (
           written,
           declaredTypes,
           written._tag === "Exclude" ? hooks.indexLike(written.method) : undefined,
+          hooks.classes(),
         ),
       );
       hooks.scan(label, element);
@@ -2524,8 +2539,21 @@ const replayWalk = (
     // Declared casts by `castKey` (ADR 0073 Decision 5.1); the built-in ones and the extensions' are not here.
     const casts = new Map<string, DatabaseCast>(from?.casts);
     const accessMethods = new Map<string, DatabaseAccessMethod>(from?.accessMethods);
+    /** The declared operator classes that index checks resolve against (ADR 0073 Decision 4.3). */
+    const classScope = (): ClassScope => ({
+      coercible: (from, to) =>
+        isBinaryCoercible(
+          from as unknown as Parameters<typeof isBinaryCoercible>[0],
+          to as unknown as Parameters<typeof isBinaryCoercible>[1],
+          castTypes(),
+          castTable(),
+        ),
+      families: operatorFamilies,
+      unlisted: declaresUnlistedExtension([...extensions, ...externalExtensions]),
+    });
     const accessMethodScope = (): AccessMethodScope => ({
       accessMethods,
+      classes: classScope(),
       extensions: [...extensions, ...externalExtensions],
     });
     /** The problem of the table access method a statement writes, or none when it resolves. */
@@ -2606,10 +2634,12 @@ const replayWalk = (
     };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
       ...indexMethodProblems(item.method).map(({ code, message }) => ({ code, message })),
-      ...excludeProblems(item, columnTypes, indexLike(item.method)).map((message) => ({
-        code: "UnsupportedIndexMethodOption",
-        message,
-      })),
+      ...excludeProblems(item, columnTypes, indexLike(item.method), classScope()).map(
+        (message) => ({
+          code: "UnsupportedIndexMethodOption",
+          message,
+        }),
+      ),
       ...declaredMethodClassProblems(excludeAsIndex(item), columnTypes, accessMethodScope()).map(
         ({ column, message }) => ({
           code: "UndeclaredOperatorClass",
@@ -2617,16 +2647,19 @@ const replayWalk = (
           message,
         }),
       ),
-      ...indexExtensionProblems(excludeAsIndex(item), extensionScope, columnTypes).map(
-        ({ code, column, message }) => ({
-          code,
-          ...(column === undefined ? {} : { column }),
-          message,
-        }),
-      ),
+      ...indexExtensionProblems(
+        excludeAsIndex(item),
+        extensionScope,
+        columnTypes,
+        classScope(),
+      ).map(({ code, column, message }) => ({
+        code,
+        ...(column === undefined ? {} : { column }),
+        message,
+      })),
     ];
     const temporalKeyProblemsOf: TableHooks["temporalKeyProblems"] = (item, columnTypes) =>
-      temporalKeyProblems(item, columnTypes, extensionScope);
+      temporalKeyProblems(item, columnTypes, extensionScope, classScope());
     const calls = <T>(
       identity: TableIdentity,
       position: CallPosition,
@@ -4345,6 +4378,7 @@ const replayWalk = (
     ): TableHooks => ({
       calls: (position, place, node, column, over) =>
         calls(identity, position, place, node, column, over),
+      classes: classScope,
       collation: collateProblem,
       excludeProblems: excludeProblemsOf,
       indexLike,
@@ -4459,15 +4493,19 @@ const replayWalk = (
       if (partitionBy === undefined) {
         return properties.options;
       }
-      const key = partitionKeyModel(partitionBy, table, (expression) =>
-        calls(
-          identity,
-          "partition key",
-          `the partition key of table ${label}`,
-          expression,
-          undefined,
-          () => table,
-        ),
+      const key = partitionKeyModel(
+        partitionBy,
+        table,
+        (expression) =>
+          calls(
+            identity,
+            "partition key",
+            `the partition key of table ${label}`,
+            expression,
+            undefined,
+            () => table,
+          ),
+        classScope(),
       );
       if ("problem" in key) {
         return refuse(key.problem.reason, key.problem.code, key.problem.column);
@@ -4948,17 +4986,22 @@ const replayWalk = (
           problem.column,
         );
       }
-      for (const violation of methodViolations(statement, columnTypes, like)) {
+      for (const violation of methodViolations(statement, columnTypes, like, classScope())) {
         report(
           identity,
           "UnsupportedIndexMethodOption",
           `Index ${identity.schema}.${identity.name}: ${violation}`,
         );
       }
-      for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
+      for (const problem of indexExtensionProblems(
+        statement,
+        extensionScope,
+        columnTypes,
+        classScope(),
+      )) {
         report(identity, problem.code, problem.message, problem.column);
       }
-      const index = indexModel(resolved, columnTypes, like);
+      const index = indexModel(resolved, columnTypes, like, classScope());
       // A term on a column the typing helper leaves untyped cannot be checked (ADR 0061 Decision 3.6).
       const untypedRead = viewOwner?.output?.find(
         (column) => column.type === "untyped" && indexUsesColumn(index, column.name),
@@ -7398,6 +7441,7 @@ const replayWalk = (
               written!,
               addedTypes,
               written?._tag === "Exclude" ? indexLike(written.method) : undefined,
+              classScope(),
             )
           : columnConstraintModel({
               _tag: "Default",
@@ -8466,10 +8510,44 @@ const replayWalk = (
       settleFamilies(statement, createOperatorFamily(familyScope(), statement));
     const createClassStatement = (statement: CreateOperatorClass) =>
       settleFamilies(statement, createOperatorClass(familyScope(), statement));
-    const alterClassStatement = (statement: AlterOperatorClass) =>
-      settleFamilies(statement, alterOperatorClass(familyScope(), statement));
-    const dropClassStatement = (statement: DropOperatorClass) =>
-      settleFamilies(statement, dropOperatorClass(familyScope(), statement));
+    const alterClassStatement = (statement: AlterOperatorClass) => {
+      const outcome = alterOperatorClass(familyScope(), statement);
+      if ("families" in outcome) {
+        // The terms that name a renamed or moved class follow it.
+        const { added, removed } = classChanges(
+          operatorFamilies.values(),
+          outcome.families.values(),
+        );
+        if (added.length === 1 && removed.length === 1) {
+          renameClassUses(structure, removed[0]!, added[0]!);
+        }
+      }
+      settleFamilies(statement, outcome);
+    };
+    const dropClassStatement = (statement: DropOperatorClass) => {
+      const outcome = dropOperatorClass(familyScope(), statement);
+      if ("families" in outcome) {
+        // What uses a dropped class, or a class of a dropped family, refuses it or goes with it.
+        const { removed } = classChanges(operatorFamilies.values(), outcome.families.values());
+        const isFamily = statement._tag === "DropOperatorFamily";
+        const name = `${statement.schema === undefined ? "" : `${statement.schema}.`}${statement.name}`;
+        const refusal = dropClassUses(
+          structure,
+          removed,
+          `operator ${isFamily ? "family" : "class"} ${name} for access method ${statement.method}`,
+          statement.cascade === true,
+        );
+        if (refusal !== undefined) {
+          refused(
+            statementIdentity(statement),
+            `DROP OPERATOR ${isFamily ? "FAMILY" : "CLASS"} ${name}`,
+            refusal,
+          );
+          return;
+        }
+      }
+      settleFamilies(statement, outcome);
+    };
     // Casts (ADR 0073 Decision 5.1), in the order of PostgreSQL's `CreateCast` and `CastCreate`.
     const castTypes = (): CastTypes => ({ domains, enums, types });
     const castTable = (): CastTable => ({
@@ -9536,6 +9614,7 @@ const replayWalk = (
         type === undefined ||
         type === "untyped" ||
         hasDefaultBtreeClass(type as DataType, {
+          classes: classScope(),
           domainBase: (domain) => {
             const found = domains.get(tableKey({ name: domain.name, schema: domain.schema! }));
             return found === undefined ? undefined : baseOf(found);
@@ -10097,6 +10176,7 @@ const replayWalk = (
           : range
             ? (() => {
                 const found = rangeModel(statement, {
+                  classes: classScope(),
                   collationProblem: (reference) => collationProblem(reference, collationScope),
                   functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                   shell: completes,
