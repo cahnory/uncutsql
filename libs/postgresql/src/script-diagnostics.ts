@@ -7,6 +7,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
+import { userMappingId } from "./model/foreign-data.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { schemaName } from "./model/schema-elements.ts";
 
@@ -41,6 +42,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const casts = new Set<string>();
   const foreignDataWrappers = new Set<string>();
   const servers = new Set<string>();
+  const userMappings = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
   /** Parsers, templates and dictionaries, as `kind:name`. */
@@ -241,6 +243,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         servers.add(statement.to);
         break;
       }
+      case "CreateUserMapping": {
+        userMappings.add(userMappingId(statement.role, statement.server));
+        break;
+      }
       case "CreateTextSearchConfiguration":
       case "CreateTextSearchParser":
       case "CreateTextSearchTemplate":
@@ -290,6 +296,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     servers,
     textSearch,
     triggers,
+    userMappings,
   };
 };
 
@@ -332,6 +339,13 @@ const external = (statements: readonly Statement[]) => {
             : undefined;
       return named !== undefined && !names.languages.has(named);
     }
+    if (code === "UndeclaredUserMapping") {
+      // The user mapping may be declared by another document.
+      return (
+        (statement._tag === "AlterUserMapping" || statement._tag === "DropUserMapping") &&
+        !names.userMappings.has(userMappingId(statement.role, statement.server))
+      );
+    }
     if (code === "UndeclaredForeignDataWrapper" || code === "UndeclaredServer") {
       // The wrapper or server may be declared by another document: a server names its wrapper.
       const named =
@@ -339,9 +353,13 @@ const external = (statements: readonly Statement[]) => {
           ? statement.wrapper
           : statement._tag === "DropForeignDataWrapper" || statement._tag === "DropServer"
             ? statement.names[0]
-            : "name" in statement && typeof statement.name === "string"
-              ? statement.name
-              : undefined;
+            : statement._tag === "CreateUserMapping" ||
+                statement._tag === "AlterUserMapping" ||
+                statement._tag === "DropUserMapping"
+              ? statement.server
+              : "name" in statement && typeof statement.name === "string"
+                ? statement.name
+                : undefined;
       return (
         named !== undefined &&
         !(code === "UndeclaredServer" ? names.servers : names.foreignDataWrappers).has(named)

@@ -154,10 +154,13 @@ import type {
   AlterForeignDataWrapper,
   AlterForeignDataWrapperStatement,
   AlterServerStatement,
+  AlterUserMapping,
   CreateForeignDataWrapper,
   CreateServer,
+  CreateUserMapping,
   DropForeignDataWrapper,
   DropServer,
+  DropUserMapping,
 } from "./codecs/foreign-data.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
@@ -463,11 +466,17 @@ import {
   alteredWrapper,
   applyOptions,
   foreignDataStatements,
+  mappingName,
+  mappingRole,
+  mappingWithOptions,
   orderForeignData,
   renamedForeignData,
   serverId,
+  serverMappings,
   serverModel,
   serverWrapper,
+  userMappingId,
+  userMappingModel,
   withForeignDataOwner,
   withWrapperName,
   wrapperFunctionShapes,
@@ -479,6 +488,7 @@ import {
 } from "./model/foreign-data.ts";
 import type {
   NamedForeignData,
+  UserMapping,
   WrapperFunctionReference,
   WrapperScope,
 } from "./model/foreign-data.ts";
@@ -2156,6 +2166,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterSchemaOwner":
     case "AlterSchemaRename":
       return { name: statement.name };
+    case "AlterUserMapping":
+    case "CreateUserMapping":
+    case "DropUserMapping":
+      return { name: statement.server };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -9471,7 +9485,7 @@ const replayWalk = (
     };
     // Foreign data wrappers and servers (ADR 0073 Decisions 8.1, 8.2 and 8.4), in the order of
     // `CreateForeignDataWrapper`, `AlterForeignDataWrapper`, `CreateForeignServer` and
-    // `AlterForeignServer` (`foreigncmds.c`). User mappings follow in PGC-06-3.
+    // `AlterForeignServer` (`foreigncmds.c`), then the user mappings of Decision 8.3.
     const wrapperScope = (): WrapperScope => ({
       extensions: [...extensions, ...externalExtensions],
       foreignData,
@@ -9742,7 +9756,15 @@ const replayWalk = (
           report(identity, "DuplicateServer", `${verb}: server "${statement.to}" already exists`);
           return;
         }
-        // The user mappings and foreign tables of the server follow the rename once they are modelled.
+        // The user mappings follow the rename (PostgreSQL stores the server's OID); its foreign tables
+        // will once they are modelled.
+        for (const mapping of serverMappings(foreignData.values(), statement.name)) {
+          foreignData.delete(userMappingId(mapping.role, statement.name));
+          foreignData.set(userMappingId(mapping.role, statement.to), {
+            ...mapping,
+            server: statement.to,
+          });
+        }
         foreignData.delete(serverId(statement.name));
         foreignData.set(serverId(statement.to), renamedForeignData(server, statement.to));
         return;
@@ -9767,11 +9789,125 @@ const replayWalk = (
           dropped.push(name);
         }
       }
-      // What depends on a server (its user mappings and foreign tables) is dropped or refused here
-      // once PGC-06-3 and PGC-07 model it.
+      if (statement.cascade !== true) {
+        for (const name of dropped) {
+          const [mapping] = serverMappings(foreignData.values(), name);
+          if (mapping !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: user mapping for ${mappingName(mapping.role)} on server ${name} depends on server ${name}`,
+            );
+            return;
+          }
+        }
+      }
+      // Foreign tables on a server are dropped or refused here once PGC-07 models them.
       for (const name of dropped) {
         removeServer(structure, name);
       }
+    };
+    /** The user mapping a statement names, the server being checked first as PostgreSQL does. */
+    const mappingOf = (
+      statement: AlterUserMapping | CreateUserMapping | DropUserMapping,
+    ): { readonly found?: UserMapping; readonly id: string; readonly server: boolean } => {
+      const id = userMappingId(statement.role, statement.server);
+      const found = foreignData.get(id);
+      return {
+        id,
+        server: foreignData.get(serverId(statement.server))?.kind === "server",
+        ...(found?.kind === "userMapping" ? { found } : {}),
+      };
+    };
+    const missingMapping = (statement: AlterUserMapping | DropUserMapping, verb: string) =>
+      report(
+        { name: statement.server },
+        "UndeclaredUserMapping",
+        `${verb}: user mapping for "${mappingName(mappingRole(statement.role))}" does not exist for server "${statement.server}"`,
+      );
+    const createUserMapping = (statement: CreateUserMapping) => {
+      const identity = { name: statement.server };
+      const verb = `CREATE USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      const role = mappingRole(statement.role);
+      const name = mappingName(role);
+      if (found !== undefined) {
+        if (statement.ifNotExists !== true) {
+          report(
+            identity,
+            "DuplicateUserMapping",
+            `${verb}: user mapping for "${name}" already exists for server "${statement.server}"`,
+          );
+        } else if (
+          options === undefined ||
+          !schemaValueEqual(
+            found as unknown as SchemaValue,
+            userMappingModel(statement.role, statement.server, options) as unknown as SchemaValue,
+          )
+        ) {
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `CREATE USER MAPPING IF NOT EXISTS FOR ${name} SERVER ${statement.server} differs from the existing user mapping and would be skipped`,
+          );
+        }
+        return;
+      }
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(id, userMappingModel(statement.role, statement.server, options));
+    };
+    const alterUserMapping = (statement: AlterUserMapping) => {
+      const identity = { name: statement.server };
+      const verb = `ALTER USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      if (found === undefined) {
+        missingMapping(statement, verb);
+        return;
+      }
+      const options = optionsAfter(found.options ?? [], statement.options, identity, verb);
+      if (options !== undefined) {
+        foreignData.set(id, mappingWithOptions(found, options));
+      }
+    };
+    const dropUserMapping = (statement: DropUserMapping) => {
+      const verb = `DROP USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        if (statement.ifExists !== true) {
+          report(
+            { name: statement.server },
+            "UndeclaredServer",
+            `${verb}: server "${statement.server}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (found === undefined) {
+        if (statement.ifExists !== true) {
+          missingMapping(statement, verb);
+        }
+        return;
+      }
+      foreignData.delete(id);
     };
     // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
     // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
@@ -13157,6 +13293,15 @@ const replayWalk = (
           break;
         case "DropServer":
           dropServers(statement);
+          break;
+        case "CreateUserMapping":
+          createUserMapping(statement);
+          break;
+        case "AlterUserMapping":
+          alterUserMapping(statement);
+          break;
+        case "DropUserMapping":
+          dropUserMapping(statement);
           break;
         case "CreateView":
           createView(statement);

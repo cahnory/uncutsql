@@ -238,7 +238,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE ROLE x"),
-    /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+    /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

@@ -512,3 +512,217 @@ test("documents are ordered by the wrappers and servers they declare and need", 
     { key: "t", kind: "server" },
   ]);
 });
+
+const base = "CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;";
+
+test("every user mapping statement parses and is written back", () => {
+  for (const sql of [
+    "CREATE USER MAPPING FOR r SERVER s",
+    "CREATE USER MAPPING IF NOT EXISTS FOR PUBLIC SERVER s OPTIONS (dbuser 'u', password 'p')",
+    "CREATE USER MAPPING FOR USER SERVER s",
+    "CREATE USER MAPPING FOR CURRENT_ROLE SERVER s",
+    "CREATE USER MAPPING FOR CURRENT_USER SERVER s",
+    "CREATE USER MAPPING FOR SESSION_USER SERVER s",
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS (ADD a '1', SET b '2', DROP c)",
+    "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (ADD a '1')",
+    "DROP USER MAPPING FOR r SERVER s",
+    "DROP USER MAPPING IF EXISTS FOR CURRENT_USER SERVER s",
+  ]) {
+    assert.equal(format(sql), `${sql};`);
+  }
+  assert.equal(
+    format("create user mapping for public server s options (a '1')"),
+    "CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (a '1');",
+  );
+  for (const sql of [
+    "CREATE USER MAPPING SERVER s",
+    "CREATE USER MAPPING FOR r",
+    "CREATE USER MAPPING FOR r SERVER s OPTIONS ()",
+    "CREATE USER MAPPING FOR r SERVER s OPTIONS (ADD a '1')",
+    "ALTER USER MAPPING FOR r SERVER s",
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS ()",
+    "DROP USER MAPPING FOR r",
+    "DROP USER MAPPING FOR r SERVER s CASCADE",
+    "CREATE USER bob",
+  ]) {
+    assert.ok(Result.isFailure(Effect.runSync(Effect.result(schemaDocument.decode(sql)))), sql);
+  }
+});
+
+test("the role words of a user mapping share one identity and PUBLIC another (Decision 8.3)", () => {
+  const roles = (sql: string) =>
+    model(`${base} ${sql}`).foreignData?.flatMap((item) =>
+      item.kind === "userMapping" ? [item.role] : [],
+    );
+  for (const word of ["USER", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER"]) {
+    assert.deepEqual(roles(`CREATE USER MAPPING FOR ${word} SERVER s`), ["CURRENT_USER"]);
+    refused(
+      `${base} CREATE USER MAPPING FOR CURRENT_USER SERVER s; CREATE USER MAPPING FOR ${word} SERVER s`,
+      "DuplicateUserMapping",
+      'user mapping for "CURRENT_USER" already exists for server "s"',
+    );
+  }
+  assert.deepEqual(roles("CREATE USER MAPPING FOR PUBLIC SERVER s"), ["PUBLIC"]);
+  assert.deepEqual(roles("CREATE USER MAPPING FOR public SERVER s"), ["PUBLIC"]);
+  accepted(
+    `${base} CREATE USER MAPPING FOR PUBLIC SERVER s; CREATE USER MAPPING FOR CURRENT_USER SERVER s; CREATE USER MAPPING FOR r SERVER s`,
+  );
+  // A named role is recorded as written: the migration role under its name is another identity.
+  assert.deepEqual(roles("CREATE USER MAPPING FOR bob SERVER s"), ["bob"]);
+});
+
+test("user mapping replay: options, duplicates, missing mappings and IF NOT EXISTS", () => {
+  const mapping = `${base} CREATE USER MAPPING FOR r SERVER s OPTIONS (a '1');`;
+  assert.deepEqual(model(mapping).foreignData?.[2], {
+    definition: {},
+    kind: "userMapping",
+    options: [{ name: "a", value: "1" }],
+    role: "r",
+    server: "s",
+  });
+  refused("CREATE USER MAPPING FOR r SERVER s", "UndeclaredServer", 'server "s" does not exist');
+  refused(
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS (ADD a '1')",
+    "UndeclaredServer",
+    'server "s" does not exist',
+  );
+  refused("DROP USER MAPPING FOR r SERVER s", "UndeclaredServer", 'server "s" does not exist');
+  accepted("DROP USER MAPPING IF EXISTS FOR r SERVER s");
+  refused(
+    `${mapping} CREATE USER MAPPING FOR r SERVER s`,
+    "DuplicateUserMapping",
+    'user mapping for "r" already exists for server "s"',
+  );
+  refused(
+    `${mapping} CREATE USER MAPPING FOR PUBLIC SERVER s; CREATE USER MAPPING FOR PUBLIC SERVER s`,
+    "DuplicateUserMapping",
+    'user mapping for "public" already exists for server "s"',
+  );
+  accepted(`${mapping} CREATE USER MAPPING IF NOT EXISTS FOR r SERVER s OPTIONS (a '1')`);
+  refused(
+    `${mapping} CREATE USER MAPPING IF NOT EXISTS FOR r SERVER s`,
+    "IgnoredIfNotExists",
+    "differs from the existing user mapping",
+  );
+  refused(
+    `${base} ALTER USER MAPPING FOR r SERVER s OPTIONS (ADD a '1')`,
+    "UndeclaredUserMapping",
+    'user mapping for "r" does not exist for server "s"',
+  );
+  refused(
+    `${base} DROP USER MAPPING FOR r SERVER s`,
+    "UndeclaredUserMapping",
+    'user mapping for "r" does not exist for server "s"',
+  );
+  accepted(`${base} DROP USER MAPPING IF EXISTS FOR r SERVER s`);
+  // The option rules of the wrappers apply.
+  refused(
+    `${mapping} ALTER USER MAPPING FOR r SERVER s OPTIONS (ADD a '2')`,
+    "IncompatibleChange",
+    'option "a" provided more than once',
+  );
+  refused(
+    `${mapping} ALTER USER MAPPING FOR r SERVER s OPTIONS (SET b '2')`,
+    "IncompatibleChange",
+    'option "b" not found',
+  );
+  refused(
+    `${mapping} ALTER USER MAPPING FOR r SERVER s OPTIONS (DROP b)`,
+    "IncompatibleChange",
+    'option "b" not found',
+  );
+  assert.deepEqual(
+    model(`${mapping} ALTER USER MAPPING FOR r SERVER s OPTIONS (SET a '2', ADD b '3')`)
+      .foreignData?.[2]?.options,
+    [
+      { name: "a", value: "2" },
+      { name: "b", value: "3" },
+    ],
+  );
+  assert.equal(
+    model(`${mapping} ALTER USER MAPPING FOR r SERVER s OPTIONS (DROP a)`).foreignData?.[2]
+      ?.options,
+    undefined,
+  );
+  assert.equal(model(`${mapping} DROP USER MAPPING FOR r SERVER s`).foreignData?.length, 2);
+  // USER names the mapping of CURRENT_USER.
+  assert.equal(
+    model(
+      `${base} CREATE USER MAPPING FOR USER SERVER s; DROP USER MAPPING FOR CURRENT_ROLE SERVER s`,
+    ).foreignData?.length,
+    2,
+  );
+});
+
+test("dropping or renaming a server acts on its user mappings", () => {
+  const mapping = `${base} CREATE USER MAPPING FOR r SERVER s; CREATE USER MAPPING FOR PUBLIC SERVER s;`;
+  refused(
+    `${mapping} DROP SERVER s`,
+    "DependentObject",
+    "user mapping for r on server s depends on server s",
+  );
+  assert.equal(model(`${mapping} DROP SERVER s CASCADE`).foreignData?.length, 1);
+  assert.equal(model(`${mapping} DROP FOREIGN DATA WRAPPER w CASCADE`).foreignData, undefined);
+  assert.equal(
+    model(
+      `${mapping} DROP USER MAPPING FOR r SERVER s; DROP USER MAPPING FOR PUBLIC SERVER s; DROP SERVER s`,
+    ).foreignData?.length,
+    1,
+  );
+  const renamed = model(`${mapping} ALTER SERVER s RENAME TO t`).foreignData ?? [];
+  assert.deepEqual(
+    renamed.flatMap((item) => (item.kind === "userMapping" ? [item.server] : [])),
+    ["t", "t"],
+  );
+  accepted(`${mapping} ALTER SERVER s RENAME TO t; DROP USER MAPPING FOR r SERVER t`);
+  refused(
+    `${mapping} ALTER SERVER s RENAME TO t; DROP USER MAPPING FOR r SERVER s`,
+    "UndeclaredServer",
+    'server "s" does not exist',
+  );
+});
+
+test("user mappings are written back after their server and keep their options", () => {
+  const sql = `${base} CREATE USER MAPPING FOR bob SERVER s OPTIONS (dbuser 'u', password 'it''s');
+    CREATE USER MAPPING FOR PUBLIC SERVER s; CREATE USER MAPPING FOR USER SERVER s;`;
+  const written = write(model(sql));
+  const at = (text: string) => written.indexOf(text);
+  assert.ok(at("CREATE SERVER s") < at("CREATE USER MAPPING"), written);
+  assert.ok(
+    written.includes(
+      "CREATE USER MAPPING FOR bob SERVER s OPTIONS (dbuser 'u', password 'it''s');",
+    ),
+    written,
+  );
+  assert.ok(written.includes("CREATE USER MAPPING FOR PUBLIC SERVER s;"), written);
+  assert.ok(written.includes("CREATE USER MAPPING FOR CURRENT_USER SERVER s;"), written);
+  assert.deepEqual(model(written).foreignData, model(sql).foreignData);
+  const broken: DatabaseSchema = {
+    ...model(sql),
+    foreignData: [{ definition: { x: 1 }, kind: "userMapping", role: "r", server: "s" }],
+  };
+  assert.ok(Result.isFailure(Effect.runSync(Effect.result(fromDatabaseSchema(broken)))));
+});
+
+test("documents are ordered by the user mappings they declare and need", () => {
+  const dependencies = (sql: string) => schemaDependencies(parse(sql));
+  const create = dependencies("CREATE USER MAPPING FOR USER SERVER s");
+  assert.deepEqual(
+    create.needs.map((need) => need.key),
+    [{ key: "s", kind: "server" }],
+  );
+  assert.deepEqual(
+    create.declares.map((item) => item.kind),
+    ["userMapping"],
+  );
+  assert.deepEqual(
+    dependencies("ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (SET a '1')").needs.map(
+      (need) => need.key.kind,
+    ),
+    ["server", "userMapping"],
+  );
+  assert.deepEqual(
+    create.declares,
+    dependencies("CREATE USER MAPPING FOR CURRENT_ROLE SERVER s").declares,
+  );
+});

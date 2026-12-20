@@ -388,10 +388,13 @@ export type {
   AlterServerOwner,
   AlterServerRename,
   AlterServerStatement,
+  AlterUserMapping,
   CreateForeignDataWrapper,
   CreateServer,
+  CreateUserMapping,
   DropForeignDataWrapper,
   DropServer,
+  DropUserMapping,
 } from "./codecs/foreign-data.ts";
 export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
 export type {

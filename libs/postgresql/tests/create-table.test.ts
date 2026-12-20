@@ -372,7 +372,7 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
     assert.ok(Result.isFailure(result), source);
     assert.match(
       String(result.failure),
-      /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+      /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW \(other statements are not supported\)/,
     );
   }
 });

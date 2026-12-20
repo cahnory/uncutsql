@@ -49,6 +49,7 @@ import type {
   AlterTypeRenameValue,
   AlterTypeSet,
   AlterTypeSetSchema,
+  AlterUserMapping,
   AlterView,
   Begin,
   ColumnConstraint,
@@ -89,6 +90,7 @@ import type {
   CreateTextSearch,
   CreateTransform,
   CreateTrigger,
+  CreateUserMapping,
   CreateView,
   DeclareExternalExtension,
   DeclareExternalFunction,
@@ -120,6 +122,7 @@ import type {
   DropTransform,
   DropTrigger,
   DropType,
+  DropUserMapping,
   DropView,
   Expression,
   ExpressionColumn,
@@ -191,6 +194,7 @@ assertType<
     | AlterForeignDataWrapperStatement
     | AlterLanguage
     | AlterServerStatement
+    | AlterUserMapping
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
@@ -237,6 +241,7 @@ assertType<
     | CreateForeignDataWrapper
     | CreateLanguage
     | CreateServer
+    | CreateUserMapping
     | CreateAccessMethod
     | DropAccessMethod
     | CreateTextSearch
@@ -269,6 +274,7 @@ assertType<
     | DropForeignDataWrapper
     | DropLanguage
     | DropServer
+    | DropUserMapping
     | DropExtension
     | DropFunction
     | DropIndex

@@ -16,6 +16,10 @@ import { ownerOption } from "./identity.ts";
  * `postgresql:wrapper` as `{ name }`, `postgresql:type` and `postgresql:version` as written, and the
  * owner under `postgresql:owner`. The options are the core `options` field, in written order. A
  * property equal to PostgreSQL's default (no handler, no validator, no type, no version) is absent.
+ *
+ * A user mapping (Decision 8.3) is keyed by its role and server. `role` is `PUBLIC`, `CURRENT_USER`
+ * for `USER`, `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` (replay models no `SET ROLE`: one
+ * identity, the migration role), or a role name as written; its `definition` is empty.
  */
 
 const handlerKey = "postgresql:handler";
@@ -43,6 +47,49 @@ export const wrapperFunctionShapes: {
   // The result of a validator is not checked.
   validator: { arguments: ["text[]", "oid"] },
 };
+
+/** A user mapping, as the model holds it. */
+export type UserMapping = Extract<DatabaseForeignData, { readonly kind: "userMapping" }>;
+
+/** The identity of the role of a user mapping: the words that denote the running role are one. */
+export const mappingRole = (role: string): string =>
+  role === "USER" || role === "CURRENT_ROLE" || role === "SESSION_USER" ? "CURRENT_USER" : role;
+
+/** The key of the user mapping of `role` (as written) on `server` in the replay's `foreignData` map. */
+export const userMappingId = (role: string, server: string): string =>
+  foreignDataKey({ definition: {}, kind: "userMapping", role: mappingRole(role), server });
+
+/** The model of `CREATE USER MAPPING`. */
+export const userMappingModel = (
+  role: string,
+  server: string,
+  options: readonly { readonly name: string; readonly value: string }[],
+): UserMapping => ({
+  definition: {},
+  kind: "userMapping",
+  ...(options.length === 0 ? {} : { options }),
+  role: mappingRole(role),
+  server,
+});
+
+/** `mapping` with its options replaced, or without the field when they are empty. */
+export const mappingWithOptions = (
+  mapping: UserMapping,
+  options: readonly { readonly name: string; readonly value: string }[],
+): UserMapping => {
+  const { options: _options, ...rest } = mapping;
+  return options.length === 0 ? rest : { ...rest, options };
+};
+
+/** The user mappings of `items` on the server `name`. */
+export const serverMappings = (
+  items: Iterable<DatabaseForeignData>,
+  name: string,
+): readonly UserMapping[] =>
+  [...items].flatMap((item) => (item.kind === "userMapping" && item.server === name ? [item] : []));
+
+/** The text of a user mapping in a message: `for "r" on server s` is PostgreSQL's `user mapping for "r"`. */
+export const mappingName = (role: string): string => (role === "PUBLIC" ? "public" : role);
 
 /** The key of the wrapper `name` in the replay's `foreignData` map. */
 export const wrapperId = (name: string): string =>
@@ -321,7 +368,7 @@ export interface ForeignDataWritten {
 
 /**
  * The statements that write the wrappers and servers of `items`: `CREATE FOREIGN DATA WRAPPER`, then
- * its owner; `CREATE SERVER`, then its owner. A wrapper in `late` (one of its functions reads a
+ * its owner; `CREATE SERVER`, then its owner; `CREATE USER MAPPING`, after its server. A wrapper in `late` (one of its functions reads a
  * relation) goes with its servers to the late statements. A definition that is not the model of this
  * dialect is `{ error }`.
  */
@@ -333,8 +380,30 @@ export const foreignDataStatements = (
   const servers: Statement[] = [];
   const lateWrappers: Statement[] = [];
   const lateServers: Statement[] = [];
+  const mappings: Statement[] = [];
+  const lateMappings: Statement[] = [];
+  const wrapperOfServer = new Map(
+    items.flatMap((item) => {
+      const wrapper = item.kind === "server" ? serverWrapperName(item) : undefined;
+      return item.kind === "server" && wrapper !== undefined ? [[item.name, wrapper] as const] : [];
+    }),
+  );
   for (const item of orderForeignData(items)) {
     if (item.kind === "userMapping") {
+      const wrapper = wrapperOfServer.get(item.server);
+      if (Object.keys(item.definition).length > 0) {
+        return {
+          error: `User mapping for ${item.role} on server ${item.server} has a definition PostgreSQL does not represent`,
+        };
+      }
+      (wrapper !== undefined && late.has(wrapper) ? lateMappings : mappings).push({
+        _tag: "CreateUserMapping",
+        ...(item.options === undefined || item.options.length === 0
+          ? {}
+          : { options: item.options }),
+        role: item.role,
+        server: item.server,
+      });
       continue;
     }
     const { definition } = item;
@@ -391,7 +460,10 @@ export const foreignDataStatements = (
       (late.has(wrapper) ? lateServers : servers).push(...own);
     }
   }
-  return { early: [...wrappers, ...servers], late: [...lateWrappers, ...lateServers] };
+  return {
+    early: [...wrappers, ...servers, ...mappings],
+    late: [...lateWrappers, ...lateServers, ...lateMappings],
+  };
 };
 
 /**

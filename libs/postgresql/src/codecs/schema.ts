@@ -58,10 +58,13 @@ import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./
 import type {
   AlterForeignDataWrapperStatement,
   AlterServerStatement,
+  AlterUserMapping,
   CreateForeignDataWrapper,
   CreateServer,
+  CreateUserMapping,
   DropForeignDataWrapper,
   DropServer,
+  DropUserMapping,
 } from "./foreign-data.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
@@ -136,6 +139,7 @@ export type Statement =
   | AlterForeignDataWrapperStatement
   | AlterLanguage
   | AlterServerStatement
+  | AlterUserMapping
   | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
@@ -166,6 +170,7 @@ export type Statement =
   | CreateForeignDataWrapper
   | CreateLanguage
   | CreateServer
+  | CreateUserMapping
   | CreateSchema
   | CreateSequence
   | CreateTable
@@ -188,6 +193,7 @@ export type Statement =
   | DropForeignDataWrapper
   | DropLanguage
   | DropServer
+  | DropUserMapping
   | DropPolicy
   | DropStatistics
   | DropRule
@@ -275,6 +281,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TRIGGER: StatementMember<AlterTrigger>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
+  /** Under `ALTER_USER`, the key of the statements read after `ALTER USER`. */
+  readonly ALTER_USER: StatementMember<AlterUserMapping>;
   /** Under `ALTER_VIEW`, the key of the statements read after `ALTER VIEW`. */
   readonly ALTER_VIEW: StatementMember<AlterView>;
   /** Under `CAST`, the key of the statements read after `CREATE CAST`. */
@@ -346,6 +354,8 @@ export interface PostgresqlStatementMembers {
   /** Under `DROP_TRIGGER`, the key of the statements read after `DROP TRIGGER`. */
   readonly DROP_TRIGGER: StatementMember<DropTrigger>;
   readonly DROP_TYPE: StatementMember<DropType>;
+  /** Under `DROP_USER`, the key of the statements read after `DROP USER`. */
+  readonly DROP_USER: StatementMember<DropUserMapping>;
   /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly EVENT: StatementMember<CreateEventTrigger>;
@@ -388,6 +398,8 @@ export interface PostgresqlStatementMembers {
   readonly TRANSFORM: StatementMember<CreateTransform>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateType>;
+  /** Under `USER`, the key of the statements read after `CREATE USER`. */
+  readonly USER: StatementMember<CreateUserMapping>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -553,6 +565,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
+  readonly alterUserMapping: Codec<AlterUserMapping>;
   readonly alterView: Codec<AlterView>;
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
@@ -583,6 +596,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createType: Codec<CreateType>;
+  readonly createUserMapping: Codec<CreateUserMapping>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
@@ -612,6 +626,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
+  readonly dropUserMapping: Codec<DropUserMapping>;
   readonly dropView: Codec<DropView>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
@@ -816,6 +831,11 @@ export const postgresqlStatementMembers = (codecs: {
       AlterTypeSetSchema: true,
     },
   },
+  ALTER_USER: {
+    codec: codecs.alterUserMapping,
+    modifiers: [],
+    tags: { AlterUserMapping: true },
+  },
   ALTER_VIEW: { codec: codecs.alterView, modifiers: [], tags: { AlterView: true } },
   CAST: { codec: codecs.createCast, modifiers: [], tags: { CreateCast: true } },
   COLLATION: {
@@ -892,6 +912,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
+  DROP_USER: { codec: codecs.dropUserMapping, modifiers: [], tags: { DropUserMapping: true } },
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
   EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
@@ -996,6 +1017,7 @@ export const postgresqlStatementMembers = (codecs: {
       CreateShellType: true,
     },
   },
+  USER: { codec: codecs.createUserMapping, modifiers: [], tags: { CreateUserMapping: true } },
   VIEW: {
     codec: codecs.createView,
     // Rejected by the CREATE VIEW codec with a message naming them.

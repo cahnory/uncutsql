@@ -553,3 +553,177 @@ export const dropServerRule = (names: PostgresNames): Codec<DropServer> =>
       encode: (value) => encodeDropList(names, "server", value),
     }),
   );
+
+/**
+ * The role of a user mapping, as written: a word (`USER`, `CURRENT_ROLE`, `CURRENT_USER`,
+ * `SESSION_USER`, `PUBLIC`) or a folded role name. PostgreSQL reads the name `public` as `PUBLIC`.
+ */
+const mappingRoleWords = [
+  "USER",
+  "CURRENT_ROLE",
+  "CURRENT_USER",
+  "SESSION_USER",
+  "PUBLIC",
+] as const;
+const mappingRoleKeywords = mappingRoleWords.map((word) => [word, keyword(word)] as const);
+
+/** `USER MAPPING FOR role SERVER s`, which every user mapping statement starts with after its verb. */
+interface MappingTarget {
+  readonly role: string;
+  readonly server: string;
+}
+
+/** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (name 'value', …)]`. */
+export interface CreateUserMapping extends MappingTarget {
+  readonly _tag: "CreateUserMapping";
+  readonly ifNotExists?: true;
+  readonly options?: readonly CreateOption[];
+}
+
+/** `ALTER USER MAPPING FOR role SERVER s OPTIONS ([ADD | SET | DROP] name ['value'], …)`. */
+export interface AlterUserMapping extends MappingTarget {
+  readonly _tag: "AlterUserMapping";
+  readonly options: readonly AlterOption[];
+}
+
+/** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
+export interface DropUserMapping extends MappingTarget {
+  readonly _tag: "DropUserMapping";
+  readonly ifExists?: true;
+}
+
+const mappingWords = {
+  for: keyword("FOR"),
+  server: keyword("SERVER"),
+  userMapping: phrase("USER MAPPING"),
+};
+
+const takeMappingRole = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    for (const [word, codec] of mappingRoleKeywords) {
+      if ((yield* take(state, codec)) !== undefined) {
+        return word as string;
+      }
+    }
+    const name = yield* need(state, names.columnId);
+    return name === "public" ? "PUBLIC" : name;
+  });
+
+const encodeMappingRole = (names: PostgresNames, role: string) =>
+  (mappingRoleWords as readonly string[]).includes(role)
+    ? Effect.succeed(role)
+    : names.columnId.encode(role);
+
+/** Reads `USER MAPPING` after the verb. */
+const mappingHead = (state: Reader, verb: "alter" | "create" | "drop", what: string) =>
+  Effect.gen(function* () {
+    if (
+      (yield* take(state, words[verb])) === undefined ||
+      (yield* take(state, mappingWords.userMapping)) === undefined
+    ) {
+      return yield* Effect.fail(parseError(state.cursor, what));
+    }
+  });
+
+/** Reads `FOR role SERVER s`. */
+const takeMappingTarget = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    if ((yield* take(state, mappingWords.for)) === undefined) {
+      return yield* rejectAt(state.cursor, "FOR");
+    }
+    const role = yield* takeMappingRole(names, state);
+    if ((yield* take(state, mappingWords.server)) === undefined) {
+      return yield* rejectAt(state.cursor, "SERVER");
+    }
+    return { role, server: yield* need(state, names.columnId) };
+  });
+
+const encodeMappingTarget = (names: PostgresNames, value: MappingTarget) =>
+  Effect.gen(function* () {
+    return `FOR ${yield* encodeMappingRole(names, value.role)} SERVER ${yield* names.columnId.encode(value.server)}`;
+  });
+
+/** Builds `CREATE USER MAPPING`. */
+export const createUserMappingRule = (names: PostgresNames): Codec<CreateUserMapping> =>
+  located(
+    "CreateUserMapping",
+    make<CreateUserMapping>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* mappingHead(state, "create", "CREATE USER MAPPING");
+          const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
+          const target = yield* takeMappingTarget(names, state);
+          const options = yield* takeCreateOptions(names, state);
+          return finish(state, {
+            _tag: "CreateUserMapping" as const,
+            ...flag("ifNotExists", ifNotExists),
+            ...(options === undefined ? {} : { options }),
+            ...target,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!isFlag(value.ifNotExists)) {
+            return yield* encodeError("A user mapping's IF NOT EXISTS is true when present");
+          }
+          const parts = [
+            `CREATE USER MAPPING ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${yield* encodeMappingTarget(names, value)}`,
+          ];
+          if (value.options !== undefined) {
+            parts.push(yield* encodeCreateOptions(names, value.options));
+          }
+          return parts.join(" ");
+        }),
+    }),
+  );
+
+/** Builds `ALTER USER MAPPING`. */
+export const alterUserMappingRule = (names: PostgresNames): Codec<AlterUserMapping> =>
+  located(
+    "AlterUserMapping",
+    make<AlterUserMapping>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* mappingHead(state, "alter", "ALTER USER MAPPING");
+          const target = yield* takeMappingTarget(names, state);
+          const options = yield* takeAlterOptions(names, state);
+          if (options === undefined) {
+            return yield* rejectAt(state.cursor, "OPTIONS");
+          }
+          return finish(state, { _tag: "AlterUserMapping" as const, options, ...target });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          return `ALTER USER MAPPING ${yield* encodeMappingTarget(names, value)} ${yield* encodeAlterOptions(names, value.options)}`;
+        }),
+    }),
+  );
+
+/** Builds `DROP USER MAPPING`. */
+export const dropUserMappingRule = (names: PostgresNames): Codec<DropUserMapping> =>
+  located(
+    "DropUserMapping",
+    make<DropUserMapping>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* mappingHead(state, "drop", "DROP USER MAPPING");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const target = yield* takeMappingTarget(names, state);
+          return finish(state, {
+            _tag: "DropUserMapping" as const,
+            ...flag("ifExists", ifExists),
+            ...target,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!isFlag(value.ifExists)) {
+            return yield* encodeError("A user mapping's IF EXISTS is true when present");
+          }
+          return `DROP USER MAPPING ${value.ifExists === true ? "IF EXISTS " : ""}${yield* encodeMappingTarget(names, value)}`;
+        }),
+    }),
+  );

@@ -139,18 +139,24 @@ import type { Expression } from "./codecs/expression/types.ts";
 import {
   alterForeignDataWrapperRule,
   alterServerRule,
+  alterUserMappingRule,
   createForeignDataWrapperRule,
   createServerRule,
+  createUserMappingRule,
   dropForeignDataWrapperRule,
   dropServerRule,
+  dropUserMappingRule,
 } from "./codecs/foreign-data.ts";
 import type {
   AlterForeignDataWrapperStatement,
   AlterServerStatement,
+  AlterUserMapping,
   CreateForeignDataWrapper,
   CreateServer,
+  CreateUserMapping,
   DropForeignDataWrapper,
   DropServer,
+  DropUserMapping,
 } from "./codecs/foreign-data.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
@@ -266,6 +272,8 @@ export interface PostgresqlGrammar {
   readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
+  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
+  readonly alterUserMapping: Codec<AlterUserMapping>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
   readonly alterView: Codec<AlterView>;
   /** `BEGIN`. */
@@ -333,6 +341,8 @@ export interface PostgresqlGrammar {
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
+  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
+  readonly createUserMapping: Codec<CreateUserMapping>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
@@ -394,6 +404,8 @@ export interface PostgresqlGrammar {
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
+  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
+  readonly dropUserMapping: Codec<DropUserMapping>;
   /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
@@ -666,6 +678,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterServer = alterServerRule(names);
   const createServer = createServerRule(names);
   const dropServer = dropServerRule(names);
+  const alterUserMapping = alterUserMappingRule(names);
+  const createUserMapping = createUserMappingRule(names);
+  const dropUserMapping = dropUserMappingRule(names);
   const alterLanguage = alterLanguageRule(names);
   const createLanguage = createLanguageRule(names);
   const dropLanguage = dropLanguageRule(names);
@@ -776,6 +791,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterTextSearch,
       alterTrigger,
       alterType,
+      alterUserMapping,
       alterView,
       begin,
       commentOn,
@@ -806,6 +822,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createTransform,
       createTrigger,
       createType,
+      createUserMapping,
       createView,
       declareExternalExtension,
       declareExternalFunction,
@@ -835,6 +852,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropTransform,
       dropTrigger,
       dropType,
+      dropUserMapping,
       dropView,
       insert,
       lockTable,
@@ -869,6 +887,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterTextSearch,
     alterTrigger,
     alterType,
+    alterUserMapping,
     alterView,
     begin,
     columnConstraint,
@@ -902,6 +921,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createTransform,
     createTrigger,
     createType,
+    createUserMapping,
     createView,
     declareExternalExtension,
     declareExternalFunction,
@@ -932,6 +952,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropTransform,
     dropTrigger,
     dropType,
+    dropUserMapping,
     dropView,
     expression,
     insert,

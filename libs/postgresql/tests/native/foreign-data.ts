@@ -1,5 +1,5 @@
-// Foreign data wrappers and servers on PostgreSQL 18.7 (ADR 0073 Decisions 8.1, 8.2, 8.4 and 14.4,
-// PGC-06-2): `CREATE | ALTER | DROP FOREIGN DATA WRAPPER | SERVER`, the handler and validator
+// Foreign data wrappers, servers and user mappings on PostgreSQL 18.7 (ADR 0073 Decisions 8.1 to 8.4
+// and 14.4, PGC-06-2 and PGC-06-3): `CREATE | ALTER | DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`, the handler and validator
 // checks, the option actions, the drops that cascade, and the stated limits, each with the engine's
 // SQLSTATE and message; and the rows of `pg_foreign_data_wrapper` and `pg_foreign_server` against
 // the model. Registered by `native.test.ts`.
@@ -41,6 +41,8 @@ const validator =
   "CREATE FUNCTION v(text[], oid) RETURNS void LANGUAGE c AS '$libdir/file_fdw', 'file_fdw_validator'";
 const wrapper = "CREATE FOREIGN DATA WRAPPER w OPTIONS (a '1', b '2')";
 const server = `${wrapper}; CREATE SERVER s FOREIGN DATA WRAPPER w OPTIONS (a '1', b '2')`;
+
+const mapping = `${server}; CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (a '1', b '2')`;
 
 const cases: readonly Case[] = [
   // Wrappers.
@@ -102,6 +104,108 @@ const cases: readonly Case[] = [
     refused: ["42710", 'option "a" provided more than once'],
     sql: "CREATE FOREIGN DATA WRAPPER w OPTIONS (a '1', a '2')",
   },
+  // User mappings (Decision 8.3); `{user}` is the migration role, which the model writes CURRENT_USER.
+  { before: server, sql: "CREATE USER MAPPING FOR PUBLIC SERVER s" },
+  { before: server, sql: "CREATE USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (a '1', b '2')" },
+  { before: server, sql: "CREATE USER MAPPING FOR SESSION_USER SERVER s" },
+  { before: server, sql: "CREATE USER MAPPING IF NOT EXISTS FOR USER SERVER s" },
+  {
+    code: "UndeclaredServer",
+    refused: ["42704", 'server "s" does not exist'],
+    sql: "CREATE USER MAPPING FOR PUBLIC SERVER s",
+  },
+  {
+    before: mapping,
+    code: "DuplicateUserMapping",
+    refused: ["42710", 'user mapping for "public" already exists for server "s"'],
+    sql: "CREATE USER MAPPING FOR PUBLIC SERVER s",
+  },
+  ...["USER", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER"].map((word): Case => ({
+    before: `${server}; CREATE USER MAPPING FOR CURRENT_USER SERVER s`,
+    code: "DuplicateUserMapping",
+    ours: 'user mapping for "CURRENT_USER" already exists for server "s"',
+    refused: ["42710", 'user mapping for "{user}" already exists for server "s"'],
+    sql: `CREATE USER MAPPING FOR ${word} SERVER s`,
+  })),
+  {
+    before: mapping,
+    sql: "CREATE USER MAPPING IF NOT EXISTS FOR PUBLIC SERVER s OPTIONS (a '1', b '2')",
+  },
+  {
+    before: mapping,
+    code: "IgnoredIfNotExists",
+    ours: "differs from the existing user mapping",
+    sql: "CREATE USER MAPPING IF NOT EXISTS FOR PUBLIC SERVER s OPTIONS (a '9')",
+  },
+  {
+    before: mapping,
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (ADD c '3', SET a '9', DROP b)",
+  },
+  {
+    before: mapping,
+    code: "IncompatibleChange",
+    refused: ["42710", 'option "a" provided more than once'],
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (ADD a '9')",
+  },
+  {
+    before: mapping,
+    code: "IncompatibleChange",
+    refused: ["42704", 'option "z" not found'],
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (SET z '9')",
+  },
+  {
+    before: mapping,
+    code: "IncompatibleChange",
+    refused: ["42704", 'option "z" not found'],
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (DROP z)",
+  },
+  {
+    before: server,
+    code: "UndeclaredUserMapping",
+    refused: ["42704", 'user mapping for "public" does not exist for server "s"'],
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (ADD c '3')",
+  },
+  {
+    before: server,
+    code: "UndeclaredServer",
+    refused: ["42704", 'server "nosuch" does not exist'],
+    sql: "ALTER USER MAPPING FOR PUBLIC SERVER nosuch OPTIONS (ADD c '3')",
+  },
+  {
+    before: `${server}; CREATE USER MAPPING FOR CURRENT_USER SERVER s`,
+    sql: "ALTER USER MAPPING FOR USER SERVER s OPTIONS (ADD c '3')",
+  },
+  { before: mapping, sql: "DROP USER MAPPING FOR PUBLIC SERVER s" },
+  {
+    before: `${server}; CREATE USER MAPPING FOR CURRENT_USER SERVER s`,
+    sql: "DROP USER MAPPING FOR SESSION_USER SERVER s",
+  },
+  {
+    before: server,
+    code: "UndeclaredUserMapping",
+    refused: ["42704", 'user mapping for "public" does not exist for server "s"'],
+    sql: "DROP USER MAPPING FOR PUBLIC SERVER s",
+  },
+  { before: server, sql: "DROP USER MAPPING IF EXISTS FOR PUBLIC SERVER s" },
+  {
+    code: "UndeclaredServer",
+    refused: ["42704", 'server "s" does not exist'],
+    sql: "DROP USER MAPPING FOR PUBLIC SERVER s",
+  },
+  { sql: "DROP USER MAPPING IF EXISTS FOR PUBLIC SERVER s" },
+  {
+    before: mapping,
+    code: "DependentObject",
+    ours: "user mapping for public on server s depends on server s",
+    refused: [
+      "2BP01",
+      "cannot drop server s because other objects depend on it. user mapping for public on server s depends on server s",
+    ],
+    sql: "DROP SERVER s",
+  },
+  { before: mapping, sql: "DROP SERVER s CASCADE" },
+  { before: mapping, sql: "DROP FOREIGN DATA WRAPPER w CASCADE" },
+  { before: mapping, sql: "ALTER SERVER s RENAME TO t; DROP USER MAPPING FOR PUBLIC SERVER t" },
   // Wrapper changes.
   { before: wrapper, sql: "ALTER FOREIGN DATA WRAPPER w OPTIONS (c '3')" },
   { before: wrapper, sql: "ALTER FOREIGN DATA WRAPPER w OPTIONS (ADD c '3', SET a '9', DROP b)" },
@@ -369,7 +473,11 @@ const cases: readonly Case[] = [
 /** The rows of the engine's catalog for the wrappers and servers, in the form the model gives. */
 const catalogRows = async (
   client: import("pg").Client,
-): Promise<{ readonly servers: readonly string[]; readonly wrappers: readonly string[] }> => {
+): Promise<{
+  readonly mappings: readonly string[];
+  readonly servers: readonly string[];
+  readonly wrappers: readonly string[];
+}> => {
   const wrappers = await client.query(
     `SELECT w.fdwname AS name, h.proname AS handler, v.proname AS validator, w.fdwoptions AS options
        FROM pg_foreign_data_wrapper w
@@ -381,9 +489,17 @@ const catalogRows = async (
     `SELECT s.srvname AS name, w.fdwname AS wrapper, s.srvtype AS type, s.srvversion AS version, s.srvoptions AS options
        FROM pg_foreign_server s JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw ORDER BY s.srvname`,
   );
+  const mappings = await client.query(
+    `SELECT srvname AS server, CASE WHEN usename = current_user THEN 'CURRENT_USER' ELSE usename END AS role, umoptions AS options
+       FROM pg_user_mappings ORDER BY srvname, usename`,
+  );
   const row = (value: Record<string, unknown>) =>
     JSON.stringify({ ...value, options: value["options"] ?? [] });
-  return { servers: servers.rows.map(row), wrappers: wrappers.rows.map(row) };
+  return {
+    mappings: mappings.rows.map(row),
+    servers: servers.rows.map(row),
+    wrappers: wrappers.rows.map(row),
+  };
 };
 
 /** The same rows from the model of `sql`. */
@@ -399,6 +515,14 @@ const modelRows = (sql: string) => {
   const definition = (item: { definition: Record<string, unknown> }, key: string) =>
     (item.definition[key] as { name?: string } | undefined)?.name ?? null;
   return {
+    mappings: rows("userMapping").map((item) =>
+      JSON.stringify({
+        options: options(item),
+        role:
+          (item as { role: string }).role === "PUBLIC" ? "public" : (item as { role: string }).role,
+        server: (item as { server: string }).server,
+      }),
+    ),
     servers: rows("server").map((item) =>
       JSON.stringify({
         name: (item as { name: string }).name,
@@ -433,6 +557,8 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
             await client.query(before);
           }
           const engine = await outcome(client, item.sql);
+          const user = String((await client.query("SELECT current_user AS u")).rows[0].u);
+          const refused = item.refused?.map((text) => text.replace("{user}", user));
           const ours = diagnosticsOf(`${before}${item.sql}`);
           if (item.limitRefuses === true) {
             assert.equal(engine, undefined, `engine accepts ${item.sql}`);
@@ -445,13 +571,13 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
           if (item.limitAccepts === true) {
             assert.deepEqual(
               engine && [engine.code, engine.text],
-              item.refused,
+              refused,
               `engine refuses ${item.sql}`,
             );
             assert.deepEqual(ours.refusals, [], `model accepts ${item.sql}`);
             return;
           }
-          if (item.refused === undefined) {
+          if (refused === undefined) {
             assert.equal(engine, undefined, `engine accepts ${item.sql}`);
             const [first] = ours.refusals;
             if (item.code === "IgnoredIfNotExists") {
@@ -464,13 +590,13 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
           }
           assert.deepEqual(
             engine && [engine.code, engine.text],
-            item.refused,
+            refused,
             `engine refuses ${item.sql}`,
           );
           const [first] = ours.refusals;
           assert.ok(first !== undefined, `model refuses ${item.sql}`);
           assert.equal(first[0], item.code, item.sql);
-          assert.ok(first[1]!.includes(item.ours ?? item.refused[1]), `${item.sql}: ${first[1]}`);
+          assert.ok(first[1]!.includes(item.ours ?? refused[1]!), `${item.sql}: ${first[1]}`);
         });
       } catch (error) {
         failures.push(
@@ -485,7 +611,7 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
   });
 
   native(
-    "foreign data: the model holds pg_foreign_data_wrapper and pg_foreign_server rows",
+    "foreign data: the model holds pg_foreign_data_wrapper, pg_foreign_server and pg_user_mappings rows",
     async () => {
       const wrapperOptions = "CREATE FOREIGN DATA WRAPPER w OPTIONS (z '1', a '2', m '3')";
       for (const sql of [
@@ -502,6 +628,11 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
         `${handler}; CREATE FOREIGN DATA WRAPPER w HANDLER h; ALTER FUNCTION h() RENAME TO h2`,
         `${handler}; CREATE FOREIGN DATA WRAPPER w HANDLER h; CREATE SCHEMA t; ALTER FUNCTION h() SET SCHEMA t`,
         `${wrapperOptions}; CREATE SERVER s FOREIGN DATA WRAPPER w; DROP FOREIGN DATA WRAPPER w CASCADE`,
+        `${mapping}; CREATE USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (u 'x', p 'it''s')`,
+        `${mapping}; ALTER USER MAPPING FOR PUBLIC SERVER s OPTIONS (SET a '9', ADD c '3', DROP b); CREATE USER MAPPING FOR USER SERVER s; ALTER USER MAPPING FOR SESSION_USER SERVER s OPTIONS (ADD d '4')`,
+        `${mapping}; CREATE USER MAPPING FOR CURRENT_ROLE SERVER s; ALTER SERVER s RENAME TO t`,
+        `${mapping}; DROP USER MAPPING FOR PUBLIC SERVER s; CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (z '1')`,
+        `${mapping}; DROP SERVER s CASCADE`,
       ]) {
         await server.withDatabase(async (client) => {
           await client.query(`${sql};`);
@@ -509,6 +640,7 @@ export const foreignDataTests = (native: Native, server: NativeServer): void => 
           const ours = modelRows(sql);
           assert.deepEqual(sorted(ours.wrappers), sorted(engine.wrappers), `wrappers of ${sql}`);
           assert.deepEqual(sorted(ours.servers), sorted(engine.servers), `servers of ${sql}`);
+          assert.deepEqual(sorted(ours.mappings), sorted(engine.mappings), `mappings of ${sql}`);
         });
       }
     },

@@ -89,7 +89,13 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { serverId, wrapperId, wrapperServers } from "./foreign-data.ts";
+import {
+  serverId,
+  serverMappings,
+  userMappingId,
+  wrapperId,
+  wrapperServers,
+} from "./foreign-data.ts";
 import {
   calledFunctionKeys,
   calledOperatorKeys,
@@ -1682,8 +1688,7 @@ export const removeTextSearch = (state: Structure, key: string): Refusal | undef
 
 /**
  * Drops the foreign data wrapper `name` and what depends on it, as `CASCADE` does: its servers. The
- * user mappings of a server (PGC-06-3) and the foreign tables on it (PGC-07) go through
- * `removeServer`.
+ * user mappings of a server and the foreign tables on it (PGC-07) go through `removeServer`.
  */
 export const removeWrapper = (state: Structure, name: string): Refusal | undefined => {
   const foreignData = state.foreignData;
@@ -1697,9 +1702,16 @@ export const removeWrapper = (state: Structure, name: string): Refusal | undefin
   return undefined;
 };
 
-/** Drops the server `name`; its user mappings and foreign tables go with it once they are modelled. */
+/** Drops the server `name` and its user mappings; its foreign tables go with it once they are modelled. */
 export const removeServer = (state: Structure, name: string): Refusal | undefined => {
-  state.foreignData?.delete(serverId(name));
+  const foreignData = state.foreignData;
+  if (foreignData === undefined) {
+    return undefined;
+  }
+  for (const mapping of serverMappings(foreignData.values(), name)) {
+    foreignData.delete(userMappingId(mapping.role, name));
+  }
+  foreignData.delete(serverId(name));
   return undefined;
 };
 

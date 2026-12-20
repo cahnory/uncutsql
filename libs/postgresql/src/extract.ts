@@ -1415,6 +1415,10 @@ const assignment = (
         return servers.get(statement.name) ?? category("5-functions");
       case "DropServer":
         return servers.get(statement.names[0]!) ?? category("5-functions");
+      case "AlterUserMapping":
+      case "CreateUserMapping":
+      case "DropUserMapping":
+        return servers.get(statement.server) ?? category("5-functions");
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":

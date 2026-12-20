@@ -15,6 +15,7 @@ import {
   builtinTextSearchDictionaries,
 } from "./model/builtin-catalog.ts";
 import { mapUserTypes } from "./model/enums.ts";
+import { userMappingId } from "./model/foreign-data.ts";
 import { typeValue } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
@@ -35,7 +36,8 @@ type Kind =
   | "textSearchParser"
   | "textSearchTemplate"
   | "transform"
-  | "type";
+  | "type"
+  | "userMapping";
 
 interface Written {
   readonly name: string;
@@ -320,6 +322,19 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         case "AlterServerRename":
           need("server", current.name, `server ${current.name}`);
           declare("server", current.to);
+          break;
+        // A user mapping needs its server and is declared by its role and server.
+        case "CreateUserMapping":
+          need("server", current.server, `server ${current.server}`);
+          declare("userMapping", userMappingId(current.role, current.server));
+          break;
+        case "AlterUserMapping":
+          need("server", current.server, `server ${current.server}`);
+          need(
+            "userMapping",
+            userMappingId(current.role, current.server),
+            `user mapping for ${current.role} server ${current.server}`,
+          );
           break;
         // A conversion needs its schema, and the target of `SET SCHEMA`. Its function is not a key
         // of a document (as for a transform): the order of the statements places it.

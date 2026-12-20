@@ -769,6 +769,46 @@ const dropServer = {
     "DROP SERVER s.t",
   ],
 };
+const createUserMapping = {
+  accepted: [
+    "CREATE USER MAPPING FOR r SERVER s",
+    "create user mapping if not exists for public server s options (a '1')",
+    "CREATE USER MAPPING FOR USER SERVER s",
+    "CREATE USER MAPPING FOR session_user SERVER s",
+  ],
+  rejected: [
+    "CREATE USER MAPPING",
+    "CREATE USER MAPPING r SERVER s",
+    "CREATE USER MAPPING FOR r",
+    "CREATE USER MAPPING FOR r SERVER",
+    "CREATE USER MAPPING FOR r SERVER s OPTIONS ()",
+    "CREATE USER MAPPING FOR r SERVER s OPTIONS (SET a '1')",
+    "CREATE USER bob",
+  ],
+};
+const alterUserMapping = {
+  accepted: [
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS (ADD a '1')",
+    "alter user mapping for current_user server s options (set a '1', drop b)",
+  ],
+  rejected: [
+    "ALTER USER MAPPING",
+    "ALTER USER MAPPING FOR r SERVER s",
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS ()",
+    "ALTER USER MAPPING r SERVER s OPTIONS (a '1')",
+    "ALTER USER bob",
+  ],
+};
+const dropUserMapping = {
+  accepted: ["DROP USER MAPPING FOR r SERVER s", "drop user mapping if exists for public server s"],
+  rejected: [
+    "DROP USER MAPPING",
+    "DROP USER MAPPING FOR r",
+    "DROP USER MAPPING FOR r SERVER s CASCADE",
+    "DROP USER MAPPING IF FOR r SERVER s",
+    "DROP USER bob",
+  ],
+};
 const createLanguage = {
   accepted: [
     "CREATE LANGUAGE l HANDLER h",
@@ -1410,6 +1450,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterTextSearch,
   alterTrigger,
   alterType,
+  alterUserMapping,
   alterView,
   begin,
   columnConstraint: {
@@ -1739,6 +1780,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createType,
+  createUserMapping,
   createView: {
     accepted: [
       "CREATE VIEW v AS SELECT 1",
@@ -1827,6 +1869,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropTransform,
   dropTrigger,
   dropType,
+  dropUserMapping,
   dropView,
   expression: {
     accepted: [
@@ -1996,6 +2039,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_TEXT.codec": alterTextSearch,
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.ALTER_USER.codec": alterUserMapping,
   "statements.ALTER_VIEW.codec": alterView,
   "statements.CAST.codec": createCast,
   "statements.COLLATION.codec": createCollation,
@@ -2053,6 +2097,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
+  "statements.DROP_USER.codec": dropUserMapping,
   "statements.DROP_VIEW.codec": dropView,
   "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
@@ -2131,6 +2176,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
   "statements.TYPE.codec": createType,
+  "statements.USER.codec": createUserMapping,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH NO CHECK OPTION"],
