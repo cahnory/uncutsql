@@ -4151,6 +4151,12 @@ brought back within it.
 - conversions (`pg_conversion`): name, namespace, source and target encoding, function, default (`builtinConversions()`);
 - operator families (`pg_opfamily` of `pg_catalog`): name, access method (`builtinOperatorFamilies()`; the built-in classes stay in `model/operator-classes.ts`, PGC-04-3);
 - encodings: the canonical names `pg_encoding_to_char(i)` for `i` in 0..63 (`builtinEncodings()`).
+- text search objects of `pg_catalog` (ADR 0073 Decision 7.4, PGC-05-2), each decoded lazily:
+  - parsers (`pg_ts_parser`): name and the `START`, `GETTOKEN`, `END`, `LEXTYPES` and `HEADLINE` functions (`builtinTextSearchParsers()`);
+  - templates (`pg_ts_template`): name, `INIT` (absent when none) and `LEXIZE` (`builtinTextSearchTemplates()`);
+  - dictionaries (`pg_ts_dict`): name, template name, and `dictinitoption` as stored (`builtinTextSearchDictionaries()`);
+  - configurations (`pg_ts_config`): name and parser name; their mappings (`pg_ts_config_map`), as the rows `textSearchMappingsRows` (configuration, token alias of `ts_token_type(parser)`, `mapseqno`, dictionary), are decoded into `mappings`, sorted by token alias then sequence number (`builtinTextSearchConfigurations()`);
+  - token types of `ts_token_type('default')`: `tokid` and alias, in `tokid` order (`builtinTextSearchTokenTypes()`).
 
 `encodingName(written)` mirrors `pg_char_to_encoding` (ADR 0073 Decision 14.1): it cleans the name as
 `clean_encoding_name` does (ASCII letters and digits, lowercase), rejects names of 64 bytes or more, and reads

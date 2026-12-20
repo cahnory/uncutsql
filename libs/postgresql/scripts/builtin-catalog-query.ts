@@ -59,6 +59,34 @@ const queries = {
     FROM pg_operator WHERE oprnamespace = 'pg_catalog'::regnamespace`,
   settings: `
     SELECT name::text AS name FROM pg_settings WHERE name NOT LIKE '%.%'`,
+  textSearchConfigurations: `
+    SELECT cfgname::text AS name, (SELECT prsname::text FROM pg_ts_parser WHERE pg_ts_parser.oid = cfgparser) AS parser
+    FROM pg_ts_config WHERE cfgnamespace = 'pg_catalog'::regnamespace`,
+  textSearchDictionaries: `
+    SELECT dictname::text AS name, (SELECT tmplname::text FROM pg_ts_template WHERE pg_ts_template.oid = dicttemplate) AS template,
+      dictinitoption::text AS options
+    FROM pg_ts_dict WHERE dictnamespace = 'pg_catalog'::regnamespace`,
+  textSearchMappings: `
+    SELECT cfg.cfgname::text AS configuration, tt.alias::text AS token, map.mapseqno::text AS sequence,
+      dict.dictname::text AS dictionary
+    FROM pg_ts_config_map map
+      JOIN pg_ts_config cfg ON cfg.oid = map.mapcfg
+      JOIN pg_ts_dict dict ON dict.oid = map.mapdict
+      JOIN LATERAL ts_token_type(cfg.cfgparser) tt ON tt.tokid = map.maptokentype
+    WHERE cfg.cfgnamespace = 'pg_catalog'::regnamespace`,
+  textSearchParsers: `
+    SELECT prsname::text AS name, prsstart::regproc::text AS start, prstoken::regproc::text AS gettoken,
+      prsend::regproc::text AS "end",
+      CASE WHEN prsheadline = 0 THEN NULL ELSE prsheadline::regproc::text END AS headline,
+      prslextype::regproc::text AS lextypes
+    FROM pg_ts_parser WHERE prsnamespace = 'pg_catalog'::regnamespace`,
+  textSearchTemplates: `
+    SELECT tmplname::text AS name,
+      CASE WHEN tmplinit = 0 THEN NULL ELSE tmplinit::regproc::text END AS init,
+      tmpllexize::regproc::text AS lexize
+    FROM pg_ts_template WHERE tmplnamespace = 'pg_catalog'::regnamespace`,
+  textSearchTokenTypes: `
+    SELECT tokid::text AS id, alias::text AS alias FROM ts_token_type('default')`,
   types: `
     SELECT typname::text AS name, typcategory::text AS category,
       CASE WHEN typispreferred THEN '1' ELSE '0' END AS preferred,
@@ -90,7 +118,8 @@ const header = `/*
  * One string array per table, a row per line, tab-separated fields; \`builtin-catalog.ts\` documents
  * their order and decodes them lazily. A native test asserts that the rows equal \`pg_proc\`,
  * \`pg_operator\`, \`pg_cast\`, \`pg_settings\`, \`pg_type\`, \`pg_language\`, \`pg_am\`,
- * \`pg_conversion\` and the encoding names.
+ * \`pg_conversion\`, the encoding names, \`pg_ts_parser\`, \`pg_ts_template\`, \`pg_ts_dict\`,
+ * \`pg_ts_config\`, \`pg_ts_config_map\` and \`ts_token_type('default')\`.
  */
 `;
 

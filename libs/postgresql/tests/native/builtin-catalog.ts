@@ -25,6 +25,12 @@ const rowsOf = {
   operatorFamilies: data.operatorFamiliesRows,
   operators: data.operatorsRows,
   settings: data.settingsRows,
+  textSearchConfigurations: data.textSearchConfigurationsRows,
+  textSearchDictionaries: data.textSearchDictionariesRows,
+  textSearchMappings: data.textSearchMappingsRows,
+  textSearchParsers: data.textSearchParsersRows,
+  textSearchTemplates: data.textSearchTemplatesRows,
+  textSearchTokenTypes: data.textSearchTokenTypesRows,
   types: data.typesRows,
 } as const;
 

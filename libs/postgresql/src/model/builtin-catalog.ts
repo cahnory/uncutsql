@@ -4,7 +4,8 @@
  * conversions and encodings (ADR 0073 Decision 14.1). The rows are generated in
  * `builtin-catalog-data.ts` (DEVELOPMENT.md says how) and decoded on first use, so that loading
  * the dialect, and `toDatabaseSchema`, pay nothing for them. Types are `pg_type.typname`s, so
- * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`.
+ * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`. The text search
+ * objects are those of `pg_catalog` (`builtinTextSearchParsers()` and the others).
  */
 import {
   accessMethodsRows,
@@ -17,6 +18,12 @@ import {
   operatorFamiliesRows,
   operatorsRows,
   settingsRows,
+  textSearchConfigurationsRows,
+  textSearchDictionariesRows,
+  textSearchMappingsRows,
+  textSearchParsersRows,
+  textSearchTemplatesRows,
+  textSearchTokenTypesRows,
   typesRows,
 } from "./builtin-catalog-data.ts";
 
@@ -248,6 +255,126 @@ export const builtinConversions = lazy((): readonly BuiltinConversion[] =>
 
 /** The canonical names of the server encodings, `pg_encoding_to_char(i)` for `i` in 0..63. */
 export const builtinEncodings = lazy((): readonly string[] => encodingsRows);
+
+export interface BuiltinTextSearchParser {
+  /** `prsend`. */
+  readonly end: string;
+  /** `prstoken`, the `GETTOKEN` function. */
+  readonly gettoken: string;
+  /** `prsheadline`; absent for a parser without `HEADLINE`. */
+  readonly headline: string | undefined;
+  /** `prslextype`, the `LEXTYPES` function. */
+  readonly lextypes: string;
+  readonly name: string;
+  /** `prsstart`. */
+  readonly start: string;
+}
+
+export interface BuiltinTextSearchTemplate {
+  /** `tmplinit`; absent for a template without `INIT`. */
+  readonly init: string | undefined;
+  /** `tmpllexize`. */
+  readonly lexize: string;
+  readonly name: string;
+}
+
+export interface BuiltinTextSearchDictionary {
+  readonly name: string;
+  /** `dictinitoption` as stored (`language = 'english'`); absent when the dictionary has none. */
+  readonly options: string | undefined;
+  /** The name of `dicttemplate`. */
+  readonly template: string;
+}
+
+export interface BuiltinTextSearchMapping {
+  readonly dictionary: string;
+  /** `mapseqno`: the order of the dictionaries of one token. */
+  readonly sequence: number;
+  /** The token alias of `ts_token_type(parser)` that `maptokentype` names. */
+  readonly token: string;
+}
+
+export interface BuiltinTextSearchConfiguration {
+  /** The mappings of the configuration, sorted by token alias, then by `sequence`. */
+  readonly mappings: readonly BuiltinTextSearchMapping[];
+  readonly name: string;
+  /** The name of `cfgparser`. */
+  readonly parser: string;
+}
+
+export interface BuiltinTextSearchTokenType {
+  readonly alias: string;
+  /** `tokid` of `ts_token_type('default')`. */
+  readonly id: number;
+}
+
+/** The text search parsers of `pg_catalog` (`pg_ts_parser`), with their functions. */
+export const builtinTextSearchParsers = lazy((): readonly BuiltinTextSearchParser[] =>
+  textSearchParsersRows.map((row) => {
+    const [name, start, gettoken, end, headline, lextypes] = row.split("\t");
+    return {
+      end: end!,
+      gettoken: gettoken!,
+      headline: optional(headline),
+      lextypes: lextypes!,
+      name: name!,
+      start: start!,
+    };
+  }),
+);
+
+/** The text search templates of `pg_catalog` (`pg_ts_template`), with their functions. */
+export const builtinTextSearchTemplates = lazy((): readonly BuiltinTextSearchTemplate[] =>
+  textSearchTemplatesRows.map((row) => {
+    const [name, init, lexize] = row.split("\t");
+    return { init: optional(init), lexize: lexize!, name: name! };
+  }),
+);
+
+/** The text search dictionaries of `pg_catalog` (`pg_ts_dict`), with their template. */
+export const builtinTextSearchDictionaries = lazy((): readonly BuiltinTextSearchDictionary[] =>
+  textSearchDictionariesRows.map((row) => {
+    const [name, template, options] = row.split("\t");
+    return { name: name!, options: optional(options), template: template! };
+  }),
+);
+
+/**
+ * The text search configurations of `pg_catalog` (`pg_ts_config`), with their parser and their
+ * mappings (`pg_ts_config_map`), which are sorted by token alias and then by sequence number.
+ */
+export const builtinTextSearchConfigurations = lazy(
+  (): readonly BuiltinTextSearchConfiguration[] => {
+    const mappings = new Map<string, BuiltinTextSearchMapping[]>();
+    for (const row of textSearchMappingsRows) {
+      const [configuration, token, sequence, dictionary] = row.split("\t");
+      const list = mappings.get(configuration!) ?? [];
+      list.push({ dictionary: dictionary!, sequence: Number(sequence), token: token! });
+      mappings.set(configuration!, list);
+    }
+    return textSearchConfigurationsRows.map((row) => {
+      const [name, parser] = row.split("\t");
+      const ordered = (mappings.get(name!) ?? []).toSorted((left, right) =>
+        left.token === right.token
+          ? left.sequence - right.sequence
+          : left.token < right.token
+            ? -1
+            : 1,
+      );
+      return { mappings: ordered, name: name!, parser: parser! };
+    });
+  },
+);
+
+/** The token types of `ts_token_type('default')`, in `tokid` order. */
+export const builtinTextSearchTokenTypes = lazy((): readonly BuiltinTextSearchTokenType[] =>
+  textSearchTokenTypesRows
+    .map((row) => {
+      const [id, alias] = row.split("\t");
+      return { alias: alias!, id: Number(id) };
+    })
+    .toSorted((left, right) => left.id - right.id),
+);
 
 /**
  * `pg_encname_tbl` of PostgreSQL 18.7 (`src/common/encnames.c`): each name `clean_encoding_name`
