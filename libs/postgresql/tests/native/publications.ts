@@ -573,6 +573,299 @@ const rowSets = [
   `${base} CREATE PUBLICATION a FOR TABLES IN SCHEMA s2; CREATE PUBLICATION b FOR TABLES IN SCHEMA s2, public; ALTER SCHEMA s2 RENAME TO s3; DROP SCHEMA s3 CASCADE`,
 ];
 
+/** A data statement on a published table (Decision 11.4): the engine's refusal and ours. */
+interface DataCase {
+  readonly before: string;
+  /** The engine's SQLSTATE and message (with its detail), when it refuses. */
+  readonly refused?: readonly [string, string];
+  readonly sql: string;
+}
+const dataBase = `CREATE TABLE nr (a int NOT NULL, b int, c int); CREATE TABLE pk (a int PRIMARY KEY, b int, c int);
+  CREATE UNLOGGED TABLE ul (a int); CREATE TEMP TABLE tmp (a int); CREATE TABLE ins (a int);
+  CREATE UNIQUE INDEX nr_a ON nr (a);
+  CREATE TABLE p (a int, b int) PARTITION BY LIST (a); CREATE TABLE p1 PARTITION OF p FOR VALUES IN (1);
+  CREATE TABLE pp (a int PRIMARY KEY, b int) PARTITION BY LIST (a); CREATE TABLE pp1 PARTITION OF pp FOR VALUES IN (1);
+  CREATE VIEW v AS SELECT a, b FROM nr; CREATE SCHEMA s2; CREATE TABLE s2.w (a int);`;
+const noIdentity = (name: string, verb: "delete" | "update"): readonly [string, string] => [
+  "55000",
+  verb === "update"
+    ? `cannot update table "${name}" because it does not have a replica identity and publishes updates`
+    : `cannot delete from table "${name}" because it does not have a replica identity and publishes deletes`,
+];
+const badFilter = (name: string, verb: "delete" | "update"): readonly [string, string] => [
+  "42P10",
+  `cannot ${verb === "update" ? "update" : "delete from"} table "${name}". Column used in the publication WHERE expression is not part of the replica identity.`,
+];
+const badColumns = (name: string, verb: "delete" | "update"): readonly [string, string] => [
+  "42P10",
+  `cannot ${verb === "update" ? "update" : "delete from"} table "${name}". Column list used by the publication does not cover the replica identity.`,
+];
+const on = (publication: string, sql: string, refused?: readonly [string, string]): DataCase => ({
+  before: `${dataBase} ${publication};`,
+  ...(refused === undefined ? {} : { refused }),
+  sql,
+});
+const all = "CREATE PUBLICATION x FOR ALL TABLES";
+const dataCases: readonly DataCase[] = [
+  on(all, "UPDATE nr SET b = 1", noIdentity("nr", "update")),
+  on(all, "UPDATE nr SET b = 1 WHERE false", noIdentity("nr", "update")),
+  on(all, "DELETE FROM nr", noIdentity("nr", "delete")),
+  on(all, "DELETE FROM nr WHERE false", noIdentity("nr", "delete")),
+  on(all, "UPDATE pk SET b = 1"),
+  on(all, "DELETE FROM pk"),
+  on(all, "INSERT INTO nr VALUES (1)"),
+  on(all, "INSERT INTO nr VALUES (1) ON CONFLICT DO NOTHING"),
+  on(
+    all,
+    "INSERT INTO nr VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  on(
+    all,
+    "INSERT INTO nr SELECT 1 WHERE false ON CONFLICT (a) DO UPDATE SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  on(all, "INSERT INTO pk VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1"),
+  on(
+    all,
+    "MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED THEN UPDATE SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  on(
+    all,
+    "MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED THEN DELETE",
+    noIdentity("nr", "delete"),
+  ),
+  on(
+    all,
+    "MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED AND false THEN DELETE",
+    noIdentity("nr", "delete"),
+  ),
+  on(all, "MERGE INTO nr USING pk ON nr.a = pk.a WHEN NOT MATCHED THEN INSERT (a) VALUES (pk.a)"),
+  on(
+    all,
+    "MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED THEN DO NOTHING WHEN NOT MATCHED THEN INSERT (a) VALUES (pk.a)",
+  ),
+  on(all, "TRUNCATE nr"),
+  on(all, "SELECT * FROM nr FOR UPDATE"),
+  on(all, "UPDATE ul SET a = 1"),
+  on(all, "UPDATE tmp SET a = 1"),
+  on(all, "UPDATE v SET b = 1", noIdentity("nr", "update")),
+  on(all, "DELETE FROM v", noIdentity("nr", "delete")),
+  on(
+    all,
+    "WITH x AS (UPDATE nr SET b = 1 RETURNING a) SELECT * FROM x",
+    noIdentity("nr", "update"),
+  ),
+  on(
+    all,
+    "WITH x AS (DELETE FROM nr RETURNING a) INSERT INTO ins SELECT a FROM x",
+    noIdentity("nr", "delete"),
+  ),
+  on(all, "WITH x AS (SELECT 1) UPDATE nr SET b = 1", noIdentity("nr", "update")),
+  on(all, "UPDATE p SET b = 1", noIdentity("p1", "update")),
+  on(all, "DELETE FROM p", noIdentity("p1", "delete")),
+  on(all, "UPDATE pp SET b = 1"),
+  on(all, "INSERT INTO p VALUES (1) ON CONFLICT DO NOTHING"),
+  // Other publications and actions.
+  on("CREATE PUBLICATION x FOR TABLE nr", "UPDATE nr SET b = 1", noIdentity("nr", "update")),
+  on("CREATE PUBLICATION x FOR TABLE nr", "UPDATE pk SET b = 1"),
+  on(
+    "CREATE PUBLICATION x FOR TABLES IN SCHEMA s2",
+    "UPDATE s2.w SET a = 1",
+    noIdentity("w", "update"),
+  ),
+  on("CREATE PUBLICATION x FOR TABLES IN SCHEMA s2", "UPDATE nr SET b = 1"),
+  on(
+    "CREATE PUBLICATION x FOR ALL TABLES WITH (publish = 'insert, truncate')",
+    "UPDATE nr SET b = 1",
+  ),
+  on("CREATE PUBLICATION x FOR ALL TABLES WITH (publish = 'insert, update')", "DELETE FROM nr"),
+  on(
+    "CREATE PUBLICATION x FOR ALL TABLES WITH (publish = 'insert, update')",
+    "UPDATE nr SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  on("CREATE PUBLICATION x FOR ALL TABLES WITH (publish = 'delete')", "UPDATE nr SET b = 1"),
+  on(
+    `${all}; CREATE PUBLICATION y FOR TABLE nr WITH (publish = 'insert')`,
+    "UPDATE nr SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  // Replica identities.
+  {
+    before: `${dataBase} ${all}; ALTER TABLE nr REPLICA IDENTITY USING INDEX nr_a;`,
+    sql: "UPDATE nr SET b = 1",
+  },
+  { before: `${dataBase} ${all}; ALTER TABLE nr REPLICA IDENTITY FULL;`, sql: "DELETE FROM nr" },
+  {
+    before: `${dataBase} ${all}; ALTER TABLE pk REPLICA IDENTITY NOTHING;`,
+    refused: noIdentity("pk", "update"),
+    sql: "UPDATE pk SET b = 1",
+  },
+  {
+    before: `${dataBase} ${all}; ALTER TABLE nr REPLICA IDENTITY USING INDEX nr_a; ALTER TABLE nr REPLICA IDENTITY DEFAULT;`,
+    refused: noIdentity("nr", "update"),
+    sql: "UPDATE nr SET b = 1",
+  },
+  {
+    before: `${dataBase} CREATE TABLE dk (a int, b int, PRIMARY KEY (a) DEFERRABLE); ${all};`,
+    refused: noIdentity("dk", "update"),
+    sql: "UPDATE dk SET b = 1",
+  },
+  {
+    before: `${dataBase} ${all}; ALTER TABLE p1 REPLICA IDENTITY FULL;`,
+    sql: "UPDATE p SET b = 1",
+  },
+  {
+    before: `${dataBase} ${all}; ALTER TABLE p REPLICA IDENTITY FULL;`,
+    refused: noIdentity("p1", "update"),
+    sql: "UPDATE p SET b = 1",
+  },
+  // Row filters and column lists.
+  on(
+    "CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0)",
+    "UPDATE pk SET c = 1",
+    badFilter("pk", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0)",
+    "DELETE FROM pk",
+    badFilter("pk", "delete"),
+  ),
+  on("CREATE PUBLICATION x FOR TABLE pk WHERE (a > 0)", "UPDATE pk SET c = 1"),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0) WITH (publish = 'insert')",
+    "UPDATE pk SET c = 1",
+  ),
+  on("CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0) WITH (publish = 'update')", "DELETE FROM pk"),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0) WITH (publish = 'delete')",
+    "UPDATE pk SET c = 1",
+  ),
+  on(
+    `CREATE PUBLICATION x FOR TABLE pk WHERE (b > 0) WITH (publish = 'delete'); CREATE PUBLICATION y FOR TABLE pk`,
+    "UPDATE pk SET c = 1",
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE nr WHERE (a > 0)",
+    "UPDATE nr SET b = 1",
+    badFilter("nr", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE nr WHERE (true)",
+    "UPDATE nr SET b = 1",
+    noIdentity("nr", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE nr WHERE (b > 0)",
+    "UPDATE nr SET b = 1",
+    badFilter("nr", "update"),
+  ),
+  {
+    before: `${dataBase} CREATE PUBLICATION x FOR TABLE nr WHERE (b > 0); ALTER TABLE nr REPLICA IDENTITY FULL;`,
+    sql: "UPDATE nr SET c = 1",
+  },
+  {
+    before: `${dataBase} CREATE PUBLICATION x FOR TABLE nr WHERE (b > 0); ALTER TABLE nr REPLICA IDENTITY USING INDEX nr_a;`,
+    refused: badFilter("nr", "update"),
+    sql: "UPDATE nr SET c = 1",
+  },
+  on("CREATE PUBLICATION x FOR TABLE pk (b)", "UPDATE pk SET c = 1", badColumns("pk", "update")),
+  on("CREATE PUBLICATION x FOR TABLE pk (b)", "DELETE FROM pk", badColumns("pk", "delete")),
+  on("CREATE PUBLICATION x FOR TABLE pk (a, b)", "UPDATE pk SET c = 1"),
+  on("CREATE PUBLICATION x FOR TABLE pk (b) WITH (publish = 'insert')", "UPDATE pk SET c = 1"),
+  on("CREATE PUBLICATION x FOR TABLE pk (b) WITH (publish = 'delete')", "UPDATE pk SET c = 1"),
+  on("CREATE PUBLICATION x FOR TABLE nr (b)", "UPDATE nr SET c = 1", noIdentity("nr", "update")),
+  {
+    before: `${dataBase} CREATE PUBLICATION x FOR TABLE nr (a, b); ALTER TABLE nr REPLICA IDENTITY FULL;`,
+    refused: badColumns("nr", "update"),
+    sql: "UPDATE nr SET c = 1",
+  },
+  {
+    before: `${dataBase} CREATE PUBLICATION x FOR TABLE nr (a, b, c); ALTER TABLE nr REPLICA IDENTITY FULL;`,
+    refused: badColumns("nr", "update"),
+    sql: "UPDATE nr SET c = 1",
+  },
+  // Partitions.
+  on("CREATE PUBLICATION x FOR TABLE p", "UPDATE p SET b = 1", noIdentity("p1", "update")),
+  on(
+    "CREATE PUBLICATION x FOR TABLE p WITH (publish_via_partition_root)",
+    "UPDATE p SET b = 1",
+    noIdentity("p1", "update"),
+  ),
+  on("CREATE PUBLICATION x FOR TABLE p1", "UPDATE p SET b = 1", noIdentity("p1", "update")),
+  on("CREATE PUBLICATION x FOR TABLE p1", "UPDATE p1 SET b = 1", noIdentity("p1", "update")),
+  on("CREATE PUBLICATION x FOR TABLE p1 WHERE (b > 0)", "UPDATE pp SET b = 1"),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp1 WHERE (b > 0)",
+    "UPDATE pp1 SET b = 1",
+    badFilter("pp1", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp1 WHERE (b > 0)",
+    "UPDATE pp SET b = 1",
+    badFilter("pp1", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp WHERE (b > 0) WITH (publish_via_partition_root)",
+    "UPDATE pp SET b = 1",
+    badFilter("pp1", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp (b) WITH (publish_via_partition_root)",
+    "UPDATE pp SET b = 1",
+    badColumns("pp1", "update"),
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp (a) WITH (publish_via_partition_root)",
+    "UPDATE pp SET b = 1",
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp WHERE (a > 0), pp1 WHERE (b > 0) WITH (publish_via_partition_root)",
+    "UPDATE pp SET b = 1",
+  ),
+  on(
+    "CREATE PUBLICATION x FOR TABLE pp1 WHERE (b > 0) WITH (publish_via_partition_root)",
+    "UPDATE pp SET b = 1",
+    badFilter("pp1", "update"),
+  ),
+  {
+    before: `${dataBase} CREATE TABLE q (a int, b int) PARTITION BY LIST (a); CREATE TABLE q1 PARTITION OF q FOR VALUES IN (1); CREATE UNIQUE INDEX ON q (a); ${all};`,
+    refused: noIdentity("q1", "update"),
+    sql: "INSERT INTO q VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1",
+  },
+  // Rules and functions.
+  {
+    before: `${dataBase} ${all}; CREATE RULE r AS ON INSERT TO ins DO ALSO UPDATE nr SET b = 1;`,
+    refused: noIdentity("nr", "update"),
+    sql: "INSERT INTO ins VALUES (1)",
+  },
+  {
+    before: `${dataBase} ${all}; CREATE RULE r AS ON UPDATE TO nr DO INSTEAD INSERT INTO ins VALUES (1);`,
+    sql: "UPDATE nr SET b = 1",
+  },
+  {
+    before: `${dataBase} ${all}; CREATE RULE r AS ON UPDATE TO nr DO ALSO INSERT INTO ins VALUES (1);`,
+    refused: noIdentity("nr", "update"),
+    sql: "UPDATE nr SET b = 1",
+  },
+  {
+    before: `${dataBase} ${all}; CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC UPDATE nr SET b = 1; END;`,
+    sql: "SELECT 1",
+  },
+  {
+    before: `${dataBase} ${all}; CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC UPDATE nr SET b = 1; END;`,
+    refused: noIdentity("nr", "update"),
+    sql: "SELECT f()",
+  },
+  {
+    before: `${dataBase} ${all}; CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC DELETE FROM nr; END; CREATE FUNCTION g() RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT f(); END;`,
+    refused: noIdentity("nr", "delete"),
+    sql: "SELECT g()",
+  },
+];
+
 export const publicationTests = (native: Native, server: NativeServer): void => {
   native("publications: acceptance and messages match the engine", async () => {
     const failures: string[] = [];
@@ -613,6 +906,48 @@ export const publicationTests = (native: Native, server: NativeServer): void => 
             )
             .slice(0, 6)
             .join(" | "),
+        );
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+
+  native("publications: data statements without a usable replica identity", async () => {
+    const failures: string[] = [];
+    for (const item of dataCases) {
+      try {
+        await server.withDatabase(async (client) => {
+          await client.query(item.before);
+          const engine = await outcome(client, item.sql);
+          const ours = effects(`${item.before} ${item.sql}`);
+          if (item.refused === undefined) {
+            assert.equal(
+              engine,
+              undefined,
+              `engine accepts ${item.sql}: ${JSON.stringify(engine)}`,
+            );
+            assert.deepEqual(ours.refusals, [], `model accepts ${item.sql}`);
+            return;
+          }
+          assert.deepEqual(
+            engine && [engine.code, engine.text],
+            item.refused,
+            `engine refuses ${item.sql}: ${JSON.stringify(engine)}`,
+          );
+          const [first] = ours.refusals;
+          assert.ok(first !== undefined, `model refuses ${item.sql}`);
+          assert.equal(first[0], "IncompatibleChange", item.sql);
+          assert.ok(first[1]!.includes(item.refused[1]), `${item.sql}: ${first[1]}`);
+        });
+      } catch (error) {
+        failures.push(
+          `${item.sql} [${item.before.slice(dataBase.length, dataBase.length + 120)}]: ${String(
+            (error as Error).message,
+          )
+            .split("\n")
+            .filter((line) => /accepts|refuses/.test(line))
+            .slice(0, 4)
+            .join(" | ")}`,
         );
       }
     }

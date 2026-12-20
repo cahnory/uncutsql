@@ -267,3 +267,161 @@ test("a publication needs its tables and schemas", () => {
     ["table s2.w", "table public.t", "schema s3"],
   );
 });
+
+// Decision 11.4 (PGC-08-4): updates and deletes on a published table without a usable replica identity.
+const noIdentity = `CREATE TABLE nr (a int, b int); CREATE TABLE pk (a int PRIMARY KEY, b int);
+  CREATE TABLE keyed (a int NOT NULL, b int); CREATE UNIQUE INDEX keyed_a ON keyed (a);
+  CREATE PUBLICATION pub FOR ALL TABLES;`;
+const noUpdates = (name: string, verb = "update") =>
+  `cannot ${verb === "update" ? "update" : "delete from"} table "${name}" because it does not have a replica identity and publishes ${verb}s`;
+const refusedWith = (sql: string, text: string) => {
+  const [first] = failures(sql);
+  assert.equal(first?.[0], "IncompatibleChange", sql);
+  assert.ok(first?.[1]?.includes(text), `${sql}: ${first?.[1]}`);
+};
+const accepted = (sql: string) => convert(sql);
+
+test("UPDATE, DELETE, MERGE and ON CONFLICT DO UPDATE on a published table without identity are refused", () => {
+  refusedWith(`${noIdentity} UPDATE nr SET b = 1`, noUpdates("nr"));
+  refusedWith(`${noIdentity} UPDATE nr SET b = 1 WHERE false`, noUpdates("nr"));
+  refusedWith(`${noIdentity} DELETE FROM nr`, noUpdates("nr", "delete"));
+  refusedWith(
+    `${noIdentity} MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED THEN UPDATE SET b = 1`,
+    noUpdates("nr"),
+  );
+  refusedWith(
+    `${noIdentity} MERGE INTO nr USING pk ON nr.a = pk.a WHEN MATCHED THEN DELETE`,
+    noUpdates("nr", "delete"),
+  );
+  refusedWith(
+    `${noIdentity} CREATE UNIQUE INDEX nr_a ON nr (a); INSERT INTO nr VALUES (1, 2) ON CONFLICT (a) DO UPDATE SET b = 3`,
+    noUpdates("nr"),
+  );
+  refusedWith(
+    `${noIdentity} ALTER TABLE nr REPLICA IDENTITY NOTHING; UPDATE nr SET b = 1`,
+    noUpdates("nr"),
+  );
+  // A deferrable primary key is not an identity.
+  refusedWith(
+    `CREATE TABLE d (a int, b int, PRIMARY KEY (a) DEFERRABLE); CREATE PUBLICATION pub FOR TABLE d; UPDATE d SET b = 1`,
+    noUpdates("d"),
+  );
+});
+
+test("a replica identity, or a publication that does not publish the action, accepts them", () => {
+  accepted(`${noIdentity} UPDATE pk SET b = 1; DELETE FROM pk`);
+  accepted(
+    `${noIdentity} ALTER TABLE nr REPLICA IDENTITY FULL; UPDATE nr SET b = 1; DELETE FROM nr`,
+  );
+  accepted(
+    `${noIdentity} ALTER TABLE keyed REPLICA IDENTITY USING INDEX keyed_a; UPDATE keyed SET b = 1`,
+  );
+  accepted(
+    `CREATE TABLE nr (a int, b int); CREATE PUBLICATION pub FOR ALL TABLES WITH (publish = 'insert, truncate'); UPDATE nr SET b = 1; DELETE FROM nr`,
+  );
+  accepted(
+    `CREATE TABLE nr (a int, b int); CREATE PUBLICATION pub FOR TABLE nr WITH (publish = 'update'); DELETE FROM nr`,
+  );
+  accepted(`CREATE TABLE nr (a int, b int); UPDATE nr SET b = 1; DELETE FROM nr`);
+  accepted(
+    `${noIdentity} INSERT INTO nr VALUES (1, 2); INSERT INTO nr VALUES (1, 2) ON CONFLICT DO NOTHING;
+     MERGE INTO nr USING pk ON nr.a = pk.a WHEN NOT MATCHED THEN INSERT VALUES (1, 2);
+     TRUNCATE nr; SELECT * FROM nr FOR UPDATE`,
+  );
+  // The publication names other tables.
+  accepted(
+    `CREATE TABLE nr (a int); CREATE TABLE o (a int); CREATE PUBLICATION pub FOR TABLE o; UPDATE nr SET a = 1`,
+  );
+});
+
+test("a table is covered by its schema, a name, or an ancestor", () => {
+  refusedWith(
+    `CREATE SCHEMA s2; CREATE TABLE s2.nr (a int); CREATE PUBLICATION pub FOR TABLES IN SCHEMA s2; UPDATE s2.nr SET a = 1`,
+    noUpdates("nr"),
+  );
+  refusedWith(
+    `CREATE TABLE nr (a int); CREATE PUBLICATION pub FOR TABLE nr; DELETE FROM nr`,
+    noUpdates("nr", "delete"),
+  );
+  const parted = `CREATE TABLE p (a int, b int) PARTITION BY LIST (a); CREATE TABLE p1 PARTITION OF p FOR VALUES IN (1);`;
+  for (const options of ["", " WITH (publish_via_partition_root)"]) {
+    refusedWith(
+      `${parted} CREATE PUBLICATION pub FOR TABLE p${options}; UPDATE p SET b = 1`,
+      noUpdates("p1"),
+    );
+  }
+  accepted(
+    `${parted} CREATE TABLE q (a int); CREATE PUBLICATION pub FOR TABLE q; UPDATE p SET b = 1`,
+  );
+});
+
+test("the refusal is the same through a view, a CTE, a rule and a function body", () => {
+  const view = `CREATE VIEW v AS SELECT a, b FROM nr;`;
+  refusedWith(`${noIdentity} ${view} UPDATE v SET b = 1`, noUpdates("nr"));
+  refusedWith(`${noIdentity} ${view} DELETE FROM v WHERE a = 1`, noUpdates("nr", "delete"));
+  refusedWith(
+    `${noIdentity} WITH x AS (UPDATE nr SET b = 1 RETURNING a) SELECT * FROM x`,
+    noUpdates("nr"),
+  );
+  refusedWith(
+    `${noIdentity} WITH x AS (DELETE FROM nr RETURNING a) INSERT INTO pk SELECT a, 1 FROM x`,
+    noUpdates("nr", "delete"),
+  );
+  refusedWith(
+    `${noIdentity} CREATE TABLE log (a int); CREATE RULE r AS ON INSERT TO log DO ALSO UPDATE nr SET b = 1; INSERT INTO log VALUES (1)`,
+    noUpdates("nr"),
+  );
+  // A rule that replaces the statement runs the action alone.
+  accepted(
+    `${noIdentity} CREATE RULE r AS ON UPDATE TO nr DO INSTEAD INSERT INTO pk VALUES (1, 1); UPDATE nr SET b = 1`,
+  );
+  refusedWith(
+    `${noIdentity} CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC UPDATE nr SET b = 1; END; SELECT f()`,
+    noUpdates("nr"),
+  );
+  // The function is only created, not called.
+  accepted(
+    `${noIdentity} CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC UPDATE nr SET b = 1; END;`,
+  );
+  // A function whose body is not analysed keeps its unknown writes: not refused.
+  accepted(
+    `${noIdentity} CREATE FUNCTION g() RETURNS void LANGUAGE plpgsql AS 'begin update nr set b = 1; end'; SELECT g()`,
+  );
+});
+
+test("a row filter or a column list outside the replica identity is refused with 42P10", () => {
+  const filter = `CREATE TABLE t (a int PRIMARY KEY, b int);`;
+  const message = (verb: string, detail: string) => `cannot ${verb} table "t". ${detail}`;
+  const rf = "Column used in the publication WHERE expression is not part of the replica identity.";
+  const cols = "Column list used by the publication does not cover the replica identity.";
+  refusedWith(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t WHERE (b > 0); UPDATE t SET a = 1`,
+    message("update", rf),
+  );
+  refusedWith(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t WHERE (b > 0); DELETE FROM t`,
+    `cannot delete from table "t". ${rf}`,
+  );
+  accepted(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t WHERE (a > 0); UPDATE t SET b = 1; DELETE FROM t`,
+  );
+  accepted(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t WHERE (b > 0) WITH (publish = 'insert'); UPDATE t SET b = 1`,
+  );
+  refusedWith(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t (b); UPDATE t SET b = 1`,
+    message("update", cols),
+  );
+  accepted(`${filter} CREATE PUBLICATION pub FOR TABLE t (a); UPDATE t SET b = 1`);
+  // With REPLICA IDENTITY FULL no column list fits, even one with every column.
+  refusedWith(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t (a, b); ALTER TABLE t REPLICA IDENTITY FULL; UPDATE t SET b = 1`,
+    message("update", cols),
+  );
+  accepted(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t WHERE (b > 0); ALTER TABLE t REPLICA IDENTITY FULL; UPDATE t SET b = 1`,
+  );
+  accepted(
+    `${filter} CREATE PUBLICATION pub FOR TABLE t (b) WITH (publish = 'insert'); UPDATE t SET b = 1`,
+  );
+});

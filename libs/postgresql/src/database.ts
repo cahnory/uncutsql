@@ -742,7 +742,13 @@ import {
   transformUsers,
   typeText,
 } from "./model/routine-transforms.ts";
-import { partsRewrite, rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
+import {
+  partsRewrite,
+  replicaWritesOf,
+  rewrittenFacts,
+  ruleRewrite,
+  rulesRefusal,
+} from "./model/rule-rewrite.ts";
 import {
   byRule,
   firingRules,
@@ -897,6 +903,7 @@ import {
   publicationDefinition,
   publicationState,
   publicationStatements,
+  replicaWriteRefusal,
   systemColumnNames,
   viaRootRefusal,
   withParameters,
@@ -12946,12 +12953,10 @@ const replayWalk = (
      */
     const data = (statement: DataStatement, position: number, runs = true) => {
       relate(statement);
-      const { facts, refusals } = resolveDataStatement(
-        structure,
-        temporaries,
-        statement,
-        (relation) => uses.relation(relation),
+      const resolution = resolveDataStatement(structure, temporaries, statement, (relation) =>
+        uses.relation(relation),
       );
+      const { facts, refusals } = resolution;
       for (const { identity, refusal, verb } of refusals) {
         refused(identity, verb, refusal);
       }
@@ -12965,6 +12970,26 @@ const replayWalk = (
             : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
           rewritten,
         );
+      }
+      if (refusals.length === 0 && rewritten === undefined) {
+        // The updates and deletes it runs, on a table a publication publishes them from (Decision 11.4).
+        const at = statementIdentity(statement);
+        const written = replicaWritesOf(
+          structure,
+          temporaries,
+          statement,
+          resolution,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${at.schema}.${at.name}`,
+        );
+        for (const { action, identity, verb } of written) {
+          const problem = replicaWriteRefusal(structure, identity, action);
+          if (problem !== undefined) {
+            refused(identity, verb, { code: problem.code, reason: problem.message });
+            break;
+          }
+        }
       }
       dataFacts.push({
         facts: rewrittenFacts(structure, temporaries, statement, facts),

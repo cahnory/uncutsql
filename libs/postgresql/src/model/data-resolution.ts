@@ -178,6 +178,14 @@ export interface RowSecurity {
   readonly select: readonly { readonly column: string; readonly table: TableIdentity }[];
 }
 
+/** A table a statement updates or deletes from, which a publication may refuse (Decision 11.4). */
+export interface ReplicaWrite {
+  readonly action: "delete" | "update";
+  readonly identity: TableIdentity;
+  /** The statement as messages write it: `UPDATE public.t`. */
+  readonly verb: string;
+}
+
 export interface DataResolution {
   /** Every call the statement runs (`runCalls`): what the volatile-call rule reads. */
   readonly calls: readonly unknown[];
@@ -193,6 +201,8 @@ export interface DataResolution {
     scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The updates and deletes the statement runs, its data-modifying CTEs first, in order. */
+  readonly replicaWrites: readonly ReplicaWrite[];
   /** The tables of the statement with row security enabled, by `tableKey`. */
   readonly rowSecurity: ReadonlyMap<string, RowSecurity>;
   /** The scope of a `FROM` item alone, for `readsOf`. */
@@ -379,6 +389,10 @@ const declaredCalled = (node: unknown, structure: Structure, operators: boolean)
     ...operated,
   ];
 };
+
+/** The declared functions `node` calls by name (not the operators and casts that may run). */
+export const declaredCalls = (node: unknown, structure: Structure) =>
+  declaredCalled(node, structure, false);
 
 /** Whether `node` calls a function the document declares, whose body is not modeled. */
 export const callsDeclared = (node: unknown, structure: Structure): boolean =>
@@ -1206,6 +1220,7 @@ export const resolveDataStatement = (
   }
   // Each data-modifying CTE is resolved like the same statement, over the CTEs before it.
   const parts: DataStatementPart[] = [];
+  const replicaWrites: ReplicaWrite[] = [];
   const partWrites = {
     columns: [] as { column: string; table: TableIdentity }[],
     every: false,
@@ -1237,6 +1252,7 @@ export const resolveDataStatement = (
       routine,
     );
     refusals.push(...inner.refusals);
+    replicaWrites.push(...inner.replicaWrites);
     opaque ||= inner.opaque;
     if (inner.facts.reads === "every table") {
       partReadsEvery = true;
@@ -1702,6 +1718,40 @@ export const resolveDataStatement = (
   if (viewWrite?._tag === "Trigger") {
     target = undefined;
   }
+  {
+    // What PostgreSQL checks at the start of the statement against the publications of each table
+    // it updates or deletes from; a partitioned table holds no row, its leaves are the written ones.
+    const run = viewWrite?._tag === "Table" ? viewWrite.statement : statement;
+    const actions: ("delete" | "update")[] =
+      run._tag === "Update"
+        ? ["update"]
+        : run._tag === "Delete"
+          ? ["delete"]
+          : run._tag === "Insert"
+            ? run.onConflict?.update === undefined
+              ? []
+              : ["update"]
+            : run._tag === "Merge"
+              ? run.whens.flatMap(({ action }) =>
+                  action._tag === "MergeUpdate"
+                    ? ["update" as const]
+                    : action._tag === "MergeDelete"
+                      ? ["delete" as const]
+                      : [],
+                )
+              : [];
+    if (target !== undefined && actions.length > 0 && refusals.length === 0) {
+      const { name, schema } = statement as Insert;
+      const verb = `${writeVerbs[statement._tag as keyof typeof writeVerbs]} ${labelOf(relationIdentity(schema, name))}`;
+      for (const action of actions) {
+        for (const identity of [target, ...below]) {
+          if (!isPartitioned(tree.get(tableKey(identity)))) {
+            replicaWrites.push({ action, identity, verb });
+          }
+        }
+      }
+    }
+  }
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
     // What is read of the written table is read of each descendant it writes (ADR 0056 Decision
@@ -1849,6 +1899,7 @@ export const resolveDataStatement = (
     opaque,
     readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    replicaWrites,
     rowSecurity,
     ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({

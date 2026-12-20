@@ -16,11 +16,15 @@ import type {
 } from "../codecs/publication.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { isBuiltinTypeName } from "../codecs/type-name.ts";
+import type { Structure } from "./alterations.ts";
 import { builtinFunctions } from "./builtin-catalog.ts";
 import { rewriteRelation } from "./column-uses.ts";
 import type { RelationChange } from "./column-uses.ts";
 import { ownerOption } from "./identity.ts";
+import { replicaIdentityColumns } from "./index-properties.ts";
+import { partitionLinkOf } from "./partitions.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
+import { unloggedOption } from "./table-options.ts";
 
 /*
  * Publications (ADR 0073 Decision 11). `definition` keys, defaults absent (Decision 2.2):
@@ -439,6 +443,113 @@ export const filterProblem = (
     }
   }
   return undefined;
+};
+
+/**
+ * Why PostgreSQL refuses an `UPDATE` or a `DELETE` of `identity` (`CheckCmdReplicaIdentity`,
+ * execReplication.c; ADR 0073 Decision 11.4), at the start of the statement: a row filter or a
+ * column list that does not fit the replica identity (42P10), or no replica identity at all
+ * (55000). A table is covered by the publications that name it, its schema, `FOR ALL TABLES` and
+ * the same for its partition ancestors; the filter and the column list are those of the table, or of
+ * the topmost published ancestor when the publication publishes via the partition root. The
+ * actions, the row filters and the column lists are combined as `RelationBuildPublicationDesc`
+ * does. A publication of a generated column in the identity (`publish_generated_columns`) is not
+ * checked.
+ */
+export const replicaWriteRefusal = (
+  state: Structure,
+  identity: TableIdentity,
+  action: "delete" | "update",
+): PublicationRefusal | undefined => {
+  const key = tableKey(identity);
+  const table = state.relations.get(key);
+  if (table === undefined || state.publications === undefined || state.publications.size === 0) {
+    return undefined;
+  }
+  const ancestors: string[] = [];
+  for (
+    let link = partitionLinkOf(table);
+    link !== undefined && !ancestors.includes(tableKey(link.parent));
+    link = partitionLinkOf(state.relations.get(tableKey(link.parent)))
+  ) {
+    ancestors.push(tableKey(link.parent));
+  }
+  const logged = (item: DatabaseTable) => item.options?.[unloggedOption] !== true;
+  const covering: {
+    readonly entry: PublicationMember | undefined;
+    readonly state: PublicationState;
+  }[] = [];
+  for (const item of state.publications.values()) {
+    const held = publicationState(item.definition);
+    if (held === undefined) {
+      continue;
+    }
+    const named = (at: string) => held.members.find((member) => tableKey(member.identity) === at);
+    const covers = (at: string) => {
+      const found = state.relations.get(at);
+      return (
+        named(at) !== undefined ||
+        (found !== undefined && held.schemas.includes(found.identity.schema!))
+      );
+    };
+    const own =
+      (held.allTables || held.schemas.includes(identity.schema!)) && logged(table)
+        ? true
+        : covers(key) || ancestors.some(covers);
+    if (!own) {
+      continue;
+    }
+    const top = held.viaRoot ? ancestors.filter(covers).at(-1) : undefined;
+    covering.push({ entry: named(top ?? key), state: held });
+  }
+  const publishes = (found: PublicationState, what: PublishAction) => found.publish.includes(what);
+  if (!covering.some((item) => publishes(item.state, action))) {
+    return undefined;
+  }
+  const columns = replicaIdentityColumns(state, table);
+  const words =
+    action === "update"
+      ? { message: `cannot update table ${JSON.stringify(identity.name)}`, plural: "updates" }
+      : { message: `cannot delete from table ${JSON.stringify(identity.name)}`, plural: "deletes" };
+  const invalid = (detail: string): PublicationRefusal => ({
+    code: "IncompatibleChange",
+    message: `${words.message}. ${detail}`,
+  });
+  const used = (where: SchemaValue) =>
+    (taggedNodes(where, "ColumnReference") as readonly { readonly column: string }[]).some(
+      (reference) => columns !== "full" && !(columns ?? []).includes(reference.column),
+    );
+  if (
+    covering.some(
+      ({ entry, state: held }) =>
+        publishes(held, action) && entry?.where !== undefined && used(entry.where),
+    )
+  ) {
+    return invalid(
+      "Column used in the publication WHERE expression is not part of the replica identity.",
+    );
+  }
+  if (
+    covering.some(
+      ({ entry, state: held }) =>
+        publishes(held, action) &&
+        entry?.columns !== undefined &&
+        // With `REPLICA IDENTITY FULL` any column list is refused: the old row is not in it.
+        (columns === "full" || (columns ?? []).some((column) => !entry.columns!.includes(column))),
+    )
+  ) {
+    return invalid("Column list used by the publication does not cover the replica identity.");
+  }
+  if (columns !== undefined) {
+    return undefined;
+  }
+  return {
+    code: "IncompatibleChange",
+    message:
+      action === "update"
+        ? `cannot update table ${JSON.stringify(identity.name)} because it does not have a replica identity and publishes updates. To enable updating the table, set REPLICA IDENTITY using ALTER TABLE.`
+        : `cannot delete from table ${JSON.stringify(identity.name)} because it does not have a replica identity and publishes deletes. To enable deleting from the table, set REPLICA IDENTITY using ALTER TABLE.`,
+  };
 };
 
 /** The model, or an error text, of the publications `items` as statements, in name order. */
