@@ -65,6 +65,17 @@ test("objects are dropped in reverse, after the view, index and column that name
   ]);
 });
 
+test("a dropped table goes before the text search objects its generated column, index and default name", () => {
+  const lines = generated(
+    `${base} CREATE TABLE docs (txt text, v tsvector GENERATED ALWAYS AS (to_tsvector('c', txt)) STORED, w regconfig DEFAULT 'c');
+  CREATE INDEX docs_i ON docs USING gin (to_tsvector('c', txt));`,
+    "",
+  );
+  const table = lines.findIndex((line) => /^DROP TABLE public\.docs;?$/.test(line));
+  assert.notEqual(table, -1);
+  assert.ok(table < lines.findIndex((line) => /DROP TEXT SEARCH/.test(line)));
+});
+
 test("a dictionary option is set, changed and removed with ALTER TEXT SEARCH DICTIONARY", () => {
   const dictionary = (options: string) =>
     `${template} CREATE TEXT SEARCH DICTIONARY d (TEMPLATE = t${options});`;

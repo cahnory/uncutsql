@@ -5395,8 +5395,6 @@ export const lowerMigration = (
     drop([...identityDrops, ...earlyColumnDrops]);
     // A conversion goes before its function and its schema.
     operations.push(...conversions.drops);
-    // A text search object goes after its dependents and before its functions.
-    operations.push(...textSearch.drops);
     // A foreign table goes before its server (ADR 0073 Decision 9.5: it holds no local data).
     const droppedForeign = dropped.filter((identity) =>
       isForeignTable(
@@ -5534,6 +5532,9 @@ export const lowerMigration = (
         });
       }
     }
+    // A text search object goes after the tables phase 7 drops, whose expressions may name it, and
+    // before its functions (phase 7c).
+    operations.push(...textSearch.drops);
     // Phase 7b: drop the removed sequences that no dropped table or column takes with it (P8).
     const explicitDrops = droppedSequences.filter((sequence) => {
       const owner = sequence.owner;
