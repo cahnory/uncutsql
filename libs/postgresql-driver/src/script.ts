@@ -320,6 +320,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isTextSearchStatement(tokens) ||
         // ADR 0073 Decision 8: `CREATE FOREIGN DATA WRAPPER | SERVER | USER MAPPING`.
         isForeignDataStatement(tokens) ||
+        // ADR 0073 Decision 9: `CREATE FOREIGN TABLE`.
+        isForeignTableStatement(tokens) ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -350,6 +352,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isOperatorStatement(tokens) ||
         isTextSearchStatement(tokens) ||
         isForeignDataStatement(tokens) ||
+        isForeignTableStatement(tokens) ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
         second === "cast" ||
         second === "transform" ||
@@ -394,7 +397,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 7: `ALTER TEXT SEARCH …`.
         isTextSearchStatement(tokens) ||
         // ADR 0073 Decision 8: `ALTER FOREIGN DATA WRAPPER | SERVER | USER MAPPING`.
-        isForeignDataStatement(tokens)
+        isForeignDataStatement(tokens) ||
+        // ADR 0073 Decision 9: `ALTER FOREIGN TABLE`.
+        isForeignTableStatement(tokens)
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":
@@ -483,7 +488,7 @@ const isOperatorStatement = (tokens: readonly Token[]): boolean => wordAt(tokens
 
 /**
  * Whether the statement is `CREATE`, `ALTER` or `DROP` of a foreign data wrapper, a server or a user
- * mapping (ADR 0073 Decision 8); foreign tables and `IMPORT FOREIGN SCHEMA` are not.
+ * mapping (ADR 0073 Decision 8).
  */
 const isForeignDataStatement = (tokens: readonly Token[]): boolean =>
   (wordAt(tokens, 1) === "foreign" &&
@@ -491,6 +496,13 @@ const isForeignDataStatement = (tokens: readonly Token[]): boolean =>
     wordAt(tokens, 3) === "wrapper") ||
   wordAt(tokens, 1) === "server" ||
   (wordAt(tokens, 1) === "user" && wordAt(tokens, 2) === "mapping");
+
+/**
+ * Whether the statement is `CREATE`, `ALTER` or `DROP FOREIGN TABLE` (ADR 0073 Decision 9);
+ * `IMPORT FOREIGN SCHEMA` is not allowed.
+ */
+const isForeignTableStatement = (tokens: readonly Token[]): boolean =>
+  wordAt(tokens, 1) === "foreign" && wordAt(tokens, 2) === "table";
 
 /**
  * Whether the statement is `CREATE`, `ALTER` or `DROP TEXT SEARCH` of a parser, template, dictionary

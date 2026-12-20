@@ -720,3 +720,17 @@ test("ALTER FOREIGN TABLE is read by the other tools of the package", () => {
   );
   assert.deepEqual(dependencies.needs, []);
 });
+
+// PostgreSQL 18.7 copies no column `OPTIONS` to a child (`attfdwoptions`, checked natively in the
+// driver's `tests/foreign-tables.native.test.ts`).
+test("an inheritance child does not take the OPTIONS of its parent's columns", () => {
+  const sql = `${server} CREATE FOREIGN TABLE ft (a int OPTIONS (o '1')) SERVER s;
+    CREATE FOREIGN TABLE g (b int) INHERITS (ft) SERVER s;`;
+  assert.deepEqual(columnOptions(sql, "a"), ["o=1"]);
+  const child = tableOf(sql, "g").columns.find((item) => item.name === "a")!;
+  assert.equal(
+    child.constraints.some((item) => item.kind === "FdwOptions"),
+    false,
+  );
+  assert.ok(child.constraints.some((item) => item.kind === "Inherited"));
+});

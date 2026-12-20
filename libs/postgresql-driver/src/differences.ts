@@ -189,6 +189,12 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     name: (row) => String(row["name"]),
     kind: (row) => (row["kind"] === "mapping" ? "user mapping" : `foreign data ${row["kind"]}`),
   },
+  foreignTables: {
+    ...columns("kind", "schema", "name", "sub"),
+    attributes: sameNames("detail"),
+    kind: (row) => (row["kind"] === "column" ? "foreign table column options" : "foreign table"),
+    name: (row) => `${row["schema"]}.${row["name"]}${row["sub"] === "" ? "" : `.${row["sub"]}`}`,
+  },
   textSearch: {
     ...columns("kind", "schema", "name"),
     attributes: sameNames("detail", "role"),

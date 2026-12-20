@@ -183,3 +183,24 @@ test("a dialect the graph does not compile for is refused", () => {
     "the graph compiles for postgresql and sqlite, not for 'mysql'",
   );
 });
+
+// ADR 0073 Decision 9.1: a foreign table is a table whose rows another system holds. Every
+// generator reads it as a table with the same columns.
+test("a foreign table gives the same graph schema and module as a table with its columns", () => {
+  const columns = `(id integer NOT NULL, name text, qty integer NOT NULL DEFAULT 0, note text COLLATE "C")`;
+  const plain = `CREATE TABLE items ${columns}; CREATE TABLE owners (id integer PRIMARY KEY, name text NOT NULL);`;
+  const foreign = `CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w;
+    CREATE FOREIGN TABLE items ${columns} SERVER s OPTIONS (schema_name 'remote', table_name 'things');
+    CREATE TABLE owners (id integer PRIMARY KEY, name text NOT NULL);`;
+  for (const typescript of [undefined, { runtime: "bigint" as const }]) {
+    const expected = derive("postgresql", plain, typescript);
+    const actual = derive("postgresql", foreign, typescript);
+    assert.deepEqual(actual.diagnostics, expected.diagnostics);
+    assert.deepEqual(actual.schema, expected.schema);
+    assert.deepEqual(actual.types, expected.types);
+    assert.equal(
+      Result.getOrThrow(renderGraphSchemaModule(actual)),
+      Result.getOrThrow(renderGraphSchemaModule(expected)),
+    );
+  }
+});

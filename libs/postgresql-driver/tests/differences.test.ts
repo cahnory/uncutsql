@@ -145,6 +145,13 @@ const foreignData: Row = {
   name: "s",
   role: null,
 };
+const foreignTable: Row = {
+  detail: "server=s options=table_name=t",
+  kind: "table",
+  name: "ft",
+  schema: "app",
+  sub: "",
+};
 const textSearch: Row = {
   detail: "pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
   kind: "template",
@@ -365,6 +372,15 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
+      line: "detail server=s2 options=table_name=t instead of server=s options=table_name=t",
+      row: { ...foreignTable, detail: "server=s2 options=table_name=t" },
+    },
+    entry: "foreignTables",
+    object: "foreign table app.ft",
+    row: foreignTable,
+  },
+  {
+    changed: {
       line: "detail pg_catalog.dsimple_lexize instead of pg_catalog.dsimple_init pg_catalog.dsimple_lexize",
       row: { ...textSearch, detail: "pg_catalog.dsimple_lexize" },
     },
@@ -536,6 +552,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "conversion s.cv",
       "operator s.+++(integer, integer)",
       "foreign data server s",
+      "foreign table app.ft",
       "text search template s.tp",
       "operator class s.c USING btree s.f",
       "cast from integer to bigint",

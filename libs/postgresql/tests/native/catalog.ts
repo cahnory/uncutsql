@@ -223,6 +223,20 @@ const queries = {
     WHERE NOT EXISTS (SELECT 1 FROM pg_depend d
       WHERE d.classid = 'pg_foreign_server'::regclass AND d.objid = s.oid AND d.deptype = 'e')
     ORDER BY 1`,
+  // Foreign tables (ADR 0073 Decision 9): the server and options of `pg_foreign_table`, and the
+  // `attfdwoptions` of the columns that have some, the options sorted.
+  foreignTables: `
+    SELECT n.nspname AS schema, c.relname AS name, s.srvname AS server,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(ft.ftoptions) o) AS options,
+      (SELECT array_agg(a.attname || ':' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C")
+          FROM unnest(a.attfdwoptions) o) ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attfdwoptions IS NOT NULL) AS "columnOptions"
+    FROM pg_foreign_table ft
+    JOIN pg_class c ON c.oid = ft.ftrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_foreign_server s ON s.oid = ft.ftserver
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `

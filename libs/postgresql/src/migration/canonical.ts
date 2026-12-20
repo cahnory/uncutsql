@@ -25,7 +25,7 @@ import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 import { accessMethodStatements } from "../model/access-method-statements.ts";
 import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
-import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
+import { collateKind, columnPropertyEntries, fdwOptionsKind } from "../model/constraints.ts";
 import { conversionStatements, orderConversions } from "../model/conversions.ts";
 import { castStatements, orderCasts } from "../model/declared-casts.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
@@ -814,6 +814,22 @@ export const identitySequence = (
 const commentOf = ({ comment }: { readonly comment?: string }) =>
   comment === undefined ? {} : { comment };
 
+/** The `OPTIONS` of a foreign table column by name: PostgreSQL keeps written order, which is not state. */
+const sortedFdwOptions = (item: Constraint): Constraint => {
+  const options = item.properties["options"];
+  return item.kind === fdwOptionsKind && Array.isArray(options)
+    ? {
+        ...item,
+        properties: {
+          ...item.properties,
+          options: (options as readonly { readonly name: string }[]).toSorted((left, right) =>
+            compareCodePoints(left.name, right.name),
+          ),
+        },
+      }
+    : item;
+};
+
 const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>) => {
   const constraints = column.constraints ?? [];
   const find = (kind: string) => constraints.find((item) => item.kind === kind);
@@ -826,7 +842,7 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
     ...(collation === undefined || collation === "default"
       ? []
       : [{ kind: collateKind, properties: { collation } }]),
-    ...columnPropertyEntries(constraints),
+    ...columnPropertyEntries(constraints).map(sortedFdwOptions),
     ...(notNull
       ? [
           {

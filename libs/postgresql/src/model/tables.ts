@@ -186,7 +186,7 @@ export const tableSyntax = (
     : tableDefinition(table, declared, serials, byKey);
 
 /** The `CREATE FOREIGN TABLE` statement of a foreign table model (ADR 0073 Decision 9.1). */
-const foreignTableSyntax = (
+export const foreignTableSyntax = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   serials: SerialColumns | undefined = undefined,

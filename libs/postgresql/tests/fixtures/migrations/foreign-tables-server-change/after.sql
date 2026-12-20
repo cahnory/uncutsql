@@ -1,0 +1,9 @@
+CREATE TABLE t (id integer);
+CREATE FOREIGN DATA WRAPPER w;
+CREATE SERVER s FOREIGN DATA WRAPPER w;
+CREATE SERVER s2 FOREIGN DATA WRAPPER w;
+CREATE FOREIGN TABLE moved (a integer OPTIONS (column_name 'x')) SERVER s2 OPTIONS (table_name 'r');
+CREATE FOREIGN TABLE kept (a integer) SERVER s;
+CREATE TABLE becomes_table (a integer);
+CREATE FOREIGN TABLE becomes_foreign (a integer) SERVER s;
+CREATE VIEW v AS SELECT a FROM moved;

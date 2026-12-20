@@ -67,6 +67,7 @@ import {
 } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { wrapperReference } from "../model/foreign-data.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
 import {
   calledFunctionKeys,
   calledOperatorKeys,
@@ -124,6 +125,7 @@ import {
 } from "../model/table-options.ts";
 import {
   columnSyntax,
+  foreignTableSyntax,
   indexPropertyStatements,
   tableAdditionConstraints,
   tableSyntax,
@@ -197,6 +199,11 @@ import type { RebuiltEnum } from "./enum-changes.ts";
 import { eventTriggerOperations } from "./event-triggers.ts";
 import { planMembers } from "./extension-members.ts";
 import { foreignDataOperations } from "./foreign-data.ts";
+import {
+  columnOptionChanges,
+  tableOptionChanges,
+  withRecreatedForeignTables,
+} from "./foreign-tables.ts";
 import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
@@ -1599,7 +1606,9 @@ export const lowerMigration = (
       inheritance?.before ?? originalModel,
       inheritance?.after ?? afterModel,
     );
-    const migration = { ...logical, procedures: typed.procedures };
+    // ADR 0073 Decision 2.5: a table that changes server, or between a table and a foreign table, is
+    // dropped and created.
+    const migration = { ...logical, procedures: withRecreatedForeignTables(typed.procedures) };
     const original = typed.before;
     const after = typed.after;
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
@@ -2686,7 +2695,9 @@ export const lowerMigration = (
           );
         } else if (
           // A migrated column has no loss or failure answer: the author carries the data (ADR 0047).
+          // A foreign table holds none (ADR 0073 Decision 9.5), and `USING` is refused on it.
           !answer?.migrate &&
+          !isForeignTable(afterTable) &&
           (((classification === "may_fail" || classification === "both") &&
             answer?.failure === undefined) ||
             ((classification === "may_lose" || classification === "both") &&
@@ -2719,14 +2730,15 @@ export const lowerMigration = (
             collation?.collation ?? (collationChanged && !typeChanged ? "default" : undefined);
           const identity = afterTable.identity;
           const typeChange =
-            guardedConversion &&
-            typeChangeAction(
-              guardedConversion,
-              [identity.catalog, identity.schema, identity.name, name]
-                .filter((part) => part !== undefined)
-                .join("."),
-              answer,
-            );
+            guardedConversion === undefined || isForeignTable(afterTable)
+              ? undefined
+              : typeChangeAction(
+                  guardedConversion,
+                  [identity.catalog, identity.schema, identity.name, name]
+                    .filter((part) => part !== undefined)
+                    .join("."),
+                  answer,
+                );
           let using: Expression | undefined;
           if (conversion === "using") {
             // `c::text::e`, or `c::text[]::e[]`: no cast leads to an enum from another type.
@@ -2796,6 +2808,7 @@ export const lowerMigration = (
           ...columnPropertyChanges(pair.renamed, pair.after, retypedColumn).map((action) =>
             on(newId, action),
           ),
+          ...columnOptionChanges(pair.renamed, pair.after).map((action) => on(newId, action)),
         );
         // Identity: added after SET NOT NULL, removed before DROP NOT NULL, or changed in place.
         const beforeIdentity = findKind(pair.renamed, "Identity");
@@ -3520,6 +3533,12 @@ export const lowerMigration = (
       }
       releasedProperties.push(...found.released.map((action) => on(oldId, action)));
       storageProperties.push(...found.storage.map((action) => on(newId, action)));
+      // The `OPTIONS` of a foreign table (ADR 0073 Decision 9.2); its server never changes here.
+      storageProperties.push(
+        ...tableOptionChanges(beforeTable.options, afterTable.options).map((action) =>
+          on(newId, action),
+        ),
+      );
       indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
       if (found.persistence !== undefined) {
         persistenceChanges.push({ persistence: found.persistence, table: newId });
@@ -3542,7 +3561,7 @@ export const lowerMigration = (
             on(newId, { _tag: "DropColumn", column: name }),
           );
         }
-        if (copied.has(name)) {
+        if (copied.has(name) || isForeignTable(afterTable)) {
           continue;
         }
         warnings.push({
@@ -4964,13 +4983,20 @@ export const lowerMigration = (
     const createTableOps: MigrationOperation[] = [];
     for (const table of createdTables) {
       const named = namedTable(table);
-      createTableOps.push({
-        _tag: "CreateTable",
-        definition: yield* tableSyntax(
-          phased ? { ...named, columns: named.columns.map(relaxedColumn), constraints: [] } : named,
-          declared,
-        ),
-      });
+      // A foreign table has no rows to fill: it is written whole, after its server.
+      createTableOps.push(
+        isForeignTable(table)
+          ? { _tag: "CreateForeignTable", definition: yield* foreignTableSyntax(named, declared) }
+          : {
+              _tag: "CreateTable",
+              definition: yield* tableSyntax(
+                phased
+                  ? { ...named, columns: named.columns.map(relaxedColumn), constraints: [] }
+                  : named,
+                declared,
+              ),
+            },
+      );
       // A constraint that is not valid follows its table: `CREATE TABLE` would make it valid.
       for (const constraint of phased ? [] : yield* tableAdditionConstraints(named)) {
         createTableOps.push({
@@ -5011,7 +5037,7 @@ export const lowerMigration = (
     const expandViews = new Set<string>();
     if (temporary !== undefined) {
       diagnostics.push(...temporary.diagnostics);
-      for (const table of createdTables) {
+      for (const table of createdTables.filter((item) => !isForeignTable(item))) {
         const identity = resolvedIdentity(table.identity);
         for (const column of namedTable(table).columns) {
           const notNull = findKind(column, "NotNull");
@@ -5215,16 +5241,31 @@ export const lowerMigration = (
 
     // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
     const beforeKeys = new Set(before.tables.map((table) => resolvedTableKey(table.identity)));
-    const guards = (migration.dropGuards ?? []).map((guard) => {
-      const key = resolvedTableKey(guard.table);
-      // A column guard of a renamed table may name it after the rename.
-      const procedure =
-        guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
-      return {
-        ...(guard.column === undefined ? {} : { column: guard.column }),
-        table: resolvedIdentity(procedure === undefined ? guard.table : procedure.before.identity),
-      };
-    });
+    // A foreign table holds no local data (ADR 0073 Decision 9.5): nothing to guard, and PostgreSQL
+    // cannot lock it.
+    const foreignBefore = new Set(
+      before.tables.filter(isForeignTable).map((table) => resolvedTableKey(table.identity)),
+    );
+    const guards = (migration.dropGuards ?? [])
+      .filter((guard) => {
+        const key = resolvedTableKey(guard.table);
+        const renamed = procedureByAfter.get(key);
+        return !foreignBefore.has(
+          renamed === undefined ? key : resolvedTableKey(renamed.before.identity),
+        );
+      })
+      .map((guard) => {
+        const key = resolvedTableKey(guard.table);
+        // A column guard of a renamed table may name it after the rename.
+        const procedure =
+          guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
+        return {
+          ...(guard.column === undefined ? {} : { column: guard.column }),
+          table: resolvedIdentity(
+            procedure === undefined ? guard.table : procedure.before.identity,
+          ),
+        };
+      });
     const locked = new Set<string>();
     for (const guard of guards) {
       const key = resolvedTableKey(guard.table);
@@ -5326,6 +5367,17 @@ export const lowerMigration = (
     operations.push(...conversions.drops);
     // A text search object goes after its dependents and before its functions.
     operations.push(...textSearch.drops);
+    // A foreign table goes before its server (ADR 0073 Decision 9.5: it holds no local data).
+    const droppedForeign = dropped.filter((identity) =>
+      isForeignTable(
+        before.tables.find(
+          (table) => resolvedTableKey(table.identity) === resolvedTableKey(identity),
+        ),
+      ),
+    );
+    if (droppedForeign.length) {
+      drop([{ _tag: "DropTables", foreign: true, tables: droppedForeign }]);
+    }
     // A user mapping goes before its server, a server before its wrapper, a wrapper before its functions.
     operations.push(...foreignData.drops);
     // A family or class goes after its dependents and before its operators and functions.
@@ -5441,9 +5493,10 @@ export const lowerMigration = (
       ),
     );
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
-    if (dropped.length) {
-      drop([{ _tag: "DropTables", tables: dropped }]);
-      for (const table of dropped) {
+    const droppedPlain = dropped.filter((identity) => !droppedForeign.includes(identity));
+    if (droppedPlain.length) {
+      drop([{ _tag: "DropTables", tables: droppedPlain }]);
+      for (const table of droppedPlain) {
         warnings.push({
           code: "TableDataLoss",
           message: `Dropping table ${label(table)} removes all its data.`,
@@ -6211,7 +6264,22 @@ export const lowerMigration = (
     const written = phased ? [...early, ...operations] : operations;
     const rowsMark = (phased ? early.length : 0) + beforeForeignKeys;
     const finished = members.finish(written, [early.length, rowsMark]);
-    const transaction = finished.operations;
+    // ADR 0073 Decision 9.2: the changes of a foreign table are `ALTER FOREIGN TABLE`. A table that
+    // the migration drops, or that is not foreign after it, keeps `ALTER TABLE`.
+    const foreignKeys = new Set(
+      [
+        ...after.tables.filter(isForeignTable),
+        ...before.tables.filter(
+          (table) => isForeignTable(table) && !droppedKeys.has(resolvedTableKey(table.identity)),
+        ),
+        ...renamedBefore.tables.filter(isForeignTable),
+      ].map((table) => resolvedTableKey(table.identity)),
+    );
+    const transaction = finished.operations.map((operation): MigrationOperation =>
+      operation._tag === "AlterTable" && foreignKeys.has(resolvedTableKey(operation.table))
+        ? { ...operation, foreign: true }
+        : operation,
+    );
     const unusable = yield* newValueDiagnostics(after, transaction, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);

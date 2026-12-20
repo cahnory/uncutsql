@@ -273,7 +273,13 @@ export const canonicalTableOptions = (
       kept[key] = [...(value as readonly string[])].toSorted();
       continue;
     }
-    kept[key] = value;
+    // The `OPTIONS` of a foreign table are kept by name: their written order is not state.
+    kept[key] =
+      key === foreignOptionsOption && Array.isArray(value)
+        ? (value as readonly { readonly name: string }[]).toSorted((left, right) =>
+            compareCodePoints(left.name, right.name),
+          )
+        : value;
   }
   return kept;
 };

@@ -71,14 +71,14 @@ const unitsQuery = (scope: readonly string[]): string => {
   const qualified = (name: string) => `n.nspname || '.' || ${name}`;
   return `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
-      CASE WHEN c.relkind IN ('r', 'p') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
+      CASE WHEN c.relkind IN ('r', 'p', 'f') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
         WHEN c.relkind = 'm' THEN 'materialized view' WHEN c.relkind = 'S' THEN 'sequence'
         ELSE 'index' END AS kind,
       ${qualified("c.relname")} AS name
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_index x ON x.indexrelid = c.oid
     LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
+    WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
       AND ${notHistory("n", "c")} AND (t.oid IS NULL OR ${notHistory("n", "t")})
       AND ${constraintIndexTable("c")} IS NULL AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
     UNION ALL

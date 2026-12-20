@@ -491,13 +491,14 @@ Foreign data is modelled too (ADR 0073 Decisions 2.1 and 8, PGC-06-4; `tests/for
 `pg_foreign_data_wrapper`, `pg_foreign_server` and `pg_user_mappings` rows that no extension owns are read into
 `foreignData` (the wrapper of `file_fdw` is the extension's, not the model's; owners are not state), the
 fingerprint has a `foreignData` entry (`laterEntries`) with the sorted options, and the script allowlist takes
-`CREATE`, `ALTER` and `DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`; `IMPORT FOREIGN SCHEMA` and foreign
-tables stay out. A mapping's role is `PUBLIC`, `CURRENT_USER` when it is the connected role (replay holds one
+`CREATE`, `ALTER` and `DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`; `IMPORT FOREIGN SCHEMA` stays out. A mapping's role is `PUBLIC`, `CURRENT_USER` when it is the connected role (replay holds one
 identity, so a mapping written for a named role that is the migration role reads back as `CURRENT_USER`, a known
 limit) or the name. `pg_user_mappings` hides `umoptions` from a role that is neither a superuser, the owner of the
 server, nor the mapping's own role with `USAGE`: such a mapping is refused (`Unsupported live schema object user
 mapping <role>.<server> whose options the connected role cannot read`) instead of read as having no options. The
 three catalogs are own units for `pg_depend` (`pg_user_mapping` through its view, which any role can read).
+
+Foreign tables are modelled too (ADR 0073 Decisions 2.1 and 9, PGC-07-4; `tests/foreign-tables.native.test.ts`): relkind `f` is read into `tables` with `postgresql:server` (`pg_foreign_table.ftserver`), `postgresql:options` (`ftoptions`) and a column entry `FdwOptions` (`attfdwoptions`), the options sorted by name as the canonical model has them (PostgreSQL keeps written order, which is not state). A foreign table may be a partition or an inheritance child; the columns, `CHECK`, `NOT NULL` and triggers are read as for a table, and a child does not take the `OPTIONS` of its parent's columns (PostgreSQL does not copy them). The fingerprint has a `foreignTables` entry (`laterEntries`): one `table` row per foreign table with its server and sorted options, one `column` row per column with options. The script allowlist takes `CREATE`, `ALTER` and `DROP FOREIGN TABLE`, not `IMPORT FOREIGN SCHEMA`. A foreign table holds no rows to compare, so `compact` and the data baseline leave it out (they read relkind `r`).
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
@@ -815,7 +816,7 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - `Inherited` column entry: `count` is `attinhcount`, `local: true` when `attislocal`; none when `attinhcount` is 0.
 - `inherited` / `local` on `CHECK` constraints and `NotNull` entries: `coninhcount` and `conislocal`. A `NOT NULL` taken from a parent whose name is not `<table>_<column>_not_null` carries that `name`, as replay's does.
 - Tables come parents first (name order otherwise), as a script creates them; `sameModel` in the write-back compares order.
-- Still refused: any inheritance link to a relation that is not a table or an index (foreign tables), as before. Partitions are read since PGT-08-9 (see "Partitions").
+- Still refused: any inheritance link to a relation that is not a table, a foreign table or an index. Partitions are read since PGT-08-9 (see "Partitions"), foreign tables since PGC-07-4 (see "Foreign data").
 
 Rows: `readData` and the `INSERT` writer read `FROM ONLY`, so a parent never reads its children's rows. Native tests: `tests/inheritance.native.test.ts` (inspect equals replay for multiple and multi-level inheritance, merged columns, inherited `CHECK` and `NOT NULL`, after `INHERIT` and `NO INHERIT`; partitions refused; `ONLY` row counts).
 
@@ -829,7 +830,7 @@ Layout: `extract` writes each table that inherits in its own part, after its par
 - **Marks.** Columns, `CHECK`, `NOT NULL`, and now `PRIMARY KEY`, `UNIQUE` and foreign key constraints carry `inherited` / `local` from `attinhcount`, `coninhcount` and `conislocal`. A clone keeps the name PostgreSQL gave it; the canonical model of the replay derives the same name. A foreign key per referenced partition is a foreign key of the referencing table.
 - **Indexes.** Relkind `I` is an index; `pg_get_indexdef` writes `ON ONLY` for it. An index attached to another holds `postgresql:attachedTo` `{ name, schema }`. The completeness of a partitioned index is derived, so it is never read.
 - **Triggers.** A clone (`tgparentid`) has `inherited: true` in its `definition`. A trigger state other than enabled (`tgenabled` `D`, `R`, `A`) is refused on a clone as on any trigger, and the states of internal foreign-key triggers are not read (as for any table).
-- **Still refused:** unlogged and temporary partitioned tables and partitions, foreign tables, a bound or key the reader cannot parse (`partition bound`, `partition key`), a key `EXCLUDE` (as everywhere), an operator class that is not built in.
+- **Still refused:** unlogged and temporary partitioned tables and partitions, a bound or key the reader cannot parse (`partition bound`, `partition key`), a key `EXCLUDE` (as everywhere), an operator class that is not built in.
 - **Rows** are read `FROM ONLY` as before: a partitioned table has none, each partition its own.
 - **Fingerprint.** `catalogFingerprint` does not read bounds, keys or `pg_inherits`; a change of bound or parent made by hand is not drift (known limit, as for inheritance). `pg_get_indexdef` is read, so `ON ONLY` changes are.
 - **Omissions.** `extract` omits a table whose parent is omitted: the dependency between a child (partition or inheritance child) and its parent, and between an attached index and its parent index, is read from `pg_inherits` (`src/omissions.ts`).

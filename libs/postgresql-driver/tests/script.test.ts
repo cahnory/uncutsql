@@ -215,6 +215,10 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (u '1')",
     "ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (SET u '2')",
     "DROP USER MAPPING FOR PUBLIC SERVER s",
+    // ADR 0073 Decision 9: foreign tables (`IMPORT FOREIGN SCHEMA` is refused, below).
+    "CREATE FOREIGN TABLE app.ft (a integer OPTIONS (column_name 'b')) SERVER s OPTIONS (table_name 't')",
+    "ALTER FOREIGN TABLE app.ft OPTIONS (SET table_name 'u')",
+    "DROP FOREIGN TABLE app.ft",
     // ADR 0073 Decision 6.4: transforms, created, replaced and dropped.
     "CREATE TRANSFORM FOR integer LANGUAGE plpgsql (FROM SQL WITH FUNCTION app.f(internal))",
     "CREATE OR REPLACE TRANSFORM FOR integer LANGUAGE plpgsql (TO SQL WITH FUNCTION app.g(internal))",
@@ -409,6 +413,7 @@ test("the allowlist refuses every other statement", () => {
     "CREATE OR REPLACE POLICY p ON app.account USING (true)",
     "CREATE OR REPLACE SEQUENCE app.s",
     "CREATE DATABASE other",
+    "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
     "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",

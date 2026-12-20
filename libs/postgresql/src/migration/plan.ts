@@ -13,6 +13,7 @@ import type {
 import type {
   AlterTableAlterConstraint,
   AlterTableAttachPartition,
+  AlterTableColumnFdwOptions,
   AlterTableColumnOptions,
   AlterTableConstraintInheritance,
   AlterTableDetachPartition,
@@ -22,6 +23,7 @@ import type {
   AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetCompression,
+  AlterTableSetOptions,
   AlterTableSetRule,
   AlterTableSetStatistics,
   AlterTableSetStorage,
@@ -42,6 +44,7 @@ import type {
 } from "../codecs/create-collation.ts";
 import type { AlterDomain, CreateDomain } from "../codecs/create-domain.ts";
 import type { AlterExtensionMember, CreateExtension } from "../codecs/create-extension.ts";
+import type { CreateForeignTable } from "../codecs/create-foreign-table.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
@@ -217,13 +220,22 @@ export type MigrationOperation =
   | { readonly _tag: "DropDomain"; readonly domain: TableIdentity }
   | { readonly _tag: "AlterDomain"; readonly statement: AlterDomain }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
-  | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
+  /** `CREATE FOREIGN TABLE` (ADR 0073 Decision 9.1), after its server. */
+  | { readonly _tag: "CreateForeignTable"; readonly definition: CreateForeignTable }
+  /** `foreign`: `DROP FOREIGN TABLE`, which PostgreSQL requires for a foreign table. */
+  | {
+      readonly _tag: "DropTables";
+      readonly foreign?: true;
+      readonly tables: readonly TableIdentity[];
+    }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
   /** `ALTER TABLE … SET SCHEMA`, which moves the owned sequences along. */
   | { readonly _tag: "SetTableSchema"; readonly schema: string; readonly table: TableIdentity }
   | {
       readonly _tag: "AlterTable";
       readonly action: AlterTableAction;
+      /** `ALTER FOREIGN TABLE` (ADR 0073 Decision 9.2). */
+      readonly foreign?: true;
       readonly table: TableIdentity;
     }
   | { readonly _tag: "CreateIndex"; readonly definition: NamedCreateIndex }
@@ -459,6 +471,9 @@ export type AlterTableAction =
   /** A table or column property (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
   | AlterTableColumnPropertyAction
   | AlterTablePropertyAction
+  /** Table and column `OPTIONS` of a foreign table (ADR 0073 Decision 9.2). */
+  | AlterTableSetOptions
+  | AlterTableColumnFdwOptions
   | AlterTableConstraintPropertyAction
   /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
   | AlterTableInherit

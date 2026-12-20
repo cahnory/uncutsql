@@ -275,6 +275,29 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_foreign_server s ON s.oid = m.srvid
     WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
     ORDER BY 1, 2`,
+  // ADR 0073 Decision 9: the server and options of a foreign table (`pg_foreign_table`) and the
+  // options of its columns (`attfdwoptions`), the options sorted. `sub` is the column, empty for the table.
+  foreignTables: `
+    SELECT 'table' AS kind, n.nspname AS schema, c.relname AS name, '' AS sub,
+      concat_ws(' ', 'server=' || s.srvname,
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(ft.ftoptions) o)
+      ) AS detail
+    FROM pg_foreign_table ft
+    JOIN pg_class c ON c.oid = ft.ftrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_foreign_server s ON s.oid = ft.ftserver
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    UNION ALL
+    SELECT 'column', n.nspname, c.relname, a.attname,
+      'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(a.attfdwoptions) o)
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'f' AND a.attnum > 0 AND NOT a.attisdropped AND a.attfdwoptions IS NOT NULL
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    ORDER BY 1, 2, 3, 4`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
   functions: `

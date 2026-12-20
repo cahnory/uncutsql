@@ -381,6 +381,8 @@ const queries = (scope: readonly string[]) => ({
       a.attstattarget AS statistics,
       NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
         ORDER BY o COLLATE "C"), '{}') AS "columnOptions",
+      -- ADR 0073 Decision 9.1: the OPTIONS of a foreign table column, in written order.
+      a.attfdwoptions AS "fdwOptions",
       ${description("pg_class", "c.oid", "a.attnum")} AS comment
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
@@ -402,7 +404,7 @@ const queries = (scope: readonly string[]) => ({
         AND dep.refobjsubid = a.attnum AND dep.deptype = 'i'
       LIMIT 1
     ) s ON true
-    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p')
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'f')
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
@@ -833,6 +835,10 @@ const queries = (scope: readonly string[]) => ({
       CASE WHEN c.relkind = 'm' THEN (SELECT toast.reloptions FROM pg_class toast
         WHERE toast.oid = c.reltoastrelid) END AS "toastOptions",
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
+      -- ADR 0073 Decision 9.1: the server and the options of a foreign table, in written order.
+      (SELECT s.srvname FROM pg_foreign_table ft JOIN pg_foreign_server s ON s.oid = ft.ftserver
+        WHERE ft.ftrelid = c.oid) AS "foreignServer",
+      (SELECT ft.ftoptions FROM pg_foreign_table ft WHERE ft.ftrelid = c.oid) AS "foreignOptions",
       -- ADR 0057 Decision 5.10: the composite type of a typed table.
       (SELECT json_build_object('schema', tn.nspname, 'name', tt.typname)
         FROM pg_type tt JOIN pg_namespace tn ON tn.oid = tt.typnamespace
@@ -876,10 +882,10 @@ const queries = (scope: readonly string[]) => ({
             LEFT JOIN pg_opclass oc ON oc.oid = p.partclass[k.i - 1]
             LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace))
         FROM pg_partitioned_table p WHERE p.partrelid = c.oid) AS "partitionKey",
-      -- An inheritance link to a relation that is not a table or an index (a foreign table).
+      -- An inheritance link to a relation that is not a table, a foreign table or an index.
       EXISTS (SELECT 1 FROM pg_inherits h
         JOIN pg_class o ON o.oid = CASE WHEN h.inhrelid = c.oid THEN h.inhparent ELSE h.inhrelid END
-        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind NOT IN ('r', 'p', 'i', 'I'))
+        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind NOT IN ('r', 'p', 'f', 'i', 'I'))
         AS "inheritsOther",
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
       ${description("pg_class", "c.oid")} AS comment
@@ -1218,7 +1224,7 @@ const notNullQuery = (scope: readonly string[]): string => `
   JOIN pg_class c ON c.oid = con.conrelid
   JOIN pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1]
-  WHERE con.contype = 'n' AND c.relkind IN ('r', 'p') AND ${managedNamespace("n", scope)}
+  WHERE con.contype = 'n' AND c.relkind IN ('r', 'p', 'f') AND ${managedNamespace("n", scope)}
     AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
   ORDER BY 1, 2, 3`;
 
@@ -1612,6 +1618,16 @@ const rowType = (row: Row): DataType | undefined =>
     row["compositeType"],
   );
 
+/** The `name=value` entries of `attfdwoptions` or `ftoptions` as `{ name, value }`, by name as the canonical model has them. */
+const optionList = (entries: readonly unknown[]): SchemaValue[] =>
+  entries
+    .map((entry) => {
+      const text = String(entry);
+      const at = text.indexOf("=");
+      return { name: text.slice(0, at), value: text.slice(at + 1) };
+    })
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
+
 const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
   Effect.gen(function* () {
     const name = text(row["name"]);
@@ -1640,6 +1656,12 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
     }
     if (Array.isArray(row["columnOptions"])) {
       constraints.push({ kind: "Options", properties: { options: row["columnOptions"] } });
+    }
+    if (Array.isArray(row["fdwOptions"])) {
+      constraints.push({
+        kind: "FdwOptions",
+        properties: { options: optionList(row["fdwOptions"]) },
+      });
     }
     if (typeof row["inheritCount"] === "number" && row["inheritCount"] > 0) {
       constraints.push({
@@ -2232,7 +2254,6 @@ const partitionOfModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> =>
 // Unsupported objects.
 
 const relationKinds: Readonly<Record<string, string>> = {
-  f: "foreign table",
   t: "TOAST table",
 };
 
@@ -2581,7 +2602,7 @@ const refuseUnsupported = (
         continue;
       }
       yield* attempt(collection, row, () => {
-        if (!["r", "p", "v", "m", "i", "I", "S", "c"].includes(kind)) {
+        if (!["r", "p", "f", "v", "m", "i", "I", "S", "c"].includes(kind)) {
           return Effect.fail(
             unsupported(
               relationKinds[kind] ?? `relation of kind ${kind}`,
@@ -2666,7 +2687,7 @@ const checkTrigger = (row: Row): Effect.Effect<void, RefusalError> => {
   if (state !== undefined) {
     return Effect.fail(unsupported(state, ...label));
   }
-  if (!["p", "r", "v"].includes(text(row["tableKind"]))) {
+  if (!["f", "p", "r", "v"].includes(text(row["tableKind"]))) {
     return Effect.fail(
       unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label),
     );
@@ -3399,7 +3420,7 @@ const buildModel = (
     const relations = rows.relations.toSorted(byIdentity);
     // ADR 0056 Decision 5.11: the key of a partitioned table and the link of a partition.
     const partitioning = new Map<string, Record<string, SchemaValue>>();
-    for (const row of relations.filter((item) => item["kind"] === "p" || item["kind"] === "r")) {
+    for (const row of relations.filter((item) => ["f", "p", "r"].includes(text(item["kind"])))) {
       const options: Record<string, SchemaValue> = {};
       if (row["kind"] === "p") {
         const key = yield* attempt(collection, row, () => partitionKeyModel(row));
@@ -3416,7 +3437,7 @@ const buildModel = (
       partitioning.set(tableKey(row, "name"), options);
     }
     const named = relations
-      .filter((row) => (row["kind"] === "r" || row["kind"] === "p") && !isOmitted(collection, row))
+      .filter((row) => ["f", "p", "r"].includes(text(row["kind"])) && !isOmitted(collection, row))
       .map((row): DatabaseTable => {
         const key = tableKey(row, "name");
         const name = text(row["name"]);
@@ -3450,6 +3471,14 @@ const buildModel = (
               : {
                   "postgresql:ofType": qualifiedEntry(row["ofType"]) as unknown as SchemaValue,
                 }),
+            ...(typeof row["foreignServer"] === "string"
+              ? {
+                  "postgresql:server": { name: row["foreignServer"] },
+                  ...(Array.isArray(row["foreignOptions"]) && row["foreignOptions"].length > 0
+                    ? { "postgresql:options": optionList(row["foreignOptions"]) }
+                    : {}),
+                }
+              : {}),
           },
         };
         return unitOf(collection, row, "table", table, row["schema"], name);
