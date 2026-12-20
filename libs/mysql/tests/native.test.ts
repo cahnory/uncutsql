@@ -38,6 +38,12 @@ import { nonReservedKeywords, reservedKeywords } from "../src/tokens.ts";
 import { catalogSnapshot, defaultDatabase } from "./native/catalog.ts";
 import type { CatalogSnapshot } from "./native/catalog.ts";
 import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./native/download.ts";
+import {
+  externalKeyCases,
+  externalKeySetupRefusals,
+  otherDatabase,
+  readExternalCatalog,
+} from "./native/externals.ts";
 import { registerFoundationProbes } from "./native/foundations.ts";
 import {
   caseModel,
@@ -1305,6 +1311,392 @@ native(
           await assert.rejects(client.query(child), Error, child);
         }
       }
+    });
+  },
+);
+
+// MYF-03 (ADR 0065 Decision 10.4): raw native facts for external-table keys and catalog checks.
+native(
+  "MYF-03 externals: InnoDB target eligibility matches exact ordered full-column unique keys",
+  async () => {
+    await server.withDatabase(async (client) => {
+      const [settings] = await client.query<RowDataPacket[]>(
+        "SELECT CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictForeignKeys",
+      );
+      assert.equal(settings[0]?.["restrictForeignKeys"], "1");
+      for (const item of externalKeyCases) {
+        await client.query(item.setup);
+        for (const child of item.children) {
+          if (child.errno === undefined) {
+            await client.query(child.sql);
+            await client.query("DROP TABLE c_case");
+          } else {
+            await assert.rejects(
+              client.query(child.sql),
+              { errno: child.errno },
+              `${item.name}: ${child.sql}`,
+            );
+          }
+        }
+      }
+      for (const refusal of externalKeySetupRefusals) {
+        await assert.rejects(client.query(refusal.sql), { errno: refusal.errno }, refusal.sql);
+      }
+    });
+  },
+);
+
+native(
+  "MYF-03 externals: INFORMATION_SCHEMA preserves table kinds and ordered key parts",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const item of externalKeyCases) {
+        await client.query(item.setup);
+      }
+      const catalog = await readExternalCatalog(client);
+      const statistics = (table: string) =>
+        catalog.statistics.filter((row) => row["tbl"] === table);
+
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_myisam"),
+        {
+          db: "<default>",
+          engine: "MyISAM",
+          name: "p_myisam",
+          options: "",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_view"),
+        { db: "<default>", engine: null, name: "p_view", options: null, type: "VIEW" },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_cross"),
+        {
+          db: otherDatabase,
+          engine: "InnoDB",
+          name: "p_cross",
+          options: "",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tables.find((row) => row["name"] === "p_partitioned"),
+        {
+          db: "<default>",
+          engine: "InnoDB",
+          name: "p_partitioned",
+          options: "partitioned",
+          type: "BASE TABLE",
+        },
+      );
+      assert.deepEqual(
+        catalog.columns.filter((row) => row["tbl"] === "p_prefix"),
+        [
+          {
+            charset: "utf8mb4",
+            collation: "utf8mb4_0900_ai_ci",
+            db: "<default>",
+            name: "a",
+            nullable: "NO",
+            position: 1,
+            tbl: "p_prefix",
+            type: "varchar(20)",
+          },
+        ],
+      );
+      assert.deepEqual(
+        catalog.columns
+          .filter((row) => row["tbl"] === "p_primary")
+          .map((row) => [
+            row["db"],
+            row["position"],
+            row["name"],
+            row["type"],
+            row["nullable"],
+            row["charset"],
+            row["collation"],
+          ]),
+        [
+          ["<default>", 1, "a", "int", "NO", null, null],
+          ["<default>", 2, "b", "int", "NO", null, null],
+        ],
+      );
+      assert.deepEqual(
+        catalog.columns
+          .filter((row) => row["tbl"] === "p_cross")
+          .map((row) => [row["db"], row["position"], row["name"], row["type"]]),
+        [
+          [otherDatabase, 1, "a", "int"],
+          [otherDatabase, 2, "b", "int"],
+        ],
+      );
+
+      assert.deepEqual(statistics("p_primary"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "PRIMARY",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_primary",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "PRIMARY",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_primary",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_composite"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+        {
+          col: "c",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "u_abc",
+          nonUnique: 0,
+          position: 3,
+          subPart: null,
+          tbl: "p_composite",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_cross"), [
+        {
+          col: "a",
+          collation: "A",
+          db: otherDatabase,
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_cross",
+          visible: "YES",
+        },
+        {
+          col: "b",
+          collation: "A",
+          db: otherDatabase,
+          expression: null,
+          indexType: "BTREE",
+          name: "u_ab",
+          nonUnique: 0,
+          position: 2,
+          subPart: null,
+          tbl: "p_cross",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(
+        statistics("p_ordered").map((row) => [row["name"], row["position"], row["col"]]),
+        [
+          ["u_ba", 1, "b"],
+          ["u_ba", 2, "a"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_desc").map((row) => [row["name"], row["position"], row["collation"]]),
+        [
+          ["u_a", 1, "D"],
+          ["u_ab", 1, "D"],
+          ["u_ab", 2, "D"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_functional").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["expression"],
+        ]),
+        [["u_func", 1, null, "(`a` + 1)"]],
+      );
+      assert.deepEqual(
+        statistics("p_mixed").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["expression"],
+        ]),
+        [
+          ["u_mixed", 1, "a", null],
+          ["u_mixed", 2, null, "(`b` + 1)"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_invisible").map((row) => [
+          row["name"],
+          row["position"],
+          row["col"],
+          row["visible"],
+        ]),
+        [
+          ["PRIMARY", 1, "id", "YES"],
+          ["u_a", 1, "a", "NO"],
+        ],
+      );
+      assert.deepEqual(
+        statistics("p_prefix").map((row) => [row["col"], row["subPart"]]),
+        [["a", 5]],
+      );
+      assert.deepEqual(
+        statistics("p_nonunique").map((row) => [row["col"], row["nonUnique"]]),
+        [["a", 1]],
+      );
+      assert.deepEqual(statistics("p_constraint"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "uq_a",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_constraint",
+          visible: "YES",
+        },
+      ]);
+      assert.deepEqual(statistics("p_standalone"), [
+        {
+          col: "a",
+          collation: "A",
+          db: "<default>",
+          expression: null,
+          indexType: "BTREE",
+          name: "uq_a",
+          nonUnique: 0,
+          position: 1,
+          subPart: null,
+          tbl: "p_standalone",
+          visible: "YES",
+        },
+      ]);
+      assert.equal(statistics("p_view").length, 0);
+      assert.equal(
+        catalog.tableConstraints.some((row) => row["tbl"] === "p_nonunique"),
+        false,
+      );
+
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_primary" && row["name"] === "PRIMARY",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "PRIMARY",
+          tbl: "p_primary",
+          type: "PRIMARY KEY",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_constraint" && row["name"] === "uq_a",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "uq_a",
+          tbl: "p_constraint",
+          type: "UNIQUE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints.find(
+          (row) => row["tbl"] === "p_standalone" && row["name"] === "uq_a",
+        ),
+        {
+          db: "<default>",
+          enforced: "YES",
+          name: "uq_a",
+          tbl: "p_standalone",
+          type: "UNIQUE",
+        },
+      );
+      assert.deepEqual(
+        catalog.tableConstraints
+          .filter((row) => row["tbl"] === "p_functional" || row["tbl"] === "p_mixed")
+          .map((row) => [row["tbl"], row["name"], row["type"], row["enforced"]]),
+        [
+          ["p_functional", "u_func", "UNIQUE", "YES"],
+          ["p_mixed", "u_mixed", "UNIQUE", "YES"],
+        ],
+      );
+      assert.equal(
+        catalog.tableConstraints.some((row) => row["tbl"] === "p_view"),
+        false,
+      );
     });
   },
 );

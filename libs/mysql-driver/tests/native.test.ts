@@ -121,11 +121,14 @@ native(
       "SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES')",
       () =>
         withConnection(async (connection) => {
-          const [before] = await connection.query("SELECT @@SESSION.sql_mode AS mode");
+          const [before] = await connection.query(
+            "SELECT @@SESSION.sql_mode AS mode, CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictFk",
+          );
           assert.match(String(before?.["mode"]), /ANSI_QUOTES/);
+          assert.equal(before?.["restrictFk"], "1");
           await Effect.runPromise(setUpSession(connection));
           const [row] = await connection.query(
-            String.raw`SELECT @@SESSION.sql_mode AS mode, @@SESSION.lock_wait_timeout AS lockWait, @@SESSION.foreign_key_checks AS fk, @@SESSION.collation_connection AS coll, 'a\'b' AS esc, CHARSET('x') AS cs`,
+            String.raw`SELECT @@SESSION.sql_mode AS mode, @@SESSION.lock_wait_timeout AS lockWait, @@SESSION.foreign_key_checks AS fk, @@SESSION.collation_connection AS coll, CAST(@@SESSION.restrict_fk_on_non_standard_key AS CHAR) AS restrictFk, 'a\'b' AS esc, CHARSET('x') AS cs`,
           );
           assert.deepEqual(
             { ...row },
@@ -136,6 +139,7 @@ native(
               fk: 1,
               lockWait: 5,
               mode: sessionSqlMode,
+              restrictFk: "1",
             },
           );
         }),
