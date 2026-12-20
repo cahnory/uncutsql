@@ -257,6 +257,7 @@ import type {
   MigrationWarning,
 } from "./plan.ts";
 import { policyOperations } from "./policies.ts";
+import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
 import { statisticsOperations } from "./statistics.ts";
@@ -4504,6 +4505,24 @@ export const lowerMigration = (
       retypedColumns: retyped,
     });
 
+    // Publications (ADR 0073 Decision 2.5): dropped with the policies, written after the tables.
+    const publications = publicationOperations({
+      after: after.publications ?? [],
+      afterTables: after.tables,
+      before: before.publications ?? [],
+      beforeTables: before.tables,
+      columnRenames,
+      columnsRemoved: removedColumns,
+      droppedTables: droppedKeys,
+      rewrittenColumns: new Map(
+        [...retyped, ...readded].map(([key, names]) => [
+          key,
+          new Set([...names, ...(retyped.get(key) ?? []), ...(readded.get(key) ?? [])]),
+        ]),
+      ),
+      tableRenames,
+    });
+
     // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
     const eventTriggers = eventTriggerOperations({
       blocked: new Set(
@@ -5311,6 +5330,8 @@ export const lowerMigration = (
     drop(rules.drops);
     drop(policies.drops);
     drop(statistics.drops);
+    drop(publications.detaches);
+    drop(publications.drops);
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
@@ -6168,6 +6189,8 @@ export const lowerMigration = (
     operations.push(...policies.writes);
     // Phase 12a, continued: statistics, once their table, columns and functions are final.
     operations.push(...statistics.writes);
+    // Phase 12a, continued: publications, once their tables and columns are final.
+    operations.push(...publications.writes);
     // Phase 12a, continued: event triggers last of the structure, with their state and owner.
     operations.push(...eventTriggers.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
@@ -6198,6 +6221,7 @@ export const lowerMigration = (
             ...rules.writes,
             ...policies.writes,
             ...statistics.writes,
+            ...publications.writes,
             ...eventTriggers.writes,
             ...[...languages.writes.values()].flat(),
             ...[...transforms.writes.values()].map(({ operation }) => operation),

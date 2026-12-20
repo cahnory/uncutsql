@@ -552,6 +552,37 @@ export const replicaWriteRefusal = (
   };
 };
 
+/**
+ * `member` as a statement object. With `only`, descendants are members of their own: the written
+ * table stands for itself.
+ */
+export const memberObject = (member: PublicationMember, only: boolean): PublicationObject => ({
+  _tag: "PublicationTable",
+  ...(member.columns === undefined ? {} : { columns: member.columns }),
+  schema: member.identity.schema!,
+  table: member.identity.name,
+  ...(only ? { only: true as const } : {}),
+  ...(member.where === undefined ? {} : { where: member.where as unknown as Expression }),
+});
+
+/** `TABLES IN SCHEMA schema` as a statement object. */
+export const schemaObject = (schema: string): PublicationObject => ({
+  _tag: "PublicationSchema",
+  schema,
+});
+
+/** The parameters of `state` that are not PostgreSQL's defaults, all of them when `all`. */
+export const publicationParameters = (
+  state: PublicationState,
+  all: boolean,
+): PublicationParameters => ({
+  ...(all || state.generatedColumns === "stored"
+    ? { generatedColumns: state.generatedColumns }
+    : {}),
+  ...(all || state.publish.length !== allActions.length ? { publish: state.publish } : {}),
+  ...(all || state.viaRoot ? { viaRoot: state.viaRoot } : {}),
+});
+
 /** The model, or an error text, of the publications `items` as statements, in name order. */
 export const publicationStatements = (
   items: readonly DatabasePublication[],
@@ -564,24 +595,12 @@ export const publicationStatements = (
       return { error: `Publication ${item.name} has a definition PostgreSQL does not represent` };
     }
     const objects: PublicationObject[] = [
-      ...state.members.toSorted(memberOrder).map((member): PublicationObject => ({
-        _tag: "PublicationTable",
-        ...(member.columns === undefined ? {} : { columns: member.columns }),
-        schema: member.identity.schema!,
-        table: member.identity.name,
-        // Descendants are members of their own: the written table stands for itself.
-        ...(hasDescendants(member.identity) ? { only: true as const } : {}),
-        ...(member.where === undefined ? {} : { where: member.where as unknown as Expression }),
-      })),
-      ...state.schemas
-        .toSorted(compareCodePoints)
-        .map((schema): PublicationObject => ({ _tag: "PublicationSchema", schema })),
+      ...state.members
+        .toSorted(memberOrder)
+        .map((member) => memberObject(member, hasDescendants(member.identity))),
+      ...state.schemas.toSorted(compareCodePoints).map(schemaObject),
     ];
-    const parameters: PublicationParameters = {
-      ...(state.generatedColumns === "stored" ? { generatedColumns: "stored" as const } : {}),
-      ...(state.publish.length === allActions.length ? {} : { publish: state.publish }),
-      ...(state.viaRoot ? { viaRoot: true } : {}),
-    };
+    const parameters = publicationParameters(state, false);
     statements.push({
       _tag: "CreatePublication",
       ...(state.allTables ? { allTables: true as const } : {}),

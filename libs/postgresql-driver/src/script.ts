@@ -250,6 +250,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "index",
   "policy",
   "procedure",
+  "publication",
   "routine",
   "rule",
   "schema",
@@ -322,6 +323,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isForeignDataStatement(tokens) ||
         // ADR 0073 Decision 9: `CREATE FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
+        // ADR 0073 Decision 11: `CREATE PUBLICATION`.
+        second === "publication" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -353,6 +356,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isTextSearchStatement(tokens) ||
         isForeignDataStatement(tokens) ||
         isForeignTableStatement(tokens) ||
+        // ADR 0073 Decision 11: `DROP PUBLICATION`.
+        second === "publication" ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
         second === "cast" ||
         second === "transform" ||
@@ -399,7 +404,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 8: `ALTER FOREIGN DATA WRAPPER | SERVER | USER MAPPING`.
         isForeignDataStatement(tokens) ||
         // ADR 0073 Decision 9: `ALTER FOREIGN TABLE`.
-        isForeignTableStatement(tokens)
+        isForeignTableStatement(tokens) ||
+        // ADR 0073 Decision 11: `ALTER PUBLICATION`, every form.
+        second === "publication"
       );
     // ADR 0061 Decision 5.5: `REFRESH MATERIALIZED VIEW [CONCURRENTLY]` runs in the transaction.
     case "refresh":

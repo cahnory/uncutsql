@@ -1,0 +1,10 @@
+CREATE SCHEMA app;
+CREATE TABLE app.u (id integer PRIMARY KEY);
+CREATE TABLE t (id integer PRIMARY KEY, name text, active boolean);
+CREATE TABLE w (id integer PRIMARY KEY, label text);
+CREATE TABLE x (id integer PRIMARY KEY);
+CREATE PUBLICATION p1 FOR TABLE t (id, name), w WHERE (id > 0) WITH (publish = 'insert');
+CREATE PUBLICATION p2 FOR TABLES IN SCHEMA app;
+CREATE PUBLICATION p3 FOR TABLE x;
+CREATE PUBLICATION p4 FOR ALL TABLES;
+CREATE PUBLICATION p5 FOR TABLE x WITH (publish_via_partition_root = true);

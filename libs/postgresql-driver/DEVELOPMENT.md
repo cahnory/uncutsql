@@ -487,6 +487,14 @@ numeric option replays as a number and reads back as a string, a known limit), t
 SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (ADR 0073 Decisions 2.1 and 7, PGC-05-6;
 `tests/text-search.native.test.ts`). The four catalogs are own units for `pg_depend` (omissions).
 
+Publications are modelled too (ADR 0073 Decisions 2.1 and 11, PGC-08-6; `tests/publications.native.test.ts`): the
+`pg_publication` rows with their `pg_publication_rel` members (column list sorted, row filter as presence, as for an
+index predicate) and `pg_publication_namespace` schemas are read into `publications` (owners are not state), the
+fingerprint has a `publications` entry (`laterEntries`) with the actions, parameters, members, filters, schemas and
+owner, the script allowlist takes `CREATE`, `ALTER` and `DROP PUBLICATION` and `COMMENT ON PUBLICATION`, and
+`extract` reads the row filters back from `pg_get_expr` (`definitions.publications`). `pg_publication` is an own
+unit for `pg_depend`. Subscriptions are not read yet.
+
 Foreign data is modelled too (ADR 0073 Decisions 2.1 and 8, PGC-06-4; `tests/foreign-data.native.test.ts`): the
 `pg_foreign_data_wrapper`, `pg_foreign_server` and `pg_user_mappings` rows that no extension owns are read into
 `foreignData` (the wrapper of `file_fdw` is the extension's, not the model's; owners are not state), the

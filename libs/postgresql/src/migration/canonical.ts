@@ -10,6 +10,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
@@ -1137,6 +1138,36 @@ const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
  * expression reduced to its presence (`null`): the catalog deparses them in its own spelling, as
  * it does a check constraint (ADR 0061 Decision 14.2).
  */
+/**
+ * A publication without its owner, with each row filter reduced to its presence and each column
+ * list sorted: the catalog deparses the filters in its own spelling, as it does a check constraint,
+ * and keeps a column list as a set (ADR 0073 Decision 2.1).
+ */
+const canonicalPublication = (item: DatabasePublication): DatabasePublication => {
+  const { [ownerOption]: _owner, ...definition } = item.definition;
+  const tables = definition["postgresql:tables"];
+  return {
+    ...item,
+    definition: {
+      ...definition,
+      ...(Array.isArray(tables)
+        ? {
+            "postgresql:tables": tables.map((member) => {
+              const { columns, where, ...rest } = member as Record<string, SchemaValue>;
+              return {
+                ...rest,
+                ...(Array.isArray(columns)
+                  ? { columns: (columns as readonly string[]).toSorted(compareCodePoints) }
+                  : {}),
+                ...(where === undefined ? {} : { where: true }),
+              };
+            }),
+          }
+        : {}),
+    },
+  };
+};
+
 const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
   const { expressions, [ownerOption]: _owner, ...definition } = item.definition;
   return {
@@ -1312,7 +1343,7 @@ export const canonicalDatabaseSchema = (
       return yield* refuse(publicationWritten.error);
     }
     const publications = (model.publications ?? [])
-      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .map(canonicalPublication)
       .toSorted(byPublication);
     if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
       return yield* refuse("Database model contains malformed subscriptions");

@@ -495,6 +495,34 @@ const queries = {
     FROM pg_policies
     WHERE ${userSchema("schemaname")}
     ORDER BY 1, 2, 3`,
+  // Publications (ADR 0073 Decisions 2.1 and 11): the parameters, the owner when it is not the
+  // connected role, and the comment; then the members with their column list and row filter, and the
+  // schemas.
+  publications: `
+    SELECT p.pubname AS name, p.puballtables AS all_tables, p.pubinsert AS insert,
+      p.pubupdate AS update, p.pubdelete AS delete, p.pubtruncate AS truncate,
+      p.pubviaroot AS via_root, p.pubgencols::text AS generated_columns,
+      NULLIF(pg_get_userbyid(p.pubowner), current_user) AS owner,
+      obj_description(p.oid, 'pg_publication') AS comment
+    FROM pg_publication p
+    ORDER BY 1`,
+  publicationSchemas: `
+    SELECT p.pubname AS publication, n.nspname AS schema
+    FROM pg_publication_namespace pn
+    JOIN pg_publication p ON p.oid = pn.pnpubid
+    JOIN pg_namespace n ON n.oid = pn.pnnspid
+    ORDER BY 1, 2`,
+  publicationTables: `
+    SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS name,
+      (SELECT array_agg(a.attname ORDER BY a.attname COLLATE "C")
+        FROM unnest(r.prattrs) k JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k)
+        AS columns,
+      pg_get_expr(r.prqual, r.prrelid) AS filter
+    FROM pg_publication_rel r
+    JOIN pg_publication p ON p.oid = r.prpubid
+    JOIN pg_class c ON c.oid = r.prrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    ORDER BY 1, 2, 3`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence

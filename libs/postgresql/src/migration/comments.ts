@@ -330,6 +330,9 @@ const commentSlots = (phase: CommentPhase) => {
           );
         }
         break;
+      case "CreatePublication":
+        created.add(slot("publication", operation.definition.name));
+        break;
       case "CreateCast":
         created.add(
           slot(

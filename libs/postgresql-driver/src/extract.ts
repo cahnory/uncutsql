@@ -127,6 +127,12 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS name, pg_get_partkeydef(c.oid) AS text
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind = 'p' AND ${managed}`,
+    publications: `SELECT ${unitAddress("pg_publication", "p.oid")} AS unit, n.nspname AS schema,
+        c.relname AS "table", p.pubname AS name, pg_get_expr(r.prqual, r.prrelid) AS text
+      FROM pg_publication_rel r
+      JOIN pg_publication p ON p.oid = r.prpubid
+      ${relation("r.prrelid")}
+      WHERE r.prqual IS NOT NULL AND ${managed}`,
     statistics: `SELECT ${unitAddress("pg_statistic_ext", "s.oid")} AS unit, n.nspname AS schema,
         s.stxname AS name, pg_get_statisticsobjdef(s.oid) AS text
       FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace
@@ -177,6 +183,7 @@ const readDefinitions = (
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
       partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
+      publications: yield* read<Items<"publications">>("publications"),
       statistics: yield* read<Items<"statistics">>("statistics"),
       triggers: yield* read<Items<"triggers">>("triggers"),
       views: yield* read<Items<"views">>("views"),
@@ -231,6 +238,7 @@ const entriesOf = (
   add("conversion", model.conversions, identified, qualified);
   add("operator", model.operators, operatorKey, operatorLabel);
   add("foreign data", model.foreignData, foreignDataKey, foreignDataLabel);
+  add("publication", model.publications, named, named);
   add(
     "text search",
     model.textSearch,

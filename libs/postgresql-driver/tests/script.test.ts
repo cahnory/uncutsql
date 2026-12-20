@@ -215,6 +215,14 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
     "CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS (u '1')",
     "ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (SET u '2')",
     "DROP USER MAPPING FOR PUBLIC SERVER s",
+    // ADR 0073 Decision 11: publications, every form.
+    "CREATE PUBLICATION p FOR TABLE public.t (a) WHERE (a > 1), TABLES IN SCHEMA app WITH (publish = 'insert')",
+    "ALTER PUBLICATION p ADD TABLE public.u",
+    "ALTER PUBLICATION p SET (publish_via_partition_root = true)",
+    "ALTER PUBLICATION p OWNER TO CURRENT_USER",
+    "ALTER PUBLICATION p RENAME TO q",
+    "DROP PUBLICATION q",
+    "COMMENT ON PUBLICATION p IS 'text'",
     // ADR 0073 Decision 9: foreign tables (`IMPORT FOREIGN SCHEMA` is refused, below).
     "CREATE FOREIGN TABLE app.ft (a integer OPTIONS (column_name 'b')) SERVER s OPTIONS (table_name 't')",
     "ALTER FOREIGN TABLE app.ft OPTIONS (SET table_name 'u')",

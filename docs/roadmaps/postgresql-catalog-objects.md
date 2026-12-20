@@ -233,7 +233,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Harness, as ADR 0073 open question 3 settles: `openTransaction` on every item whose setup leaves a transaction block open (the 24 subscription items and the items of other sections the native check lists, Decision 12.6 as amended), and the PostgreSQL native check of the field in `src/postgresql-native.ts`. As open question 2 settles: setups for the two refreshing `ALTER SUBSCRIPTION` forms.
       Done: the PostgreSQL native check of `openTransaction` covers the whole catalog, 67 items carry the field (24 subscription, 43 in Transactions, Cursors, LOCK and others), `skipNative` setups run alone, and the two refreshing `ALTER SUBSCRIPTION` items have setups.
 - [ ] Driver: refuses before running the forms of Decision 12.5, naming the statement; the other subscription and publication forms join the allowlist.
+      Publication part done (PGC-08-6): the allowlist takes `CREATE`, `ALTER` and `DROP PUBLICATION`; inspect, fingerprint and `extract` read publications. See `libs/postgresql-driver/DEVELOPMENT.md`.
 - [ ] `diff` and `generate`: publications after their tables; subscriptions with `connect = false` and the `SubscriptionNotConnected` warning (Decision 12.4). Migration fixtures applied natively, rolled back or with `slot_name = NONE`.
+      Publication part done (PGC-08-6): publications are created after their tables, dropped before them, changed in place, and written again after a recreated table; fixtures `publications-create | alter | drop | recreate` run natively up and down. See `libs/postgresql/DEVELOPMENT.md`, "Publications".
 
 **Acceptance:** the coverage report shows `PUBLICATION` and `SUBSCRIPTION` covered, and modelled except their `OWNER TO` forms (roles). A driver test per refused form; a native test of the replica identity refusal.
 **Depends on:** PGC-02

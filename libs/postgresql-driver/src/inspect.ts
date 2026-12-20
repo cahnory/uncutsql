@@ -28,6 +28,7 @@ import type {
   DatabaseOperator,
   DatabaseOperatorClass,
   DatabaseOperatorFamily,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
@@ -770,6 +771,30 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
+  // ADR 0073 Decisions 2.1 and 11: a publication, its parameters, the members of `pg_publication_rel`
+  // (column list by name, row filter as the catalog deparses it) and the schemas of
+  // `pg_publication_namespace`.
+  publications: `
+    SELECT ${unitAddress("pg_publication", "p.oid")} AS unit, p.pubname AS name,
+      p.puballtables AS "allTables", p.pubinsert AS "insert", p.pubupdate AS "update",
+      p.pubdelete AS "delete", p.pubtruncate AS "truncate", p.pubviaroot AS "viaRoot",
+      p.pubgencols::text AS "generatedColumns",
+      (SELECT json_agg(json_build_object('schema', n.nspname, 'name', c.relname,
+          'columns', (SELECT json_agg(a.attname ORDER BY k.at)
+            FROM unnest(r.prattrs) WITH ORDINALITY k(attnum, at)
+            JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k.attnum),
+          'where', pg_get_expr(r.prqual, r.prrelid)))
+        FROM pg_publication_rel r
+        JOIN pg_class c ON c.oid = r.prrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE r.prpubid = p.oid) AS tables,
+      (SELECT json_agg(n.nspname)
+        FROM pg_publication_namespace pn
+        JOIN pg_namespace n ON n.oid = pn.pnnspid
+        WHERE pn.pnpubid = p.oid) AS schemas,
+      ${description("pg_publication", "p.oid")} AS comment
+    FROM pg_publication p
+    ORDER BY p.pubname COLLATE "C"`,
   // ADR 0057 Decision 5.10: a range type, with the options that differ from the defaults. The
   // constructor functions are named only where they do not carry the type's name.
   ranges: `
@@ -2812,6 +2837,62 @@ const userMappingModel = (row: Row): DatabaseForeignData => ({
   server: text(row["server"]),
 });
 
+/**
+ * The model of a live publication (ADR 0073 Decisions 2.1 and 11), in the shape of
+ * `canonicalDatabaseSchema`: the owner is not state, a row filter is presence only and a column
+ * list is sorted.
+ */
+const publicationModel = (row: Row): DatabasePublication => {
+  const name = text(row["name"]);
+  const members: {
+    readonly columns?: readonly string[];
+    readonly name: string;
+    readonly schema: string;
+    readonly where?: true;
+  }[] = [];
+  for (const member of (row["tables"] ?? []) as readonly {
+    readonly columns: readonly string[] | null;
+    readonly name: string;
+    readonly schema: string;
+    readonly where: string | null;
+  }[]) {
+    members.push({
+      // A row filter is presence only, as an index predicate is: `extract` reads its text.
+      ...(member.columns === null
+        ? {}
+        : { columns: [...member.columns].toSorted(compareCodePoints) }),
+      name: member.name,
+      schema: member.schema,
+      ...(member.where === null ? {} : { where: true }),
+    });
+  }
+  const publish = (["insert", "update", "delete", "truncate"] as const).filter(
+    (action) => row[action] === true,
+  );
+  const schemas = ((row["schemas"] ?? []) as readonly string[]).toSorted(compareCodePoints);
+  return {
+    ...commentOf(row),
+    definition: {
+      ...(row["allTables"] === true ? { "postgresql:allTables": true } : {}),
+      ...(row["generatedColumns"] === "s" ? { "postgresql:generatedColumns": "stored" } : {}),
+      ...(publish.length === 4 ? {} : { "postgresql:publish": publish }),
+      ...(schemas.length === 0 ? {} : { "postgresql:schemas": schemas }),
+      ...(members.length === 0
+        ? {}
+        : {
+            "postgresql:tables": members.toSorted((left, right) =>
+              compareCodePoints(
+                identityKey({ name: left.name, schema: left.schema }),
+                identityKey({ name: right.name, schema: right.schema }),
+              ),
+            ),
+          }),
+      ...(row["viaRoot"] === true ? { "postgresql:viaRoot": true } : {}),
+    },
+    name,
+  };
+};
+
 /** The model of a live user access method (ADR 0073 Decision 2.1): its kind and handler function. */
 const accessMethodModel = (row: Row): DatabaseAccessMethod => {
   const { name, schema } = row["handler"] as { name: string; schema: string };
@@ -3621,6 +3702,9 @@ const buildModel = (
         );
       }
     }
+    const publications = rows.publications
+      .filter((row) => !isOmitted(collection, row))
+      .map((row) => unitOf(collection, row, "publication", publicationModel(row), row["name"]));
     const operators = rows.operators
       .filter((row) => !isOmitted(collection, row))
       .flatMap((row) => {
@@ -3806,6 +3890,7 @@ const buildModel = (
       ...(operators.length ? { operators } : {}),
       ...(textSearch.length ? { textSearch } : {}),
       ...(foreignData.length ? { foreignData } : {}),
+      ...(publications.length ? { publications } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),

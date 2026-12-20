@@ -89,6 +89,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     namespaces,
     operatorFamilies,
     operators,
+    publications,
     sequences,
     statistics,
     tables,
@@ -130,6 +131,7 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("operators", operators),
     ...optional("textSearch", textSearch),
     ...optional("foreignData", foreignData),
+    ...optional("publications", publications),
     ...optional(
       "operatorFamilies",
       kept(operatorFamilies ?? []).map((family) => {
@@ -194,6 +196,7 @@ export const unitAddresses = (): string => {
     own("pg_ts_template"),
     own("pg_ts_dict"),
     own("pg_ts_config"),
+    own("pg_publication"),
     own("pg_foreign_data_wrapper"),
     own("pg_foreign_server"),
     // `pg_user_mapping` itself is readable by superusers only; its view lists every mapping.

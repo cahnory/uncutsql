@@ -97,6 +97,12 @@ import type {
   OperatorSignature,
 } from "../codecs/operator.ts";
 import type { AlterPolicyChange, CreatePolicy } from "../codecs/policy.ts";
+import type {
+  AlterPublicationObjects,
+  AlterPublicationOwner,
+  AlterPublicationParameters,
+  CreatePublication,
+} from "../codecs/publication.ts";
 import type { CreateRule } from "../codecs/rule.ts";
 import type {
   AlterStatisticsOwner,
@@ -330,6 +336,18 @@ export type MigrationOperation =
       readonly role: string;
       readonly server: string;
     }
+  /** `CREATE PUBLICATION`, after its tables and the columns it lists (ADR 0073 Decision 2.5). */
+  | { readonly _tag: "CreatePublication"; readonly definition: CreatePublication }
+  /** `ALTER PUBLICATION … ADD | DROP | SET`, `SET (…)` or `OWNER TO`, in place. */
+  | {
+      readonly _tag: "AlterPublication";
+      readonly statement:
+        | AlterPublicationObjects
+        | AlterPublicationOwner
+        | AlterPublicationParameters;
+    }
+  /** Never `IF EXISTS` or `CASCADE`; before the tables it names. */
+  | { readonly _tag: "DropPublication"; readonly name: string }
   /** `CREATE OPERATOR`, after the functions and types it names (ADR 0073 Decision 2.5). */
   | { readonly _tag: "CreateOperator"; readonly definition: CreateOperator }
   /** `ALTER OPERATOR … SET (…)` or `… OWNER TO`, as PostgreSQL changes an operator in place. */

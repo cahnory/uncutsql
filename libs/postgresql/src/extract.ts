@@ -12,6 +12,7 @@ import type {
   DatabaseDomain,
   DatabaseFunction,
   DatabaseIndex,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseStatistics,
   DatabaseTable,
@@ -111,6 +112,11 @@ export interface ExtractDefinitions {
   readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_partkeydef` of each partitioned table, such as `RANGE (a, (b + 1))`; `name` is the table. */
   readonly partitionKeys?: readonly (DeparsedDefinition & RelationName)[];
+  /**
+   * `pg_get_expr(prqual, prrelid)` of each published table with a row filter; `name` is the
+   * publication.
+   */
+  readonly publications?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_statisticsobjdef` of each statistics object, a whole statement; `name` is the object. */
   readonly statistics?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
@@ -270,6 +276,9 @@ export const restoreDefinitions = (
     const functionBodyTexts = byName(definitions.functionBodies, (item) => item.key);
     const statisticsTexts = byName(definitions.statistics, (item) =>
       relationKey(item.schema, item.name),
+    );
+    const publicationTexts = byName(definitions.publications, (item) =>
+      memberKey(item.schema, item.table, item.name),
     );
     const triggerTexts = byName(definitions.triggers, (item) =>
       memberKey(item.schema, item.table, item.name),
@@ -642,6 +651,37 @@ export const restoreDefinitions = (
           : { ...trigger, definition: { ...properties, when: value(statement.when) } };
       });
 
+    /** The publication with its row filters, which the model holds as presence only, or `undefined` once refused. */
+    const restorePublication = (
+      item: DatabasePublication,
+    ): Effect.Effect<DatabasePublication | undefined> =>
+      Effect.gen(function* () {
+        const tables = (item.definition as Properties)["postgresql:tables"];
+        if (!Array.isArray(tables)) {
+          return item;
+        }
+        const restored: SchemaValue[] = [];
+        for (const member of tables as readonly Properties[]) {
+          if (member["where"] === undefined) {
+            restored.push(member as SchemaValue);
+            continue;
+          }
+          const schemaName = String(member["schema"]);
+          const table = String(member["name"]);
+          const expression = yield* read(
+            "publication row filter",
+            [item.name, schemaName, table],
+            publicationTexts.get(memberKey(schemaName, table, item.name)),
+            defaultExpression,
+          );
+          if (expression === undefined) {
+            return undefined;
+          }
+          restored.push({ ...member, where: value(expression) } as SchemaValue);
+        }
+        return { ...item, definition: { ...item.definition, "postgresql:tables": restored } };
+      });
+
     /** The statistics with the expressions the model holds as presence only, or `undefined` once refused. */
     const restoreStatistics = (
       item: DatabaseStatistics,
@@ -759,10 +799,14 @@ export const restoreDefinitions = (
     const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
     const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
     const statistics = present(yield* Effect.forEach(model.statistics ?? [], restoreStatistics));
+    const publications = present(
+      yield* Effect.forEach(model.publications ?? [], restorePublication),
+    );
     const {
       collations: _collations,
       domains: _domains,
       functions: _functions,
+      publications: _publications,
       statistics: _statistics,
       triggers: _triggers,
       views: _views,
@@ -774,6 +818,7 @@ export const restoreDefinitions = (
         ...(collations.length ? { collations } : {}),
         ...(domains.length ? { domains } : {}),
         ...(functions.length ? { functions } : {}),
+        ...(publications.length ? { publications } : {}),
         ...(statistics.length ? { statistics } : {}),
         tables,
         ...(views.length ? { views } : {}),
@@ -1539,6 +1584,9 @@ const assignment = (
             return category("2-types");
           case "EVENT TRIGGER":
             return eventTriggers.get(target.name) ?? category("5-functions");
+          // A publication follows its tables, as its statements do.
+          case "PUBLICATION":
+            return category("9-late-functions");
           case "STATISTICS":
             return statisticsTables.get(key(target.name, target.schema)) ?? category("0-schemas");
           case "TABLE":

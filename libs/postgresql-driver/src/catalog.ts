@@ -446,6 +446,31 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = o.oprnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
     ORDER BY 1, 2, 3, 4`,
+  // ADR 0073 Decisions 2.1 and 11: the publications, with their actions, parameters, members (column
+  // lists by name, row filters as the catalog deparses them) and schemas, as one detail.
+  publications: `
+    SELECT p.pubname AS name,
+      concat_ws(' ',
+        CASE WHEN p.puballtables THEN 'all' END,
+        'publish=' || concat_ws(',', CASE WHEN p.pubinsert THEN 'insert' END,
+          CASE WHEN p.pubupdate THEN 'update' END, CASE WHEN p.pubdelete THEN 'delete' END,
+          CASE WHEN p.pubtruncate THEN 'truncate' END),
+        CASE WHEN p.pubviaroot THEN 'viaroot' END,
+        'generated=' || p.pubgencols::text,
+        'tables=' || (SELECT string_agg(n.nspname || '.' || c.relname
+            || COALESCE('(' || (SELECT string_agg(a.attname, ',' ORDER BY a.attname COLLATE "C")
+              FROM unnest(r.prattrs) k JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k) || ')', '')
+            || COALESCE(' WHERE ' || pg_get_expr(r.prqual, r.prrelid), ''),
+            ';' ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C")
+          FROM pg_publication_rel r JOIN pg_class c ON c.oid = r.prrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace WHERE r.prpubid = p.oid),
+        'schemas=' || (SELECT string_agg(n.nspname, ',' ORDER BY n.nspname COLLATE "C")
+          FROM pg_publication_namespace pn JOIN pg_namespace n ON n.oid = pn.pnnspid
+          WHERE pn.pnpubid = p.oid)
+      ) AS detail,
+      NULLIF(pg_get_userbyid(p.pubowner), current_user) AS role
+    FROM pg_publication p
+    ORDER BY p.pubname COLLATE "C"`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,

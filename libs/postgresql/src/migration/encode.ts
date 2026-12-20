@@ -494,6 +494,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
                 _tag: "DropForeignDataWrapper",
                 names: [operation.name],
               });
+      case "CreatePublication":
+        return yield* grammar.createPublication.encode(operation.definition);
+      case "AlterPublication":
+        return yield* grammar.alterPublication.encode(operation.statement);
+      case "DropPublication":
+        return yield* grammar.dropPublication.encode({
+          _tag: "DropPublication",
+          names: [operation.name],
+        });
       case "CreateTextSearch":
         return yield* grammar.createTextSearch.encode(operation.definition);
       case "AlterTextSearch":

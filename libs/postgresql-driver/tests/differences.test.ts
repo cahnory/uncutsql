@@ -145,6 +145,11 @@ const foreignData: Row = {
   name: "s",
   role: null,
 };
+const publication: Row = {
+  detail: "publish=insert tables=s.t",
+  name: "p",
+  role: null,
+};
 const foreignTable: Row = {
   detail: "server=s options=table_name=t",
   kind: "table",
@@ -372,6 +377,15 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
+      line: "detail publish=insert tables=s.u instead of publish=insert tables=s.t",
+      row: { ...publication, detail: "publish=insert tables=s.u" },
+    },
+    entry: "publications",
+    object: "publication p",
+    row: publication,
+  },
+  {
+    changed: {
       line: "detail server=s2 options=table_name=t instead of server=s options=table_name=t",
       row: { ...foreignTable, detail: "server=s2 options=table_name=t" },
     },
@@ -553,6 +567,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "operator s.+++(integer, integer)",
       "foreign data server s",
       "foreign table app.ft",
+      "publication p",
       "text search template s.tp",
       "operator class s.c USING btree s.f",
       "cast from integer to bigint",
