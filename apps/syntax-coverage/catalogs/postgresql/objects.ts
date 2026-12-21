@@ -2839,7 +2839,18 @@ const mappingRole = roles("cov_obj_um");
 
 const foreignDataWrappers: Section = {
   items: [
-    item("CREATE FOREIGN DATA WRAPPER", fdw, ["CREATE FOREIGN DATA WRAPPER obj_fdw"]),
+    item("CREATE FOREIGN DATA WRAPPER", fdw, ["CREATE FOREIGN DATA WRAPPER obj_fdw"], {
+      rejects: [
+        "CREATE FOREIGN DATA WRAPPER select",
+        "CREATE FOREIGN DATA WRAPPER",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw HANDLER",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt 'a') HANDLER file_fdw_handler",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt)",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw OPTIONS (ADD obj_opt 'a')",
+        "CREATE FOREIGN DATA WRAPPER obj_fdw VALIDATOR",
+      ],
+    }),
     item(
       "CREATE FOREIGN DATA WRAPPER … HANDLER handler_function | NO HANDLER",
       fdw,
@@ -2907,7 +2918,18 @@ const foreignDataWrappers: Section = {
       "ALTER FOREIGN DATA WRAPPER … RENAME TO",
       altFdw,
       ["ALTER FOREIGN DATA WRAPPER obj_fdw RENAME TO obj_fdw2"],
-      { setup: fdwExisting },
+      {
+        rejects: [
+          "ALTER FOREIGN DATA WRAPPER obj_fdw",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw RENAME TO",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt2 'b') HANDLER file_fdw_handler",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OPTIONS (DROP obj_opt 'a')",
+          "ALTER FOREIGN DATA WRAPPER obj_fdw OWNER TO",
+          "ALTER FOREIGN DATA WRAPPER select RENAME TO obj_fdw2",
+        ],
+        setup: fdwExisting,
+      },
     ),
     item(
       "DROP FOREIGN DATA WRAPPER",
@@ -2919,7 +2941,14 @@ const foreignDataWrappers: Section = {
         "DROP FOREIGN DATA WRAPPER obj_fdw CASCADE",
         "DROP FOREIGN DATA WRAPPER obj_fdw RESTRICT",
       ],
-      { setup: join(fdwExisting, "CREATE FOREIGN DATA WRAPPER obj_fdw2") },
+      {
+        rejects: [
+          "DROP FOREIGN DATA WRAPPER",
+          "DROP FOREIGN DATA WRAPPER obj_fdw CASCADE RESTRICT",
+          "DROP FOREIGN DATA WRAPPER IF obj_fdw",
+        ],
+        setup: join(fdwExisting, "CREATE FOREIGN DATA WRAPPER obj_fdw2"),
+      },
     ),
     item(
       "CREATE SERVER",
@@ -2928,7 +2957,20 @@ const foreignDataWrappers: Section = {
         "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw",
         "CREATE SERVER IF NOT EXISTS obj_srv FOREIGN DATA WRAPPER obj_fdw",
       ],
-      { setup: "CREATE FOREIGN DATA WRAPPER obj_fdw" },
+      {
+        rejects: [
+          "CREATE SERVER obj_srv",
+          "CREATE SERVER select FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv OPTIONS (obj_opt 'a') FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw TYPE 'obj'",
+          "CREATE SERVER obj_srv VERSION '1.0' TYPE 'obj' FOREIGN DATA WRAPPER obj_fdw",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw OPTIONS (obj_opt 'a') VERSION '1.0'",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw OPTIONS ()",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER",
+          "CREATE SERVER obj_srv FOREIGN DATA WRAPPER obj_fdw VERSION",
+        ],
+        setup: "CREATE FOREIGN DATA WRAPPER obj_fdw",
+      },
     ),
     item(
       "CREATE SERVER … TYPE 'server_type' VERSION 'server_version'",
@@ -2965,6 +3007,15 @@ const foreignDataWrappers: Section = {
       { cleanup: superOwner.cleanup, setup: join(srvExisting, superOwner.setup) },
     ),
     item("ALTER SERVER … RENAME TO", altSrv, ["ALTER SERVER obj_srv RENAME TO obj_srv2"], {
+      rejects: [
+        "ALTER SERVER obj_srv",
+        "ALTER SERVER obj_srv RENAME TO",
+        "ALTER SERVER obj_srv OPTIONS (SET obj_opt 'c') VERSION '2.0'",
+        "ALTER SERVER obj_srv TYPE 'obj'",
+        "ALTER SERVER obj_srv OPTIONS ()",
+        "ALTER SERVER obj_srv OWNER TO",
+        "ALTER SERVER select VERSION '2.0'",
+      ],
       setup: srvExisting,
     }),
     item(
@@ -2977,7 +3028,10 @@ const foreignDataWrappers: Section = {
         "DROP SERVER obj_srv CASCADE",
         "DROP SERVER obj_srv RESTRICT",
       ],
-      { setup: join(srvExisting, "CREATE SERVER obj_srv2 FOREIGN DATA WRAPPER obj_fdw") },
+      {
+        rejects: ["DROP SERVER", "DROP SERVER obj_srv CASCADE RESTRICT"],
+        setup: join(srvExisting, "CREATE SERVER obj_srv2 FOREIGN DATA WRAPPER obj_fdw"),
+      },
     ),
     item(
       "CREATE USER MAPPING FOR { user_name | USER | CURRENT_ROLE | CURRENT_USER | PUBLIC } SERVER",
@@ -2989,7 +3043,20 @@ const foreignDataWrappers: Section = {
         "CREATE USER MAPPING FOR CURRENT_USER SERVER obj_srv",
         "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv",
       ],
-      { cleanup: mappingRole.cleanup, setup: join(srvExisting, mappingRole.setup) },
+      {
+        cleanup: mappingRole.cleanup,
+        rejects: [
+          "CREATE USER MAPPING FOR PUBLIC",
+          "CREATE USER MAPPING FOR SERVER obj_srv",
+          "CREATE USER MAPPING SERVER obj_srv",
+          "CREATE USER MAPPING FOR select SERVER obj_srv",
+          "CREATE USER MAPPING FOR PUBLIC OPTIONS (obj_user 'u') SERVER obj_srv",
+          "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS ()",
+          "CREATE USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS (obj_user)",
+          "CREATE USER MAPPING IF EXISTS FOR PUBLIC SERVER obj_srv",
+        ],
+        setup: join(srvExisting, mappingRole.setup),
+      },
     ),
     item(
       "CREATE USER MAPPING IF NOT EXISTS … OPTIONS ( option 'value' [, ...] )",
@@ -3013,6 +3080,15 @@ const foreignDataWrappers: Section = {
       ],
       {
         cleanup: mappingRole.cleanup,
+        rejects: [
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv",
+          "ALTER USER MAPPING FOR PUBLIC OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING FOR SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS ()",
+          "ALTER USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS (DROP obj_opt 'a')",
+          "ALTER USER MAPPING IF EXISTS FOR PUBLIC SERVER obj_srv OPTIONS (SET obj_opt 'b')",
+        ],
         setup: join(
           srvExisting,
           mappingRole.setup,
@@ -3035,6 +3111,14 @@ const foreignDataWrappers: Section = {
       ],
       {
         cleanup: mappingRole.cleanup,
+        rejects: [
+          "DROP USER MAPPING FOR PUBLIC",
+          "DROP USER MAPPING FOR SERVER obj_srv",
+          "DROP USER MAPPING SERVER obj_srv",
+          "DROP USER MAPPING FOR PUBLIC SERVER obj_srv CASCADE",
+          "DROP USER MAPPING FOR select SERVER obj_srv",
+          "DROP USER MAPPING IF EXISTS FOR PUBLIC",
+        ],
         setup: join(
           srvExisting,
           mappingRole.setup,
@@ -3069,7 +3153,28 @@ const foreignTables: Section = {
         "CREATE FOREIGN TABLE public.obj_ft (a int, b text) SERVER obj_srv",
         "CREATE FOREIGN TABLE obj_ft () SERVER obj_srv",
       ],
-      { setup: fdwServer },
+      {
+        rejects: [
+          "CREATE FOREIGN TABLE obj_ft (a int)",
+          "CREATE FOREIGN TABLE obj_ft () OPTIONS (obj_opt 'a')",
+          "CREATE FOREIGN TABLE obj_ft (a int) OPTIONS (obj_opt 'a') SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) PARTITION BY RANGE (a) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv PARTITION BY RANGE (a)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv INHERITS (obj_parent)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv WITH (fillfactor = 10)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv TABLESPACE pg_default",
+          "CREATE FOREIGN TABLE select (a int) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER select",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER",
+          "CREATE UNLOGGED FOREIGN TABLE obj_ft (a int) SERVER obj_srv",
+          "CREATE TEMPORARY FOREIGN TABLE obj_ft (a int) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int,) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft PARTITION OF obj_parent SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft PARTITION OF obj_parent DEFAULT",
+          "CREATE FOREIGN TABLE obj_ft (a int) PARTITION OF obj_parent DEFAULT SERVER obj_srv",
+        ],
+        setup: fdwServer,
+      },
     ),
     item(
       "CREATE FOREIGN TABLE IF NOT EXISTS",
@@ -3166,7 +3271,18 @@ const foreignTables: Section = {
         "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a')",
         "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a', obj_opt2 'b')",
       ],
-      { setup: fdwServer },
+      {
+        rejects: [
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS ()",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt)",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (SET obj_opt 'a')",
+          "CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv OPTIONS (obj_opt 'a',)",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS ()) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS (obj_column)) SERVER obj_srv",
+          "CREATE FOREIGN TABLE obj_ft (a int OPTIONS (ADD obj_column 'x')) SERVER obj_srv",
+        ],
+        setup: fdwServer,
+      },
     ),
     item(
       "CREATE FOREIGN TABLE … PARTITION OF parent_table FOR VALUES partition_bound_spec",
@@ -3318,7 +3434,29 @@ const foreignTables: Section = {
         "ALTER FOREIGN TABLE obj_ft ADD CONSTRAINT obj_ck CHECK (a > 0)",
         "ALTER FOREIGN TABLE obj_ft ADD CHECK (a > 0) NOT VALID",
       ],
-      { setup: ftExisting },
+      {
+        rejects: [
+          "ALTER FOREIGN TABLE obj_ft",
+          "ALTER FOREIGN TABLE obj_ft OPTIONS ()",
+          "ALTER FOREIGN TABLE obj_ft OPTIONS (obj_opt)",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN c",
+          "ALTER FOREIGN TABLE obj_ft ATTACH PARTITION obj_part DEFAULT",
+          "ALTER FOREIGN TABLE obj_ft DETACH PARTITION obj_part",
+          "ALTER FOREIGN TABLE obj_ft RENAME CONSTRAINT obj_ck TO obj_ck2",
+          "ALTER FOREIGN TABLE obj_ft RENAME COLUMN a",
+          "ALTER FOREIGN TABLE obj_ft RENAME TO",
+          "ALTER FOREIGN TABLE obj_ft SET SCHEMA",
+          "ALTER FOREIGN TABLE obj_ft OWNER TO",
+          "ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS",
+          "ALTER FOREIGN TABLE obj_ft ALTER COLUMN a OPTIONS (ADD obj_column)",
+          "ALTER FOREIGN TABLE obj_ft ADD CHECK (a > 0) NOT VALID NOT VALID NO",
+          "ALTER FOREIGN TABLE obj_ft ADD COLUMN c int,",
+          "ALTER FOREIGN TABLE IF EXISTS",
+          "ALTER FOREIGN TABLE select ADD COLUMN c int",
+        ],
+        setup: ftExisting,
+      },
     ),
     item(
       "ALTER FOREIGN TABLE … VALIDATE CONSTRAINT constraint_name",
@@ -3445,7 +3583,15 @@ const foreignTables: Section = {
         "DROP FOREIGN TABLE obj_ft CASCADE",
         "DROP FOREIGN TABLE obj_ft RESTRICT",
       ],
-      { setup: join(ftExisting, "CREATE FOREIGN TABLE obj_ft2 (a int) SERVER obj_srv") },
+      {
+        rejects: [
+          "DROP FOREIGN TABLE",
+          "DROP FOREIGN TABLE obj_ft CASCADE RESTRICT",
+          "DROP FOREIGN TABLE IF obj_ft",
+          "DROP FOREIGN TABLE obj_ft,",
+        ],
+        setup: join(ftExisting, "CREATE FOREIGN TABLE obj_ft2 (a int) SERVER obj_srv"),
+      },
     ),
   ],
   title: "FOREIGN TABLE",
@@ -3468,7 +3614,19 @@ const importForeignSchema: Section = {
       "IMPORT FOREIGN SCHEMA … FROM SERVER … INTO",
       doc("importforeignschema"),
       ["IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local"],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA select FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER select INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO",
+          "IMPORT FOREIGN SCHEMA obj_remote INTO obj_local FROM SERVER obj_pg",
+        ],
+        setup: importSetup,
+      },
     ),
     item(
       "IMPORT FOREIGN SCHEMA … { LIMIT TO | EXCEPT } ( table_name [, ...] )",
@@ -3478,7 +3636,17 @@ const importForeignSchema: Section = {
         "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt, obj_rt2) FROM SERVER obj_pg INTO obj_local",
         "IMPORT FOREIGN SCHEMA obj_remote EXCEPT (obj_rt) FROM SERVER obj_pg INTO obj_local",
       ],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local LIMIT TO (obj_rt)",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO () FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO obj_rt FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt) EXCEPT (obj_rt2) FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote EXCEPT () FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote LIMIT TO (obj_rt,) FROM SERVER obj_pg INTO obj_local",
+        ],
+        setup: importSetup,
+      },
     ),
     item(
       "IMPORT FOREIGN SCHEMA … OPTIONS ( option 'value' [, ...] )",
@@ -3487,7 +3655,16 @@ const importForeignSchema: Section = {
         "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true')",
         "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default 'true', import_not_null 'false')",
       ],
-      { setup: importSetup },
+      {
+        rejects: [
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS ()",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (import_default)",
+          "IMPORT FOREIGN SCHEMA obj_remote OPTIONS (import_default 'true') FROM SERVER obj_pg INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg OPTIONS (import_default 'true') INTO obj_local",
+          "IMPORT FOREIGN SCHEMA obj_remote FROM SERVER obj_pg INTO obj_local OPTIONS (ADD import_default 'true')",
+        ],
+        setup: importSetup,
+      },
     ),
   ],
   title: "IMPORT FOREIGN SCHEMA",
@@ -3508,11 +3685,32 @@ const pubExisting = join(pubTables, "CREATE PUBLICATION obj_pub FOR TABLE obj_ta
 
 const publications: Section = {
   items: [
-    item("CREATE PUBLICATION", pub, ["CREATE PUBLICATION obj_pub"]),
+    item("CREATE PUBLICATION", pub, ["CREATE PUBLICATION obj_pub"], {
+      rejects: [
+        "CREATE PUBLICATION",
+        "CREATE PUBLICATION select",
+        "CREATE PUBLICATION obj_pub FOR",
+        "CREATE PUBLICATION obj_pub WITH (publish = 'insert') FOR TABLE obj_tab",
+        "CREATE PUBLICATION obj_pub WITH ()",
+        "CREATE PUBLICATION obj_pub WITH publish = 'insert'",
+        "CREATE PUBLICATION obj_pub WITH (publish = 'insert',)",
+        "CREATE PUBLICATION IF NOT EXISTS obj_pub",
+        "CREATE PUBLICATION obj_pub, obj_pub2",
+      ],
+    }),
     item(
       "CREATE PUBLICATION … FOR ALL TABLES",
       doc("createpublication", "SQL-CREATEPUBLICATION-PARAMS-FOR-ALL-TABLES"),
       ["CREATE PUBLICATION obj_pub FOR ALL TABLES"],
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR ALL",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES, TABLE obj_tab",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES FOR TABLE obj_tab",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLES IN SCHEMA obj_s",
+          "CREATE PUBLICATION obj_pub FOR ALL TABLE",
+        ],
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR TABLE [ ONLY ] table_name [ * ] [, ...]",
@@ -3523,7 +3721,21 @@ const publications: Section = {
         "CREATE PUBLICATION obj_pub FOR TABLE ONLY obj_tab",
         "CREATE PUBLICATION obj_pub FOR TABLE obj_tab *",
       ],
-      { setup: pubTables },
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR TABLE",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab,",
+          "CREATE PUBLICATION obj_pub FOR TABLE select",
+          "CREATE PUBLICATION obj_pub FOR ONLY obj_tab",
+          "CREATE PUBLICATION obj_pub FOR TABLE ONLY",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE a > 0",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE ()",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab () WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab (a,)",
+          "CREATE PUBLICATION obj_pub FOR TABLE obj_tab WHERE (a > 0) (a)",
+        ],
+        setup: pubTables,
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR TABLE table_name ( column_name [, ...] )",
@@ -3551,7 +3763,20 @@ const publications: Section = {
         "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s, obj_s2",
         "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA CURRENT_SCHEMA",
       ],
-      { setup: pubTables },
+      {
+        rejects: [
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA CURRENT_SCHEMA WHERE (a > 0)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s (a)",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA select",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN obj_s",
+          "CREATE PUBLICATION obj_pub FOR TABLES SCHEMA obj_s",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s,",
+          "CREATE PUBLICATION obj_pub FOR TABLES IN SCHEMA obj_s.obj_t",
+        ],
+        setup: pubTables,
+      },
     ),
     item(
       "CREATE PUBLICATION … FOR publication_object [, ...]",
@@ -3585,7 +3810,21 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA CURRENT_SCHEMA",
         "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2, TABLES IN SCHEMA obj_s",
       ],
-      { setup: pubExisting },
+      {
+        rejects: [
+          "ALTER PUBLICATION obj_pub ADD",
+          "ALTER PUBLICATION obj_pub ADD TABLE",
+          "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA obj_s WHERE (a > 0)",
+          "ALTER PUBLICATION obj_pub ADD ALL TABLES",
+          "ALTER PUBLICATION obj_pub ADD obj_tab2,",
+          "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2 WHERE a > 0",
+          "ALTER PUBLICATION obj_pub",
+          "ALTER PUBLICATION select ADD TABLE obj_tab2",
+          "ALTER PUBLICATION obj_pub ADD TABLE obj_tab2 WITH (publish = 'insert')",
+        ],
+        setup: pubExisting,
+      },
     ),
     item(
       "ALTER PUBLICATION … SET publication_object [, ...]",
@@ -3596,7 +3835,19 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub SET TABLES IN SCHEMA obj_s, obj_s2",
         "ALTER PUBLICATION obj_pub SET TABLE obj_tab, TABLES IN SCHEMA obj_s",
       ],
-      { setup: pubExisting },
+      {
+        rejects: [
+          "ALTER PUBLICATION obj_pub SET",
+          "ALTER PUBLICATION obj_pub SET TABLE",
+          "ALTER PUBLICATION obj_pub SET TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub SET ALL TABLES",
+          "ALTER PUBLICATION obj_pub SET ()",
+          "ALTER PUBLICATION obj_pub SET (publish = 'insert') TABLE obj_tab",
+          "ALTER PUBLICATION obj_pub SET (publish = 'insert',)",
+          "ALTER PUBLICATION obj_pub SET publish = 'insert'",
+        ],
+        setup: pubExisting,
+      },
     ),
     item(
       "ALTER PUBLICATION … DROP publication_drop_object [, ...]",
@@ -3610,6 +3861,16 @@ const publications: Section = {
         "ALTER PUBLICATION obj_pub DROP TABLE obj_tab, TABLES IN SCHEMA obj_s",
       ],
       {
+        rejects: [
+          "ALTER PUBLICATION obj_pub DROP",
+          "ALTER PUBLICATION obj_pub DROP TABLE",
+          "ALTER PUBLICATION obj_pub DROP TABLES IN SCHEMA",
+          "ALTER PUBLICATION obj_pub DROP ALL TABLES",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab,",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab (a)",
+          "ALTER PUBLICATION obj_pub DROP TABLE obj_tab WHERE (a > 0)",
+          "ALTER PUBLICATION obj_pub DROP TABLES IN SCHEMA obj_s WHERE (a > 0)",
+        ],
         setup: join(
           pubExisting,
           "ALTER PUBLICATION obj_pub ADD TABLES IN SCHEMA obj_s, CURRENT_SCHEMA",
@@ -3640,6 +3901,15 @@ const publications: Section = {
       altPub,
       ["ALTER PUBLICATION obj_pub RENAME TO obj_pub2"],
       {
+        rejects: [
+          "ALTER PUBLICATION obj_pub RENAME",
+          "ALTER PUBLICATION obj_pub RENAME TO",
+          "ALTER PUBLICATION obj_pub OWNER TO",
+          "ALTER PUBLICATION obj_pub OWNER cov_obj_super",
+          "ALTER PUBLICATION obj_pub RENAME TO select",
+          "ALTER PUBLICATION IF EXISTS obj_pub RENAME TO obj_pub2",
+          "ALTER PUBLICATION obj_pub SET SCHEMA obj_s",
+        ],
         setup: pubExisting,
       },
     ),
@@ -3653,7 +3923,16 @@ const publications: Section = {
         "DROP PUBLICATION obj_pub CASCADE",
         "DROP PUBLICATION obj_pub RESTRICT",
       ],
-      { setup: join(pubExisting, "CREATE PUBLICATION obj_pub2") },
+      {
+        rejects: [
+          "DROP PUBLICATION",
+          "DROP PUBLICATION obj_pub CASCADE RESTRICT",
+          "DROP PUBLICATION IF obj_pub",
+          "DROP PUBLICATION obj_pub,",
+          "DROP PUBLICATION IF EXISTS",
+        ],
+        setup: join(pubExisting, "CREATE PUBLICATION obj_pub2"),
+      },
     ),
   ],
   title: "PUBLICATION",
@@ -3668,6 +3947,7 @@ const subParam = (anchor: string) =>
   doc("createsubscription", `SQL-CREATESUBSCRIPTION-PARAMS-WITH-${anchor}`);
 const altSub = (anchor: string) =>
   doc("altersubscription", `SQL-ALTERSUBSCRIPTION-PARAMS-${anchor}`);
+const subBase = "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub";
 const subCreate = (options: string) =>
   `CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false${options})`;
 // The setups end with a semicolon: the probe is replayed in one document with them.
@@ -3682,9 +3962,15 @@ const subEnabled = `${join(
   "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')",
   "ALTER SUBSCRIPTION obj_sub ENABLE",
 )};`;
-const subOption = (form: string, anchor: string, probes: readonly string[]) =>
+const subOption = (
+  form: string,
+  anchor: string,
+  probes: readonly string[],
+  rejects: readonly string[] = [],
+) =>
   item(`CREATE SUBSCRIPTION … WITH ( ${form} )`, subParam(anchor), probes, {
     openTransaction: true,
+    ...(rejects.length === 0 ? {} : { rejects }),
     setup: "BEGIN;",
   });
 
@@ -3697,38 +3983,118 @@ const subscriptions: Section = {
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false)",
         "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub, obj_pub2 WITH (connect = false)",
       ],
-      { openTransaction: true, setup: "BEGIN;" },
+      {
+        openTransaction: true,
+        rejects: [
+          "CREATE SUBSCRIPTION obj_sub PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere'",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION dbname PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub,",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION 'obj_pub'",
+          "CREATE SUBSCRIPTION obj_sub PUBLICATION obj_pub CONNECTION 'dbname=obj_nowhere'",
+          "CREATE SUBSCRIPTION obj_sub WITH (connect = false) CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION select CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION select",
+          "CREATE SUBSCRIPTION IF NOT EXISTS obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH ()",
+          "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = false,)",
+        ],
+        setup: "BEGIN;",
+      },
     ),
-    subOption("connect", "CONNECT", [
-      "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
-    ]),
-    subOption("create_slot", "CREATE-SLOT", [subCreate(", create_slot = false")]),
-    subOption("enabled", "ENABLED", [subCreate(", enabled = false")]),
-    subOption("slot_name", "SLOT-NAME", [
-      subCreate(", slot_name = NONE"),
-      subCreate(", slot_name = 'obj_slot'"),
-    ]),
+    subOption(
+      "connect",
+      "CONNECT",
+      [
+        "CREATE SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_nowhere' PUBLICATION obj_pub WITH (connect = 'false')",
+      ],
+      [
+        `${subBase} WITH (connect = false, enabled = true)`,
+        `${subBase} WITH (connect = false, create_slot = true)`,
+        `${subBase} WITH (connect = false, copy_data = true)`,
+        `${subBase} WITH (connect = false, connect = false)`,
+        `${subBase} WITH (connect = maybe)`,
+        `${subBase} WITH (obj_unknown = true)`,
+        `${subBase} WITH (connect = false, obj_unknown = true)`,
+      ],
+    ),
+    subOption(
+      "create_slot",
+      "CREATE-SLOT",
+      [subCreate(", create_slot = false")],
+      [subCreate(", create_slot = false, create_slot = false"), subCreate(", create_slot = maybe")],
+    ),
+    subOption(
+      "enabled",
+      "ENABLED",
+      [subCreate(", enabled = false")],
+      [subCreate(", enabled = false, enabled = false"), subCreate(", enabled = maybe")],
+    ),
+    subOption(
+      "slot_name",
+      "SLOT-NAME",
+      [subCreate(", slot_name = NONE"), subCreate(", slot_name = 'obj_slot'")],
+      [
+        `${subBase} WITH (slot_name = NONE, create_slot = true)`,
+        `${subBase} WITH (slot_name = NONE, enabled = true)`,
+        `${subBase} WITH (slot_name = NONE, enabled = true, create_slot = false)`,
+        subCreate(", slot_name = 'obj_slot', slot_name = NONE"),
+        subCreate(", slot_name ="),
+      ],
+    ),
     subOption("binary", "BINARY", [subCreate(", binary = true"), subCreate(", binary")]),
-    subOption("copy_data", "COPY-DATA", [subCreate(", copy_data = false")]),
-    subOption("streaming", "STREAMING", [
-      subCreate(", streaming = on"),
-      subCreate(", streaming = off"),
-      subCreate(", streaming = parallel"),
-    ]),
+    subOption(
+      "copy_data",
+      "COPY-DATA",
+      [subCreate(", copy_data = false")],
+      [subCreate(", copy_data = false, copy_data = false"), subCreate(", copy_data = maybe")],
+    ),
+    subOption(
+      "streaming",
+      "STREAMING",
+      [
+        subCreate(", streaming = on"),
+        subCreate(", streaming = off"),
+        subCreate(", streaming = parallel"),
+      ],
+      [subCreate(", streaming = sometimes"), subCreate(", streaming = on, streaming = off")],
+    ),
     subOption("synchronous_commit", "SYNCHRONOUS-COMMIT", [
       subCreate(", synchronous_commit = 'remote_apply'"),
     ]),
-    subOption("two_phase", "TWO-PHASE", [subCreate(", two_phase = true")]),
+    subOption(
+      "two_phase",
+      "TWO-PHASE",
+      [subCreate(", two_phase = true")],
+      [subCreate(", two_phase = true, two_phase = false"), subCreate(", two_phase = ")],
+    ),
     subOption("disable_on_error", "DISABLE-ON-ERROR", [subCreate(", disable_on_error = true")]),
     subOption("password_required", "PASSWORD-REQUIRED", [subCreate(", password_required = false")]),
     subOption("run_as_owner", "RUN-AS-OWNER", [subCreate(", run_as_owner = true")]),
-    subOption("origin", "ORIGIN", [subCreate(", origin = none"), subCreate(", origin = any")]),
+    subOption(
+      "origin",
+      "ORIGIN",
+      [subCreate(", origin = none"), subCreate(", origin = any")],
+      [subCreate(", origin = none, origin = any")],
+    ),
     subOption("failover", "FAILOVER", [subCreate(", failover = true")]),
     item(
       "ALTER SUBSCRIPTION … CONNECTION 'conninfo'",
       altSub("CONNECTION"),
       ["ALTER SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_elsewhere'"],
-      { openTransaction: true, setup: subExisting },
+      {
+        openTransaction: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION dbname",
+          "ALTER SUBSCRIPTION select CONNECTION 'dbname=obj_elsewhere'",
+          "ALTER SUBSCRIPTION IF EXISTS obj_sub CONNECTION 'dbname=obj_elsewhere'",
+          "ALTER SUBSCRIPTION obj_sub CONNECTION 'dbname=obj_elsewhere' PUBLICATION obj_pub",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION publication_name [, ...] [ WITH ( … ) ]",
@@ -3740,7 +4106,22 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION obj_pub3, obj_pub4 WITH (refresh = false, copy_data = false)",
         "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION obj_pub2 WITH (refresh = false)",
       ],
-      { openTransaction: true, setup: subExisting },
+      {
+        openTransaction: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub DROP PUBLICATION",
+          "ALTER SUBSCRIPTION obj_sub ADD PUBLICATION obj_pub3,",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH ()",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (refresh = false, obj_unknown = true)",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (connect = false)",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION obj_pub3 WITH (refresh = false, refresh = false)",
+          "ALTER SUBSCRIPTION obj_sub PUBLICATION obj_pub3",
+          "ALTER SUBSCRIPTION obj_sub SET PUBLICATION 'obj_pub3'",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … { SET | ADD | DROP } PUBLICATION … (refreshing)",
@@ -3773,6 +4154,14 @@ const subscriptions: Section = {
     ),
     item("ALTER SUBSCRIPTION … ENABLE", altSub("ENABLE"), ["ALTER SUBSCRIPTION obj_sub ENABLE"], {
       openTransaction: true,
+      rejects: [
+        "ALTER SUBSCRIPTION obj_sub ENABLE WITH (refresh = false)",
+        "ALTER SUBSCRIPTION obj_sub ENABLE DISABLE",
+        "ALTER SUBSCRIPTION obj_sub ENABLED",
+        "ALTER SUBSCRIPTION obj_sub DISABLE WITH (refresh = false)",
+        "ALTER SUBSCRIPTION obj_sub REFRESH",
+        "ALTER SUBSCRIPTION obj_sub REFRESH PUBLICATION WITH ()",
+      ],
       setup: `${join(subOpen, "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot')")};`,
     }),
     item(
@@ -3798,6 +4187,18 @@ const subscriptions: Section = {
       {
         note: "SET (failover) is left out: it refuses transaction blocks, and a committed subscription keeps the probe database from being dropped.",
         openTransaction: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SET",
+          "ALTER SUBSCRIPTION obj_sub SET ()",
+          "ALTER SUBSCRIPTION obj_sub SET (slot_name = 'obj_slot',)",
+          "ALTER SUBSCRIPTION obj_sub SET (connect = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (create_slot = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (enabled = true)",
+          "ALTER SUBSCRIPTION obj_sub SET (copy_data = false)",
+          "ALTER SUBSCRIPTION obj_sub SET (obj_unknown = true)",
+          "ALTER SUBSCRIPTION obj_sub SET (binary = true, binary = false)",
+          "ALTER SUBSCRIPTION obj_sub SET binary = true",
+        ],
         setup: subExisting,
       },
     ),
@@ -3808,7 +4209,19 @@ const subscriptions: Section = {
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678')",
         "ALTER SUBSCRIPTION obj_sub SKIP (lsn = NONE)",
       ],
-      { openTransaction: true, setup: subExisting },
+      {
+        openTransaction: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub SKIP",
+          "ALTER SUBSCRIPTION obj_sub SKIP ()",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn)",
+          "ALTER SUBSCRIPTION obj_sub SKIP (binary = true)",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678', lsn = NONE)",
+          "ALTER SUBSCRIPTION obj_sub SKIP lsn = '0/12345678'",
+          "ALTER SUBSCRIPTION obj_sub SKIP (lsn = '0/12345678',)",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "ALTER SUBSCRIPTION … OWNER TO",
@@ -3827,7 +4240,23 @@ const subscriptions: Section = {
       "ALTER SUBSCRIPTION … RENAME TO",
       altSub("NEW-NAME"),
       ["ALTER SUBSCRIPTION obj_sub RENAME TO obj_sub2"],
-      { openTransaction: true, setup: subExisting },
+      {
+        openTransaction: true,
+        rejects: [
+          "ALTER SUBSCRIPTION obj_sub RENAME",
+          "ALTER SUBSCRIPTION obj_sub RENAME TO",
+          "ALTER SUBSCRIPTION obj_sub RENAME TO select",
+          "ALTER SUBSCRIPTION obj_sub OWNER TO",
+          "ALTER SUBSCRIPTION obj_sub OWNER cov_obj_super",
+          "ALTER SUBSCRIPTION obj_sub SET SCHEMA obj_s",
+          "DROP SUBSCRIPTION",
+          "DROP SUBSCRIPTION obj_sub CASCADE RESTRICT",
+          "DROP SUBSCRIPTION obj_sub, obj_sub2",
+          "DROP SUBSCRIPTION IF obj_sub",
+          "DROP SUBSCRIPTION IF EXISTS",
+        ],
+        setup: subExisting,
+      },
     ),
     item(
       "DROP SUBSCRIPTION",
@@ -5473,11 +5902,38 @@ const securityLabels: Section = {
         "SECURITY LABEL FOR 'selinux' ON SCHEMA obj_s IS 'obj_label'",
       ],
       {
+        rejects: [
+          "SECURITY LABEL FOR ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux, other ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR select ON TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL ON FOR selinux TABLE obj_tab IS 'obj_label'",
+          "SECURITY LABEL FOR selinux ON SCHEMA obj_s.x IS 'obj_label'",
+          "SECURITY LABEL FOR selinux ON SCHEMA select IS 'obj_label'",
+        ],
         setup: join("CREATE TABLE obj_tab (a int)", "CREATE SCHEMA obj_s"),
         skipNative: noProvider,
       },
     ),
     item("SECURITY LABEL … IS NULL", label, ["SECURITY LABEL ON TABLE obj_tab IS NULL"], {
+      rejects: [
+        "SECURITY LABEL ON TABLE obj_tab",
+        "SECURITY LABEL ON TABLE obj_tab 'obj_label'",
+        "SECURITY LABEL ON TABLE obj_tab IS obj_label",
+        "SECURITY LABEL ON TABLE obj_tab IS",
+        "SECURITY LABEL ON TABLE obj_tab IS 'obj_label' 'other'",
+        "SECURITY LABEL ON TABLE obj_tab IS NULL NULL",
+        "SECURITY LABEL ON TABLE obj_tab IS 1",
+        "SECURITY LABEL TABLE obj_tab IS 'obj_label'",
+        "SECURITY LABEL ON IS 'obj_label'",
+        "SECURITY LABEL ON TABLE IS 'obj_label'",
+        "SECURITY LABEL ON TABLE obj_tab, obj_tab2 IS 'obj_label'",
+        "SECURITY LABEL ON TABLE select IS 'obj_label'",
+        "SECURITY LABEL ON OPERATOR obj_op IS 'obj_label'",
+        "SECURITY LABEL ON CAST (int AS text) IS 'obj_label'",
+        "SECURITY LABEL IS 'obj_label'",
+        "SECURITY LABEL",
+      ],
       setup: "CREATE TABLE obj_tab (a int)",
       skipNative: noProvider,
     }),
