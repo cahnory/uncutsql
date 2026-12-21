@@ -1,7 +1,7 @@
 // Subscriptions in a migration (ADR 0073 Decision 12.4). A subscription is the last object of the
 // structure. A new one is `CREATE SUBSCRIPTION … WITH (connect = false, …)`, which runs in the
-// migration transaction and leaves the subscription disabled, without a slot: the migration warns
-// with `SubscriptionNotConnected`. The other changes are `ALTER SUBSCRIPTION` forms that run in a
+// migration transaction and leaves the subscription disabled, without a slot, then `ENABLE` when
+// the model is enabled: the migration warns with `SubscriptionNotConnected`. The other changes are `ALTER SUBSCRIPTION` forms that run in a
 // transaction (`refresh = false` for publication lists). A removed subscription is `DROP
 // SUBSCRIPTION`, which the driver refuses until the operational roadmap gives it a path. A rename
 // is a drop and a create. A subscription holds no local data and depends on no local object.
@@ -60,7 +60,7 @@ const created = (item: DatabaseSubscription): readonly MigrationOperation[] => {
   return written.statements.flatMap((statement): MigrationOperation[] =>
     statement._tag === "CreateSubscription"
       ? [{ _tag: "CreateSubscription", definition: statement }]
-      : statement._tag === "AlterSubscriptionOwner"
+      : statement._tag === "AlterSubscriptionState" || statement._tag === "AlterSubscriptionOwner"
         ? [{ _tag: "AlterSubscription", statement }]
         : [],
   );
@@ -129,9 +129,12 @@ export const subscriptionOperations = (input: {
       const operations = created(item);
       writes.push(...operations);
       if (operations.length > 0) {
+        const enabled = subscriptionState(name, item.definition)?.enabled === true;
         warnings.push({
           code: "SubscriptionNotConnected",
-          message: `Subscription ${name} is created with connect = false: the replication slot, ALTER SUBSCRIPTION ${name} ENABLE and the first ALTER SUBSCRIPTION ${name} REFRESH PUBLICATION happen outside the migration.`,
+          message: enabled
+            ? `Subscription ${name} is created with connect = false and enabled: the replication slot and the first ALTER SUBSCRIPTION ${name} REFRESH PUBLICATION happen outside the migration, and its worker waits for the slot.`
+            : `Subscription ${name} is created with connect = false: the replication slot and the first ALTER SUBSCRIPTION ${name} REFRESH PUBLICATION happen outside the migration.`,
           table: { name },
         });
       }

@@ -110,6 +110,20 @@ native("a role that cannot read the connection string gets a refusal", () =>
   }),
 );
 
+native("PostgreSQL accepts ENABLE after connect = false in a transaction block", () =>
+  server.withDatabase(async (client) => {
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        "CREATE SUBSCRIPTION s_enable CONNECTION 'host=h' PUBLICATION a WITH (connect = false)",
+      );
+      await client.query("ALTER SUBSCRIPTION s_enable ENABLE");
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  }),
+);
+
 const fingerprintOf = async (client: pg.Client) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
   const scope = await Effect.runPromise(listUserNamespaces(client));

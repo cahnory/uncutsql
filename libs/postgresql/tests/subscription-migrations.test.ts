@@ -7,9 +7,9 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { diffDatabases, planDatabaseMigration } from "@uncutsql/core";
+import { diffDatabases, diffStructures, planDatabaseMigration } from "@uncutsql/core";
 
-import { lowerMigration } from "../src/index.ts";
+import { dialect, lowerMigration } from "../src/index.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 
 const generated = (before: string, after: string): string[] => {
@@ -44,19 +44,45 @@ test("a new subscription is created with connect = false and warns SubscriptionN
     warnings.map((warning) => warning.code),
     ["SubscriptionNotConnected"],
   );
-  assert.match(warnings[0]!.message, /Subscription s .*slot.*ENABLE.*REFRESH PUBLICATION/);
+  assert.equal(
+    warnings[0]!.message,
+    "Subscription s is created with connect = false: the replication slot and the first ALTER SUBSCRIPTION s REFRESH PUBLICATION happen outside the migration.",
+  );
 });
 
-test("an enabled model is created disabled: ENABLE happens outside the migration", () => {
-  const lines = generated(
-    table,
-    `${table} CREATE SUBSCRIPTION s ${conn} PUBLICATION a; ALTER SUBSCRIPTION s OWNER TO pg_read_all_data;`,
-  );
-  assert.deepEqual(subscriptions(lines), [
+test("an enabled model is created with connect = false, then enabled in the migration", () => {
+  const enabled = `${table} CREATE SUBSCRIPTION s ${conn} PUBLICATION a;`;
+  const owned = `${enabled} ALTER SUBSCRIPTION s OWNER TO pg_read_all_data;`;
+  assert.deepEqual(subscriptions(generated(table, owned)), [
     "CREATE SUBSCRIPTION s CONNECTION 'host=h dbname=d' PUBLICATION a WITH (connect = false);",
+    "ALTER SUBSCRIPTION s ENABLE;",
     "ALTER SUBSCRIPTION s OWNER TO pg_read_all_data;",
   ]);
+  assert.equal(
+    warningsOf(table, enabled)[0]!.message,
+    "Subscription s is created with connect = false and enabled: the replication slot and the first ALTER SUBSCRIPTION s REFRESH PUBLICATION happen outside the migration, and its worker waits for the slot.",
+  );
 });
+
+for (const [name, after] of [
+  ["without an owner", `${table} CREATE SUBSCRIPTION s ${conn} PUBLICATION a;`],
+  [
+    "with an owner",
+    `${table} CREATE SUBSCRIPTION s ${conn} PUBLICATION a; ALTER SUBSCRIPTION s OWNER TO pg_read_all_data;`,
+  ],
+] as const) {
+  test(`the up of a new enabled subscription replays to the model, ${name}`, () => {
+    const up = upMigration(modelOf(table), modelOf(after));
+    assert.ok(typeof up !== "string");
+    const written = Effect.runSync(script(up, modelOf(table), modelOf(after)));
+    const replayed = Effect.runSync(
+      dialect.toDatabaseSchema(
+        dialect.combineSchemas!([table, written].map((sql) => Effect.runSync(dialect.parse(sql)))),
+      ),
+    );
+    assert.deepEqual(Effect.runSync(diffStructures(dialect, modelOf(after), replayed)).changes, []);
+  });
+}
 
 test("a subscription comes after the tables, the publications and the comment follows it", () => {
   const lines = generated(

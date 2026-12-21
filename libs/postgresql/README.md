@@ -1149,8 +1149,9 @@ argument defaults call it. The script's `-- WARNING:` lines say:
   fails the migration, which then changes nothing.
 
 A new subscription is written `CREATE SUBSCRIPTION … WITH (connect = false, …)` so that it runs in the
-migration transaction, with the warning `SubscriptionNotConnected`: the replication slot, `ENABLE`
-and the first `REFRESH PUBLICATION` happen outside the migration.
+migration transaction, then `ENABLE` when the schema declares it enabled. The warning
+`SubscriptionNotConnected` says that the replication slot and the first `REFRESH PUBLICATION`
+happen outside the migration, and that an enabled subscription's worker waits for the slot.
 
 Bodies are not checked when the migration creates a function, as with pg_dump: an `sql` body may
 read a table the same migration creates later. A body error appears at the function's first call.

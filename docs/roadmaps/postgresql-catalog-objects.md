@@ -234,7 +234,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Driver: refuses before running the forms of Decision 12.5, naming the statement; the other subscription and publication forms join the allowlist.
       Done (PGC-08-6, PGC-08-7): allowlist extended; `script.ts` refuses the five forms from the parsed statement (one driver test each); inspect, fingerprint and `extract` read both. See `libs/postgresql-driver/DEVELOPMENT.md`.
 - [x] `diff` and `generate`: publications after their tables; subscriptions with `connect = false` and the `SubscriptionNotConnected` warning (Decision 12.4). Migration fixtures applied natively, rolled back or with `slot_name = NONE`.
-      Done (PGC-08-6, PGC-08-7): subscriptions come last; fixtures `publications-*` and `subscriptions-create | alter` run natively up and down. See `libs/postgresql/DEVELOPMENT.md`, "Publications" and "Subscriptions".
+      Done (PGC-08-6, PGC-08-7): subscriptions come last; fixtures `publications-*` and `subscriptions-create | alter` run natively up and down. Review fix (PGC-08-9): a new enabled subscription is enabled in the up, which replays to the model. See `libs/postgresql/DEVELOPMENT.md`, "Publications" and "Subscriptions".
 
 **Acceptance:** the coverage report shows `PUBLICATION` and `SUBSCRIPTION` covered, and modelled except their `OWNER TO` forms (roles). A driver test per refused form; a native test of the replica identity refusal.
 **Depends on:** PGC-02
