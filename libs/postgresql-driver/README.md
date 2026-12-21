@@ -34,10 +34,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   column of an unsupported type) is refused by name.
   The database-wide catalog objects are the exception: publications, subscriptions, foreign data
   wrappers, servers, user mappings, languages, access methods, casts and transforms. Every one not
-  owned by an extension is always compared and reported as drift, whoever created it, and there is
-  no external declaration for them. Reading a database with a subscription needs a superuser (see
-  the publications bullet below). To apply to a database that holds one,
-  [adopt](#adopt-an-existing-database) it after declaring the object, or drop the object.
+  owned by an extension and not built in is always compared and reported as drift, whoever created
+  it, and there is no external declaration for them. Reading a database with a subscription needs a
+  superuser (see the publications bullet below). To apply to a database that holds one: without
+  UncutSQL history, declare the object and [adopt](#adopt-an-existing-database) the database; with
+  history (`adopt` refuses it), drop the object, or drop it and declare it so that the next
+  migration creates it again.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.
@@ -264,7 +266,10 @@ empty stand-ins for the external objects your schema files declare.
 
 **Compared.** The managed schemas (`public` and those the migrations create) must match migration N
 exactly, including definitions such as defaults, view queries and index expressions, comments and
-extension versions. When N is the last migration, they must also match your schema files. Declared
+extension versions. When N is the last migration, they must also match your schema files. The database-wide catalog
+objects that are neither built in nor owned by an extension (publications, subscriptions, foreign
+data wrappers, servers, user mappings, languages, access methods, casts and transforms) must match
+migration N too, wherever they live, and reading a subscription needs a superuser. Declared
 external objects are checked as `apply` checks them. Differences are listed object by object:
 
 ```
