@@ -9,3 +9,5 @@ Breaking: older drivers refuse the scripts that use the new allowlist entries.
 Breaking: `CREATE SUBSCRIPTION` that creates a slot, `ALTER SUBSCRIPTION … REFRESH PUBLICATION`, `SET | ADD | DROP PUBLICATION` without `refresh = false`, `SET (failover)`, `SET (two_phase = false)` and every `DROP SUBSCRIPTION` are refused in a migration, naming the statement.
 
 Breaking: the catalog fingerprint has new keys for these kinds (including `accessMethods` and `method` on `relations`). History rows written before them differ from the new fingerprint where the keys apply.
+
+Breaking: publications, subscriptions, foreign data wrappers, servers, user mappings, languages, access methods, casts and transforms are database-wide. Every one in the database that no extension owns and that is not built in is now compared and reported as drift, including one another tool created, so `apply` fails on a database that holds one. Reading a database with a subscription needs a superuser role, because `subconninfo` is unreadable otherwise. Remedy: declare the object in the schema files and adopt the database, or drop the object.

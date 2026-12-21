@@ -32,6 +32,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
   reported as drift. In a managed schema, an object UncutSQL does not support (such as a
   column of an unsupported type) is refused by name.
+  The database-wide catalog objects are the exception: publications, subscriptions, foreign data
+  wrappers, servers, user mappings, languages, access methods, casts and transforms. Every one not
+  owned by an extension is always compared and reported as drift, whoever created it, and there is
+  no external declaration for them. Reading a database with a subscription needs a superuser (see
+  the publications bullet below). To apply to a database that holds one,
+  [adopt](#adopt-an-existing-database) it after declaring the object, or drop the object.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.
