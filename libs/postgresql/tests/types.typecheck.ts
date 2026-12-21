@@ -151,6 +151,7 @@ import type {
   QueryStatement,
   RefreshMaterializedView,
   ResultColumn,
+  SecurityLabel,
   SelectCore,
   SequencePositionCopy,
   Statement,
@@ -228,6 +229,7 @@ assertType<
     | AlterTypeSet
     | AlterTypeSetSchema
     | CommentOn
+    | SecurityLabel
     | SequencePositionCopy
     | Merge
     | AlterCollation

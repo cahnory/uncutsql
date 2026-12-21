@@ -1564,7 +1564,8 @@ const assignment = (
         return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
       case "DropStatistics":
         return category("0-schemas");
-      case "CommentOn": {
+      case "CommentOn":
+      case "SecurityLabel": {
         const target = statement.target;
         switch (target.kind) {
           case "SCHEMA":

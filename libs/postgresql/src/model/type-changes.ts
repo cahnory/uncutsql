@@ -33,6 +33,7 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { forgetSlot, moveSlot } from "./label-slots.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
 import { dropLooseMembers } from "./operator-family-members.ts";
 import { storageKey, typeKey } from "./operator-family-writing.ts";
@@ -406,20 +407,14 @@ export const dropTypes = (
   for (const key of keys) {
     state.enums.delete(key);
     state.types.delete(key);
-    state.comments.delete(JSON.stringify(["enum", key]));
-    state.comments.delete(JSON.stringify(["type", key]));
+    forgetSlot(state.comments, JSON.stringify(["enum", key]));
+    forgetSlot(state.comments, JSON.stringify(["type", key]));
   }
   return undefined;
 };
 
-const moveComment = (state: Structure, kind: string, from: string, to: string) => {
-  const slot = JSON.stringify([kind, from]);
-  const text = state.comments.get(slot);
-  if (text !== undefined && from !== to) {
-    state.comments.delete(slot);
-    state.comments.set(JSON.stringify([kind, to]), text);
-  }
-};
+const moveComment = (state: Structure, kind: string, from: string, to: string) =>
+  moveSlot(state.comments, JSON.stringify([kind, from]), JSON.stringify([kind, to]));
 
 const refill = <T>(map: Map<string, T>, entries: readonly (readonly [string, T])[]) => {
   map.clear();
@@ -616,6 +611,8 @@ export const relocateType = (
   }
   if (moved) {
     moveComment(state, state.types.has(tableKey(to)) ? "type" : "enum", key, tableKey(to));
+    // A domain holds its comment itself, but its labels are held apart.
+    moveComment(state, "domain", key, tableKey(to));
   }
   return undefined;
 };

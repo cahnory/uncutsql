@@ -796,6 +796,18 @@ and `AGGREGATE name(signature)` for an aggregate (`functionComments`).
 - A view that phase 12 creates never gets `IS NULL`: its commented column may be gone.
 - Tests: `tests/comment-migrations.test.ts`, `tests/native.test.ts`.
 
+## Security labels
+
+`SECURITY LABEL [FOR provider] ON kind target IS 'label' | NULL` (ADR 0073 Decision 13, PGC-09-4). Diff, generate and the driver are PGC-09-7.
+
+- **Codec** (`codecs/security-label.ts`). `SecurityLabel { provider?, target, label? }`; `label` is absent for `IS NULL`. The target is a `CommentTarget` read by the codecs of `codecs/comment.ts` (`commentTargetCodecs`), limited to the kinds of PostgreSQL 18's `SecLabelStmt`; `PROCEDURAL LANGUAGE` is written `LANGUAGE`. The provider is a non-reserved word or a string and is always written as a string. An empty label is a label: PostgreSQL's `SetSecurityLabel` deletes only for `NULL`.
+- **Replay** (`model/security-labels.ts`, `model/label-slots.ts`). A target resolves with `resolveComment`, with its codes and messages that start `SECURITY LABEL ON <kind> <target>:`; a domain may be written `ON TYPE`. Labels on roles, databases, tablespaces and large objects answer `NotModelledYet` until the roles roadmap. The label is not checked and a label without `FOR` has no provider (Decision 13.2).
+- **Decision 13.5.** A target that resolves to an object a declared extension provides (type, function, language) is accepted instead of refused with `ExtensionObjectComment`. It is held under `["provided", extension, kind, key]`, goes with `DROP EXTENSION` and follows `ALTER EXTENSION … SET SCHEMA`. A provided function written without an argument list takes the arguments of the catalog entry; it is written back as `ROUTINE`.
+- **Held in the comment map.** A label is an entry of the replay's `comments` map under `["securityLabel", provider | null, ...slot]`, so `moveComments`, snapshots and rollbacks cover it. `forgetSlot` and `moveSlot` replace a bare `comments.delete` or re-key wherever a slot is dropped or moved. The objects that hold their own comment (domains, event triggers, languages, publications, subscriptions) are checked after each statement (`pruneLabels`), and their renames call `moveSlot`.
+- **Folding.** `foldSecurityLabels` sets `DatabaseSchema.securityLabels` from the map, sorted by `securityLabelKey`: enums `enum`, other types `type`, domains `domain`, aggregates and procedures `function`, materialized views `view`, foreign tables `table`, schemas `namespace`, columns of views `viewColumn`. A model without labels has no key.
+- **Write-back.** `fromDatabaseSchema` writes the labels last, after every object, comment and member; replay of the output gives the same model.
+- **Limits.** No provider ships with PostgreSQL, so no native test applies a label; the coverage setups run natively alone. A label on a built-in object is refused as a comment is. A provided aggregate is written as `ROUTINE`.
+
 ## Concurrent index steps
 
 ADR 0030 Decisions 1 and 3 (`migration/concurrent.ts`). `MigrationPlan.operations` is the

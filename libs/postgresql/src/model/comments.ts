@@ -127,7 +127,13 @@ export interface CommentState {
 /** The comment slot a target names, or why it names none. `label` is the target as messages write it. */
 export type CommentResolution =
   | { readonly label: string; readonly slot: string }
-  | { readonly code: string; readonly label: string; readonly message: string };
+  | {
+      readonly code: string;
+      readonly label: string;
+      readonly message: string;
+      /** For `ExtensionObjectComment`: the extension and the slot of the object it provides. */
+      readonly provided?: { readonly extension: string; readonly slot: readonly string[] };
+    };
 
 /** Whether a failed resolution means that no declaration was found. */
 export const isUndeclared = (resolution: CommentResolution): boolean =>
@@ -264,11 +270,13 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     );
   const unmanaged = (schema: string) =>
     external(`schema ${schema} is unmanaged: no CREATE SCHEMA declares it`);
-  const extensionOwned = (extension: string) =>
-    fail(
+  const extensionOwned = (extension: string, ...slot: readonly string[]): CommentResolution => ({
+    ...fail(
       "ExtensionObjectComment",
       `it belongs to extension ${extension}, and its comment would be lost when the extension is created again`,
-    );
+    ),
+    provided: { extension, slot },
+  });
   const declaresExtension = (extension: string, schema: string) =>
     [...state.extensions, ...state.externalExtensions].some(
       (item) => item.name === extension && extensionSchema(item) === schema,
@@ -334,7 +342,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       }
       const provided = extensionType(target.name);
       if (provided !== undefined && declaresExtension(provided.extension.name, identity.schema!)) {
-        return extensionOwned(provided.extension.name);
+        return extensionOwned(provided.extension.name, "type", key);
       }
       const kind = relationKind(identity, state);
       if (kind !== undefined) {
@@ -381,7 +389,13 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
         declaresExtension(extension.name, schema!),
       );
       if (provided !== undefined) {
-        return extensionOwned(provided.extension.name);
+        return extensionOwned(
+          provided.extension.name,
+          "function",
+          listed
+            ? key
+            : functionKey({ identity: wanted.identity, signature: provided.value.arguments }),
+        );
       }
       return state.schemas.has(schema!) ? fail(code, reason) : unmanaged(schema!);
     }
@@ -515,7 +529,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
         ? found("language", target.name)
         : source.kind === "builtin"
           ? builtIn()
-          : extensionOwned(source.extension);
+          : extensionOwned(source.extension, "language", target.name);
     }
     case "ACCESS METHOD": {
       label = target.name;
@@ -1064,24 +1078,26 @@ export const viewComments = (view: DatabaseView): readonly CommentOn[] => {
  * aggregate, `PROCEDURE` for a procedure and `FUNCTION` for the rest.
  */
 export const functionComments = (fn: DatabaseFunction): readonly CommentOn[] => {
+  const target = functionTarget(fn);
+  return target === undefined ? [] : commentStatements(fn.comment, () => target);
+};
+
+/** The `COMMENT ON` target of a routine; none for an aggregate whose signature cannot be written. */
+export const functionTarget = (fn: DatabaseFunction): CommentTarget | undefined => {
   const name = { name: fn.name, schema: fn.identity.schema! };
   if (isAggregate(fn)) {
     // `routineSyntax` has refused the aggregates whose signature cannot be written.
     const signature = Effect.runSync(Effect.result(aggregateSignatureOf(fn)));
     return Result.isSuccess(signature)
-      ? commentStatements(fn.comment, () => ({
-          kind: "AGGREGATE",
-          ...name,
-          signature: signature.success,
-        }))
-      : [];
+      ? { kind: "AGGREGATE", ...name, signature: signature.success }
+      : undefined;
   }
-  return commentStatements(fn.comment, () => ({
+  return {
     // `functionSyntax` has refused the types that cannot be written.
     arguments: fn.signature.map((value) => ({ type: typeSyntax(value) as TypeName })),
     kind: isProcedure(fn) ? "PROCEDURE" : "FUNCTION",
     ...name,
-  }));
+  } as CommentTarget;
 };
 
 /**

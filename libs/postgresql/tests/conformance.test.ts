@@ -1488,6 +1488,20 @@ const commentOn = {
   ],
   rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON THING t IS 'x'", "CREATE TABLE t ()"],
 };
+const securityLabel = {
+  accepted: [
+    "SECURITY LABEL ON TABLE s.t IS 'x'",
+    "SECURITY LABEL FOR 'p' ON COLUMN s.t.a IS NULL",
+    "security label for sepgsql on procedural language plpgsql is ''",
+    "SECURITY LABEL ON AGGREGATE s.ag(*) IS 'x'",
+  ],
+  rejected: [
+    "SECURITY LABEL ON TABLE t",
+    "SECURITY LABEL ON CAST (int AS text) IS 'x'",
+    "SECURITY LABEL FOR ON TABLE t IS 'x'",
+    "COMMENT ON TABLE t IS 'x'",
+  ],
+};
 const createType = {
   accepted: [
     "CREATE TYPE s.t AS ENUM ('a', 'b')",
@@ -2146,6 +2160,7 @@ const postgresqlCorpus: RuleCorpus = {
       ...rejected.filter((file) => !parsesButInvalid.has(file)).map(source),
     ],
   },
+  securityLabel,
   sequencePositionCopy,
   statement: {
     accepted: [
@@ -2361,6 +2376,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
   "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
+  "statements.STATEMENT_SECURITY.codec": securityLabel,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,

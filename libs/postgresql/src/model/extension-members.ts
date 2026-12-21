@@ -33,6 +33,7 @@ import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { extensionSchema, writtenName } from "./extensions/declarations.ts";
 import { isAggregate, isProcedure, resolveRoutine, typeSyntax } from "./functions.ts";
 import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
+import { forgetSlot } from "./label-slots.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -437,7 +438,7 @@ const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => 
     types: ["type"],
     views: ["view"],
   };
-  (kinds[slot] ?? []).forEach((kind) => state.comments.delete(JSON.stringify([kind, key])));
+  (kinds[slot] ?? []).forEach((kind) => forgetSlot(state.comments, JSON.stringify([kind, key])));
 };
 
 /**

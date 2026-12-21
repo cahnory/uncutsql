@@ -5127,6 +5127,33 @@ const labelKinds: readonly [string, string][] = [
   ["VIEW", "obj_view"],
 ];
 
+/** What each label item creates: the setups of the same objects of `COMMENT ON` and `ALTER EXTENSION`. */
+const labelSetup = (
+  kind: string,
+): { readonly cleanup?: string; readonly openTransaction?: true; readonly setup?: string } => {
+  switch (kind) {
+    case "COLUMN":
+      return { setup: "CREATE TABLE obj_tab (a int)" };
+    case "DATABASE":
+      return dbExisting;
+    case "LANGUAGE":
+    case "PROCEDURAL LANGUAGE":
+      return {};
+    case "LARGE OBJECT":
+      return { setup: lo };
+    case "PUBLICATION":
+      return { setup: "CREATE PUBLICATION obj_pub" };
+    case "ROLE":
+      return commentRole;
+    case "SUBSCRIPTION":
+      return { openTransaction: true, setup: subExisting };
+    case "TABLESPACE":
+      return tsExisting;
+    default:
+      return { setup: memberKinds.find((member) => member.kind === kind)!.setup };
+  }
+};
+
 const securityLabels: Section = {
   items: [
     ...labelKinds.map(([kind, target]) =>
@@ -5136,6 +5163,7 @@ const securityLabels: Section = {
         [`SECURITY LABEL ON ${kind} ${target} IS 'obj_label'`],
         {
           skipNative: noProvider,
+          ...labelSetup(kind),
         },
       ),
     ),
@@ -5146,7 +5174,7 @@ const securityLabels: Section = {
         "SECURITY LABEL ON AGGREGATE obj_ag_star(*) IS 'obj_label'",
         "SECURITY LABEL ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj_label'",
       ],
-      { skipNative: noProvider },
+      { setup: aggSetup, skipNative: noProvider },
     ),
     item(
       "SECURITY LABEL FOR provider",
@@ -5155,9 +5183,13 @@ const securityLabels: Section = {
         "SECURITY LABEL FOR selinux ON TABLE obj_tab IS 'obj_label'",
         "SECURITY LABEL FOR 'selinux' ON SCHEMA obj_s IS 'obj_label'",
       ],
-      { skipNative: noProvider },
+      {
+        setup: join("CREATE TABLE obj_tab (a int)", "CREATE SCHEMA obj_s"),
+        skipNative: noProvider,
+      },
     ),
     item("SECURITY LABEL … IS NULL", label, ["SECURITY LABEL ON TABLE obj_tab IS NULL"], {
+      setup: "CREATE TABLE obj_tab (a int)",
       skipNative: noProvider,
     }),
   ],

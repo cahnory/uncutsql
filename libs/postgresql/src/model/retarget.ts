@@ -241,7 +241,8 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
       return result({ actions, table: relationName(schema, table) });
     }
-    case "CommentOn": {
+    case "CommentOn":
+    case "SecurityLabel": {
       const target = statement.target as unknown as Record_;
       const kind = target["kind"];
       if (kind === "TABLE" || kind === "VIEW") {

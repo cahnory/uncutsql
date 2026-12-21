@@ -40,6 +40,7 @@ import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { forgetSlot } from "./label-slots.ts";
 import { classRefs, dropClassUses, renameClassUses } from "./operator-class-uses.ts";
 import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
 import { dropPublicationMembers, renamePublicationSchema } from "./publications.ts";
@@ -265,7 +266,7 @@ const cascadeResidents = (
   }
   for (const key of domains) {
     state.domains.delete(key);
-    state.comments.delete(JSON.stringify(["domain", key]));
+    forgetSlot(state.comments, JSON.stringify(["domain", key]));
   }
   return dropHeld(state, schemas, collationUsers);
 };
@@ -315,7 +316,7 @@ export const dropNamespaces = (
   );
   for (const name of schemas) {
     state.namespaces.delete(name);
-    state.comments.delete(JSON.stringify(["namespace", name]));
+    forgetSlot(state.comments, JSON.stringify(["namespace", name]));
   }
   return undefined;
 };
@@ -324,6 +325,15 @@ export const dropNamespaces = (
  * The key an object of `from` has once the schema is `to`: keys that name an object by
  * `[catalog, schema, …]` (`tableKey`, `functionKey`, whose signature is requalified too).
  */
+/** The slot kinds whose key is a name, not `[catalog, schema, name]`. */
+const plainNames: ReadonlySet<string> = new Set([
+  "eventTrigger",
+  "extension",
+  "language",
+  "publication",
+  "subscription",
+]);
+
 export const qualifiedKeyMover =
   (from: string, to: string) =>
   (key: string): string => {
@@ -483,12 +493,16 @@ const moveResidents = (
     { index: value(entry.index), table: key(entry.table) },
   ]);
   state.extensions.splice(0, Infinity, ...state.extensions.map(value));
-  moveComments(state, (kind, owner, name) => {
-    if (kind === "namespace") {
-      return slot(kind, owner === from ? to : owner, name);
-    }
-    return slot(kind, kind === "extension" ? owner : key(owner), name);
-  });
+  moveComments(
+    state,
+    (kind, owner, name) => {
+      if (kind === "namespace") {
+        return slot(kind, owner === from ? to : owner, name);
+      }
+      return slot(kind, plainNames.has(kind) ? owner : key(owner), name);
+    },
+    key,
+  );
   return undefined;
 };
 

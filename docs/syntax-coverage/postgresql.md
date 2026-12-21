@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **82.3%**. Of 1856 forms, 1526 are covered, 3 partial and 327 missing; 3096 of 3989 probes parse.
+Coverage: **83.6%**. Of 1856 forms, 1551 are covered, 3 partial and 302 missing; 3123 of 3989 probes parse.
 
-Modelled: **77.8%**. Of 3989 probes, 2931 are modelled, 0 refused by design, 22 not modelled yet, 143 blocked by setup and 0 defects; 893 do not parse.
+Modelled: **79.0%**. Of 3989 probes, 2954 are modelled, 0 refused by design, 25 not modelled yet, 144 blocked by setup and 0 defects; 866 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -70,7 +70,7 @@ Model defects: none.
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 91.5% | 49 / 53 | 0 | 3 | 1 | 0 |
-| [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
+| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 84.0% | 23 / 27 | 0 | 3 | 1 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 82.3% | 1856 | 1526 | 3 | 327 | 3096 / 3989 | 77.8% | 2931 / 3989 | 0 | 22 | 143 | 0 |
+| **All** | 83.6% | 1856 | 1551 | 3 | 302 | 3123 / 3989 | 79.0% | 2954 / 3989 | 0 | 25 | 144 | 0 |
 
 ## CREATE TABLE
 
@@ -2075,61 +2075,43 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [SECURITY LABEL ON TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON COLUMN](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON AGGREGATE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON DOMAIN](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON FUNCTION](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON PROCEDURE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON PUBLICATION](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON ROUTINE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON SCHEMA](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON SEQUENCE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON TYPE](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SECURITY LABEL ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SECURITY LABEL FOR provider](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SECURITY LABEL … IS NULL](https://www.postgresql.org/docs/18/sql-security-label.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON COLUMN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON AGGREGATE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON DOMAIN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON FUNCTION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON PROCEDURE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON PUBLICATION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON ROUTINE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON SCHEMA](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON SEQUENCE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON TYPE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SECURITY LABEL ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [SECURITY LABEL FOR provider](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [SECURITY LABEL … IS NULL](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- SECURITY LABEL ON TABLE: `SECURITY LABEL ON TABLE obj_tab IS 'obj_label'`
-- SECURITY LABEL ON COLUMN: `SECURITY LABEL ON COLUMN obj_tab.a IS 'obj_label'`
-- SECURITY LABEL ON AGGREGATE: `SECURITY LABEL ON AGGREGATE obj_ag(int) IS 'obj_label'`
-- SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'`
-- SECURITY LABEL ON DOMAIN: `SECURITY LABEL ON DOMAIN obj_dom IS 'obj_label'`
-- SECURITY LABEL ON EVENT TRIGGER: `SECURITY LABEL ON EVENT TRIGGER obj_evt_trg IS 'obj_label'`
-- SECURITY LABEL ON FOREIGN TABLE: `SECURITY LABEL ON FOREIGN TABLE obj_ft IS 'obj_label'`
-- SECURITY LABEL ON FUNCTION: `SECURITY LABEL ON FUNCTION obj_fn(int) IS 'obj_label'`
-- SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'`
-- SECURITY LABEL ON MATERIALIZED VIEW: `SECURITY LABEL ON MATERIALIZED VIEW obj_mv IS 'obj_label'`
-- SECURITY LABEL ON LANGUAGE: `SECURITY LABEL ON LANGUAGE plpgsql IS 'obj_label'`
-- SECURITY LABEL ON PROCEDURAL LANGUAGE: `SECURITY LABEL ON PROCEDURAL LANGUAGE plpgsql IS 'obj_label'`
-- SECURITY LABEL ON PROCEDURE: `SECURITY LABEL ON PROCEDURE obj_pr(int) IS 'obj_label'`
-- SECURITY LABEL ON PUBLICATION: `SECURITY LABEL ON PUBLICATION obj_pub IS 'obj_label'`
-- SECURITY LABEL ON ROLE: `SECURITY LABEL ON ROLE cov_obj_role IS 'obj_label'`
-- SECURITY LABEL ON ROUTINE: `SECURITY LABEL ON ROUTINE obj_fn(int) IS 'obj_label'`
-- SECURITY LABEL ON SCHEMA: `SECURITY LABEL ON SCHEMA obj_s IS 'obj_label'`
-- SECURITY LABEL ON SEQUENCE: `SECURITY LABEL ON SEQUENCE obj_seq IS 'obj_label'`
-- SECURITY LABEL ON SUBSCRIPTION: `SECURITY LABEL ON SUBSCRIPTION obj_sub IS 'obj_label'`
-- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'`
-- SECURITY LABEL ON TYPE: `SECURITY LABEL ON TYPE obj_typ IS 'obj_label'`
-- SECURITY LABEL ON VIEW: `SECURITY LABEL ON VIEW obj_view IS 'obj_label'`
-- SECURITY LABEL ON AGGREGATE … ( aggregate_signature ): `SECURITY LABEL ON AGGREGATE obj_ag_star(*) IS 'obj_label'`
-- SECURITY LABEL ON AGGREGATE … ( aggregate_signature ): `SECURITY LABEL ON AGGREGATE obj_ag_os(float8 ORDER BY anyelement) IS 'obj_label'`
-- SECURITY LABEL FOR provider: `SECURITY LABEL FOR selinux ON TABLE obj_tab IS 'obj_label'`
-- SECURITY LABEL FOR provider: `SECURITY LABEL FOR 'selinux' ON SCHEMA obj_s IS 'obj_label'`
-- SECURITY LABEL … IS NULL: `SECURITY LABEL ON TABLE obj_tab IS NULL`
+- SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON DATABASE cov_obj_db: a label on a database is not modelled yet; database is a later roadmap's object
+- SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON LARGE OBJECT 424242: a label on a large object is not modelled yet; large object is a later roadmap's object
+- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON TABLESPACE cov_obj_ts: a label on a tablespace is not modelled yet; tablespace is a later roadmap's object
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- SECURITY LABEL ON ROLE: `SECURITY LABEL ON ROLE cov_obj_role IS 'obj_label'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
 
 </details>
 

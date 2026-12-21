@@ -82,6 +82,7 @@ import type { AlterPublication, CreatePublication, DropPublication } from "./pub
 import type { WithClause } from "./query/types.ts";
 import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./rule.ts";
+import type { SecurityLabel } from "./security-label.ts";
 import type {
   Begin,
   Commit,
@@ -225,6 +226,7 @@ export type Statement =
   | Prepare
   | QueryStatement
   | RefreshMaterializedView
+  | SecurityLabel
   | SequencePositionCopy
   | Truncate
   | Update;
@@ -406,6 +408,8 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
   readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
+  /** `SECURITY LABEL`, read under the leading word `SECURITY`. */
+  readonly STATEMENT_SECURITY: StatementMember<SecurityLabel>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -689,6 +693,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
@@ -1076,6 +1081,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.refreshMaterializedView,
     modifiers: [],
     tags: { RefreshMaterializedView: true },
+  },
+  STATEMENT_SECURITY: {
+    codec: codecs.securityLabel,
+    modifiers: [],
+    tags: { SecurityLabel: true },
   },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {

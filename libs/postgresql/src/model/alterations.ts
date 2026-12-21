@@ -116,6 +116,7 @@ import {
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
+import { labelSlot, readLabelSlot } from "./label-slots.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
@@ -727,14 +728,29 @@ export const releaseSequence = (state: Structure, key: string) => {
 export const moveComments = (
   state: Structure,
   move: (kind: string, owner: string, name: string | undefined) => readonly string[] | undefined,
+  /** Where a schema rename moves the key of an object that an extension provides. */
+  provided?: (key: string) => string,
 ) => {
   const entries = [...state.comments];
   state.comments.clear();
   for (const [slot, text] of entries) {
-    const [kind, owner, name] = JSON.parse(slot) as [string, string, string?];
-    const next = move(kind, owner, name);
+    // A security label follows its object and keeps its provider.
+    const label = readLabelSlot(slot);
+    const parts = label?.slot ?? (JSON.parse(slot) as readonly string[]);
+    const [kind, owner, name] = parts as [string, string, string?];
+    const next =
+      kind === "provided"
+        ? provided === undefined
+          ? parts
+          : [...parts.slice(0, 3), provided(parts[3]!)]
+        : move(kind, owner, name);
     if (next !== undefined) {
-      state.comments.set(JSON.stringify(next), text);
+      state.comments.set(
+        label === undefined
+          ? JSON.stringify(next)
+          : labelSlot(label.provider, JSON.stringify(next)),
+        text,
+      );
     }
   }
 };

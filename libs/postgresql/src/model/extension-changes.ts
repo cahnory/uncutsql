@@ -56,6 +56,7 @@ import { extensionServers } from "./foreign-data.ts";
 import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
+import { forgetProvided, labelSlot, readLabelSlot } from "./label-slots.ts";
 import { viewExtensions } from "./materialized-views.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
@@ -275,12 +276,33 @@ const moveProvision = (state: ExtensionStructure, provision: Provision, to: stri
     functions.set(was, at);
     return at;
   });
+  // The key of a provided object is `[catalog, schema, name, …]`; a function's signature is requalified too.
+  const keyOf = (key: string) => {
+    const at: unknown = JSON.parse(key);
+    return Array.isArray(at)
+      ? JSON.stringify([
+          at[0],
+          at[1] === provision.schema ? to : at[1],
+          at[2],
+          ...at.slice(3).map((signature) => move({ signature }).signature),
+        ])
+      : key;
+  };
   const moved = [...state.comments].map(([slot, text]) => {
-    const parts: unknown[] = JSON.parse(slot);
+    // A security label is read as the slot of its object, then written back with its provider.
+    const label = readLabelSlot(slot);
+    const parts: unknown[] = label?.slot.slice() ?? JSON.parse(slot);
     const owner =
       Array.isArray(parts) && parts[0] === "function" ? functions.get(String(parts[1])) : undefined;
+    const provided =
+      parts[0] === "provided" && parts[1] === provision.entry.name && typeof parts[3] === "string";
+    const next = provided
+      ? [...parts.slice(0, 3), keyOf(parts[3] as string)]
+      : owner === undefined
+        ? parts
+        : [parts[0], owner, ...parts.slice(2)];
     return [
-      owner === undefined ? slot : JSON.stringify([parts[0], owner, ...parts.slice(2)]),
+      label === undefined ? JSON.stringify(next) : labelSlot(label.provider, JSON.stringify(next)),
       text,
     ] as const;
   });
@@ -708,6 +730,7 @@ const dropOne = (
     }
   }
   state.comments.delete(JSON.stringify(["extension", name]));
+  forgetProvided(state.comments, name);
   return undefined;
 };
 

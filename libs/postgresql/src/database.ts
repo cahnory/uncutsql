@@ -84,7 +84,7 @@ import type {
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import type { CreateCast, DropCast } from "./codecs/cast.ts";
-import type { CommentOn } from "./codecs/comment.ts";
+import type { CommentOn, CommentTarget } from "./codecs/comment.ts";
 import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
@@ -199,6 +199,7 @@ import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 import type { AlterRuleRename, CreateRule, DropRule, RuleAction } from "./codecs/rule.ts";
 import type { Statement } from "./codecs/schema.ts";
+import type { SecurityLabel } from "./codecs/security-label.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type {
   Insert,
@@ -600,6 +601,7 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
+import { labelSlot, moveSlot, pruneLabels, readLabelSlot } from "./model/label-slots.ts";
 import {
   languageFunctionNames,
   languageModel,
@@ -772,6 +774,11 @@ import {
 import type { ListColumn } from "./model/rules.ts";
 import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
 import { systemColumns } from "./model/scopes.ts";
+import {
+  foldSecurityLabels,
+  resolveSecurityLabel,
+  securityLabelStatements,
+} from "./model/security-labels.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -1818,7 +1825,7 @@ const isColumnChange = (action: AlterTableStatementAction): action is ColumnChan
   columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
-const commentIdentity = ({ target }: CommentOn): TableIdentity => {
+const commentIdentity = ({ target }: { readonly target: CommentTarget }): TableIdentity => {
   switch (target.kind) {
     case "COLUMN":
     case "CONSTRAINT":
@@ -2111,6 +2118,7 @@ const setsSearchPath = (statement: Statement): string | undefined => {
 const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
     case "CommentOn":
+    case "SecurityLabel":
       return commentIdentity(statement);
     case "AlterEventTriggerOwner":
     case "AlterEventTriggerRename":
@@ -8287,6 +8295,11 @@ const replayWalk = (
           }
           eventTriggers.delete(statement.name);
           eventTriggers.set(statement.to, { ...found, name: statement.to });
+          moveSlot(
+            comments,
+            slotOf("eventTrigger", statement.name),
+            slotOf("eventTrigger", statement.to),
+          );
           return;
       }
     };
@@ -9736,6 +9749,7 @@ const replayWalk = (
       }
       languages.delete(statement.name);
       languages.set(statement.to, { ...source.language, name: statement.to });
+      moveSlot(comments, slotOf("language", statement.name), slotOf("language", statement.to));
       // PostgreSQL stores the OID: the routines follow the rename.
       for (const [key, fn] of functions) {
         if (fn.definition["language"] === statement.name) {
@@ -11251,6 +11265,11 @@ const replayWalk = (
           tooLong(identity, `publication ${statement.to}`, [statement.to]);
           publications.delete(statement.name);
           publications.set(statement.to, { ...found, name: statement.to });
+          moveSlot(
+            comments,
+            slotOf("publication", statement.name),
+            slotOf("publication", statement.to),
+          );
           return;
         }
         case "AlterPublicationOwner":
@@ -11372,6 +11391,7 @@ const replayWalk = (
         }
         if (name !== statement.name) {
           subscriptions.delete(statement.name);
+          moveSlot(comments, slotOf("subscription", statement.name), slotOf("subscription", name));
         }
         subscriptions.set(name, {
           ...found,
@@ -12040,11 +12060,7 @@ const replayWalk = (
       if (types.get(key)?.kind === "shell") {
         types.delete(key);
         // A comment on the shell is keyed by the type slot; the enum is keyed by its own slot.
-        const text = comments.get(slotOf("type", key));
-        if (text !== undefined) {
-          comments.delete(slotOf("type", key));
-          comments.set(slotOf("enum", key), text);
-        }
+        moveSlot(comments, slotOf("type", key), slotOf("enum", key));
         enums.set(key, item);
         enumTypes.removed.delete(key);
         return;
@@ -12860,6 +12876,54 @@ const replayWalk = (
       types,
       views,
     });
+    /** Whether a label was recorded, so that the objects that hold their own comment are checked. */
+    let labelled = [...comments.keys()].some((slot) => readLabelSlot(slot) !== undefined);
+    /** A label goes with its object: those that hold their own comment are checked after each statement. */
+    const pruneAttachedLabels = () =>
+      pruneLabels(comments, (kind, key) => {
+        switch (kind) {
+          case "domain":
+            return domains.has(key);
+          case "eventTrigger":
+            return eventTriggers.has(key);
+          case "language":
+            return languages.has(key);
+          case "publication":
+            return publications.has(key);
+          case "subscription":
+            return subscriptions.has(key);
+          default:
+            return undefined;
+        }
+      });
+    /** `SECURITY LABEL` (ADR 0073 Decision 13): recorded as written, not checked. */
+    const securityLabel = (statement: SecurityLabel) => {
+      const identity = commentIdentity(statement);
+      const invalidTypes = commentTypeProblems(statement.target);
+      for (const problem of invalidTypes) {
+        report(identity, problem.code, problem.message);
+      }
+      if (invalidTypes.length) {
+        return;
+      }
+      const resolution = resolveSecurityLabel(statement.target, commentState());
+      if ("code" in resolution) {
+        report(
+          identity,
+          resolution.code,
+          resolution.message,
+          statement.target.kind === "COLUMN" ? statement.target.column : undefined,
+        );
+        return;
+      }
+      const slot = labelSlot(statement.provider, resolution.slot);
+      if (statement.label === undefined) {
+        comments.delete(slot);
+      } else {
+        comments.set(slot, statement.label);
+        labelled = true;
+      }
+    };
     const commentOn = (statement: CommentOn) => {
       const identity = commentIdentity(statement);
       const column = statement.target.kind === "COLUMN" ? statement.target.column : undefined;
@@ -13940,6 +14004,11 @@ const replayWalk = (
             commentOn(statement);
           }
           break;
+        case "SecurityLabel":
+          if (!extended.problems.length && !problems.length) {
+            securityLabel(statement);
+          }
+          break;
         case "AlterFunction":
         case "AlterFunctionDependsOn":
         case "AlterFunctionOwner":
@@ -14370,6 +14439,9 @@ const replayWalk = (
           forgetDropped(keys, position);
         }
       }
+      if (labelled) {
+        pruneAttachedLabels();
+      }
       applied?.();
       locate(before, position);
     }
@@ -14584,7 +14656,9 @@ const replayWalk = (
       ).forEach(reportEnum);
       // Casts keep their type names while the statements are read; the model holds enum values.
       const declarations = declaredSchema();
-      const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
+      const database = modelUserTypes<DatabaseSchema>(
+        foldSecurityLabels(applyComments(declarations, comments), comments),
+      );
       for (const { column, identity, message } of unknownEnumValues(database)) {
         report(identity, "UnknownEnumValue", message, column);
       }
@@ -15441,6 +15515,8 @@ export const fromDatabaseSchema = (
       ...objectComments(model),
       // Members join their extension once the member and the extension exist (Decision 13.3).
       ...memberWritten,
+      // Labels follow every object and comment they name (ADR 0073 Decision 13).
+      ...securityLabelStatements(model),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

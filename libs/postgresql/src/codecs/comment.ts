@@ -230,8 +230,18 @@ const expectedKind = `${kinds
 const qualifiedName = (name: string, schema: string | undefined): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
-/** Builds `COMMENT ON`, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
-export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
+/** The codecs of a comment target: `SECURITY LABEL ON` reads the same names (ADR 0073 Decision 13). */
+export interface CommentTargetCodecs {
+  /** Reads `kind name`; with `allowed`, a kind outside it is rejected with `expected`. */
+  readonly decodeTarget: (
+    state: Reader,
+    allowed?: { readonly expected: string; readonly kinds: ReadonlySet<string> },
+  ) => Effect.Effect<CommentTarget, ParseError>;
+  readonly encodeTarget: (target: CommentTarget) => Effect.Effect<string, EncodeError>;
+}
+
+/** Builds the codecs of a comment target, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
+export const commentTargetCodecs = ({ names, typeName }: CommentOnRules): CommentTargetCodecs => {
   const reference = routineReferenceCodec(names, typeName);
 
   /** `relation.column` or `schema.relation.column`. */
@@ -396,15 +406,18 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       }
     });
 
-  const decodeTarget = (state: Reader): Effect.Effect<CommentTarget, ParseError> =>
+  const decodeTarget: CommentTargetCodecs["decodeTarget"] = (state, allowed) =>
     Effect.gen(function* () {
       const at = yield* tokenStart(state.cursor);
       for (const [kind, shape, codec] of kindWords) {
+        if (allowed !== undefined && !allowed.kinds.has(kind)) {
+          continue;
+        }
         if ((yield* take(state, codec)) !== undefined) {
           return yield* decodeShape(kind, shape, state);
         }
       }
-      return yield* rejectAt(at, expectedKind);
+      return yield* rejectAt(at, allowed?.expected ?? expectedKind);
     });
 
   const encodeTarget = (target: CommentTarget): Effect.Effect<string, EncodeError> =>
@@ -496,6 +509,12 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       }
     });
 
+  return { decodeTarget, encodeTarget };
+};
+
+/** Builds `COMMENT ON`, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
+export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
+  const { decodeTarget, encodeTarget } = commentTargetCodecs({ names, typeName });
   return located(
     "CommentOn",
     make<CommentOn>({

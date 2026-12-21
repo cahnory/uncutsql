@@ -210,6 +210,8 @@ import {
   statementRule,
 } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
+import { securityLabelRule } from "./codecs/security-label.ts";
+import type { SecurityLabel } from "./codecs/security-label.ts";
 import {
   beginRule,
   commitRule,
@@ -462,6 +464,7 @@ export interface PostgresqlGrammar {
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
+  readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
@@ -826,6 +829,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTransform = dropTransformRule({ names, typeName: type });
   const alterType = alterTypeRule({ names, typeName: type });
   const commentOn = commentOnRule({ names, typeName: type });
+  const securityLabel = securityLabelRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterCollation,
@@ -929,6 +933,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       prepare,
       queryStatement,
       refreshMaterializedView,
+      securityLabel,
       sequencePositionCopy,
       truncate,
       update: updateStatement,
@@ -1043,6 +1048,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     query,
     refreshMaterializedView,
     schema: schemaRule(statement),
+    securityLabel,
     sequencePositionCopy,
     statement,
     statements,
@@ -1145,6 +1151,9 @@ export const alterType: Codec<AlterType> = grammar.alterType;
 
 /** `COMMENT ON` of the default grammar. */
 export const commentOn: Codec<CommentOn> = grammar.commentOn;
+
+/** `SECURITY LABEL` of the default grammar. */
+export const securityLabel: Codec<SecurityLabel> = grammar.securityLabel;
 
 /** `CREATE TYPE … AS ENUM` of the default grammar. */
 export const createType: Codec<CreateType> = grammar.createType;

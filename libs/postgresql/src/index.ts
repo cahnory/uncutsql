@@ -43,6 +43,7 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  securityLabel,
   sequencePositionCopy,
   tableConstraint,
   typeName,
@@ -492,6 +493,7 @@ export type {
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
 export type { CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { SecurityLabel } from "./codecs/security-label.ts";
 export type {
   AlterType,
   AlterTypeAction,
