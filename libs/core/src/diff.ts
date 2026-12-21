@@ -2150,11 +2150,69 @@ const diffSubscriptions = (
  * Security labels are paired by `securityLabelKey` (target and provider) and compared by text.
  * Removals come first, then additions, then changes, as for publications.
  */
-const diffSecurityLabels = (
+export const diffSecurityLabels = (
   before: DatabaseSchema,
   after: DatabaseSchema,
+  changes: DatabaseDiff["changes"] = [],
 ): readonly SecurityLabelChange[] => {
-  const old = new Map((before.securityLabels ?? []).map((item) => [securityLabelKey(item), item]));
+  const renamed = new Map<string, Map<string, TableIdentity>>();
+  const columns = new Map<string, Map<string, string>>();
+  const rename = (kind: string, from: TableIdentity, to: TableIdentity) => {
+    const kindMap = renamed.get(kind) ?? new Map<string, TableIdentity>();
+    kindMap.set(tableKey(from), to);
+    renamed.set(kind, kindMap);
+  };
+  for (const change of changes) {
+    if (change._tag === "TableChanged" || change._tag === "TableRenamed") {
+      if (change._tag === "TableRenamed") {
+        rename("table", change.before.identity, change.after.identity);
+      }
+      for (const item of change.changes) {
+        if (item._tag === "ColumnRenamed") {
+          const key = tableKey(change.before.identity);
+          const map = columns.get(key) ?? new Map<string, string>();
+          map.set(item.before.key, item.after.key);
+          columns.set(key, map);
+        }
+      }
+    } else if (change._tag === "SequenceRenamed") {
+      rename("sequence", change.before.identity, change.after.identity);
+    } else if (change._tag === "EnumRenamed") {
+      rename("enum", change.before.identity, change.after.identity);
+    } else if (change._tag === "TypeRenamed") {
+      rename("type", change.before.identity, change.after.identity);
+    } else if (change._tag === "DomainRenamed") {
+      rename("domain", change.before.identity, change.after.identity);
+    }
+  }
+  const moved = (kind: string, identity: TableIdentity) =>
+    renamed.get(kind)?.get(tableKey(identity)) ?? identity;
+  const retarget = (item: DatabaseSecurityLabel): DatabaseSecurityLabel => {
+    const { target } = item;
+    switch (target.kind) {
+      case "table":
+      case "sequence":
+      case "enum":
+      case "type":
+      case "domain":
+        return { ...item, target: { ...target, identity: moved(target.kind, target.identity) } };
+      case "column": {
+        const column = columns.get(tableKey(target.table))?.get(target.column) ?? target.column;
+        return {
+          ...item,
+          target: { ...target, column, table: moved("table", target.table) },
+        };
+      }
+      default:
+        return item;
+    }
+  };
+  const old = new Map(
+    (before.securityLabels ?? []).map((item) => {
+      const target = retarget(item);
+      return [securityLabelKey(target), target] as const;
+    }),
+  );
   const next = new Map((after.securityLabels ?? []).map((item) => [securityLabelKey(item), item]));
   const removed = [...old].filter(([id]) => !next.has(id));
   const added = [...next].filter(([id]) => !old.has(id));
@@ -2700,7 +2758,6 @@ export const diffDatabases = (
     changes.push(...diffConversions(before, after));
     changes.push(...diffPublications(before, after));
     changes.push(...diffSubscriptions(before, after));
-    changes.push(...diffSecurityLabels(before, after));
     changes.push(...diffOperators(before, after));
     changes.push(...diffCasts(before, after));
     changes.push(...diffOperatorFamilies(before, after));
@@ -2760,5 +2817,6 @@ export const diffDatabases = (
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));
     changes.push(...diffComments(before, after, changes));
+    changes.push(...diffSecurityLabels(before, after, changes));
     return { changes };
   });

@@ -372,8 +372,9 @@ removed (`IS NULL`) has no entry. Labels are not checked.
   repeated key, so `validateDatabase` does not report one; `diffDatabases` pairs by the key and
   `new Map` keeps the later entry.
 - `diffDatabases` compares labels by key: removals, then additions, then `SecurityLabelChanged` for a
-  different label text. A change of provider is a removal and an addition. Labels follow no renames:
-  a renamed target's labels are removed and added.
+  different label text. A change of provider is a removal and an addition. Labels are paired across the renames of
+  `changes`, as comments are (table, column, sequence, enum, type, domain); `decisions.ts` recomputes
+  them after the reviewer's renames, and a removed label carries the after name.
 - Procedure: `SetSecurityLabel { target, provider?, after?, before? }`, one per change; an absent
   `after` is `IS NULL`. `planDownMigration` swaps `before` and `after` as for `SetComment`.
   `securityLabelObjects(models, targets?)` lists labels once by key; its `description` is what

@@ -11,6 +11,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration } from "../src/index.ts";
 import { downMigration, modelOf, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
 
 const root = new URL("./fixtures/migrations-reparse-only/", import.meta.url);
 
@@ -23,10 +24,10 @@ const statements = (text: string): readonly string[] =>
     .split(/(?<=;)\n/)
     .filter((item) => item !== "BEGIN;" && item !== "COMMIT;" && !item.startsWith("--"));
 
-const scripts = (beforeSql: string, afterSql: string) => {
+const scripts = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  const up = upMigration(before, after);
+  const up = upMigration(before, after, resolutions);
   const down = downMigration(up);
   return {
     // Core refuses the down of a migration that drops a table: its data is gone.
@@ -144,4 +145,46 @@ test("the labels of the objects of a created extension are written after it", ()
 test("the label of an object of a dropped extension writes nothing", () => {
   const lines = upOf("CREATE EXTENSION citext; SECURITY LABEL FOR p ON TYPE citext IS 'l';", "");
   assert.deepEqual(labels(lines), []);
+});
+
+const reviewed = (
+  beforeSql: string,
+  afterSql: string,
+  resolutions: Resolutions,
+): { readonly down: string; readonly up: string } => {
+  const { down, up } = scripts(beforeSql, afterSql, resolutions);
+  assert.ok(down !== undefined);
+  assert.deepEqual(replayed(beforeSql, up), modelOf(afterSql));
+  assert.deepEqual(replayed(afterSql, down), modelOf(beforeSql));
+  return { down, up };
+};
+
+test("a renamed table whose label is removed gets IS NULL on the new name", () => {
+  const { down, up } = reviewed(
+    "CREATE TABLE t (a integer); SECURITY LABEL FOR p ON TABLE t IS 'x';",
+    "CREATE TABLE t2 (a integer);",
+    { "public.t": { action: "rename", target: "t2" } },
+  );
+  assert.deepEqual(labels(statements(up)), ["SECURITY LABEL FOR 'p' ON TABLE public.t2 IS NULL;"]);
+  assert.deepEqual(labels(statements(down)), ["SECURITY LABEL FOR 'p' ON TABLE public.t IS 'x';"]);
+});
+
+test("a renamed column keeps its unchanged label without a statement", () => {
+  const { down, up } = reviewed(
+    "CREATE TABLE t (a integer); SECURITY LABEL FOR p ON COLUMN t.a IS 'x';",
+    "CREATE TABLE t (b integer); SECURITY LABEL FOR p ON COLUMN t.b IS 'x';",
+    { "public.t.a": { action: "rename", target: "b" } },
+  );
+  assert.deepEqual(labels(statements(up)), []);
+  assert.deepEqual(labels(statements(down)), []);
+});
+
+test("a renamed enum keeps its unchanged label without a statement", () => {
+  const { down, up } = reviewed(
+    "CREATE TYPE e AS ENUM ('a'); SECURITY LABEL FOR p ON TYPE e IS 'x';",
+    "CREATE TYPE e2 AS ENUM ('a'); SECURITY LABEL FOR p ON TYPE e2 IS 'x';",
+    { "public.e": { action: "rename", target: "e2" } },
+  );
+  assert.deepEqual(labels(statements(up)), []);
+  assert.deepEqual(labels(statements(down)), []);
 });

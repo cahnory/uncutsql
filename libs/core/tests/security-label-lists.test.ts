@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { diffSecurityLabels } from "../src/diff.ts";
 import {
   diffDatabases,
   planDatabaseMigration,
@@ -145,5 +146,49 @@ test("security labels are validated and listed without duplicate checks", () => 
       [{ provider: "sepgsql", target: table.target }],
     ),
     securityLabelObjects([model({ securityLabels: [table] })]),
+  );
+});
+
+test("diff pairs labels across the renames of the changes", () => {
+  const oldTable = { columns: [], identity: { name: "t", schema: "public" } } as never;
+  const newTable = { columns: [], identity: { name: "t2", schema: "public" } } as never;
+  const renamed = { _tag: "TableRenamed", after: newTable, before: oldTable, changes: [] } as never;
+  const moved: DatabaseSecurityLabel = {
+    ...table,
+    target: { identity: { name: "t2", schema: "public" }, kind: "table" },
+  };
+  const empty = model({});
+  const before = model({ securityLabels: [table] });
+  // (a) A removed label of a renamed table carries the after table.
+  assert.deepEqual(diffSecurityLabels(before, empty, [renamed]), [
+    { _tag: "SecurityLabelRemoved", securityLabel: moved },
+  ]);
+  // (c) A changed label of a renamed table is one change with the after target.
+  const changed = { ...moved, label: "secret" };
+  assert.deepEqual(diffSecurityLabels(before, model({ securityLabels: [changed] }), [renamed]), [
+    { _tag: "SecurityLabelChanged", after: changed, before: moved },
+  ]);
+  // An unchanged label across the rename is no change.
+  assert.deepEqual(diffSecurityLabels(before, model({ securityLabels: [moved] }), [renamed]), []);
+});
+
+test("diff pairs column labels across a column rename", () => {
+  const column = (name: string): DatabaseSecurityLabel => ({
+    label: "l",
+    target: { column: name, kind: "column", table: { name: "t", schema: "public" } },
+  });
+  const withIdentity = {
+    _tag: "TableChanged",
+    after: { identity: { name: "t", schema: "public" } },
+    before: { identity: { name: "t", schema: "public" } },
+    changes: [{ _tag: "ColumnRenamed", after: { key: "b" }, before: { key: "a" } }],
+  } as never;
+  assert.deepEqual(
+    diffSecurityLabels(
+      model({ securityLabels: [column("a")] }),
+      model({ securityLabels: [column("b")] }),
+      [withIdentity],
+    ),
+    [],
   );
 });

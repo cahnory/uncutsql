@@ -279,6 +279,18 @@ const namedProperties = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+/** A security label: its text, optional provider and the labelled object. */
+const securityLabel = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["label", "provider", "target"], path);
+    yield* text(item.label, `${path}.label`);
+    if (Object.hasOwn(item, "provider")) {
+      yield* text(item.provider, `${path}.provider`);
+    }
+    yield* semanticValue(item.target, `${path}.target`);
+  });
+
 const transform = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -470,6 +482,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "publications",
         "statistics",
         "subscriptions",
+        "securityLabels",
         "enums",
         "types",
         "domains",
@@ -511,6 +524,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "subscriptions")) {
       yield* array(database.subscriptions, "$database.subscriptions", namedProperties);
+    }
+    if (Object.hasOwn(database, "securityLabels")) {
+      yield* array(database.securityLabels, "$database.securityLabels", securityLabel);
     }
     if (Object.hasOwn(database, "conversions")) {
       yield* array(database.conversions, "$database.conversions", databaseConversion);

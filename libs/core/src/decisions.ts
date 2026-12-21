@@ -12,6 +12,7 @@ import {
   diffEnums,
   diffPolicies,
   diffRules,
+  diffSecurityLabels,
   diffSequences,
   diffStatistics,
   diffTriggers,
@@ -1397,7 +1398,10 @@ export const resolveMigrationDecisions = (
     // Enum, trigger, sequence and comment changes depend on the renames the reviewer just decided.
     const renames = sequenceRenames(changes);
     const kept = changes.filter(
-      (change) => !/^(Comment|Enum|Policy|Rule|Sequence|Statistics|Trigger|Type)/.test(change._tag),
+      (change) =>
+        !/^(Comment|Enum|Policy|Rule|SecurityLabel|Sequence|Statistics|Trigger|Type)/.test(
+          change._tag,
+        ),
     );
     const leading = (change: (typeof kept)[number]) => /^(Namespace|Extension)/.test(change._tag);
     const accepted = enumRenames(reviewed.diff, answers);
@@ -1418,7 +1422,11 @@ export const resolveMigrationDecisions = (
       ...diffSequences(before, after, renames),
     ];
     const resolved: DatabaseDiff = {
-      changes: [...withRenames, ...diffComments(before, after, withRenames)],
+      changes: [
+        ...withRenames,
+        ...diffComments(before, after, withRenames),
+        ...diffSecurityLabels(before, after, withRenames),
+      ],
       ...(dropGuards.length ? { dropGuards } : {}),
       ...(migrations.length ? { migrations } : {}),
       ...(typeChanges.length ? { typeChanges } : {}),
