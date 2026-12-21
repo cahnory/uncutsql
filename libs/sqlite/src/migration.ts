@@ -21,6 +21,9 @@ import {
   operatorObjects,
   pairedColumns,
   policyObjects,
+  procedureMembers,
+  publicationMemberLabel,
+  publicationMemberObjects,
   publicationObjects,
   ruleObjects,
   securityLabelObjects,
@@ -594,6 +597,13 @@ const lowerMigrationOf = (
         message: `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
         table: { name: item.name, schema: "main" },
       })),
+      ...publicationMemberObjects([previous, next], procedureMembers(procedures.procedures)).map(
+        (item) => ({
+          code: "UnsupportedPublication" as const,
+          message: `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the SQLite subset has no publications yet; remove it`,
+          table: { name: item.table.name, schema: item.table.schema ?? "main" },
+        }),
+      ),
       ...subscriptionObjects(previous, next).map((item) => ({
         code: "UnsupportedSubscription" as const,
         message: `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
@@ -1166,6 +1176,8 @@ const lowerMigrationOf = (
         procedure._tag === "AlterStatistics" ||
         "publication" in procedure ||
         procedure._tag === "AlterPublication" ||
+        "member" in procedure ||
+        procedure._tag === "AlterPublicationMember" ||
         "subscription" in procedure ||
         procedure._tag === "AlterSubscription" ||
         procedure._tag === "UpdateExtension" ||

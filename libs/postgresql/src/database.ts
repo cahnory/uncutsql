@@ -15002,6 +15002,10 @@ export const fromDatabaseSchema = (
     if ("error" in publicationWritten) {
       return yield* refuse(publicationWritten.error);
     }
+    // Temporary (ADR 0073 Decision 17.3): PGC-11-4 writes the members of external publications.
+    if (model.publicationMembers?.length) {
+      return yield* refuse("Publication members of external publications are not written yet");
+    }
     if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
       return yield* refuse("Database model contains malformed subscriptions");
     }

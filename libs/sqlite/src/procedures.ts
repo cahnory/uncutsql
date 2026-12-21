@@ -99,6 +99,8 @@ export const resolveProcedures = (
         procedure._tag === "AlterStatistics" ||
         "publication" in procedure ||
         procedure._tag === "AlterPublication" ||
+        "member" in procedure ||
+        procedure._tag === "AlterPublicationMember" ||
         "subscription" in procedure ||
         procedure._tag === "AlterSubscription" ||
         ("after" in procedure && !("changes" in procedure))

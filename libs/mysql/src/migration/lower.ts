@@ -19,6 +19,9 @@ import {
   operatorLabel,
   operatorObjects,
   policyObjects,
+  procedureMembers,
+  publicationMemberLabel,
+  publicationMemberObjects,
   publicationObjects,
   ruleObjects,
   schemaValueEqual,
@@ -606,6 +609,13 @@ export const lowerMigrationOf = (
         message: `Publication ${item.name} cannot be written: the ${rules.model.subsetName} subset has no publications yet; remove it`,
         table: { name: item.name },
       })),
+      ...publicationMemberObjects([before, after], procedureMembers(procedures)).map(
+        (item): MigrationDiagnostic => ({
+          code: "UnsupportedPublication",
+          message: `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the ${rules.model.subsetName} subset has no publications yet; remove it`,
+          table: item.table,
+        }),
+      ),
       ...subscriptionObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedSubscription",
         message: `Subscription ${item.name} cannot be written: the ${rules.model.subsetName} subset has no subscriptions yet; remove it`,

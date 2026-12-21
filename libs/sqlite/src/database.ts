@@ -12,6 +12,8 @@ import {
   OpaqueStatement,
   operatorFamilyLabel,
   operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
   securityLabelObjects,
@@ -2427,6 +2429,19 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    const members = publicationMemberObjects([database]);
+    if (members.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: members
+            .map(
+              (item) =>
+                `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the SQLite subset has no publications yet; remove it`,
             )
             .join("; "),
         }),

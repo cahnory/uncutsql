@@ -295,6 +295,7 @@ The rule, decided:
 
 - [x] Decision task: amend ADR 0073 (and reference ADR 0024) with rules 1 to 4; settle the external kinds, their syntax and what each references; record the review history (PGC-10-9 rule replaced).
 - [ ] Core and dialect: external declarations of the chosen kinds (parse, replay, the model's externals, refusals for the other dialects if core changes); references and `ALTER PUBLICATION` membership on an external publication.
+  - PGC-11-2 done: core externals (publications, wrappers, servers), `publicationMembers` with diff, procedures and renames, `changedExternals`, refusals in the other dialects; PostgreSQL still refuses them with `EncodeError` until PGC-11-3 to 11-5 (parse, replay, write-back, lowering).
 - [ ] Driver: `inspect`, fingerprint, drift, apply-time checks and `adopt` scoped to the database-wide objects the model holds; managed members of external publications compared; the apply-time existence check of the new externals.
 - [ ] `diff` and `generate`: membership changes on external publications; externals never created or dropped.
 - [ ] Tests: a native fixture where a publication `supabase_realtime` exists before the first migration (created outside UncutSQL): `apply` succeeds and ignores it; with `DECLARE EXTERNAL PUBLICATION supabase_realtime` and `ALTER PUBLICATION supabase_realtime ADD TABLE messages`, `apply` adds the table, `down` removes it, and drift sees a member removed by hand. A native test that an unmanaged server, wrapper and cast are ignored too.

@@ -535,10 +535,57 @@ const databaseEnum = (value: unknown, path: string): Check =>
     );
   });
 
+/** An empty `definition`: externals carry only a name. */
+const emptyDefinition = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const definition = yield* record(value, path);
+    if (Reflect.ownKeys(definition).length) {
+      yield* fail(path, "an empty object");
+    }
+  });
+
+const externalPublication = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* emptyDefinition(item.definition, `${path}.definition`);
+  });
+
+const externalForeignData = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    if (item.kind !== "foreignDataWrapper" && item.kind !== "server") {
+      return yield* fail(`${path}.kind`, '"foreignDataWrapper" or "server"');
+    }
+    yield* fields(item, ["kind", "name", "definition"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* emptyDefinition(item.definition, `${path}.definition`);
+  });
+
+const publicationMember = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["publication", "table", "definition"], path);
+    yield* text(item.publication, `${path}.publication`);
+    yield* identity(item.table, `${path}.table`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const externals = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["enums", "extensions", "functions", "tables"], path);
+    yield* fields(
+      item,
+      ["enums", "extensions", "foreignData", "functions", "publications", "tables"],
+      path,
+    );
+    if (Object.hasOwn(item, "foreignData")) {
+      yield* array(item.foreignData, `${path}.foreignData`, externalForeignData);
+    }
+    if (Object.hasOwn(item, "publications")) {
+      yield* array(item.publications, `${path}.publications`, externalPublication);
+    }
     if (Object.hasOwn(item, "enums")) {
       yield* array(item.enums, `${path}.enums`, databaseEnum);
     }
@@ -575,6 +622,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "rules",
         "policies",
         "publications",
+        "publicationMembers",
         "statistics",
         "subscriptions",
         "securityLabels",
@@ -616,6 +664,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "publications")) {
       yield* array(database.publications, "$database.publications", namedProperties);
+    }
+    if (Object.hasOwn(database, "publicationMembers")) {
+      yield* array(database.publicationMembers, "$database.publicationMembers", publicationMember);
     }
     if (Object.hasOwn(database, "subscriptions")) {
       yield* array(database.subscriptions, "$database.subscriptions", namedProperties);

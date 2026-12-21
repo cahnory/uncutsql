@@ -9,6 +9,7 @@ import type {
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseTable,
   SchemaValue,
@@ -24,7 +25,11 @@ export type ExternalChange = {
   | { readonly external: DatabaseExtension; readonly kind: "extension" }
   | { readonly external: DatabaseFunction; readonly kind: "function" }
   | { readonly external: DatabaseTable; readonly kind: "table" }
+  | { readonly external: DatabasePublication; readonly kind: "publication" }
+  | { readonly external: ExternalForeignData; readonly kind: "foreignDataWrapper" | "server" }
 );
+
+type ExternalForeignData = NonNullable<DatabaseExternals["foreignData"]>[number];
 
 const changesOf = <T>(
   before: readonly T[] | undefined,
@@ -45,7 +50,7 @@ const changesOf = <T>(
 
 /**
  * The externals that are new or changed from `before` to `after`: enums, extensions, functions,
- * then tables, each in the order of `after`. An external is changed when its declaration is not
+ * tables, publications, foreign data wrappers, then servers, each in the order of `after`. An external is changed when its declaration is not
  * structurally equal. Removed externals are not listed.
  */
 export const changedExternals = (
@@ -68,6 +73,17 @@ export const changedExternals = (
     ...item,
     kind: "table" as const,
   })),
+  ...changesOf(before?.publications, after?.publications, (item) => item.name).map((item) => ({
+    ...item,
+    kind: "publication" as const,
+  })),
+  ...(["foreignDataWrapper", "server"] as const).flatMap((kind) =>
+    changesOf(
+      before?.foreignData?.filter((item) => item.kind === kind),
+      after?.foreignData?.filter((item) => item.kind === kind),
+      (item) => item.name,
+    ).map((item) => ({ ...item, kind })),
+  ),
 ];
 
 /**

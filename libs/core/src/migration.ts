@@ -29,6 +29,7 @@ import type {
   DatabaseOperatorFamily,
   DatabasePolicy,
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
@@ -42,6 +43,22 @@ import type {
   DatabaseView,
   TableIdentity,
 } from "./model.ts";
+
+/** The members that publication member procedures name, for the refusals of a dialect. */
+export const procedureMembers = (
+  procedures: readonly MigrationProcedure[],
+): readonly DatabasePublicationMember[] =>
+  procedures.flatMap((procedure) => {
+    switch (procedure._tag) {
+      case "CreatePublicationMember":
+      case "DropPublicationMember":
+        return [procedure.member];
+      case "AlterPublicationMember":
+        return [procedure.before, procedure.after];
+      default:
+        return [];
+    }
+  });
 
 interface TableProcedure {
   readonly after: DatabaseTable;
@@ -183,6 +200,15 @@ export type MigrationProcedure =
       readonly _tag: "AlterPublication";
       readonly after: DatabasePublication;
       readonly before: DatabasePublication;
+    }
+  | {
+      readonly _tag: "CreatePublicationMember" | "DropPublicationMember";
+      readonly member: DatabasePublicationMember;
+    }
+  | {
+      readonly _tag: "AlterPublicationMember";
+      readonly after: DatabasePublicationMember;
+      readonly before: DatabasePublicationMember;
     }
   | {
       /** Sets, changes or (without `after`) removes the label of an object for one provider. */
@@ -407,6 +433,17 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "PublicationChanged":
         return { _tag: "AlterPublication", after: change.after, before: change.before };
+      case "PublicationMemberAdded":
+      case "PublicationMemberRemoved":
+        return {
+          _tag:
+            change._tag === "PublicationMemberAdded"
+              ? "CreatePublicationMember"
+              : "DropPublicationMember",
+          member: change.member,
+        };
+      case "PublicationMemberChanged":
+        return { _tag: "AlterPublicationMember", after: change.after, before: change.before };
       case "SubscriptionAdded":
       case "SubscriptionRemoved":
         return {
@@ -693,6 +730,10 @@ export const planDownMigration = (
   const procedures: MigrationProcedure[] = [];
   const dropGuards: DropGuard[] = [];
   const downTarget = targetBeforeRenames(up);
+  const memberBeforeRenames = (member: DatabasePublicationMember): DatabasePublicationMember => {
+    const target = downTarget({ identity: member.table, kind: "table" });
+    return "identity" in target ? { ...member, table: target.identity } : member;
+  };
   for (const step of up.procedures) {
     switch (step._tag) {
       case "SetComment": {
@@ -850,6 +891,23 @@ export const planDownMigration = (
         break;
       case "AlterPublication":
         procedures.push(swap(step));
+        break;
+      case "CreatePublicationMember":
+      case "DropPublicationMember":
+        procedures.push({
+          _tag:
+            step._tag === "CreatePublicationMember"
+              ? "DropPublicationMember"
+              : "CreatePublicationMember",
+          member: memberBeforeRenames(step.member),
+        });
+        break;
+      case "AlterPublicationMember":
+        procedures.push({
+          _tag: "AlterPublicationMember",
+          after: memberBeforeRenames(step.before),
+          before: memberBeforeRenames(step.after),
+        });
         break;
       case "CreateSubscription":
       case "DropSubscription":

@@ -329,6 +329,12 @@ export const externalStatements = (
     ) {
       return yield* refuse("Database model contains malformed externals");
     }
+    // Temporary (ADR 0073 Decision 17.2): PGC-11-3 writes these declarations.
+    if (model.externals?.publications?.length || model.externals?.foreignData?.length) {
+      return yield* refuse(
+        "External publications, foreign data wrappers and servers are not written yet",
+      );
+    }
     for (const table of model.externals?.tables ?? []) {
       yield* identityOf("table", table);
     }

@@ -16,6 +16,8 @@ import {
   operatorKey,
   operatorLabel,
   policyKey,
+  publicationMemberKey,
+  publicationMemberLabel,
   ruleKey,
   schemaValueEqual,
   securityLabelKey,
@@ -48,6 +50,7 @@ import type {
   DatabaseOperatorFamily,
   DatabasePolicy,
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSecurityLabel,
@@ -512,6 +515,18 @@ export type PublicationChange =
       readonly before: DatabasePublication;
     };
 
+/** A member of an external publication is paired by publication and table. */
+export type PublicationMemberChange =
+  | {
+      readonly _tag: "PublicationMemberAdded" | "PublicationMemberRemoved";
+      readonly member: DatabasePublicationMember;
+    }
+  | {
+      readonly _tag: "PublicationMemberChanged";
+      readonly after: DatabasePublicationMember;
+      readonly before: DatabasePublicationMember;
+    };
+
 export type SubscriptionChange =
   | {
       readonly _tag: "SubscriptionAdded" | "SubscriptionRemoved";
@@ -667,6 +682,7 @@ export interface DatabaseDiff {
     | TransformChange
     | AccessMethodChange
     | PublicationChange
+    | PublicationMemberChange
     | SubscriptionChange
     | SecurityLabelChange
     | ConversionChange
@@ -729,7 +745,18 @@ const operatorClassDescription = (
   operatorClass: Pick<DatabaseOperatorClass, "identity">,
 ) => ({ identity: operatorClass.identity, method: family.method });
 
+const publicationMemberDescription = (item: DatabasePublicationMember) => ({
+  publication: item.publication,
+  table: item.table,
+});
+
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
+  if ("member" in change) {
+    return `${change._tag} ${JSON.stringify(publicationMemberDescription(change.member))}`;
+  }
+  if (change._tag === "PublicationMemberChanged") {
+    return `${change._tag} ${JSON.stringify(publicationMemberDescription(change.after))}`;
+  }
   const identity =
     "securityLabel" in change
       ? securityLabelDescription(change.securityLabel)
@@ -1226,6 +1253,63 @@ export const validateDatabase = (
       });
     }
     publications.add(name);
+  }
+  const members = new Set<string>();
+  for (const item of database.publicationMembers ?? []) {
+    const id = publicationMemberKey(item);
+    if (members.has(id)) {
+      diagnostics.push({
+        code: "DuplicatePublication",
+        message: `Duplicate member ${publicationMemberLabel(item)} of publication ${item.publication}`,
+        side,
+        table: item.table,
+      });
+    }
+    members.add(id);
+  }
+  const externalPublications = new Set<string>();
+  for (const { name } of database.externals?.publications ?? []) {
+    if (externalPublications.has(name)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate publication ${name}`,
+        side,
+        table: { name },
+      });
+    } else if (publications.has(name)) {
+      diagnostics.push({
+        code: "DuplicatePublication",
+        message: `Publication ${name} is both managed and external`,
+        side,
+        table: { name },
+      });
+    }
+    externalPublications.add(name);
+  }
+  const externalForeignData = new Set<string>();
+  for (const { kind, name } of database.externals?.foreignData ?? []) {
+    const id = `${kind} ${name}`;
+    const noun = kind === "server" ? "Server" : "Foreign data wrapper";
+    if (externalForeignData.has(id)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate ${noun.toLowerCase()} ${name}`,
+        side,
+        table: { name },
+      });
+    } else if (
+      (database.foreignData ?? []).some(
+        (item) => item.kind === kind && "name" in item && item.name === name,
+      )
+    ) {
+      diagnostics.push({
+        code: kind === "server" ? "DuplicateServer" : "DuplicateForeignDataWrapper",
+        message: `${noun} ${name} is both managed and external`,
+        side,
+        table: { name },
+      });
+    }
+    externalForeignData.add(id);
   }
   const subscriptions = new Set<string>();
   for (const { name } of database.subscriptions ?? []) {
@@ -2147,6 +2231,44 @@ const diffSubscriptions = (
 };
 
 /**
+ * Members of external publications are paired by publication and table, and compared by
+ * definition. A member follows the rename of its table, as a security label does, so a renamed
+ * table keeps its member. Removals come first, then additions, then changes.
+ */
+export const diffPublicationMembers = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  changes: DatabaseDiff["changes"] = [],
+): readonly PublicationMemberChange[] => {
+  const renamed = new Map<string, TableIdentity>();
+  for (const change of changes) {
+    if (change._tag === "TableRenamed") {
+      renamed.set(tableKey(change.before.identity), change.after.identity);
+    }
+  }
+  const { added, changed, removed } = diffDefinitions(
+    (before.publicationMembers ?? []).map((item) => ({
+      ...item,
+      table: renamed.get(tableKey(item.table)) ?? item.table,
+    })),
+    after.publicationMembers,
+    publicationMemberKey,
+  );
+  return [
+    ...removed.map((member): PublicationMemberChange => ({
+      _tag: "PublicationMemberRemoved",
+      member,
+    })),
+    ...added.map((member): PublicationMemberChange => ({ _tag: "PublicationMemberAdded", member })),
+    ...changed.map(([old, item]): PublicationMemberChange => ({
+      _tag: "PublicationMemberChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/**
  * Security labels are paired by `securityLabelKey` (target and provider) and compared by text.
  * Removals come first, then additions, then changes, as for publications.
  */
@@ -2818,5 +2940,6 @@ export const diffDatabases = (
     changes.push(...diffFunctions(before, after));
     changes.push(...diffComments(before, after, changes));
     changes.push(...diffSecurityLabels(before, after, changes));
+    changes.push(...diffPublicationMembers(before, after, changes));
     return { changes };
   });

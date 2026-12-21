@@ -23,6 +23,9 @@ export {
   operatorObjects,
   policyKey,
   policyObjects,
+  publicationMemberKey,
+  publicationMemberLabel,
+  publicationMemberObjects,
   publicationObjects,
   ruleKey,
   ruleObjects,
@@ -68,6 +71,7 @@ export type {
   DatabaseOperatorFamily,
   DatabasePolicy,
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSecurityLabel,
@@ -119,6 +123,7 @@ export type {
   NamespaceChange,
   ObjectRenames,
   PolicyChange,
+  PublicationMemberChange,
   RuleChange,
   SecurityLabelChange,
   SequenceChange,
@@ -130,7 +135,7 @@ export type {
   TypeObjectChange,
   ViewChange,
 } from "./diff.ts";
-export { planDatabaseMigration, planDownMigration } from "./migration.ts";
+export { planDatabaseMigration, planDownMigration, procedureMembers } from "./migration.ts";
 export type { DatabaseMigration, DownConversions, MigrationProcedure } from "./migration.ts";
 export { hashMigrationPair } from "./migration-checksum.ts";
 export {

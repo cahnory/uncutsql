@@ -129,6 +129,31 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   schemas. No dialect sets it yet.
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+- Publications, wrappers and servers ([ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md)
+  Decision 17.2): `externals.publications` (`DatabasePublication`) and `externals.foreignData`
+  (`DatabaseForeignData` of kind `foreignDataWrapper` or `server`), declared by name with an empty
+  `definition` and no options or comment; `decodeDatabaseSchema` refuses anything else, and a user
+  mapping. `validateDatabase` reports `DuplicateExternal` for two of one kind and name, and
+  `DuplicatePublication`, `DuplicateForeignDataWrapper` or `DuplicateServer` (`<Kind> <name> is both
+  managed and external`) when the model also holds a managed one. `externalObjects` labels them
+  `External publication p`, `External foreign data wrapper w` and `External server s`;
+  `changedExternals` reports them with the kinds `publication`, `foreignDataWrapper` and `server`,
+  keyed by name and listed after the other kinds, and the CLI's `describeExternalChange` names them
+  `publication p`, `foreign data wrapper w` and `server s`.
+- Members of external publications (Decision 17.3): `DatabaseSchema.publicationMembers` holds
+  `DatabasePublicationMember { publication, table, definition }`, one per publication and managed
+  table; `definition` is the dialect's column list and row filter, never read by core. A second
+  entry with one `publicationMemberKey` is `DuplicatePublication` (`Duplicate member <schema.table>
+  of publication <p>`). `diffDatabases` pairs by that key: `PublicationMemberAdded`,
+  `PublicationMemberRemoved` (removals first) and `PublicationMemberChanged`, with the procedures
+  `CreatePublicationMember`, `DropPublicationMember` and `AlterPublicationMember { before, after }`;
+  `planDownMigration` swaps them and names the table as it was before the up migration's renames.
+  Members follow table renames in `changes` and in the rename reviewer (`diffPublicationMembers`),
+  as security labels do, so a renamed table keeps its member. SQLite, MySQL, MariaDB and DuckDB
+  refuse members, in the models and in member procedures (`procedureMembers`), with
+  `UnsupportedPublication`: `Member <schema.table> of publication <p> cannot be written: the
+  <dialect> subset has no publications yet; remove it`. PostgreSQL refuses the externals and the
+  members with `EncodeError` until PGC-11-3 to 11-5 write them.
 
 ### Extensions
 

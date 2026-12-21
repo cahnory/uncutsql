@@ -349,6 +349,22 @@ export interface DatabasePublication {
   readonly name: string;
 }
 
+/**
+ * A managed table that is a member of an external publication (PostgreSQL), one per publication and
+ * table. The publication itself is not in the model; only the membership is managed.
+ */
+export interface DatabasePublicationMember {
+  /**
+   * Dialect-normalized column list and row filter. Core compares it with `schemaValueEqual` and
+   * never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The name of the external publication. */
+  readonly publication: string;
+  /** Normalized identity of the member table. */
+  readonly table: TableIdentity;
+}
+
 /** A subscription (PostgreSQL). Names are unique per database. */
 export interface DatabaseSubscription {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -484,7 +500,14 @@ export interface DatabaseExternals {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly extensions?: readonly DatabaseExtension[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly foreignData?: readonly Extract<
+    DatabaseForeignData,
+    { readonly kind: "foreignDataWrapper" | "server" }
+  >[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly functions?: readonly DatabaseFunction[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly publications?: readonly DatabasePublication[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly tables?: readonly DatabaseTable[];
 }
@@ -525,6 +548,11 @@ export interface DatabaseSchema {
   readonly operators?: readonly DatabaseOperator[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
+  /**
+   * Managed tables in external publications, one per publication and table. Absent and `[]` are
+   * the same value; writers omit the field when it would be empty.
+   */
+  readonly publicationMembers?: readonly DatabasePublicationMember[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly publications?: readonly DatabasePublication[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -683,6 +711,16 @@ export const externalObjects = (
         label: `External function ${functionLabel(fn)}`,
       });
     }
+    for (const { kind, name } of externals?.foreignData ?? []) {
+      const noun = kind === "server" ? "server" : "foreign data wrapper";
+      found.set(`${kind} ${name}`, { identity: { name }, label: `External ${noun} ${name}` });
+    }
+    for (const { name } of externals?.publications ?? []) {
+      found.set(`publication ${name}`, {
+        identity: { name },
+        label: `External publication ${name}`,
+      });
+    }
   }
   return [...found.values()];
 };
@@ -760,6 +798,32 @@ export const publicationObjects = (
     databases.flatMap((database) => database.publications ?? []).map((item) => [item.name, item]),
   ).values(),
 ];
+
+/** Pairs publication members by publication and table. */
+export const publicationMemberKey = (
+  item: Pick<DatabasePublicationMember, "publication" | "table">,
+): string => JSON.stringify([item.publication, tableKey(item.table)]);
+
+/**
+ * The publication members of the models and of `members` (for example those of the member
+ * procedures), each listed once by its key.
+ */
+export const publicationMemberObjects = (
+  databases: readonly DatabaseSchema[],
+  members: readonly DatabasePublicationMember[] = [],
+): readonly DatabasePublicationMember[] => [
+  ...new Map(
+    [...databases.flatMap((database) => database.publicationMembers ?? []), ...members].map(
+      (item) => [publicationMemberKey(item), item],
+    ),
+  ).values(),
+];
+
+/** The `schema.table` of a member, for messages: the parts of its identity that are set. */
+export const publicationMemberLabel = (item: DatabasePublicationMember): string =>
+  [item.table.catalog, item.table.schema, item.table.name]
+    .filter((part) => part !== undefined)
+    .join(".");
 
 /** The subscriptions of the models, each listed once by its name. */
 export const subscriptionObjects = (

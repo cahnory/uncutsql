@@ -10,6 +10,8 @@ import {
   functionLabel,
   operatorFamilyLabel,
   operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
   securityLabelObjects,
@@ -1167,6 +1169,17 @@ export const fromDatabaseSchema = (
           .map(
             (item) =>
               `Publication ${item.name} cannot be written: the DuckDB subset has no publications yet; remove it`,
+          )
+          .join("; "),
+      );
+    }
+    const members = publicationMemberObjects([model]);
+    if (members.length) {
+      return yield* refuse(
+        members
+          .map(
+            (item) =>
+              `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the DuckDB subset has no publications yet; remove it`,
           )
           .join("; "),
       );
