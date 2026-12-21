@@ -9,6 +9,7 @@
 import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseTable,
   SchemaValue,
   TableIdentity,
@@ -30,8 +31,10 @@ import type { MigrationOperation } from "./plan.ts";
 /** What the migration does to the tables and columns the publications name. */
 export interface PublicationInputs {
   readonly after: readonly DatabasePublication[];
+  readonly afterMembers: readonly DatabasePublicationMember[];
   readonly afterTables: readonly DatabaseTable[];
   readonly before: readonly DatabasePublication[];
+  readonly beforeMembers: readonly DatabasePublicationMember[];
   readonly beforeTables: readonly DatabaseTable[];
   /** Before table key → before name → after name, of the columns that are renamed. */
   readonly columnRenames: ReadonlyMap<string, ReadonlyMap<string, string>>;
@@ -161,37 +164,21 @@ export const publicationOperations = (input: PublicationInputs): PublicationOper
     );
   };
 
-  const created = (item: DatabasePublication): readonly MigrationOperation[] => {
-    const written = publicationStatements([item], afterOnly);
-    if ("error" in written) {
-      return [];
-    }
-    return written.statements.flatMap((statement): MigrationOperation[] =>
-      statement._tag === "CreatePublication"
-        ? [{ _tag: "CreatePublication", definition: statement }]
-        : statement._tag === "AlterPublicationOwner"
-          ? [{ _tag: "AlterPublication", statement }]
-          : [],
-    );
-  };
-
-  for (const [name, was] of old) {
-    const now = next.get(name);
-    const wasState = publicationState(was.definition);
-    const nowState = now === undefined ? undefined : publicationState(now.definition);
-    if (now === undefined || wasState === undefined || nowState === undefined) {
-      drops.push({ _tag: "DropPublication", name });
-      continue;
-    }
-    if (wasState.allTables !== nowState.allTables) {
-      drops.push({ _tag: "DropPublication", name });
-      writes.push(...created(now));
-      continue;
-    }
-    // What the engine still holds after the tables and columns of the migration have changed.
+  /**
+   * What the engine still holds of the members `was` after the tables and columns of the migration
+   * have changed, and the members to drop and to add to reach `now`.
+   */
+  const memberChanges = (
+    was: readonly PublicationMember[],
+    now: readonly PublicationMember[],
+  ): {
+    readonly added: readonly PublicationMember[];
+    readonly detached: readonly PublicationObject[];
+    readonly removed: readonly PublicationMember[];
+  } => {
     const detached: PublicationObject[] = [];
     const held: PublicationMember[] = [];
-    for (const member of wasState.members) {
+    for (const member of was) {
       const key = keyOf(member.identity);
       if (input.droppedTables.has(key)) {
         continue;
@@ -221,18 +208,50 @@ export const publicationOperations = (input: PublicationInputs): PublicationOper
             }),
       });
     }
-    detaches.push(...alter(name, "DROP", detached));
-
     const keptMembers = new Map(held.map((member) => [keyOf(member.identity), member]));
-    const wanted = new Map(nowState.members.map((member) => [keyOf(member.identity), member]));
-    const removed = held.filter((member) => {
-      const target = wanted.get(keyOf(member.identity));
-      return target === undefined || !sameMember(member, target);
-    });
-    const added = nowState.members.filter((member) => {
-      const present = keptMembers.get(keyOf(member.identity));
-      return present === undefined || !sameMember(present, member);
-    });
+    const wanted = new Map(now.map((member) => [keyOf(member.identity), member]));
+    return {
+      added: now.filter((member) => {
+        const present = keptMembers.get(keyOf(member.identity));
+        return present === undefined || !sameMember(present, member);
+      }),
+      detached,
+      removed: held.filter((member) => {
+        const target = wanted.get(keyOf(member.identity));
+        return target === undefined || !sameMember(member, target);
+      }),
+    };
+  };
+
+  const created = (item: DatabasePublication): readonly MigrationOperation[] => {
+    const written = publicationStatements([item], afterOnly);
+    if ("error" in written) {
+      return [];
+    }
+    return written.statements.flatMap((statement): MigrationOperation[] =>
+      statement._tag === "CreatePublication"
+        ? [{ _tag: "CreatePublication", definition: statement }]
+        : statement._tag === "AlterPublicationOwner"
+          ? [{ _tag: "AlterPublication", statement }]
+          : [],
+    );
+  };
+
+  for (const [name, was] of old) {
+    const now = next.get(name);
+    const wasState = publicationState(was.definition);
+    const nowState = now === undefined ? undefined : publicationState(now.definition);
+    if (now === undefined || wasState === undefined || nowState === undefined) {
+      drops.push({ _tag: "DropPublication", name });
+      continue;
+    }
+    if (wasState.allTables !== nowState.allTables) {
+      drops.push({ _tag: "DropPublication", name });
+      writes.push(...created(now));
+      continue;
+    }
+    const { added, detached, removed } = memberChanges(wasState.members, nowState.members);
+    detaches.push(...alter(name, "DROP", detached));
     const removedSchemas = wasState.schemas.filter((schema) => !nowState.schemas.includes(schema));
     const addedSchemas = nowState.schemas.filter((schema) => !wasState.schemas.includes(schema));
     const changes = [
@@ -278,7 +297,50 @@ export const publicationOperations = (input: PublicationInputs): PublicationOper
       writes.push(...created(item));
     }
   }
+  // Members of external publications (Decision 17.3): only the members change, never the publication.
+  const wasExternal = externalMembers(input.beforeMembers);
+  const nowExternal = externalMembers(input.afterMembers);
+  for (const name of [...new Set([...wasExternal.keys(), ...nowExternal.keys()])].toSorted(
+    compareCodePoints,
+  )) {
+    const { added, detached, removed } = memberChanges(
+      wasExternal.get(name) ?? [],
+      nowExternal.get(name) ?? [],
+    );
+    detaches.push(...alter(name, "DROP", detached));
+    writes.push(
+      ...alter(
+        name,
+        "DROP",
+        removed.map((member) => tableObject(member.identity, afterOnly(member.identity))),
+      ),
+      ...alter(
+        name,
+        "ADD",
+        added.map((member) => memberObject(member, afterOnly(member.identity))),
+      ),
+    );
+  }
   return { detaches, drops, writes };
+};
+
+/** The members of external publications, by publication name. */
+const externalMembers = (
+  members: readonly DatabasePublicationMember[],
+): ReadonlyMap<string, readonly PublicationMember[]> => {
+  const byName = new Map<string, PublicationMember[]>();
+  for (const item of members) {
+    const columns = item.definition["postgresql:columns"];
+    const where = item.definition["postgresql:where"];
+    const held = byName.get(item.publication) ?? [];
+    held.push({
+      ...(Array.isArray(columns) ? { columns: columns as readonly string[] } : {}),
+      identity: item.table,
+      ...(where === undefined ? {} : { where }),
+    });
+    byName.set(item.publication, held);
+  }
+  return byName;
 };
 
 /** `SET (…)` for what differs between `before` and `after`, or `undefined` when nothing does. */

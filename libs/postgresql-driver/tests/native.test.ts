@@ -3532,6 +3532,11 @@ native(
 
 const migrationCases = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
 const caseScript = (file: string): string => readFileSync(new URL(file, migrationCases), "utf8");
+/** A side of a pair as the server runs it: the case's `setup.sql` first, `DECLARE` statements not run. */
+const caseSide = (name: string, side: "after" | "before"): string => {
+  const setup = new URL(`${name}/setup.sql`, migrationCases);
+  return `${existsSync(setup) ? readFileSync(setup, "utf8") : ""}\n${caseScript(`${name}/${side}.sql`).replaceAll(/^DECLARE EXTERNAL\b[^;]*;/gim, "")}`;
+};
 
 const enumPair = "CREATE TYPE e AS ENUM (); CREATE TABLE t (a e)";
 const triggerPair = `CREATE TABLE t (a integer); ${triggerFunction}`;
@@ -3541,9 +3546,7 @@ const differingPairs: readonly (readonly [string, string, string])[] = [
   ...globSync("*/after.sql", { cwd: migrationCases })
     .map((file) => file.slice(0, -"/after.sql".length))
     .toSorted()
-    .map(
-      (name) => [name, caseScript(`${name}/before.sql`), caseScript(`${name}/after.sql`)] as const,
-    ),
+    .map((name) => [name, caseSide(name, "before"), caseSide(name, "after")] as const),
   ["comments", commented.replaceAll(/^COMMENT ON .*$/gm, ""), commented],
   ["enum labels", enumPair, enumPair.replace("()", "('x')")],
   [

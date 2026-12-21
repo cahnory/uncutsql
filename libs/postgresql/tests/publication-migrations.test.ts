@@ -124,8 +124,10 @@ test("a dropped table takes its membership; a table created again is written aga
   const after = modelOf(`${tables} CREATE PUBLICATION p FOR TABLE t, w;`);
   const operations = publicationOperations({
     after: after.publications ?? [],
+    afterMembers: [],
     afterTables: after.tables,
     before: before.publications ?? [],
+    beforeMembers: [],
     beforeTables: before.tables,
     columnRenames: new Map(),
     columnsRemoved: new Map(),

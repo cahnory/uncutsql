@@ -6,7 +6,6 @@ import {
   operatorClassKey,
   operatorKey,
   policyKey,
-  procedureMembers,
   ruleKey,
   schemaValueEqual,
   statisticsKey,
@@ -1679,14 +1678,6 @@ export const lowerMigration = (
     const procedures = carries
       ? carriedProcedures(migration.procedures, before, after)
       : migration.procedures;
-    // Temporary (ADR 0073 Decision 17.3): PGC-11-5 writes member procedures.
-    if (procedureMembers(procedures).length) {
-      return yield* Effect.fail(
-        new EncodeError({
-          message: "Publication members of external publications are not written yet",
-        }),
-      );
-    }
     const enums = enumOperations(procedures, rebuilt);
     /** The rebuilt types under their after names, which the carried before model uses. */
     const rebuiltAfter = new Map(
@@ -4521,9 +4512,12 @@ export const lowerMigration = (
     // Publications (ADR 0073 Decision 2.5): dropped with the policies, written after the tables.
     const publications = publicationOperations({
       after: after.publications ?? [],
-      afterTables: after.tables,
+      afterMembers: after.publicationMembers ?? [],
+      // The declared tables: `after` is lowered without the inheritance that `ONLY` depends on.
+      afterTables: afterModel.tables,
       before: before.publications ?? [],
-      beforeTables: before.tables,
+      beforeMembers: before.publicationMembers ?? [],
+      beforeTables: originalModel.tables,
       columnRenames,
       columnsRemoved: removedColumns,
       droppedTables: droppedKeys,
