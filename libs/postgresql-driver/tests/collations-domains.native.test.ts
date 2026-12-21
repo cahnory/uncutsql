@@ -200,6 +200,7 @@ native("a database without domains and collations has no row for them in its fin
       "publications",
       "relations",
       "schemas",
+      "securityLabels",
       "sequences",
       "statistics",
       "subscriptions",

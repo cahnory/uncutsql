@@ -8,7 +8,6 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
-  securityLabelObjects,
   statisticsKey,
   tableKey,
   textSearchKey,
@@ -182,6 +181,7 @@ import {
   indexSlot,
   splitIndexComments,
 } from "./comments.ts";
+import type { CommentPhase } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
 import { conversionOperations } from "./conversions.ts";
@@ -261,6 +261,7 @@ import { policyOperations } from "./policies.ts";
 import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
+import { securityLabelOperations } from "./security-labels.ts";
 import { statisticsOperations } from "./statistics.ts";
 import { subscriptionOperations } from "./subscriptions.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
@@ -1239,17 +1240,6 @@ const procedureDiagnostics = (
   restoresOrder: boolean,
 ): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
-    case "SetSecurityLabel": {
-      // Labels are parsed in PGC-09-4 and generated in PGC-09-7; until then they are refused, not dropped.
-      const [item] = securityLabelObjects([], [procedure]);
-      return [
-        {
-          code: "UnsupportedSecurityLabel",
-          message: `Security label on ${item!.description} cannot be written: security labels are not generated yet; remove the label`,
-          table: resolvedIdentity(item!.identity),
-        },
-      ];
-    }
     case "CreateNamespace":
     case "DropNamespace": {
       const namespace = procedure.namespace;
@@ -6238,52 +6228,52 @@ export const lowerMigration = (
       operations.push(...extensions.drop);
     }
     // Phase 12c: comments, once every object is in its after state.
-    const comments = splitIndexComments(
-      [
-        ...commentOperations({
-          after,
-          before,
-          changedConstraints,
-          createdColumns,
-          createdConstraints,
-          createdIndexes,
-          procedures,
-          recreatedFunctions,
-          written: [
-            ...collations.create,
-            ...domains.create.flatMap((group) => group.items),
-            ...domains.kept.flatMap((item) =>
-              item.statements.map((statement): MigrationOperation => ({
-                _tag: "AlterDomain",
-                statement,
-              })),
-            ),
-            ...rules.writes,
-            ...policies.writes,
-            ...statistics.writes,
-            ...publications.writes,
-            ...subscriptions.writes,
-            ...eventTriggers.writes,
-            ...[...languages.writes.values()].flat(),
-            ...[...transforms.writes.values()].map(({ operation }) => operation),
-            ...methods.creates,
-            ...conversions.creates,
-            ...textSearch.creates,
-            ...foreignData.creates.map(({ operation }) => operation),
-            ...operators.creates,
-            ...families.creates,
-            ...families.afterMethods,
-            ...casts.creates,
-            ...[...methods.recreates.values()].map((item) => item.create),
-          ],
-          writtenTriggers: triggerCreates,
-          writtenViews: viewCreates,
-        }),
-        ...viewIndexComments,
+    const commentPhase: CommentPhase = {
+      after,
+      before,
+      changedConstraints,
+      createdColumns,
+      createdConstraints,
+      createdIndexes,
+      procedures,
+      recreatedFunctions,
+      written: [
+        ...collations.create,
+        ...domains.create.flatMap((group) => group.items),
+        ...domains.kept.flatMap((item) =>
+          item.statements.map((statement): MigrationOperation => ({
+            _tag: "AlterDomain",
+            statement,
+          })),
+        ),
+        ...rules.writes,
+        ...policies.writes,
+        ...statistics.writes,
+        ...publications.writes,
+        ...subscriptions.writes,
+        ...eventTriggers.writes,
+        ...[...languages.writes.values()].flat(),
+        ...[...transforms.writes.values()].map(({ operation }) => operation),
+        ...methods.creates,
+        ...conversions.creates,
+        ...textSearch.creates,
+        ...foreignData.creates.map(({ operation }) => operation),
+        ...operators.creates,
+        ...families.creates,
+        ...families.afterMethods,
+        ...casts.creates,
+        ...[...methods.recreates.values()].map((item) => item.create),
       ],
+      writtenTriggers: triggerCreates,
+      writtenViews: viewCreates,
+    };
+    const comments = splitIndexComments(
+      [...commentOperations(commentPhase), ...viewIndexComments],
       steps.laterCreates,
     );
     operations.push(...comments.transaction);
+    // Phase 12d: security labels, after the comments (Decision 2.5).
+    operations.push(...securityLabelOperations(commentPhase));
     // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
     operations.push(...tailRestrictions, ...tailDrops);
     // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.

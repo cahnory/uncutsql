@@ -423,7 +423,14 @@ export type MigrationOperation =
   /** One `DROP FUNCTION | PROCEDURE … RESTRICT`, or `DROP ROUTINE` for both kinds, dependents first. */
   | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
   /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
-  | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string };
+  | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string }
+  /** `SECURITY LABEL [FOR 'provider'] ON target IS 'label'`, or `IS NULL` without a label (Decision 13). */
+  | {
+      readonly _tag: "SecurityLabelOn";
+      readonly label?: string;
+      readonly provider?: string;
+      readonly target: CommentTarget;
+    };
 
 /** A routine by its qualified name and argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
@@ -554,7 +561,6 @@ export type MigrationDiagnosticCode =
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
-  | "UnsupportedSecurityLabel"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"

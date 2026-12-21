@@ -20,6 +20,7 @@ import {
   notExtensionOwned,
   notExtensionRelation,
   notHistory,
+  securityLabelQuery,
 } from "./inspect.ts";
 
 const queries = (scope: readonly string[]) => ({
@@ -535,6 +536,11 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_namespace n
     WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
+  // ADR 0073 Decision 13.5: one row per label of `pg_seclabel`, without OIDs (`argTypes` joined).
+  securityLabels: `
+    SELECT provider, label, kind, schema, name, "column", extension,
+      array_to_string("argTypes", ',') AS "argTypes"
+    FROM (${securityLabelQuery(scope)}) found`,
   // Sequences without an identity dependency: type, parameters and owner by name (never the
   // current value, which is data).
   sequences: `

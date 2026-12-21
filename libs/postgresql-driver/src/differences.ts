@@ -274,6 +274,16 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     parent: (row) =>
       relationComments.has(String(row["kind"])) ? parentOf("name")(row) : undefined,
   },
+  securityLabels: {
+    attributes: sameNames("label"),
+    key: (row) =>
+      ["provider", "kind", "schema", "name", "column", "argTypes"].map((name) => row[name] ?? null),
+    kind: (row) => `security label on ${row["kind"]}`,
+    name: (row) =>
+      [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join("."),
+  },
 };
 /* oxlint-enable perfectionist/sort-objects */
 

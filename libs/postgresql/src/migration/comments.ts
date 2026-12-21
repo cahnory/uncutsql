@@ -75,7 +75,7 @@ const domainConstraints = (domain: DatabaseDomain) => [
 ];
 
 /** The slots of the objects the procedures create, and of those whose comment they set. */
-const commentSlots = (phase: CommentPhase) => {
+export const commentSlots = (phase: CommentPhase) => {
   const { after, before } = phase;
   const created = new Set([
     ...phase.createdColumns,
@@ -424,7 +424,7 @@ const commentSlots = (phase: CommentPhase) => {
       changed.add(slot("function", functionKey(fn)));
     }
   }
-  return { changed, created };
+  return { changed, created, slotOf: setSlot };
 };
 
 const functionTarget = (fn: DatabaseFunction): CommentTarget =>

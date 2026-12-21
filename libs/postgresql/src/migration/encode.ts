@@ -648,6 +648,15 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           ...(text === undefined ? {} : { text }),
         });
       }
+      case "SecurityLabelOn": {
+        const { label, provider, target } = operation;
+        return yield* grammar.securityLabel.encode({
+          _tag: "SecurityLabel",
+          target,
+          ...(provider === undefined ? {} : { provider }),
+          ...(label === undefined ? {} : { label }),
+        });
+      }
       case "LockTable":
         return yield* lockTableSql(operation.table);
       case "CheckEmpty":

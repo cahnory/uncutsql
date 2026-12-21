@@ -275,6 +275,35 @@ const commentKinds: ReadonlySet<string> = new Set([
   "view",
 ]);
 
+/**
+ * The kinds `SECURITY LABEL ON` accepts that replay models (ADR 0073 Decision 13): the one-word
+ * kinds of {@link commentKinds} that can be labelled. Shared objects (DATABASE, ROLE, TABLESPACE,
+ * LARGE OBJECT) are not here: replay refuses them as not modelled yet.
+ */
+const labelKinds: ReadonlySet<string> = new Set([
+  "aggregate",
+  "column",
+  "domain",
+  "function",
+  "language",
+  "procedure",
+  "publication",
+  "routine",
+  "schema",
+  "sequence",
+  "subscription",
+  "table",
+  "type",
+  "view",
+]);
+
+/** The multi-word `SECURITY LABEL ON` target kinds, as their lowercase words. */
+const labelWords: readonly (readonly string[])[] = [
+  ["event", "trigger"],
+  ["foreign", "table"],
+  ["materialized", "view"],
+];
+
 /** The multi-word `COMMENT ON` target kinds, as their lowercase words (`generate` writes each). */
 const commentWords: readonly (readonly string[])[] = [
   ["access", "method"],
@@ -475,6 +504,18 @@ const allowed = (tokens: readonly Token[]): boolean => {
             words.every((word, index) => wordAt(tokens, 2 + index) === word),
           ))
       );
+    case "security": {
+      // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`, never a shared object.
+      const on = third === "for" ? 4 : 2;
+      return (
+        second === "label" &&
+        wordAt(tokens, on) === "on" &&
+        (labelKinds.has(wordAt(tokens, on + 1) ?? "") ||
+          labelWords.some((words) =>
+            words.every((word, index) => wordAt(tokens, on + 1 + index) === word),
+          ))
+      );
+    }
     default:
       return false;
   }

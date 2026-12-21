@@ -373,15 +373,14 @@ removed (`IS NULL`) has no entry. Labels are not checked.
   `new Map` keeps the later entry.
 - `diffDatabases` compares labels by key: removals, then additions, then `SecurityLabelChanged` for a
   different label text. A change of provider is a removal and an addition. Labels follow no renames:
-  a renamed target's labels are removed and added (open until PGC-09-7).
+  a renamed target's labels are removed and added.
 - Procedure: `SetSecurityLabel { target, provider?, after?, before? }`, one per change; an absent
   `after` is `IS NULL`. `planDownMigration` swaps `before` and `after` as for `SetComment`.
   `securityLabelObjects(models, targets?)` lists labels once by key; its `description` is what
   `SECURITY LABEL ON` names (`table s.n`).
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedSecurityLabel`, `Security label on <description> cannot be written: the <dialect>
-  subset has no security labels yet; remove it`). PostgreSQL refuses the procedure with the same code
-  (`security labels are not generated yet`) until PGC-09-7.
+  subset has no security labels yet; remove it`). PostgreSQL generates them (`libs/postgresql/DEVELOPMENT.md#security-labels`).
 - Not decoded yet: `decodeDatabaseSchema` has no `securityLabels` key and no `CommentTarget` decoder,
   so a model file holding labels is refused as an unknown key.
 

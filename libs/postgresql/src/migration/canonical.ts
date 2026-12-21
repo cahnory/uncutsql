@@ -1215,6 +1215,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - policies sorted by table and name, as given (ADR 0061 Decision 12);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
+ * - security labels as they are, sorted by target and provider (ADR 0073 Decision 13);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
  *   all are dropped (ADR 0024 Decision 3, ADR 0026 Decision 2).
  *
@@ -1481,5 +1482,6 @@ export const canonicalDatabaseSchema = (
       ...(rules.length ? { rules } : {}),
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),
+      ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
     };
   });

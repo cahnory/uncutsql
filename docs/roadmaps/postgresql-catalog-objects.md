@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done        |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done        |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done        |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | 🚧 In progress |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done    |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done    |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done    |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done    |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,7 @@ flowchart TD
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5,C6,C7,C8 done
-    class C9 active
+    class C1,C2,C3,C4,C5,C6,C7,C8,C9 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -243,13 +242,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-09 — Security labels, comments and extension members of every new kind
 
-**Status (2026-12-21): in progress.** Planner decisions: a label's target resolves as a comment target, and labels on objects of declared extensions are accepted (ADR 0073 Decision 13.5); core `securityLabels`, `domain` and `type` comment targets, `UnsupportedSecurityLabel` for the other dialects (Decision 13.6).
+**Status (2026-12-21): done.** Report: SECURITY LABEL 100.0% parsed, 84.0% modelled (the rest are the shared-object forms and one setup-blocked probe); COMMENT ON 100.0% / 91.5%; EXTENSION 100.0% / 100.0%; PostgreSQL total 83.6% parsed, 80.7% modelled. Planner decisions: a label's target resolves as a comment target, and labels on objects of declared extensions are accepted (Decision 13.5); labels are written after the comments and again after a recreate, a removed label of a kept object is `IS NULL`, and the other dialects refuse them with `UnsupportedSecurityLabel` (Decisions 2.5, 13.6).
 
-- [x] Core: the `securityLabels` list; `diff` compares it. Done (PGC-09-2): `securityLabels` paired by target and provider, `SetSecurityLabel`, `domain`/`type` comment targets; SQLite, MySQL, MariaDB and DuckDB refuse them, PostgreSQL refuses the procedure until PGC-09-7.
-- [ ] `SECURITY LABEL [FOR provider] ON` every kind PostgreSQL labels, `IS 'label' | NULL`, aggregate signatures; recorded per object and provider, not checked; labels on roles, databases, tablespaces and large objects parse and wait for the roles roadmap (ADR 0073 Decision 13). As ADR 0073 open question 2 settles, each item gets a setup that the native check runs alone. Status: parsed, replayed and written back (PGC-09-4, [Security labels](../../libs/postgresql/DEVELOPMENT.md#security-labels)); diff, generate and the driver in PGC-09-7.
+- [x] Core: the `securityLabels` list; `diff` compares it. Done (PGC-09-2): `securityLabels` paired by target and provider, `SetSecurityLabel`, `domain`/`type` comment targets; SQLite, MySQL, MariaDB and DuckDB refuse them, PostgreSQL generates it (PGC-09-7).
+- [x] `SECURITY LABEL [FOR provider] ON` every kind PostgreSQL labels, `IS 'label' | NULL`, aggregate signatures; recorded per object and provider, not checked; labels on roles, databases, tablespaces and large objects parse and wait for the roles roadmap (ADR 0073 Decision 13). As ADR 0073 open question 2 settles, each item gets a setup that the native check runs alone. Done (PGC-09-4, PGC-09-7): parsed, replayed, written back, generated and read by the driver ([Security labels](../../libs/postgresql/DEVELOPMENT.md#security-labels)).
 - [x] `COMMENT ON` the 18 kinds of ADR 0061 Decision 15.2; phase 12c and the driver's `commentKinds` follow (ADR 0073 Decision 2.7). Done (PGC-09-3): replay, write-back, phase 12c, driver allowlist and `inspect`, `comments-catalog-objects` native fixture; only `DATABASE`, `LARGE OBJECT`, `ROLE` and `TABLESPACE` stay `NotModelledYet`.
 - [x] `ALTER EXTENSION … ADD | DROP` of the 16 kinds of this roadmap, with ADR 0061 Decision 13.3's rules. Done (PGC-09-5); generate in PGC-09-6. Replay, `DROP EXTENSION`, `SET SCHEMA` and write-back, checked natively ([Extension members of the catalog kinds](../../libs/postgresql/DEVELOPMENT.md#extension-members-of-the-catalog-kinds-pgc-09-5)).
-- [ ] `diff` and `generate`: labels after the object and its comment. Migration fixtures checked by reparsing for labels (Decision 13.3) and applied natively for comments and members. Status: members generated, fixtures applied natively (PGC-09-6).
+- [x] `diff` and `generate`: labels after the object and its comment. Migration fixtures checked by reparsing for labels (Decision 13.3) and applied natively for comments and members. Done (PGC-09-6, PGC-09-7): members generated and fixtures applied natively; label fixtures in `fixtures/migrations-reparse-only/`.
 
 **Acceptance:** the coverage report shows `SECURITY LABEL` covered, and modelled except its four shared-object forms (roles); the 18 `COMMENT ON` forms and 32 `EXTENSION` member forms of ADR 0061 Decision 15.2 modelled.
 **Depends on:** PGC-04, PGC-05, PGC-07, PGC-08

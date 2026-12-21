@@ -8,6 +8,7 @@ import {
   tableKey as identityKey,
   operatorClassKey,
   operatorFamilyKey,
+  securityLabelKey,
   triggerKey,
 } from "@uncutsql/core";
 import type {
@@ -30,6 +31,7 @@ import type {
   DatabaseOperatorFamily,
   DatabasePublication,
   DatabaseSchema,
+  DatabaseSecurityLabel,
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseSubscription,
@@ -47,6 +49,7 @@ import {
   columnDefaultsKey,
   dialect,
   extensionCatalog,
+  extensionFunctions,
   extensionOperatorClass,
   extensionType,
   fixedExtensionSchema,
@@ -306,6 +309,63 @@ const subscriptionQuery = (connection: string): string => `
     FROM pg_subscription s
     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
     ORDER BY s.subname::text COLLATE "C"`;
+
+/**
+ * ADR 0073 Decision 13.5: the labels of `pg_seclabel` (never `pg_shseclabel`, which holds the shared
+ * objects) of the objects the model holds, and of the objects that a declared extension provides:
+ * `extension` names the owner of those. `column` is set for a column label. `argKey` is read by
+ * `inspect` only: the fingerprint holds no object identifier.
+ */
+export const securityLabelQuery = (scope: readonly string[]): string => `
+    SELECT l.provider, l.label, CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'view'
+        WHEN 'S' THEN 'sequence' ELSE 'table' END AS kind,
+      n.nspname AS schema, c.relname AS name, a.attname AS "column", NULL::text AS extension,
+      NULL::text AS "argKey", NULL::text[] AS "argTypes"
+    FROM pg_seclabel l
+    JOIN pg_class c ON l.classoid = 'pg_class'::regclass AND c.oid = l.objoid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = l.objsubid AND l.objsubid > 0
+    WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S') AND ${managedNamespace("n", scope)}
+      AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
+    UNION ALL
+    SELECT l.provider, l.label, 'namespace', n.nspname, n.nspname, NULL, NULL, NULL, NULL
+    FROM pg_seclabel l
+    JOIN pg_namespace n ON l.classoid = 'pg_namespace'::regclass AND n.oid = l.objoid
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_namespace", "n.oid")}
+    UNION ALL
+    SELECT l.provider, l.label, CASE t.typtype WHEN 'e' THEN 'enum' WHEN 'd' THEN 'domain'
+        ELSE 'type' END,
+      n.nspname, t.typname, NULL, ${owningExtension("pg_type", "t.oid", "ex.extname")}, NULL, NULL
+    FROM pg_seclabel l
+    JOIN pg_type t ON l.classoid = 'pg_type'::regclass AND t.oid = l.objoid
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typtype IN ('e', 'd', 'c', 'r')
+      AND (${managedNamespace("n", scope)} OR ${owningExtension("pg_type", "t.oid", "ex.extname")} IS NOT NULL)
+      AND (${notExtensionOwned("pg_type", "t.oid")} OR ${owningExtension("pg_type", "t.oid", "ex.extname")} IS NOT NULL)
+    UNION ALL
+    SELECT l.provider, l.label, 'function', n.nspname, p.proname, NULL,
+      ${owningExtension("pg_proc", "p.oid", "ex.extname")}, p.proargtypes::text,
+      ARRAY(SELECT format_type(u.type, NULL) FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY u(type, i)
+        ORDER BY u.i)
+    FROM pg_seclabel l
+    JOIN pg_proc p ON l.classoid = 'pg_proc'::regclass AND p.oid = l.objoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE ${managedNamespace("n", scope)} OR ${owningExtension("pg_proc", "p.oid", "ex.extname")} IS NOT NULL
+    UNION ALL
+    SELECT l.provider, l.label, 'language', NULL, g.lanname, NULL,
+      ${owningExtension("pg_language", "g.oid", "ex.extname")}, NULL, NULL
+    FROM pg_seclabel l
+    JOIN pg_language g ON l.classoid = 'pg_language'::regclass AND g.oid = l.objoid
+    UNION ALL
+    SELECT l.provider, l.label, 'publication', NULL, p.pubname, NULL, NULL, NULL, NULL
+    FROM pg_seclabel l
+    JOIN pg_publication p ON l.classoid = 'pg_publication'::regclass AND p.oid = l.objoid
+    UNION ALL
+    SELECT l.provider, l.label, 'subscription', NULL, s.subname, NULL, NULL, NULL, NULL
+    FROM pg_seclabel l
+    JOIN pg_subscription s ON l.classoid = 'pg_subscription'::regclass AND s.oid = l.objoid
+    WHERE l.objsubid = 0
+    ORDER BY 3, 4, 5, 6, 1`;
 
 const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
@@ -592,6 +652,7 @@ const queries = (scope: readonly string[]) => ({
       (SELECT json_agg(${extensionTypeOf("u.type")} ORDER BY u.i)
         FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(type, i))
         AS "allExtensionTypes",
+      p.proargtypes::text AS "argKey",
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
       p.prosrc AS body, p.probin AS "objectFile", p.prosqlbody IS NOT NULL AS "sqlBody",
@@ -944,6 +1005,10 @@ const queries = (scope: readonly string[]) => ({
     ORDER BY n.nspname, c.relname, r.rulename`,
   // Sequences without an identity dependency, with the owner of their `deptype 'a'` dependency.
   // `last_value` and `is_called` are data state and are never read.
+  // ADR 0073 Decision 13.5: the labels of `pg_seclabel` (never `pg_shseclabel`, which holds the
+  // shared objects) of the objects the model holds, and of the objects that a declared extension
+  // provides: `extension` names the owner of those. `column` is set for a column label.
+  securityLabels: securityLabelQuery(scope),
   sequences: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
@@ -2551,6 +2616,127 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     };
   });
 
+/**
+ * The `securityLabels` of the rows of `pg_seclabel` (ADR 0073 Decision 13.5): each row names its
+ * object as `COMMENT ON` does, `objsubid` giving the column. An object the model does not hold is
+ * skipped (it is refused or omitted on its own); the object of an extension the model does not
+ * declare is refused.
+ */
+const securityLabelModels = (
+  rows: readonly Row[],
+  held: {
+    readonly extensions: readonly string[];
+    readonly functionRows: readonly Row[];
+    readonly names: Readonly<
+      Record<"language" | "namespace" | "publication" | "subscription", ReadonlySet<string>>
+    >;
+    readonly relations: Readonly<
+      Record<"domain" | "enum" | "sequence" | "table" | "type" | "view", ReadonlySet<string>>
+    >;
+  },
+): Effect.Effect<readonly DatabaseSecurityLabel[], RefusalError> =>
+  Effect.gen(function* () {
+    const items: DatabaseSecurityLabel[] = [];
+    const declared = new Set(["plpgsql", ...held.extensions]);
+    for (const row of rows) {
+      const kind = text(row["kind"]);
+      const identity = { name: text(row["name"]), schema: text(row["schema"]) };
+      const owner = row["extension"] === null ? undefined : text(row["extension"]);
+      if (owner !== undefined && !declared.has(owner)) {
+        return yield* Effect.fail(
+          refused(
+            "security label",
+            `on an object of extension ${owner}, which the model does not declare`,
+            row["schema"] ?? "",
+            row["name"],
+          ),
+        );
+      }
+      const at = (): DatabaseSecurityLabel["target"] | undefined => {
+        switch (kind) {
+          case "namespace":
+            return held.names.namespace.has(identity.name)
+              ? { identity: { name: identity.name }, kind }
+              : undefined;
+          case "language":
+          case "publication":
+          case "subscription":
+            return owner !== undefined || held.names[kind].has(identity.name)
+              ? { kind, name: identity.name }
+              : undefined;
+          case "table":
+          case "view": {
+            if (!held.relations[kind].has(identityKey(identity))) {
+              return undefined;
+            }
+            if (row["column"] === null) {
+              return { identity, kind };
+            }
+            const column = text(row["column"]);
+            return kind === "table"
+              ? { column, kind: "column", table: identity }
+              : { column, kind: "viewColumn", view: identity };
+          }
+          case "sequence":
+          case "enum":
+          case "domain":
+          case "type":
+            return owner !== undefined || held.relations[kind].has(identityKey(identity))
+              ? { identity, kind }
+              : undefined;
+          case "function": {
+            if (owner === undefined) {
+              return undefined;
+            }
+            const types = strings(row["argTypes"]);
+            const found = extensionFunctions(identity.name).find(
+              ({ extension, value }) =>
+                extension.name === owner &&
+                value.arguments.length === types.length &&
+                value.arguments.every((type, index) => type === types[index]),
+            );
+            return found === undefined
+              ? undefined
+              : { identity, kind, signature: found.value.arguments as never };
+          }
+          default:
+            return undefined;
+        }
+      };
+      let target = at();
+      if (kind === "function" && owner === undefined) {
+        const functionRow = held.functionRows.find(
+          (item) =>
+            item["schema"] === row["schema"] &&
+            item["name"] === row["name"] &&
+            item["argKey"] === row["argKey"],
+        );
+        const model =
+          functionRow === undefined
+            ? undefined
+            : yield* Effect.option(functionModel(functionRow)).pipe(
+                Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
+              );
+        target =
+          model === undefined
+            ? undefined
+            : { identity: model.identity, kind: "function", signature: model.signature };
+      }
+      if (target !== undefined) {
+        items.push({
+          label: text(row["label"]),
+          ...(typeof row["provider"] === "string" && row["provider"] !== ""
+            ? { provider: row["provider"] }
+            : {}),
+          target,
+        });
+      }
+    }
+    return items.toSorted((left, right) =>
+      compareCodePoints(securityLabelKey(left), securityLabelKey(right)),
+    );
+  });
+
 // ---------------------------------------------------------------------------
 // Refusing or collecting.
 
@@ -3956,6 +4142,24 @@ const buildModel = (
       types.push(unitOf(collection, row, "shell type", shell, row["schema"], row["name"]));
     }
     types.sort(byModelIdentity);
+    const securityLabels = yield* securityLabelModels(rows.securityLabels, {
+      extensions: extensions.map(({ name }) => name),
+      functionRows: rows.functions,
+      names: {
+        language: new Set(languages.map(({ name }) => name)),
+        namespace: new Set(namespaces.map(({ name }) => name)),
+        publication: new Set(publications.map(({ name }) => name)),
+        subscription: new Set(subscriptions.map(({ name }) => name)),
+      },
+      relations: {
+        domain: new Set(domains.map(({ identity }) => identityKey(identity))),
+        enum: new Set(enums.map(({ identity }) => identityKey(identity))),
+        sequence: new Set(sequences.map(({ identity }) => identityKey(identity))),
+        table: new Set(tables.map(({ identity }) => identityKey(identity))),
+        type: new Set(types.map(({ identity }) => identityKey(identity))),
+        view: new Set(views.map(({ identity }) => identityKey(identity))),
+      },
+    });
     return {
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
@@ -3980,6 +4184,7 @@ const buildModel = (
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
+      ...(securityLabels.length ? { securityLabels } : {}),
     };
   });
 

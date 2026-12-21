@@ -199,7 +199,10 @@ export const foldSecurityLabels = (
 // From the model back to the AST.
 
 /** The `SECURITY LABEL` target of a model target, or none for an object the model does not hold. */
-const statementTarget = (target: ModelTarget, model: DatabaseSchema): CommentTarget | undefined => {
+export const securityLabelTarget = (
+  target: ModelTarget,
+  model: DatabaseSchema,
+): CommentTarget | undefined => {
   const find = <T extends { readonly identity: TableIdentity }>(
     items: readonly T[] | undefined,
     identity: TableIdentity,
@@ -275,7 +278,7 @@ const statementTarget = (target: ModelTarget, model: DatabaseSchema): CommentTar
 /** The `SECURITY LABEL` statements of a model's labels, in the order of `securityLabels`. */
 export const securityLabelStatements = (model: DatabaseSchema): readonly SecurityLabel[] =>
   (model.securityLabels ?? []).flatMap((item) => {
-    const target = statementTarget(item.target, model);
+    const target = securityLabelTarget(item.target, model);
     return target === undefined
       ? []
       : [

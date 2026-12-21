@@ -825,6 +825,25 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
 - `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
 
+## Security labels (ADR 0073 Decision 13, PGC-09-7)
+
+- The allowlist takes `SECURITY LABEL [FOR provider] ON kind …` for the kinds replay models (`labelKinds` and
+  `labelWords` in `src/script.ts`: aggregate, column, domain, function, language, procedure, publication,
+  routine, schema, sequence, subscription, table, type, view, event trigger, foreign table, materialized
+  view). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused: replay answers `NotModelledYet`.
+- `inspect`, the fingerprint and `extract` read `pg_seclabel` (`securityLabelQuery` in `src/inspect.ts`), never
+  `pg_shseclabel`, into `securityLabels`, `objsubid` giving the column. Objects of managed schemas, languages,
+  publications and subscriptions are read, and so are the type, function and language objects of an
+  extension the model declares (`plpgsql` always). A provided function is matched to its catalog entry by its
+  argument types; a label on an object of an undeclared extension is refused. Event triggers are not read by
+  `inspect` (it refuses them), so their labels are not either. A label on an object `inspect` does not hold is skipped.
+- The fingerprint has a `securityLabels` entry (`laterEntries`: absent from older history rows): provider, label, kind,
+  schema, name, column, extension and argument types, no OIDs.
+- `canonicalDatabaseSchema` keeps `securityLabels`, so `verify` compares them.
+- Tests: `tests/security-labels.native.test.ts`. The stock server has no label provider, so the test inserts
+  `pg_seclabel` rows directly as superuser (the embedded server accepts the DML); `SECURITY LABEL` itself is
+  never run natively (Decision 13.3). Generated label statements are checked by reparsing in `libs/postgresql`.
+
 ## Inheritance (ADR 0056 Decision 4.6, PGT-07-6)
 
 `inspectDatabase` reads ordinary-table inheritance into the model replay builds (see `libs/postgresql/DEVELOPMENT.md`, "Inheritance"):

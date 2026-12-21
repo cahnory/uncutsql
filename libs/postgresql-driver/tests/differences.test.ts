@@ -209,6 +209,17 @@ interface Case {
   readonly row: Row;
 }
 
+const securityLabel = {
+  argTypes: null,
+  column: null,
+  extension: null,
+  kind: "table",
+  label: "old",
+  name: "t",
+  provider: "dummy",
+  schema: "s",
+};
+
 const cases: readonly Case[] = [
   { entry: "schemas", object: "schema s", row: { name: "s" } },
   {
@@ -435,6 +446,12 @@ const cases: readonly Case[] = [
     object: "comment on table s.t",
     row: comment("table", "t"),
   },
+  {
+    changed: { line: "label new instead of old", row: { ...securityLabel, label: "new" } },
+    entry: "securityLabels",
+    object: "security label on table s.t",
+    row: securityLabel,
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -591,6 +608,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "trigger s.t.g",
       "view s.v",
       "comment on table s.t",
+      "security label on table s.t",
     ],
   );
 });
