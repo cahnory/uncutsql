@@ -152,8 +152,8 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   as security labels do, so a renamed table keeps its member. SQLite, MySQL, MariaDB and DuckDB
   refuse members, in the models and in member procedures (`procedureMembers`), with
   `UnsupportedPublication`: `Member <schema.table> of publication <p> cannot be written: the
-  <dialect> subset has no publications yet; remove it`. PostgreSQL refuses the externals and the
-  members with `EncodeError` until PGC-11-3 to 11-5 write them.
+  <dialect> subset has no publications yet; remove it`. PostgreSQL writes them (`DECLARE EXTERNAL …`,
+  `ALTER PUBLICATION … ADD TABLE`).
 
 ### Extensions
 

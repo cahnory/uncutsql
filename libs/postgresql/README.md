@@ -1310,8 +1310,10 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER stripe_server OPTIONS (api_key_id 'v
   publication's parameters are unknown, so `UPDATE`, `DELETE`, `MERGE` and `INSERT … ON CONFLICT DO
   UPDATE` on a member are checked as if it published every action, with and without
   `publish_via_partition_root`, and are refused if either refuses. A partitioned member with a
-  column list or row filter is refused as when `publish_via_partition_root` is false. `generate` and
-  drift do not read the members yet.
+  column list or row filter is refused as when `publish_via_partition_root` is false. `generate`
+  writes `ALTER PUBLICATION p ADD TABLE …` for an added member and `ALTER PUBLICATION p DROP TABLE
+  …` for a removed one (dropped then added when its column list or filter changes; nothing for a
+  dropped or renamed table), and the driver reports a member added or removed by hand as drift.
 - Creating an object of a declared name is `DuplicatePublication`, `DuplicateForeignDataWrapper` or
   `DuplicateServer`, in either order, as is declaring the name of an object that the files create.
 - `extract` writes every wrapper, server and publication that no extension owns, since it has no
@@ -1320,8 +1322,7 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER stripe_server OPTIONS (api_key_id 'v
 
 Not supported yet: external views, types other than enums, sequences, subscriptions, languages,
 access methods, casts, transforms and other kinds; checking column references
-inside view queries; checking at apply time that the objects exist; and ignoring unmanaged schemas
-in drift detection. Migrations also refuse a view that reads a sequence.
+inside view queries. Migrations also refuse a view that reads a sequence.
 
 ### Schema directories and extracted files
 
