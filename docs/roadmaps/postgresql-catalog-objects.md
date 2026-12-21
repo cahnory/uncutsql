@@ -79,6 +79,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 | PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done |
 | PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done |
 | PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ✅ Done |
+| PGC-11 | Core / PostgreSQL / driver    | PGC-10                         | Database-wide objects managed by declaration; external declarations for them                  | Medium–high     | Planned |
 
 ```mermaid
 flowchart TD
@@ -91,6 +92,7 @@ flowchart TD
     C2 --> C8[PGC-08 Publications, subscriptions]
     C4 & C5 & C7 & C8 --> C9[PGC-09 Security labels, comments, members]
     C9 --> C10[PGC-10 Rejection probes, 100%, release]
+    C10 --> C11[PGC-11 Managed by declaration, externals]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class C1,C2,C3,C4,C5,C6,C7,C8,C9,C10 done
@@ -276,6 +278,28 @@ Review fix (PGC-10-9): the changeset and driver README say that database-wide ca
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 83.6% parsed and 80.7% modelled.
 **Depends on:** PGC-02, PGC-03, PGC-04, PGC-05, PGC-06, PGC-07, PGC-08, PGC-09
 **Design:** ADR 0053, ADR 0055, ADR 0073.
+
+### PGC-11 — Database-wide objects managed by declaration; external declarations for them
+
+**Decided by the user (2026-12-21), after the roadmap review.** PGC-08 and PGC-10 made every database-wide catalog object (publications, subscriptions, foreign data wrappers, servers, user mappings, languages, access methods, casts, transforms) that no extension owns and that is not built in always compared and reported as drift, with no external declaration. That is not viable: a Supabase database holds the publication `supabase_realtime`, which the platform owns, so `apply` fails on every Supabase project, and the remedy (drop it, or declare it and adopt) breaks the platform or is refused once the database has history. This milestone replaces that rule before the roadmap is released. It amends ADR 0073 (and ADR 0024's managed scope, for these kinds).
+
+The rule, decided:
+
+1. **Managed by declaration.** A database-wide object of these kinds is managed only when the model holds it, that is, when the schema files (or the migrations) create it. `inspect`, drift, the apply-time checks, `adopt` and the catalog fingerprint ignore the ones the model does not hold, as they ignore schemas UncutSQL does not manage (ADR 0024). One the model holds is compared exactly, and missing or changed is drift as today. Creating one that already exists fails as PostgreSQL fails (loud, never silent).
+2. **External declarations.** `DECLARE EXTERNAL` gains the database-wide kinds that schema files reference or alter, so a schema can name an object another tool owns without managing it: at least `PUBLICATION` (for `ALTER PUBLICATION supabase_realtime ADD TABLE messages`), `SERVER` and `FOREIGN DATA WRAPPER` (foreign tables, user mappings), and the others where a reference exists. The planner settles the exact list and syntax in ADR 0073, following ADR 0024 Decision 2 and ADR 0038 (externals at up and down).
+3. **Membership of managed tables in an external publication** is managed: `ALTER PUBLICATION <external> ADD | DROP | SET TABLE` of managed tables is replayed, diffed and generated (`ALTER PUBLICATION … ADD | DROP TABLE`), and drift compares only the managed members. The external publication's own options, owner and other members are never compared or written. The apply-time check verifies that the external exists, as for other externals.
+4. Reading a subscription's `subconninfo` needs a superuser only when the model holds a subscription.
+
+- [ ] Decision task: amend ADR 0073 (and reference ADR 0024) with rules 1 to 4; settle the external kinds, their syntax and what each references; record the review history (PGC-10-9 rule replaced).
+- [ ] Core and dialect: external declarations of the chosen kinds (parse, replay, the model's externals, refusals for the other dialects if core changes); references and `ALTER PUBLICATION` membership on an external publication.
+- [ ] Driver: `inspect`, fingerprint, drift, apply-time checks and `adopt` scoped to the database-wide objects the model holds; managed members of external publications compared; the apply-time existence check of the new externals.
+- [ ] `diff` and `generate`: membership changes on external publications; externals never created or dropped.
+- [ ] Tests: a native fixture where a publication `supabase_realtime` exists before the first migration (created outside UncutSQL): `apply` succeeds and ignores it; with `DECLARE EXTERNAL PUBLICATION supabase_realtime` and `ALTER PUBLICATION supabase_realtime ADD TABLE messages`, `apply` adds the table, `down` removes it, and drift sees a member removed by hand. A native test that an unmanaged server, wrapper and cast are ignored too.
+- [ ] Docs and changesets: replace the PGC-10-9 text (README "Managed schemas only", the adopt section, the `Breaking:` paragraph of `.changeset/postgresql-catalog-objects-postgresql-driver.md`) with the new rule; README sections for the external kinds; `libs/postgresql/DEVELOPMENT.md` and `libs/postgresql-driver/DEVELOPMENT.md` match.
+
+**Acceptance:** `pnpm verify` passes; the Supabase fixture applies up and down natively; no database-wide object outside the model is compared, reported or fingerprinted; the coverage report is unchanged or better.
+**Depends on:** PGC-10
+**Design:** ADR 0073 (amended here), ADR 0024, ADR 0038.
 
 ## Later, out of scope
 
