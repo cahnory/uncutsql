@@ -67,19 +67,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done        |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done        |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done        |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done        |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ✅ Done        |
-| PGC-11 | Core / PostgreSQL / driver    | PGC-10                         | Database-wide objects managed by declaration; external declarations for them                  | Medium–high     | 🟡 In progress |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status  |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ✅ Done |
+| PGC-11 | Core / PostgreSQL / driver    | PGC-10                         | Database-wide objects managed by declaration; external declarations for them                  | Medium–high     | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -95,8 +95,7 @@ flowchart TD
     C10 --> C11[PGC-11 Managed by declaration, externals]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class C1,C2,C3,C4,C5,C6,C7,C8,C9,C10 done
-    class C11 active
+    class C1,C2,C3,C4,C5,C6,C7,C8,C9,C10,C11 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -284,7 +283,8 @@ Review fix (PGC-10-9): the changeset and driver README say that database-wide ca
 
 **Decided by the user (2026-12-21), after the roadmap review.** PGC-08 and PGC-10 made every database-wide catalog object (publications, subscriptions, foreign data wrappers, servers, user mappings, languages, access methods, casts, transforms) that no extension owns and that is not built in always compared and reported as drift, with no external declaration. That is not viable: a Supabase database holds the publication `supabase_realtime`, which the platform owns, so `apply` fails on every Supabase project, and the remedy (drop it, or declare it and adopt) breaks the platform or is refused once the database has history. This milestone replaces that rule before the roadmap is released. It amends ADR 0073 (and ADR 0024's managed scope, for these kinds).
 
-**Status (2026-12-21): in progress.** Planner decision (PGC-11-1): the external kinds are `PUBLICATION`, `FOREIGN DATA WRAPPER` and `SERVER`, declared by name. Members of managed tables in an external publication are the core list `publicationMembers`. The driver's scope holds the database-wide objects the model holds; `extract` is unchanged (ADR 0073 Decision 17).
+**Status (2026-12-21): done.** External kinds `PUBLICATION`, `FOREIGN DATA WRAPPER` and `SERVER` (declared by name), and the managed members of external publications as `publicationMembers`.
+Driver scope: the database-wide objects the model holds only; the coverage report is unchanged (ADR 0073 Decision 17).
 
 The rule, decided:
 
@@ -304,7 +304,8 @@ The rule, decided:
 - [x] `diff` and `generate`: membership changes on external publications; externals never created or dropped.
   - PGC-11-5 done: members written as `ALTER PUBLICATION … ADD | DROP TABLE` in the managed phases, none for dropped tables or renames, re-added after a recreate; native pair fixtures `publication-members-*` (`libs/postgresql/DEVELOPMENT.md`).
 - [x] Tests: a native fixture where a publication `supabase_realtime` exists before the first migration (created outside UncutSQL): `apply` succeeds and ignores it; with `DECLARE EXTERNAL PUBLICATION supabase_realtime` and `ALTER PUBLICATION supabase_realtime ADD TABLE messages`, `apply` adds the table, `down` removes it, and drift sees a member removed by hand. A native test that an unmanaged server, wrapper and cast are ignored too.
-- [ ] Docs and changesets: replace the PGC-10-9 text (README "Managed schemas only", the adopt section, the `Breaking:` paragraph of `.changeset/postgresql-catalog-objects-postgresql-driver.md`) with the new rule; README sections for the external kinds; `libs/postgresql/DEVELOPMENT.md` and `libs/postgresql-driver/DEVELOPMENT.md` match.
+- [x] Docs and changesets: replace the PGC-10-9 text (README "Managed schemas only", the adopt section, the `Breaking:` paragraph of `.changeset/postgresql-catalog-objects-postgresql-driver.md`) with the new rule; README sections for the external kinds; `libs/postgresql/DEVELOPMENT.md` and `libs/postgresql-driver/DEVELOPMENT.md` match.
+  - PGC-11-8 done: changesets for PGC-11 (new `cli` changeset); no text still states the PGC-10-9 rule.
 
 **Acceptance:** `pnpm verify` passes; the Supabase fixture applies up and down natively; no database-wide object outside the model is compared, reported or fingerprinted; the coverage report is unchanged or better.
 **Depends on:** PGC-10
