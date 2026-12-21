@@ -296,15 +296,16 @@ To apply those migrations, also install
   (not their tables), the functions that name them, and the views, indexes and extensions that
   use it go too; another user is still refused.
   `ALTER EXTENSION name ADD | DROP member` takes a schema, table, view, materialized view,
-  sequence, function, procedure, routine, aggregate, type, domain, collation or event trigger:
+  sequence, function, procedure, routine, aggregate, type, domain, collation, event trigger, access method,
+  cast, conversion, foreign data wrapper, foreign table, language, operator, operator class or family,
+  server, text search object, transform, publication or subscription:
   the object becomes a member (`generate` writes the `ADD` after it), `DROP EXTENSION` drops its
   members, and `SET SCHEMA` moves those in the extension's schema. As in PostgreSQL, an object that
   is a member of an extension cannot be added again (`IncompatibleChange`) or dropped by name
   (`DependentObject`), and an object that is no member cannot be dropped from the extension; a
   `CASCADE` that reaches a member drops the extension. A type or function that the catalog
-  provides is already a member of its extension; dropping it from the extension is a limit of the model (`NotModelledYet`), not a PostgreSQL refusal. The other
-  member kinds (casts, operators, operator classes and families, languages, transforms, text
-  search objects, foreign objects and access methods) parse and are not modelled yet.
+  provides is already a member of its extension; dropping it from the extension is a limit of the model (`NotModelledYet`), not a PostgreSQL refusal.
+  See [Catalog objects](#catalog-objects) for the other kinds.
 - **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
   `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
   or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]
@@ -562,7 +563,7 @@ arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the
 `PARALLEL`, `COST`, `ROWS` and `SET` of any parameter (`TO`, `=` or `FROM CURRENT`), in any order.
 A parameter name that PostgreSQL does not know is refused with its message; a name with a dot is
 accepted. `SET … FROM CURRENT` records the intent, not the session value. `TRANSFORM FOR TYPE` is
-read and reported as not modelled yet. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
+checked against the declared transforms (see [Languages, transforms and access methods](#languages-transforms-and-access-methods)). Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
 identified by its schema, name and input argument types, so overloads coexist. A text body is opaque:
 it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it does not
 know which tables or functions a body uses. `VARIADIC` parameters and SQL-standard `RETURN expr` bodies
@@ -579,7 +580,7 @@ PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migra
 a live database with them is read, checked and extracted.
 
 **Procedures.** `CREATE [OR REPLACE] PROCEDURE` takes the arguments (`IN`, `OUT`, `INOUT`, `VARIADIC`, defaults),
-`LANGUAGE`, `[EXTERNAL] SECURITY`, `SET`, `TRANSFORM FOR TYPE` (read, not modelled yet) and a string body, in any
+`LANGUAGE`, `[EXTERNAL] SECURITY`, `SET`, `TRANSFORM FOR TYPE` and a string body, in any
 order, and no `RETURNS`; the options that only make sense for a function (`STRICT`, volatility, `PARALLEL`,
 `COST`, `ROWS`, `WINDOW`, `LEAKPROOF`, `SUPPORT`) are refused as PostgreSQL refuses them. A procedure shares its
 name space with functions: the same schema, name and input argument types is `DuplicateFunction`, and
@@ -762,8 +763,8 @@ Known limit: host collations, such as the ICU and libc locales `initdb` imports 
 `und-x-icu`), are kept as written and not checked against the server.
 
 **Not supported yet** (rejected with a message naming the form): other forms of temporary tables
-(see **Session and data statements** above), access methods and operator classes outside the built-in
-ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
+(see **Session and data statements** above), access methods and operator classes that no extension of
+the list or declaration of yours provides (such as `rum` without `CREATE ACCESS METHOD`). Every other
 statement not listed above, such as `DROP ROLE`, is not supported yet. The limits of the object kinds
 above are in [Known limits](#known-limits).
 
@@ -981,9 +982,8 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS ''` (write `IS NULL`) and `NOT NULL` constraints of tables. The other
-  kinds PostgreSQL comments on (`DATABASE`, `ROLE`, `CAST`, `OPERATOR`, `TABLESPACE`, text search
-  objects and so on) parse and are reported as not modelled yet.
+- Not supported yet: `IS ''` (write `IS NULL`), `NOT NULL` constraints of tables, and the shared
+  objects `DATABASE`, `ROLE` and `TABLESPACE` (they wait for the roles roadmap).
 - Migrations write the comments of every kind above. The driver accepts them, but a database that
   holds aggregates, event triggers, rules or policies is not managed by it (see
   [Known limits](#known-limits)).
@@ -998,6 +998,209 @@ Migrations write comments near the end of the script, once every object has its 
   or trigger, or a changed index) gets its comment again;
 - down migrations restore the previous comments.
 
+### Catalog objects
+
+These kinds are parsed, replayed with PostgreSQL's messages, and written by `generate` in
+dependency order: creates after the functions and types they name, drops before them. A change
+PostgreSQL cannot make in place is a drop and a create. Where a function, type or object they name
+is dropped and created again, the migration refuses with `UnsupportedFunction` and asks for two
+migrations. A schema that uses none of them generates the same migrations as before. Each takes
+`COMMENT ON` and `SECURITY LABEL` (see below). Roles written in these statements are recorded, not
+checked (see [Known limits](#known-limits)).
+
+#### Operators and casts
+
+```sql
+CREATE FUNCTION add_point(point, point) RETURNS point LANGUAGE sql IMMUTABLE
+  RETURN $1;
+CREATE OPERATOR +++ (FUNCTION = add_point, LEFTARG = point, RIGHTARG = point, COMMUTATOR = +++);
+CREATE CAST (text AS point) WITH INOUT AS ASSIGNMENT;
+CREATE VIEW doubled AS SELECT p OPERATOR(public.+++) p AS p2 FROM points;
+```
+
+- `CREATE | ALTER | DROP OPERATOR` and `CREATE | DROP CAST` (`WITH FUNCTION`, `WITHOUT FUNCTION`,
+  `WITH INOUT`, `AS ASSIGNMENT | IMPLICIT`). Replay checks in PostgreSQL's order and with its
+  messages: the function and its signature, the estimator functions, which attributes a unary or
+  non-boolean operator may have, duplicates, and for casts the argument and result types and the
+  physical compatibility `WITHOUT FUNCTION` needs. `CREATE OPERATOR` with `LEFTARG` only
+  (a postfix operator) is refused as PostgreSQL 18 refuses it.
+- A declared operator or cast joins resolution in every query, default, `CHECK`, view and index
+  expression, next to the built-in ones and those of the declared extensions. A call is typed by the
+  operator's function; an operator that is only a shell is `UndeclaredOperator`. `OPERATOR(schema.op)`
+  looks in that schema alone. A declared operator of a name makes every use of that name and arity
+  possible, so a check that cannot tell which one runs asks, never passes.
+- Dropping an operator, a cast function or a type they use is `DependentObject` while a view,
+  default, `CHECK`, index, generated column, routine or cast depends on it. `CASCADE` drops the
+  dependents. `generate` rebuilds the dependents of an operator it recreates and warns with
+  `FunctionDependentsRebuilt`.
+- An `ALTER COLUMN … TYPE` without `USING` is accepted when an assignment or implicit cast joins the
+  two types, as in PostgreSQL. A value converted through a declared cast is opaque, so the fit
+  check asks how to handle values that do not fit; it never proves a fit.
+- A declared operator or cast whose function is volatile, called in a data statement, makes the
+  statement's side writes "every table".
+
+#### Operator classes and families
+
+```sql
+CREATE OPERATOR FAMILY point_ops USING btree;
+CREATE OPERATOR CLASS point_class DEFAULT FOR TYPE point USING btree FAMILY point_ops AS
+  OPERATOR 1 <<, OPERATOR 3 ~=, FUNCTION 1 point_cmp(point, point);
+CREATE INDEX points_p ON points USING btree (p point_class);
+```
+
+- `CREATE | ALTER | DROP OPERATOR CLASS | FAMILY`, with `ADD` and `DROP` of members. Replay checks
+  the access method, strategy and support numbers, operators, functions, `FOR ORDER BY` families and
+  duplicates as PostgreSQL does.
+- Index checks use them: a written class resolves among the built-in, extension and declared
+  classes (`UndeclaredOperatorClass` otherwise), a class that does not take the column type is
+  refused, and a declared `DEFAULT` class applies without being written. Indexes, exclusion
+  constraints, partition keys and range types depend on their class: `DROP OPERATOR CLASS` is
+  `DependentObject` while one uses it, and `CASCADE` drops them.
+- A built-in or extension class or family cannot be altered or extended.
+
+#### Languages, transforms and access methods
+
+```sql
+CREATE LANGUAGE plmine HANDLER plmine_call VALIDATOR plmine_check;
+CREATE TRANSFORM FOR hstore LANGUAGE plmine (FROM SQL WITH FUNCTION hstore_to_plmine(internal));
+CREATE ACCESS METHOD heap2 TYPE TABLE HANDLER heap_tableam_handler;
+CREATE TABLE logs (id integer) USING heap2;
+```
+
+- `CREATE [OR REPLACE] LANGUAGE` checks the handler, inline handler and validator signatures.
+  Without `HANDLER` it is `CREATE EXTENSION name`. A routine's `LANGUAGE` is checked: `sql`,
+  `internal`, `c`, a declared language, or one a declared extension provides; any other name is
+  `UndeclaredLanguage`. A language of an extension the catalog does not list is recorded as written.
+  Dropping a language drops its routines only with `CASCADE`.
+- `CREATE | DROP TRANSFORM` check the type, language and functions. `TRANSFORM FOR TYPE` in a
+  routine needs the transform (`UndeclaredTransform`) and makes the routine depend on it.
+- `CREATE | DROP ACCESS METHOD` check the handler's result type (`index_am_handler` or
+  `table_am_handler`). `CREATE INDEX … USING` and `EXCLUDE USING` accept the built-in methods, those of
+  declared extensions and declared index methods; a declared method whose handler is a built-in
+  one has that method's capabilities. `USING m` on a table, materialized view or `SET ACCESS METHOD`
+  needs a declared table method. A written `rtree` is `gist` when no method of that name exists, as
+  in PostgreSQL. Dropping a method is `DependentObject` while an index or table uses it.
+- PostgreSQL has no `ALTER ACCESS METHOD`: a change of handler or a table method that is dropped
+  and created again moves its tables to `heap` first and back after.
+
+#### Conversions
+
+```sql
+CREATE CONVERSION utf8_to_latin1_mine FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1;
+```
+
+`CREATE [DEFAULT] | ALTER | DROP CONVERSION`. Replay checks the encodings (with their aliases),
+`SQL_ASCII`, the function signature and the one default per pair, as PostgreSQL does. Dropping the
+conversion's function is `DependentObject`; `CASCADE` drops the conversion. A conversion has no
+effect on data statements.
+
+#### Text search
+
+```sql
+CREATE TEXT SEARCH DICTIONARY my_english (TEMPLATE = snowball, Language = english);
+CREATE TEXT SEARCH CONFIGURATION my_config (COPY = english);
+ALTER TEXT SEARCH CONFIGURATION my_config ALTER MAPPING FOR asciiword WITH my_english;
+CREATE INDEX docs_fts ON docs USING gin (to_tsvector('my_config', body));
+```
+
+- Parsers, templates, dictionaries and configurations (`CREATE`, `ALTER`, `DROP`, mappings).
+  Replay checks the functions' signatures, required parameters, the parser, and the dictionaries a
+  mapping names.
+- A string constant that is cast to `regconfig` or `regdictionary`, or passed where a function takes
+  one (`to_tsvector('my_config', …)`), names a configuration or dictionary: it must exist
+  (`UndeclaredTextSearchConfiguration | Dictionary`), and dropping it is `DependentObject` while a
+  view, default, `CHECK`, index or routine uses it. `CASCADE` drops those.
+
+#### Foreign data wrappers, servers and user mappings
+
+```sql
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER remote FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'db.example.com', dbname 'app');
+CREATE USER MAPPING FOR PUBLIC SERVER remote OPTIONS (user 'reader', password 'secret');
+```
+
+- `CREATE | ALTER | DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`. Replay checks the handler
+  and validator signatures, the wrapper of a server and the server of a mapping, duplicates and the
+  `OPTIONS` actions (`ADD` of a present option, `SET` or `DROP` of a missing one). A wrapper that
+  `postgres_fdw` or `file_fdw` provides is not declared by you: it cannot be altered or dropped.
+- Options are recorded as written, in order. They are not checked against the wrapper's validator.
+- `generate` creates wrappers, servers and mappings after the functions, and drops them in the reverse order.
+
+#### Foreign tables
+
+```sql
+CREATE FOREIGN TABLE remote_users (id integer NOT NULL, email text OPTIONS (column_name 'mail'))
+  SERVER remote OPTIONS (schema_name 'public', table_name 'users');
+```
+
+- A foreign table is a table with a server and options. `ALTER FOREIGN TABLE` and `OPTIONS` actions
+  are replayed. Primary, unique and foreign keys, `EXCLUDE`, `CREATE INDEX`, `PARTITION BY` and the table
+  actions PostgreSQL refuses on a foreign table are refused with its messages.
+  A foreign table can be a partition or inherit.
+- A read of a foreign table, through a view, CTE or join too, has opaque rows and values. Fit checks
+  that need them ask. A write changes no local table; its local triggers still fire. Dropping a
+  foreign table, or retyping, adding or dropping a column, asks no loss question: no local row is
+  lost. `NOT NULL` and `CHECK` are never used to prove a fit.
+- A change of server is a drop and a create of the foreign table.
+- `IMPORT FOREIGN SCHEMA` is refused with `OpaqueStatement`: it creates tables from remote
+  information that no file shows. Write `CREATE FOREIGN TABLE` for each table.
+
+#### Publications
+
+```sql
+CREATE PUBLICATION app_pub FOR TABLE users (id, email) WHERE (id > 0), TABLES IN SCHEMA audit
+  WITH (publish = 'insert, update');
+```
+
+- `CREATE | ALTER | DROP PUBLICATION` with tables, column lists, row filters, `TABLES IN SCHEMA`,
+  `FOR ALL TABLES` and the parameters. Replay refuses with PostgreSQL's messages a view, sequence,
+  foreign, unlogged or temporary table, and a system schema. A column list or row filter on
+  `TABLES IN SCHEMA` is a parse error, as in PostgreSQL.
+- `DROP COLUMN` of a column a list or filter uses is `DependentObject`; `CASCADE` removes the table
+  from that publication. `ALTER COLUMN … TYPE` of such a column is refused.
+- A data statement on a published table that does not have a usable replica identity is refused
+  where PostgreSQL refuses it: `UPDATE`, `DELETE`, `MERGE` with such an action, and
+  `INSERT … ON CONFLICT DO UPDATE`, when the publication publishes updates or deletes. Give the
+  table a primary key or `REPLICA IDENTITY`.
+
+#### Subscriptions
+
+```sql
+CREATE SUBSCRIPTION app_sub CONNECTION 'host=primary dbname=app' PUBLICATION app_pub
+  WITH (slot_name = 'app_sub');
+```
+
+- `CREATE | ALTER | DROP SUBSCRIPTION` with every parameter. Subscriptions are structural: replay
+  checks the values, duplicates and publication lists, and `diff` compares them.
+- `generate` writes `CREATE SUBSCRIPTION … WITH (connect = false, …)`, then `ALTER SUBSCRIPTION …
+  ENABLE` when the schema file enables it, and warns with `SubscriptionNotConnected`: the slot
+  and the first `REFRESH PUBLICATION` happen outside the migration.
+- PostgreSQL refuses some forms in a transaction block. The driver refuses them before running
+  anything, naming the statement: a `CREATE SUBSCRIPTION` that creates a slot (without
+  `connect = false` or `create_slot = false`), `REFRESH PUBLICATION`, `SET | ADD | DROP PUBLICATION`
+  without `refresh = false`, `SET (failover = …)`, `SET (two_phase = false)`, and every
+  `DROP SUBSCRIPTION`. Run these outside a migration.
+- Rows a subscription applies are not part of data flows: a data check cannot see them.
+
+#### Security labels
+
+```sql
+SECURITY LABEL FOR selinux ON TABLE users IS 'system_u:object_r:sepgsql_table_t:s0';
+```
+
+`SECURITY LABEL [FOR provider] ON … IS 'label' | NULL` is recorded per object and provider, and the
+object must exist. The label and the provider are not checked: no provider ships with PostgreSQL.
+A label follows its object through renames and is written again when the object is recreated.
+`generate` writes labels after the comments; a removed label is `IS NULL`. Labels on roles,
+databases, tablespaces and large objects wait for the roles roadmap.
+
+#### Comments and extension members
+
+`COMMENT ON` of every kind above, and `ALTER EXTENSION … ADD | DROP` of every kind above, are
+replayed and generated, with the same checks as for tables. An object that a catalog extension
+provides (such as the `btree` method or a `file_fdw` wrapper) is a member already: it takes no
+comment and cannot be altered or dropped in a schema file.
+
 ### Known limits
 
 What the model records without checking, and what it does not model. Each is a limit, not a
@@ -1007,16 +1210,28 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   written and not checked; a named role is never taken to be the running role. Privileges are not
   checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
   PostgreSQL, and replay does not ask for one.
+- **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
+  conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
+  subscriptions, and user mappings for a named role, are recorded as written. Security labels on
+  roles, databases, tablespaces and large objects are `NotModelledYet`. They wait for the roles
+  roadmap.
+- **Options and providers are recorded, not checked.** Wrapper, server, user mapping and foreign
+  table options (the wrapper's validator is not run), dictionary options and files, subscription
+  connection strings and remote publications, and security label providers and labels. Operator
+  functions, text search and handler functions are never called.
+- **Remote data.** The rows of a foreign table are opaque in data flows, and so are the rows a
+  subscription applies after a migration commits: a check cannot see them.
+- **Secrets in options.** A password in `CREATE USER MAPPING … OPTIONS` or in a subscription's
+  connection string is part of your schema files and of the generated migrations and their
+  history. Keep such files out of public repositories, or leave the secret to a tool that sets it
+  after the migration.
 - **`CREATE SCHEMA` elements.** `GRANT` as a `CREATE SCHEMA` element, and
   `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` without a name, are
   `NotModelledYet`.
-- **Languages.** `sql`, `plpgsql`, `internal` and `c` are known. Any other language is recorded as
-  written and not checked. String bodies are never read, in any language.
-- **`TRANSFORM FOR TYPE`** is read and is `NotModelledYet`.
-- **Extension members.** `ALTER EXTENSION ADD | DROP` and `COMMENT ON` of access methods, casts,
-  conversions, foreign data wrappers, foreign tables, operators, operator classes and families,
-  languages, servers, text search objects, transforms, publications and subscriptions are
-  `NotModelledYet`. So is dropping a member that the catalog provides for a listed extension. For an
+- **Languages.** String bodies are never read, in any language. A language of an extension the catalog
+  does not list is recorded as written and not checked.
+- **Extension members.** Dropping a member that the catalog provides for a listed extension is
+  `NotModelledYet`. For an
   extension the catalog does not list, `DROP EXTENSION` cannot see its members' dependents. After
   `ALTER EXTENSION … SET SCHEMA` of an extension the catalog does not list, declare its
   `DECLARE EXTERNAL` objects again in the new schema.
