@@ -830,7 +830,7 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - The allowlist takes `SECURITY LABEL [FOR provider] ON kind …` for the kinds replay models (`labelKinds` and
   `labelWords` in `src/script.ts`: aggregate, column, domain, function, language, procedure, publication,
   routine, schema, sequence, subscription, table, type, view, event trigger, foreign table, materialized
-  view). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused: replay answers `NotModelledYet`.
+  view, `PROCEDURAL LANGUAGE` since PGC-10-4). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused: replay answers `NotModelledYet`.
 - `inspect`, the fingerprint and `extract` read `pg_seclabel` (`securityLabelQuery` in `src/inspect.ts`), never
   `pg_shseclabel`, into `securityLabels`, `objsubid` giving the column. Objects of managed schemas, languages,
   publications and subscriptions are read, and so are the type, function and language objects of an
@@ -1004,9 +1004,15 @@ equals replay for unlogged sequences; the fingerprint covers the owners) and `te
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
 
-`COMMENT ON` keeps the kinds of `commentKinds` (`src/script.ts`): the kinds that replay leaves
-`NotModelledYet` (catalog objects, roles, databases, tablespaces, large objects; ADR 0061 Decision 15)
-stay refused, so the allowlist does not grow ahead of the model (PGO-13-3). `inspect` still refuses
+The allowlist takes every catalog-object form replay models (ADR 0046 Decision 2.1, ADR 0073, PGC-10-4):
+`CREATE`, `ALTER` and `DROP` of operators, classes, families, casts, conversions, languages, transforms,
+access methods, text search objects, wrappers, servers, user mappings, foreign tables, publications and
+subscriptions, `CREATE FUNCTION | PROCEDURE … TRANSFORM FOR TYPE`, `ALTER EXTENSION … ADD | DROP` of each
+kind, `COMMENT ON` and `SECURITY LABEL`. Exceptions: the subscription forms of ADR 0073 Decision 12.5
+(`subscriptionRefusal`), `IMPORT FOREIGN SCHEMA` (replay refuses it with `OpaqueStatement`), and `COMMENT ON`
+and `SECURITY LABEL` of `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT`, which replay leaves
+`NotModelledYet` (ADR 0061 Decision 15; PGO-13-3: the allowlist does not grow ahead of the model).
+`tests/script.test.ts` holds one statement per form family. `inspect` still refuses
 rules, policies, row-level security, aggregates and event-trigger functions (PGO-12-7-a), so a
 migration that leaves one behind fails at the inspection after its body, inside the transaction:
 rolled back, history untouched. A migration that creates and drops them applies. Tests:

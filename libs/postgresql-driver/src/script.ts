@@ -302,6 +302,8 @@ const labelWords: readonly (readonly string[])[] = [
   ["event", "trigger"],
   ["foreign", "table"],
   ["materialized", "view"],
+  // ADR 0073 Decision 13: `PROCEDURAL LANGUAGE` is `LANGUAGE`, which replay models.
+  ["procedural", "language"],
 ];
 
 /** The multi-word `COMMENT ON` target kinds, as their lowercase words (`generate` writes each). */
