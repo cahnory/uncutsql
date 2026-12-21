@@ -67,18 +67,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status     |
-| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done    |
-| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done    |
-| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done    |
-| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done    |
-| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done    |
-| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done    |
-| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done    |
-| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done    |
-| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done    |
-| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on                     | Deliverable                                                                                   | Relative effort | Status         |
+| ------ | ----------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGC-01 | Docs                          | —                              | ADR 0073 accepted, speed budget, earlier roadmaps hand-over                                   | Low             | ✅ Done        |
+| PGC-02 | Core / PostgreSQL             | PGC-01                         | Core lists, name codes, extension catalog; languages, transforms, access methods, conversions | Medium–high     | ✅ Done        |
+| PGC-03 | PostgreSQL                    | PGC-02                         | Operators and casts, in the typing helper                                                     | High            | ✅ Done        |
+| PGC-04 | PostgreSQL                    | PGC-03                         | Operator classes and families, in index checks                                                | Medium–high     | ✅ Done        |
+| PGC-05 | PostgreSQL                    | PGC-02                         | Text search objects and `regconfig` resolution                                                | Medium          | ✅ Done        |
+| PGC-06 | PostgreSQL                    | PGC-02                         | Foreign data wrappers, servers and user mappings                                              | Medium          | ✅ Done        |
+| PGC-07 | PostgreSQL                    | PGC-06                         | Foreign tables and `IMPORT FOREIGN SCHEMA`                                                    | High            | ✅ Done        |
+| PGC-08 | PostgreSQL / driver / harness | PGC-02                         | Publications and subscriptions                                                                | Medium–high     | ✅ Done        |
+| PGC-09 | Core / PostgreSQL             | PGC-04, PGC-05, PGC-07, PGC-08 | Security labels, comments and extension members of every new kind                             | Medium          | ✅ Done        |
+| PGC-10 | Harness / all                 | PGC-02..09                     | Rejection probes, 100%, documentation, release                                                | Medium          | 🚧 In progress |
 
 ```mermaid
 flowchart TD
@@ -94,6 +94,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class C1,C2,C3,C4,C5,C6,C7,C8,C9 done
+    class C10 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -256,7 +257,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGC-10 — Rejection probes, 100%, documentation and release
 
-- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `CREATE OPERATOR` with `LEFTARG` only, `CREATE CAST` without a method, `WITH FUNCTION` and `WITHOUT FUNCTION` together, `CREATE SUBSCRIPTION … WITH (connect = false, enabled = true)`, `slot_name = NONE` with `create_slot = true`, a row filter on `TABLES IN SCHEMA`, `CREATE FOREIGN TABLE` without `SERVER`, `PARTITION BY` on a foreign table, `SECURITY LABEL` without `IS`, option clauses in the wrong place, reserved words as names, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `objects.ts`.
+**Status (2026-12-21): in progress.** Planner decision: `CREATE OPERATOR` with `LEFTARG` only is refused by replay (42P13, `IncompatibleChange`), not by the parser, so it is not a rejection probe (ADR 0073 Settled questions); the rejection probes are PostgreSQL's 42601 refusals.
+
+- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `CREATE CAST` without a method, `WITH FUNCTION` and `WITHOUT FUNCTION` together, `CREATE SUBSCRIPTION … WITH (connect = false, enabled = true)`, `slot_name = NONE` with `create_slot = true`, a row filter on `TABLES IN SCHEMA`, `CREATE FOREIGN TABLE` without `SERVER`, `PARTITION BY` on a foreign table, `SECURITY LABEL` without `IS`, option clauses in the wrong place, reserved words as names, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `objects.ts`.
 - [ ] The sections of this roadmap read 100% parsed and 100% modelled, except the probes listed in Goal and scope; no rejection probe is accepted.
 - [ ] `pnpm bench:dialects` is within the PGC-01 budget; `pnpm coverage:syntax` within its 3 s budget.
 - [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except the subscription forms of ADR 0073 Decision 12.5 (ADR 0046 Decision 2.1). `IMPORT FOREIGN SCHEMA` is refused by replay.
