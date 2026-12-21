@@ -361,6 +361,19 @@ export interface DatabaseSubscription {
   readonly name: string;
 }
 
+/**
+ * A security label (PostgreSQL), one per target and provider. An object with no label has no entry:
+ * `IS NULL` removes it. Labels are not checked: a provider is a server module.
+ */
+export interface DatabaseSecurityLabel {
+  /** The label text. Compared exactly. */
+  readonly label: string;
+  /** The provider of `SECURITY LABEL FOR provider`. Absent for a label written without `FOR`. */
+  readonly provider?: string;
+  /** The labelled object, named as `COMMENT ON` names it. */
+  readonly target: CommentTarget;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -516,6 +529,8 @@ export interface DatabaseSchema {
   readonly publications?: readonly DatabasePublication[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly rules?: readonly DatabaseRule[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly securityLabels?: readonly DatabaseSecurityLabel[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly sequences?: readonly DatabaseSequence[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -870,7 +885,11 @@ export const textSearchTargetKind = {
 
 /** The object a comment belongs to. Table, column and other names are those of the after model. */
 export type CommentTarget =
-  | { readonly identity: TableIdentity; readonly kind: "enum" | "sequence" | "table" | "view" }
+  /** `domain` and `type` name the objects that security labels of PostgreSQL name (ADR 0073 Decision 13.6). */
+  | {
+      readonly identity: TableIdentity;
+      readonly kind: "domain" | "enum" | "sequence" | "table" | "type" | "view";
+    }
   /** `column` is a column key. */
   | { readonly column: string; readonly kind: "column"; readonly table: TableIdentity }
   /** `column` is an output column name. */
@@ -930,15 +949,15 @@ export interface CommentObject {
 const dotted = ({ catalog, name, schema }: TableIdentity) =>
   [catalog, schema, name].filter((part) => part !== undefined).join(".");
 
-const commentObject = (target: CommentTarget): CommentObject => {
-  const on = (identity: TableIdentity, text: string) => ({
-    identity,
-    label: `Comment on ${text}`,
-  });
+/** What a target names, as `COMMENT ON` says it: `table schema.name`, `column schema.table.c`. */
+const targetDescription = (target: CommentTarget): { identity: TableIdentity; text: string } => {
+  const on = (identity: TableIdentity, text: string) => ({ identity, text });
   switch (target.kind) {
+    case "domain":
     case "enum":
     case "sequence":
     case "table":
+    case "type":
     case "view":
       return on(target.identity, `${target.kind} ${dotted(target.identity)}`);
     case "column":
@@ -1003,6 +1022,48 @@ const commentObject = (target: CommentTarget): CommentObject => {
     case "extension":
       return on({ name: target.name }, `extension ${target.name}`);
   }
+};
+
+const commentObject = (target: CommentTarget): CommentObject => {
+  const { identity, text } = targetDescription(target);
+  return { identity, label: `Comment on ${text}` };
+};
+
+/** Pairs security labels by target and provider. A target is keyed by the text of its comment. */
+export const securityLabelKey = (
+  item: Pick<DatabaseSecurityLabel, "provider" | "target">,
+): string => JSON.stringify([commentObject(item.target).label, item.provider ?? null]);
+
+/** A labelled object of a security label: `description` is what `SECURITY LABEL ON` names. */
+export interface SecurityLabelObject {
+  /** For example `table schema.name` or `column schema.table.column`. */
+  readonly description: string;
+  /** The relation or named object, for the location of a diagnostic. */
+  readonly identity: TableIdentity;
+  readonly provider?: string;
+}
+
+/**
+ * Every security label of the models and of `targets` (for example those of `SetSecurityLabel`
+ * procedures), each listed once by target and provider. A dialect without labels refuses them.
+ */
+export const securityLabelObjects = (
+  databases: readonly DatabaseSchema[],
+  targets: readonly Pick<DatabaseSecurityLabel, "provider" | "target">[] = [],
+): readonly SecurityLabelObject[] => {
+  const found = new Map<string, SecurityLabelObject>();
+  for (const item of [
+    ...databases.flatMap((database) => database.securityLabels ?? []),
+    ...targets,
+  ]) {
+    const { identity, text } = targetDescription(item.target);
+    found.set(securityLabelKey(item), {
+      description: text,
+      identity,
+      ...(item.provider === undefined ? {} : { provider: item.provider }),
+    });
+  }
+  return [...found.values()];
 };
 
 /** The targets of a model's own comments; externals are not included. */

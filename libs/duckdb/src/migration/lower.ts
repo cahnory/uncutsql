@@ -21,6 +21,7 @@ import {
   policyObjects,
   publicationObjects,
   ruleObjects,
+  securityLabelObjects,
   statisticsObjects,
   subscriptionObjects,
   tableKey,
@@ -475,6 +476,18 @@ export const lowerMigration = (
         code: "UnsupportedAccessMethod",
         message: `Access method ${item.name} cannot be written: the DuckDB subset has no access methods yet; remove the access method`,
         table: { name: item.name },
+      })),
+      // ADR 0073 Decision 13.6: security labels are refused by their object, in the models and in
+      // `SetSecurityLabel` procedures.
+      ...securityLabelObjects(
+        [before, after],
+        procedures.flatMap((procedure) =>
+          procedure._tag === "SetSecurityLabel" ? [procedure] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedSecurityLabel",
+        message: `Security label on ${item.description} cannot be written: the DuckDB subset has no security labels yet; remove it`,
+        table: identityOf(item.identity),
       })),
       ...publicationObjects(before, after).map((item): MigrationDiagnostic => ({
         code: "UnsupportedPublication",

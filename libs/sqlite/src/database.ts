@@ -14,6 +14,7 @@ import {
   operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
   textSearchLabel,
   UnmatchedTransaction,
   validateDatabase,
@@ -2399,6 +2400,20 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Conversion ${item.name} cannot be written: the SQLite subset has no conversions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([database]);
+    if (labels.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: labels
+            .map(
+              (item) =>
+                `Security label on ${item.description} cannot be written: the SQLite subset has no security labels yet; remove it`,
             )
             .join("; "),
         }),

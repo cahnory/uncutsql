@@ -52,6 +52,23 @@ test("DuckDB refuses a publication by name", () => {
   );
 });
 
+test("DuckDB refuses a security label by its object", () => {
+  refuses(
+    {
+      securityLabels: [
+        {
+          label: "classified",
+          provider: "sepgsql",
+          target: { identity: { name: "t", schema: "public" }, kind: "table" },
+        },
+      ],
+      tables: [],
+    },
+    "Security label on table public.t cannot be written: the DuckDB subset has no security labels yet; remove it",
+    "UnsupportedSecurityLabel",
+  );
+});
+
 test("DuckDB refuses a subscription by name", () => {
   refuses(
     { subscriptions: [{ definition: {}, name: "sub" }], tables: [] },

@@ -360,6 +360,31 @@ keyed by name per database; absent and `[]` are the same value.
 - SQLite, MySQL, MariaDB and DuckDB refuse the lists in `fromDatabaseSchema` and in lowering
   (`UnsupportedPublication`, `UnsupportedSubscription`).
 
+### Security labels
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decisions 2.1 and 13.6.
+`DatabaseSchema.securityLabels` holds `DatabaseSecurityLabel { target, provider?, label }`, one per
+target and provider. `target` is a `CommentTarget`, named as `COMMENT ON` names it; `provider` is
+absent for a label written without `FOR`. Absent and `[]` are the same value. A label that is
+removed (`IS NULL`) has no entry. Labels are not checked.
+
+- `securityLabelKey` (the comment label of the target, and the provider) pairs labels. No code fits a
+  repeated key, so `validateDatabase` does not report one; `diffDatabases` pairs by the key and
+  `new Map` keeps the later entry.
+- `diffDatabases` compares labels by key: removals, then additions, then `SecurityLabelChanged` for a
+  different label text. A change of provider is a removal and an addition. Labels follow no renames:
+  a renamed target's labels are removed and added (open until PGC-09-7).
+- Procedure: `SetSecurityLabel { target, provider?, after?, before? }`, one per change; an absent
+  `after` is `IS NULL`. `planDownMigration` swaps `before` and `after` as for `SetComment`.
+  `securityLabelObjects(models, targets?)` lists labels once by key; its `description` is what
+  `SECURITY LABEL ON` names (`table s.n`).
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedSecurityLabel`, `Security label on <description> cannot be written: the <dialect>
+  subset has no security labels yet; remove it`). PostgreSQL refuses the procedure with the same code
+  (`security labels are not generated yet`) until PGC-09-7.
+- Not decoded yet: `decodeDatabaseSchema` has no `securityLabels` key and no `CommentTarget` decoder,
+  so a model file holding labels is refused as an unknown key.
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
@@ -497,8 +522,9 @@ not check the names against the view. Writers omit both fields when empty.
   `*Changed` changes ignore `comment`, so a comment-only difference gives exactly one
   `CommentChanged`, as for triggers and sequences; `diffComments` pairs them as their own diff does,
   across table renames. Types, domains and collations keep their comment inside `diffObjects` (their
-  `*Changed` changes) and get no `CommentTarget` kind. Procedures and aggregates use the `function`
-  target.
+  `*Changed` changes) and get no comment target from `commentTargets`. `CommentTarget` has `domain`
+  and `type` (`identity`), labelled `domain s.n` and `type s.n`, for security labels only (ADR 0073
+  Decision 13.6). Procedures and aggregates use the `function` target.
 - Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
   the target as before the table, column, sequence and enum renames.
 - Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.

@@ -94,6 +94,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedPolicy: true,
   UnsupportedPublication: true,
   UnsupportedRule: true,
+  UnsupportedSecurityLabel: true,
   UnsupportedSequence: true,
   UnsupportedStatistics: true,
   UnsupportedSubscription: true,

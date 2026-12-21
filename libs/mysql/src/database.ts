@@ -12,6 +12,7 @@ import {
   operatorLabel,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
   tableKey,
   textSearchLabel,
   validateDatabase,
@@ -1045,6 +1046,18 @@ const fromSchema = (
           .map(
             (item) =>
               `Conversion ${item.name} cannot be written: the ${rules.subsetName} subset has no conversions`,
+          )
+          .join("; "),
+      );
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([model]);
+    if (labels.length) {
+      return yield* refuse(
+        labels
+          .map(
+            (item) =>
+              `Security label on ${item.description} cannot be written: the ${rules.subsetName} subset has no security labels yet; remove it`,
           )
           .join("; "),
       );

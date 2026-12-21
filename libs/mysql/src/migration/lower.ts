@@ -22,6 +22,7 @@ import {
   publicationObjects,
   ruleObjects,
   schemaValueEqual,
+  securityLabelObjects,
   statisticsObjects,
   subscriptionObjects,
   tableKey,
@@ -566,6 +567,18 @@ export const lowerMigrationOf = (
       ).map((item): MigrationDiagnostic => ({
         code: "UnsupportedComment",
         message: `${item.label}: comments are not supported in ${rules.model.subsetName} yet; remove the comment`,
+        table: item.identity,
+      })),
+      // ADR 0073 Decision 13.6: security labels are refused by their object, in the models and in
+      // `SetSecurityLabel` procedures.
+      ...securityLabelObjects(
+        [before, after],
+        procedures.flatMap((procedure) =>
+          procedure._tag === "SetSecurityLabel" ? [procedure] : [],
+        ),
+      ).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedSecurityLabel",
+        message: `Security label on ${item.description} cannot be written: the ${rules.model.subsetName} subset has no security labels yet; remove it`,
         table: item.identity,
       })),
       ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({

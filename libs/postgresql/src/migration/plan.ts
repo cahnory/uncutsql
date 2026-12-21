@@ -554,6 +554,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedGeneratedChange"
   | "UnsupportedNamespace"
   | "UnsupportedNamespaceChange"
+  | "UnsupportedSecurityLabel"
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"

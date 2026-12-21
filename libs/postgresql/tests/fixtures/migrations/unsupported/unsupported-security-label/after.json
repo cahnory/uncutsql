@@ -1,0 +1,12 @@
+{
+  "sql": "CREATE TABLE t (a integer);",
+  "merge": {
+    "securityLabels": [
+      {
+        "label": "classified",
+        "provider": "sepgsql",
+        "target": { "identity": { "name": "t", "schema": "public" }, "kind": "table" }
+      }
+    ]
+  }
+}

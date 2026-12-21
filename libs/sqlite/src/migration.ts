@@ -23,6 +23,7 @@ import {
   policyObjects,
   publicationObjects,
   ruleObjects,
+  securityLabelObjects,
   statisticsObjects,
   subscriptionObjects,
   textSearchLabel,
@@ -127,6 +128,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedAccessMethod"
     | "UnsupportedConversion"
     | "UnsupportedPublication"
+    | "UnsupportedSecurityLabel"
     | "UnsupportedSubscription"
     | "UnsupportedOperator"
     | "UnsupportedCast"
@@ -547,6 +549,20 @@ const lowerMigrationOf = (
       ).map((item) => ({
         code: "UnsupportedComment" as const,
         message: `${item.label}: comments are not supported in SQLite yet; remove the comment`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    // ADR 0073 Decision 13.6: security labels are refused by their object, in the models and in
+    // `SetSecurityLabel` procedures.
+    sequenceDiagnostics.push(
+      ...securityLabelObjects(
+        [previous, next],
+        procedures.procedures.flatMap((procedure) =>
+          procedure._tag === "SetSecurityLabel" ? [procedure] : [],
+        ),
+      ).map((item) => ({
+        code: "UnsupportedSecurityLabel" as const,
+        message: `Security label on ${item.description} cannot be written: the SQLite subset has no security labels yet; remove it`,
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
       })),
     );
@@ -1110,6 +1126,7 @@ const lowerMigrationOf = (
       }
       if (
         procedure._tag === "SetComment" ||
+        procedure._tag === "SetSecurityLabel" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "enum" in procedure ||

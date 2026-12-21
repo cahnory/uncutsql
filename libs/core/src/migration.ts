@@ -185,6 +185,14 @@ export type MigrationProcedure =
       readonly before: DatabasePublication;
     }
   | {
+      /** Sets, changes or (without `after`) removes the label of an object for one provider. */
+      readonly _tag: "SetSecurityLabel";
+      readonly after?: string;
+      readonly before?: string;
+      readonly provider?: string;
+      readonly target: CommentTarget;
+    }
+  | {
       readonly _tag: "CreateSubscription" | "DropSubscription";
       readonly subscription: DatabaseSubscription;
     }
@@ -407,6 +415,25 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "SubscriptionChanged":
         return { _tag: "AlterSubscription", after: change.after, before: change.before };
+      case "SecurityLabelAdded":
+      case "SecurityLabelRemoved": {
+        const { label, provider, target } = change.securityLabel;
+        const added = change._tag === "SecurityLabelAdded";
+        return {
+          _tag: "SetSecurityLabel",
+          target,
+          ...(provider === undefined ? {} : { provider }),
+          ...(added ? { after: label } : { before: label }),
+        };
+      }
+      case "SecurityLabelChanged":
+        return {
+          _tag: "SetSecurityLabel",
+          after: change.after.label,
+          before: change.before.label,
+          target: change.after.target,
+          ...(change.after.provider === undefined ? {} : { provider: change.after.provider }),
+        };
       case "OperatorFamilyAdded":
       case "OperatorFamilyRemoved":
         return {
@@ -672,6 +699,17 @@ export const planDownMigration = (
         const { after, before, target } = step;
         procedures.push({
           _tag: "SetComment",
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
+          target: downTarget(target),
+        });
+        break;
+      }
+      case "SetSecurityLabel": {
+        const { after, before, provider, target } = step;
+        procedures.push({
+          _tag: "SetSecurityLabel",
+          ...(provider === undefined ? {} : { provider }),
           ...(before === undefined ? {} : { after: before }),
           ...(after === undefined ? {} : { before: after }),
           target: downTarget(target),

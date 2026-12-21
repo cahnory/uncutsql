@@ -48,6 +48,48 @@ test("SQLite refuses a publication by name", () => {
   );
 });
 
+test("SQLite refuses a security label by its object", () => {
+  refuses(
+    {
+      securityLabels: [
+        {
+          label: "classified",
+          provider: "sepgsql",
+          target: { identity: { name: "t", schema: "public" }, kind: "table" },
+        },
+      ],
+      tables: [],
+    },
+    "Security label on table public.t cannot be written: the SQLite subset has no security labels yet; remove it",
+    "UnsupportedSecurityLabel",
+  );
+});
+
+test("SQLite refuses a SetSecurityLabel procedure by its object", () => {
+  const lowered = Effect.runSync(
+    Effect.result(
+      lowerMigration(
+        {
+          procedures: [
+            {
+              _tag: "SetSecurityLabel",
+              after: "classified",
+              provider: "sepgsql",
+              target: { identity: { name: "t", schema: "public" }, kind: "table" },
+            },
+          ],
+        },
+        { tables: [] },
+        { tables: [] },
+      ),
+    ),
+  );
+  assert.ok(Result.isFailure(lowered));
+  const error = lowered.failure as Error & { diagnostics?: { code: string; message: string }[] };
+  assert.equal(error.diagnostics?.[0]?.code, "UnsupportedSecurityLabel");
+  assert.ok(error.diagnostics?.[0]?.message.startsWith("Security label on table public.t"));
+});
+
 test("SQLite refuses a subscription by name", () => {
   refuses(
     { subscriptions: [{ definition: {}, name: "sub" }], tables: [] },

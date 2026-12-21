@@ -8,6 +8,7 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
+  securityLabelObjects,
   statisticsKey,
   tableKey,
   textSearchKey,
@@ -1238,6 +1239,17 @@ const procedureDiagnostics = (
   restoresOrder: boolean,
 ): readonly MigrationDiagnostic[] => {
   switch (procedure._tag) {
+    case "SetSecurityLabel": {
+      // Labels are parsed in PGC-09-4 and generated in PGC-09-7; until then they are refused, not dropped.
+      const [item] = securityLabelObjects([], [procedure]);
+      return [
+        {
+          code: "UnsupportedSecurityLabel",
+          message: `Security label on ${item!.description} cannot be written: security labels are not generated yet; remove the label`,
+          table: resolvedIdentity(item!.identity),
+        },
+      ];
+    }
     case "CreateNamespace":
     case "DropNamespace": {
       const namespace = procedure.namespace;

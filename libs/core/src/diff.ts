@@ -18,6 +18,7 @@ import {
   policyKey,
   ruleKey,
   schemaValueEqual,
+  securityLabelKey,
   statisticsKey,
   tableKey,
   textSearchKey,
@@ -49,6 +50,7 @@ import type {
   DatabasePublication,
   DatabaseRule,
   DatabaseSchema,
+  DatabaseSecurityLabel,
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseSubscription,
@@ -521,6 +523,18 @@ export type SubscriptionChange =
       readonly before: DatabaseSubscription;
     };
 
+/** A security label is paired by target and provider: a change of provider is a removal and an addition. */
+export type SecurityLabelChange =
+  | {
+      readonly _tag: "SecurityLabelAdded" | "SecurityLabelRemoved";
+      readonly securityLabel: DatabaseSecurityLabel;
+    }
+  | {
+      readonly _tag: "SecurityLabelChanged";
+      readonly after: DatabaseSecurityLabel;
+      readonly before: DatabaseSecurityLabel;
+    };
+
 export type OperatorChange =
   | { readonly _tag: "OperatorAdded" | "OperatorRemoved"; readonly operator: DatabaseOperator }
   | {
@@ -654,6 +668,7 @@ export interface DatabaseDiff {
     | AccessMethodChange
     | PublicationChange
     | SubscriptionChange
+    | SecurityLabelChange
     | ConversionChange
     | OperatorChange
     | CastChange
@@ -676,6 +691,12 @@ export interface DatabaseDiff {
   readonly migrations?: readonly MigratedSubject[];
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
+
+/** A security label's target and provider, for messages. */
+const securityLabelDescription = (item: DatabaseSecurityLabel) => ({
+  provider: item.provider ?? null,
+  target: item.target,
+});
 
 /** One change of a diff as `Tag {identity}`, for messages. */
 const operatorDescription = (operator: DatabaseOperator) => ({
@@ -710,107 +731,114 @@ const operatorClassDescription = (
 
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
   const identity =
-    "foreignData" in change
-      ? foreignDataDescription(change.foreignData)
-      : change._tag === "ForeignDataChanged"
-        ? foreignDataDescription(change.after)
-        : "table" in change
-          ? change.table
-          : "target" in change
-            ? change.target
-            : "view" in change
-              ? change.view.identity
-              : "trigger" in change
-                ? change.trigger.identity
-                : "rule" in change
-                  ? change.rule.identity
-                  : "policy" in change
-                    ? change.policy.identity
-                    : "statistics" in change
-                      ? change.statistics.identity
-                      : "namespace" in change
-                        ? change.namespace.identity
-                        : "sequence" in change
-                          ? change.sequence.identity
-                          : "function" in change
-                            ? change.function.identity
-                            : "enum" in change
-                              ? change.enum.identity
-                              : "type" in change
-                                ? change.type.identity
-                                : "domain" in change
-                                  ? change.domain.identity
-                                  : "collation" in change
-                                    ? change.collation.identity
-                                    : "extension" in change
-                                      ? { name: change.extension.name }
-                                      : "eventTrigger" in change
-                                        ? { name: change.eventTrigger.name }
-                                        : "language" in change
-                                          ? { name: change.language.name }
-                                          : "transform" in change
-                                            ? {
-                                                language: change.transform.language,
-                                                type: change.transform.type,
-                                              }
-                                            : "accessMethod" in change
-                                              ? { name: change.accessMethod.name }
-                                              : "publication" in change
-                                                ? { name: change.publication.name }
-                                                : "subscription" in change
-                                                  ? { name: change.subscription.name }
-                                                  : "conversion" in change
-                                                    ? change.conversion.identity
-                                                    : "textSearch" in change
-                                                      ? textSearchDescription(change.textSearch)
-                                                      : change._tag === "TextSearchObjectChanged"
-                                                        ? textSearchDescription(change.after)
-                                                        : "operator" in change
-                                                          ? operatorDescription(change.operator)
-                                                          : "cast" in change
-                                                            ? castDescription(change.cast)
-                                                            : "operatorClass" in change
-                                                              ? operatorClassDescription(
-                                                                  change.family,
-                                                                  change.operatorClass,
-                                                                )
-                                                              : "before" in change &&
-                                                                  "family" in change
-                                                                ? operatorClassDescription(
-                                                                    change.family,
-                                                                    change.after,
-                                                                  )
-                                                                : "family" in change
-                                                                  ? operatorFamilyDescription(
+    "securityLabel" in change
+      ? securityLabelDescription(change.securityLabel)
+      : change._tag === "SecurityLabelChanged"
+        ? securityLabelDescription(change.after)
+        : "foreignData" in change
+          ? foreignDataDescription(change.foreignData)
+          : change._tag === "ForeignDataChanged"
+            ? foreignDataDescription(change.after)
+            : "table" in change
+              ? change.table
+              : "target" in change
+                ? change.target
+                : "view" in change
+                  ? change.view.identity
+                  : "trigger" in change
+                    ? change.trigger.identity
+                    : "rule" in change
+                      ? change.rule.identity
+                      : "policy" in change
+                        ? change.policy.identity
+                        : "statistics" in change
+                          ? change.statistics.identity
+                          : "namespace" in change
+                            ? change.namespace.identity
+                            : "sequence" in change
+                              ? change.sequence.identity
+                              : "function" in change
+                                ? change.function.identity
+                                : "enum" in change
+                                  ? change.enum.identity
+                                  : "type" in change
+                                    ? change.type.identity
+                                    : "domain" in change
+                                      ? change.domain.identity
+                                      : "collation" in change
+                                        ? change.collation.identity
+                                        : "extension" in change
+                                          ? { name: change.extension.name }
+                                          : "eventTrigger" in change
+                                            ? { name: change.eventTrigger.name }
+                                            : "language" in change
+                                              ? { name: change.language.name }
+                                              : "transform" in change
+                                                ? {
+                                                    language: change.transform.language,
+                                                    type: change.transform.type,
+                                                  }
+                                                : "accessMethod" in change
+                                                  ? { name: change.accessMethod.name }
+                                                  : "publication" in change
+                                                    ? { name: change.publication.name }
+                                                    : "subscription" in change
+                                                      ? { name: change.subscription.name }
+                                                      : "conversion" in change
+                                                        ? change.conversion.identity
+                                                        : "textSearch" in change
+                                                          ? textSearchDescription(change.textSearch)
+                                                          : change._tag ===
+                                                              "TextSearchObjectChanged"
+                                                            ? textSearchDescription(change.after)
+                                                            : "operator" in change
+                                                              ? operatorDescription(change.operator)
+                                                              : "cast" in change
+                                                                ? castDescription(change.cast)
+                                                                : "operatorClass" in change
+                                                                  ? operatorClassDescription(
                                                                       change.family,
+                                                                      change.operatorClass,
                                                                     )
-                                                                  : "right" in change.after
-                                                                    ? operatorDescription(
+                                                                  : "before" in change &&
+                                                                      "family" in change
+                                                                    ? operatorClassDescription(
+                                                                        change.family,
                                                                         change.after,
                                                                       )
-                                                                    : "source" in change.after
-                                                                      ? castDescription(
-                                                                          change.after,
+                                                                    : "family" in change
+                                                                      ? operatorFamilyDescription(
+                                                                          change.family,
                                                                         )
-                                                                      : "method" in change.after
-                                                                        ? operatorFamilyDescription(
+                                                                      : "right" in change.after
+                                                                        ? operatorDescription(
                                                                             change.after,
                                                                           )
-                                                                        : "language" in change.after
-                                                                          ? {
-                                                                              language:
+                                                                        : "source" in change.after
+                                                                          ? castDescription(
+                                                                              change.after,
+                                                                            )
+                                                                          : "method" in change.after
+                                                                            ? operatorFamilyDescription(
+                                                                                change.after,
+                                                                              )
+                                                                            : "language" in
                                                                                 change.after
-                                                                                  .language,
-                                                                              type: change.after
-                                                                                .type,
-                                                                            }
-                                                                          : "identity" in
-                                                                              change.after
-                                                                            ? change.after.identity
-                                                                            : {
-                                                                                name: change.after
-                                                                                  .name,
-                                                                              };
+                                                                              ? {
+                                                                                  language:
+                                                                                    change.after
+                                                                                      .language,
+                                                                                  type: change.after
+                                                                                    .type,
+                                                                                }
+                                                                              : "identity" in
+                                                                                  change.after
+                                                                                ? change.after
+                                                                                    .identity
+                                                                                : {
+                                                                                    name: change
+                                                                                      .after.name,
+                                                                                  };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -2118,6 +2146,39 @@ const diffSubscriptions = (
   ];
 };
 
+/**
+ * Security labels are paired by `securityLabelKey` (target and provider) and compared by text.
+ * Removals come first, then additions, then changes, as for publications.
+ */
+const diffSecurityLabels = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly SecurityLabelChange[] => {
+  const old = new Map((before.securityLabels ?? []).map((item) => [securityLabelKey(item), item]));
+  const next = new Map((after.securityLabels ?? []).map((item) => [securityLabelKey(item), item]));
+  const removed = [...old].filter(([id]) => !next.has(id));
+  const added = [...next].filter(([id]) => !old.has(id));
+  const changed = [...next].flatMap(([id, item]) => {
+    const was = old.get(id);
+    return was && was.label !== item.label ? [{ after: item, before: was }] : [];
+  });
+  return [
+    ...removed.map(([, securityLabel]): SecurityLabelChange => ({
+      _tag: "SecurityLabelRemoved",
+      securityLabel,
+    })),
+    ...added.map(([, securityLabel]): SecurityLabelChange => ({
+      _tag: "SecurityLabelAdded",
+      securityLabel,
+    })),
+    ...changed.map(({ after, before }): SecurityLabelChange => ({
+      _tag: "SecurityLabelChanged",
+      after,
+      before,
+    })),
+  ];
+};
+
 /** Operators are compared by identity and operand types, then by definition. */
 const diffOperators = (
   before: DatabaseSchema,
@@ -2633,6 +2694,7 @@ export const diffDatabases = (
     changes.push(...diffConversions(before, after));
     changes.push(...diffPublications(before, after));
     changes.push(...diffSubscriptions(before, after));
+    changes.push(...diffSecurityLabels(before, after));
     changes.push(...diffOperators(before, after));
     changes.push(...diffCasts(before, after));
     changes.push(...diffOperatorFamilies(before, after));

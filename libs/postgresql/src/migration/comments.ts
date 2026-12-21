@@ -89,9 +89,11 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("namespace", target.identity.name);
       case "extension":
         return slot("extension", target.name);
+      case "domain":
       case "enum":
       case "sequence":
       case "table":
+      case "type":
       case "view":
         return slot(target.kind, resolvedTableKey(target.identity));
       case "function":

@@ -51,6 +51,23 @@ test("MySQL refuses a publication by name", () => {
   );
 });
 
+test("MySQL refuses a security label by its object", () => {
+  refuses(
+    {
+      securityLabels: [
+        {
+          label: "classified",
+          provider: "sepgsql",
+          target: { identity: { name: "t", schema: "public" }, kind: "table" },
+        },
+      ],
+      tables: [],
+    },
+    "Security label on table public.t cannot be written: the MySQL subset has no security labels yet; remove it",
+    "UnsupportedSecurityLabel",
+  );
+});
+
 test("MySQL refuses a subscription by name", () => {
   refuses(
     { subscriptions: [{ definition: {}, name: "sub" }], tables: [] },

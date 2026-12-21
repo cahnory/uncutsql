@@ -63,6 +63,7 @@ export const resolveProcedures = (
       // collations never reach here: `fromDatabaseSchema` refuses them.
       if (
         procedure._tag === "SetComment" ||
+        procedure._tag === "SetSecurityLabel" ||
         "sequence" in procedure ||
         "enum" in procedure ||
         "function" in procedure ||
