@@ -585,7 +585,7 @@ const runMigrations = <V extends Error, RV>(
                 }
                 const targets = script.steps.map((step) => step.target);
                 // The live state is compared with the progress row, not the tip.
-                const scope = scopeOf(progress.state);
+                const scope = scopeOf(progress.state, desired.externals);
                 const invalid = yield* readInvalidIndexes(session, scope);
                 const actual = yield* inspect(session, scope, {
                   exemptInvalidIndexes: exemptIndexes(targets, done),
@@ -626,7 +626,7 @@ const runMigrations = <V extends Error, RV>(
                   script,
                 } as const;
               }
-              const scope = scopeOf(history.tip);
+              const scope = scopeOf(history.tip, desired.externals);
               const actual = yield* inspect(session, scope);
               if (history.lastId === 0 && isNonempty(actual.model)) {
                 return yield* fail(
@@ -661,7 +661,10 @@ const runMigrations = <V extends Error, RV>(
                 // ADR 0038 Decision 3.
                 yield* checkDownExternals(session, next);
                 yield* executeScript(session, next.id, script);
-                const updated = yield* inspect(session, scopeOf(history.previous));
+                const updated = yield* inspect(
+                  session,
+                  scopeOf(history.previous, desired.externals),
+                );
                 if (stepsTotal) {
                   // ADR 0030 Decision 5: the result is verified once the steps have run.
                   yield* startProgress(session, next, "down", stepsTotal, stateOf(updated));
@@ -672,7 +675,7 @@ const runMigrations = <V extends Error, RV>(
                     kind: "steps",
                     next,
                     recorded: stateOf(updated),
-                    scope: scopeOf(history.previous),
+                    scope: scopeOf(history.previous, desired.externals),
                     script,
                   } as const;
                 }
@@ -880,7 +883,7 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
         yield* inTransaction(session, (commit) =>
           Effect.gen(function* () {
             yield* checkUntracked(session);
-            const scope = scopeOf({ snapshot: tip.model });
+            const scope = scopeOf({ snapshot: tip.model }, options.externals);
             const refusals = yield* inspectRefusals(session, scope);
             if (refusals.length) {
               return yield* fail(
@@ -963,7 +966,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
             (snapshots) =>
               Effect.gen(function* () {
                 const { fingerprint, model } = snapshots.at(-1)!;
-                const scope = scopeOf({ snapshot: model });
+                const scope = scopeOf({ snapshot: model }, options.externals);
                 // Before `read`: rendering changes `search_path`, on which row text depends.
                 const data = yield* readData(session, scope.namespaces);
                 result = { state: { data, fingerprint, model }, value: yield* read(scope) };

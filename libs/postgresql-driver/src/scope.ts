@@ -1,13 +1,18 @@
 // The managed scope of a run (ADR 0024 Decision 4, ADR 0073 Decision 17.1): the namespaces the model
 // holds, and the database-wide objects it holds, by the model's keys.
-import type { DatabaseSchema } from "@uncutsql/core";
-import { stableJson } from "@uncutsql/core/utils";
+import type { DatabaseExternals, DatabaseSchema } from "@uncutsql/core";
+import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
 /** The database-wide objects the model holds, by kind. */
 export interface HeldObjects {
   readonly accessMethods: readonly string[];
   /** `castKey`: the model's source and target types. */
   readonly casts: readonly string[];
+  /**
+   * The external publications of the run (ADR 0073 Decision 17.2): only their members of managed
+   * tables are read. Never created, dropped or compared otherwise.
+   */
+  readonly externalPublications: readonly string[];
   readonly languages: readonly string[];
   readonly publications: readonly string[];
   readonly servers: readonly string[];
@@ -31,6 +36,7 @@ export interface Scope {
 export const noObjects: HeldObjects = {
   accessMethods: [],
   casts: [],
+  externalPublications: [],
   languages: [],
   publications: [],
   servers: [],
@@ -47,12 +53,21 @@ export const castKey = (source: unknown, target: unknown): string => stableJson(
 export const transformKey = (type: unknown, language: string): string =>
   stableJson([type, language]);
 
-/** The database-wide objects `model` holds. */
-export const heldObjects = (model: DatabaseSchema): HeldObjects => {
+/**
+ * The database-wide objects `model` holds, and the external publications that `externals` declare
+ * or that its members name.
+ */
+export const heldObjects = (model: DatabaseSchema, externals?: DatabaseExternals): HeldObjects => {
   const foreign = model.foreignData ?? [];
   return {
     accessMethods: (model.accessMethods ?? []).map(({ name }) => name),
     casts: (model.casts ?? []).map(({ source, target }) => castKey(source, target)),
+    externalPublications: [
+      ...new Set([
+        ...(externals?.publications ?? []).map(({ name }) => name),
+        ...(model.publicationMembers ?? []).map(({ publication }) => publication),
+      ]),
+    ].toSorted(compareCodePoints),
     languages: (model.languages ?? []).map(({ name }) => name),
     publications: (model.publications ?? []).map(({ name }) => name),
     servers: foreign.flatMap((item) => (item.kind === "server" ? [item.name] : [])),
@@ -85,6 +100,7 @@ export const grownObjects = (
   return {
     accessMethods: grown(held.accessMethods, before.accessMethods, after.accessMethods),
     casts: grown(held.casts, before.casts, after.casts),
+    externalPublications: held.externalPublications,
     languages: grown(held.languages, before.languages, after.languages),
     publications: grown(held.publications, before.publications, after.publications),
     servers: grown(held.servers, before.servers, after.servers),

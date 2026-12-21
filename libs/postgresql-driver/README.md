@@ -40,6 +40,16 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   statement, as PostgreSQL fails, and nothing is committed. `extract` has no migrations to tell
   them apart and writes every one that is not built in or owned by an extension: delete from the
   extracted files the ones another tool owns.
+- **External publications, wrappers and servers.** A platform's publication, wrapper or server can
+  be named without being managed: declare it with `DECLARE EXTERNAL PUBLICATION`,
+  `DECLARE EXTERNAL FOREIGN DATA WRAPPER` or `DECLARE EXTERNAL SERVER`. `apply` only requires it
+  to exist (`publication p is missing`, `server s is missing`, `foreign data wrapper w is missing`),
+  and never creates, drops or compares anything else of it: parameters, owner, comment and the
+  members it holds are left alone. The tables of your managed schemas that your schema files add to
+  an external publication (`ALTER PUBLICATION p ADD TABLE t`) are managed: `apply` adds them, `down`
+  removes them, and one added or removed by hand is reported as drift
+  (`missing member public.messages of publication supabase_realtime`). Members in schemas you do
+  not manage are never reported.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.
@@ -71,11 +81,13 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   intermediate migrations create are not checked. The check also runs when nothing is pending, but
   not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external type, table, function or extension is missing or incompatible: enums need exactly the
+  external type, table, function, extension, publication, foreign data wrapper or server is missing
+  or incompatible: enums need exactly the
   declared labels, in order (a label added by the type's owner fails until you declare it); columns
   need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
   argument types, result and any declared volatility; extensions need the declared schema and any
-  pinned version. Extra columns and keys are accepted. The check also runs when nothing is pending.
+  pinned version; publications, wrappers and servers need only exist. Extra columns and keys are
+  accepted. The check also runs when nothing is pending.
   Privileges on external objects are not checked.
 - **Checked before anything runs.** On a mismatch, no migration runs and the history table is not
   created. The report names the pending migrations that need each part, then the first and last of
@@ -263,7 +275,8 @@ needs `CREATEDB` or superuser. Otherwise pass `--replay-database <url>` with an 
 on a PostgreSQL 18 server, where your role has `CONNECT` and `CREATE` on the database and on its
 `public` schema. Everything replayed there is rolled back. In both cases the replay server must
 provide the extensions your migrations use, and untrusted ones need a superuser. The replay creates
-empty stand-ins for the external objects your schema files declare.
+empty stand-ins for the external objects your schema files declare (an external wrapper is an
+empty wrapper, a server one on a stand-in wrapper, a publication one with no table).
 
 **Compared.** The managed schemas (`public` and those the migrations create) must match migration N
 exactly, including definitions such as defaults, view queries and index expressions, comments and
@@ -271,7 +284,8 @@ extension versions. When N is the last migration, they must also match your sche
 database-wide objects (publications, subscriptions, foreign data wrappers, servers, user mappings,
 languages, access methods, casts and transforms) that migrations 1 to N create must match too, and
 reading a subscription among them needs a superuser. Those that no migration creates are ignored.
-Declared external objects are checked as `apply` checks them. Differences are listed object by object:
+Declared external objects are checked as `apply` checks them, and the members of managed tables in an
+external publication must match migration N. Differences are listed object by object:
 
 ```
 Database differs from migration 2:

@@ -52,6 +52,9 @@ export interface ReplayTarget {
   readonly url: string;
 }
 
+/** The wrapper of the stand-ins of external servers. */
+const serverWrapper = "__uncutsql_stand_in";
+
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** Masks the password of `url` in the messages of the driver's errors. */
@@ -350,7 +353,16 @@ const orderedExtensions = (session: HistorySession, extensions: readonly Databas
  */
 const createStandIns = (session: HistorySession, externals: DatabaseExternals, outcome: string) =>
   Effect.gen(function* () {
-    const { enums = [], extensions = [], functions = [], tables = [] } = externals;
+    const {
+      enums = [],
+      extensions = [],
+      foreignData = [],
+      functions = [],
+      publications = [],
+      tables = [],
+    } = externals;
+    const wrappers = foreignData.filter(({ kind }) => kind === "foreignDataWrapper");
+    const servers = foreignData.filter(({ kind }) => kind === "server");
     const schemas = new Set([
       ...[...enums, ...tables, ...functions].map(({ identity }) => identity.schema!),
       ...extensions.map(({ schema }) => schema ?? "public"),
@@ -379,6 +391,27 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals, o
       })),
       ...tables.map(tableStandIn),
       ...functions.map(functionStandIn),
+      ...wrappers.map(({ name }) => ({
+        label: `foreign data wrapper ${name}`,
+        sql: `CREATE FOREIGN DATA WRAPPER ${quoteIdent(name)}`,
+      })),
+      ...publications.map(({ name }) => ({
+        label: `publication ${name}`,
+        sql: `CREATE PUBLICATION ${quoteIdent(name)}`,
+      })),
+      // Every external server is created on one stand-in wrapper, whatever wrapper it declared.
+      ...(servers.length
+        ? [
+            {
+              label: `foreign data wrapper ${serverWrapper}`,
+              sql: `CREATE FOREIGN DATA WRAPPER ${serverWrapper}`,
+            },
+          ]
+        : []),
+      ...servers.map(({ name }) => ({
+        label: `server ${name}`,
+        sql: `CREATE SERVER ${quoteIdent(name)} FOREIGN DATA WRAPPER ${serverWrapper}`,
+      })),
     ];
     for (const { label, sql } of standIns) {
       yield* Effect.tryPromise({
@@ -423,7 +456,7 @@ export const replayScripts = <M extends { readonly id: number }, E = never, R = 
       }
       yield* createStandIns(session, externals ?? {}, outcome);
       const snapshots: ReplaySnapshot<M>[] = [];
-      let scope = scopeOf({ snapshot: emptySchema });
+      let scope = scopeOf({ snapshot: emptySchema }, externals);
       for (const { migration, script } of scripts) {
         const { id } = migration;
         const total = script.steps.at(-1)?.number ?? script.commit;

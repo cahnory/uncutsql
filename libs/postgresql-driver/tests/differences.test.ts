@@ -150,6 +150,13 @@ const publication: Row = {
   name: "p",
   role: null,
 };
+const publicationMember: Row = {
+  columns: "id",
+  hasWhere: false,
+  publication: "supabase_realtime",
+  schema: "public",
+  table: "messages",
+};
 const subscription: Row = {
   detail: "enabled=false slot=s publications=p",
   name: "s",
@@ -402,6 +409,15 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
+      line: "columns id,body instead of id; row filter true instead of false",
+      row: { ...publicationMember, columns: "id,body", hasWhere: true },
+    },
+    entry: "publicationMembers",
+    object: "member public.messages of publication supabase_realtime",
+    row: publicationMember,
+  },
+  {
+    changed: {
       line: "detail enabled=true slot=s publications=p instead of enabled=false slot=s publications=p",
       row: { ...subscription, detail: "enabled=true slot=s publications=p" },
     },
@@ -599,6 +615,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "foreign data server s",
       "foreign table app.ft",
       "publication p",
+      "member public.messages of publication supabase_realtime",
       "subscription s",
       "text search template s.tp",
       "operator class s.c USING btree s.f",

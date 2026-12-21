@@ -8,6 +8,7 @@ import {
   tableKey as identityKey,
   operatorClassKey,
   operatorFamilyKey,
+  publicationMemberKey,
   securityLabelKey,
   triggerKey,
 } from "@uncutsql/core";
@@ -30,6 +31,7 @@ import type {
   DatabaseOperatorClass,
   DatabaseOperatorFamily,
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseSchema,
   DatabaseSecurityLabel,
   DatabaseSequence,
@@ -98,11 +100,21 @@ export const managedNamespace = (alias: string, scope: readonly string[]): strin
  */
 export const heldNames = (
   objects: Scope["objects"],
-  kind: "accessMethods" | "languages" | "publications" | "servers" | "subscriptions" | "wrappers",
+  kind:
+    | "accessMethods"
+    | "externalPublications"
+    | "languages"
+    | "publications"
+    | "servers"
+    | "subscriptions"
+    | "wrappers",
   column: string,
 ): string =>
   objects === "every"
-    ? "TRUE"
+    ? // `extract` has no external declaration: it reads no member of an external publication.
+      kind === "externalPublications"
+      ? "FALSE"
+      : "TRUE"
     : `${column}::text = ANY(ARRAY[${objects[kind].map(literal).join(", ")}]::text[])`;
 
 /** The role of the user mapping row `alias` (`pg_user_mappings`) as `inspect` gives it. */
@@ -896,6 +908,21 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
+  // ADR 0073 Decision 17.3: the members of the external publications that are managed tables, and
+  // nothing else of those publications.
+  publicationMembers: `
+    SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS name,
+      (SELECT json_agg(a.attname ORDER BY k.at)
+        FROM unnest(r.prattrs) WITH ORDINALITY k(attnum, at)
+        JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k.attnum) AS columns,
+      r.prqual IS NOT NULL AS "hasWhere"
+    FROM pg_publication_rel r
+    JOIN pg_publication p ON p.oid = r.prpubid
+    JOIN pg_class c ON c.oid = r.prrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${heldNames(objects, "externalPublications", "p.pubname")}
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    ORDER BY p.pubname COLLATE "C", n.nspname COLLATE "C", c.relname COLLATE "C"`,
   // ADR 0073 Decisions 2.1 and 11: a publication, its parameters, the members of `pg_publication_rel`
   // (column list by name, row filter as the catalog deparses it) and the schemas of
   // `pg_publication_namespace`.
@@ -1542,6 +1569,7 @@ export const listDatabaseWide = (
         WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}`,
       ),
       casts: casts.flatMap((row) => castRowKey(row) ?? []),
+      externalPublications: [],
       languages: yield* names(
         "languages",
         `SELECT l.lanname::text AS name FROM pg_language l
@@ -4138,6 +4166,23 @@ const buildModel = (
     const publications = rows.publications
       .filter((row) => !isOmitted(collection, row))
       .map((row) => unitOf(collection, row, "publication", publicationModel(row), row["name"]));
+    // The columns of a member are sorted and its row filter is presence only, as in a managed one.
+    const publicationMembers: DatabasePublicationMember[] = rows.publicationMembers.map((row) => {
+      const columns = row["columns"] as readonly string[] | null;
+      return {
+        definition: {
+          ...(columns === null
+            ? {}
+            : { "postgresql:columns": [...columns].toSorted(compareCodePoints) }),
+          ...(row["hasWhere"] === true ? { "postgresql:where": true } : {}),
+        },
+        publication: text(row["publication"]),
+        table: { name: text(row["name"]), schema: text(row["schema"]) },
+      };
+    });
+    publicationMembers.sort((left, right) =>
+      compareCodePoints(publicationMemberKey(left), publicationMemberKey(right)),
+    );
     const subscriptions: DatabaseSubscription[] = [];
     for (const row of rows.subscriptions) {
       const model = yield* attempt(collection, row, () => subscriptionModel(row));
@@ -4349,6 +4394,7 @@ const buildModel = (
       ...(textSearch.length ? { textSearch } : {}),
       ...(foreignData.length ? { foreignData } : {}),
       ...(publications.length ? { publications } : {}),
+      ...(publicationMembers.length ? { publicationMembers } : {}),
       ...(subscriptions.length ? { subscriptions } : {}),
       ...(operatorFamilies.length ? { operatorFamilies } : {}),
       ...(casts.length ? { casts } : {}),

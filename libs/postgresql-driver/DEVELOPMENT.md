@@ -494,6 +494,20 @@ the query keeps only those. A non-superuser role can therefore apply to a databa
 subscriptions. `extract` and its omissions keep reading every object. Tests: `tests/database-wide-scope.native.test.ts`
 (`tests/whole-scope.ts` gives the others the whole-database scope).
 
+External publications, wrappers and servers (ADR 0073 Decision 17.2 and 17.3, PGC-11-7;
+`tests/external-publications.native.test.ts`): `externals.ts` checks that they exist by name
+(`foreign data wrapper w is missing`, `server s is missing`, `publication p is missing`), after the
+extensions in `inOrder`, so they flow through `externalMismatches`, the preflight attribution and the
+down check. `createStandIns` (`replay.ts`) creates `CREATE FOREIGN DATA WRAPPER w`, `CREATE PUBLICATION p`,
+and for servers one `__uncutsql_stand_in` wrapper that each `CREATE SERVER s` uses. `HeldObjects.externalPublications`
+holds the names that the run's externals declare (`scopeOf(state, externals)`: `desired.externals` for apply
+and rollback, the replay and adopt externals) and those that the snapshot's `publicationMembers` name;
+`grownObjects` keeps them as given. Only the `publicationMembers` query of `inspect.ts` and `catalog.ts` reads
+them: the `pg_publication_rel` rows whose table is in a managed namespace and not extension-owned (column list
+sorted, row filter as presence), never the publication's own row. The fingerprint entry is
+`publicationMembers` (publication, schema, table, columns, `hasWhere`), described as
+`member s.t of publication p`; `extract` reads none.
+
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 import { Effect } from "effect";
 
-import type { DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseExternals, DatabaseSchema } from "@uncutsql/core";
 
 import { catalogFingerprint } from "./catalog.ts";
 import { openClient, parseTarget, setUpTransaction, verifyServerVersion } from "./connection.ts";
@@ -34,11 +34,15 @@ export const isNonempty = (model: DatabaseSchema): boolean =>
 
 /**
  * The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4) and
- * the database-wide objects it holds (ADR 0073 Decision 17.1).
+ * the database-wide objects it holds (ADR 0073 Decision 17.1), and the external publications of
+ * `externals` and of its members (Decision 17.2).
  */
-export const scopeOf = (state: Pick<HistoryState, "snapshot">): Scope => ({
+export const scopeOf = (
+  state: Pick<HistoryState, "snapshot">,
+  externals?: DatabaseExternals,
+): Scope => ({
   namespaces: (state.snapshot.namespaces ?? []).map((namespace) => namespace.name),
-  objects: heldObjects(state.snapshot),
+  objects: heldObjects(state.snapshot, externals),
 });
 
 interface DatabaseError {

@@ -200,6 +200,13 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     attributes: sameNames("detail", "role"),
     kind: () => "publication",
   },
+  publicationMembers: {
+    ...columns("publication", "schema", "table"),
+    attributes: { columns: "columns", "row filter": "hasWhere" },
+    kind: () => "member",
+    name: (row) => `${row["schema"]}.${row["table"]} of publication ${row["publication"]}`,
+    parent: parentOf("table"),
+  },
   subscriptions: {
     ...columns("name"),
     attributes: sameNames("detail", "role"),

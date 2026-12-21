@@ -503,6 +503,20 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     JOIN pg_namespace n ON n.oid = o.oprnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
     ORDER BY 1, 2, 3, 4`,
+  // ADR 0073 Decision 17.3: the members of the external publications that are managed tables.
+  publicationMembers: `
+    SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS "table",
+      (SELECT string_agg(a.attname, ',' ORDER BY a.attname COLLATE "C")
+        FROM unnest(r.prattrs) k JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k)
+        AS columns,
+      r.prqual IS NOT NULL AS "hasWhere"
+    FROM pg_publication_rel r
+    JOIN pg_publication p ON p.oid = r.prpubid
+    JOIN pg_class c ON c.oid = r.prrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${heldNames(objects, "externalPublications", "p.pubname")}
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    ORDER BY p.pubname COLLATE "C", n.nspname COLLATE "C", c.relname COLLATE "C"`,
   // ADR 0073 Decisions 2.1 and 11: the publications, with their actions, parameters, members (column
   // lists by name, row filters as the catalog deparses them) and schemas, as one detail.
   publications: `
