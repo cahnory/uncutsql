@@ -1,5 +1,16 @@
 # @uncutsql/postgresql-corpus
 
+## 0.1.18
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+  - @uncutsql/postgresql-driver@0.12.0
+  - @uncutsql/postgresql@0.15.0
+
 ## 0.1.17
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @uncutsql/cli
 
+## 0.14.2
+
+### Patch Changes
+
+- 007b80f: `generate` confirmation names the external kinds `publication`, `foreign data wrapper` and `server`, for example `new publication supabase_realtime`.
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+
 ## 0.14.1
 
 ### Patch Changes
