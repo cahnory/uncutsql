@@ -1,5 +1,16 @@
 # @uncutsql/syntax-coverage
 
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/sqlite@0.14.0
+  - @uncutsql/core@0.20.0
+  - @uncutsql/postgresql@0.15.0
+
 ## 0.0.7
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @uncutsql/generator-kysely
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+  - @uncutsql/core@0.20.0
+  - @uncutsql/typescript@0.9.4
+
 ## 0.7.3
 
 ### Patch Changes

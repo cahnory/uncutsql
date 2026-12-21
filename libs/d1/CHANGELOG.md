@@ -1,5 +1,14 @@
 # @uncutsql/d1
 
+## 0.6.10
+
+### Patch Changes
+
+- Updated dependencies [cee34b4]
+- Updated dependencies [cee34b4]
+  - @uncutsql/sqlite@0.14.0
+  - @uncutsql/core@0.20.0
+
 ## 0.6.9
 
 ### Patch Changes
