@@ -137,3 +137,75 @@ test("malformed view options fail at their path", () => {
     assert.equal(result.failure.path, "$database.views[0].options");
   }
 });
+
+const withSecurityLabels = (...securityLabels: unknown[]) => ({ securityLabels, tables: [] });
+const sigType = { name: "integer", schema: "pg_catalog" };
+const labelTargets = [
+  { identity: { name: "t", schema: "s" }, kind: "table" },
+  { column: "id", kind: "column", table: { name: "t", schema: "s" } },
+  { identity: { name: "f", schema: "s" }, kind: "function", signature: [sigType] },
+  { identity: { name: "s" }, kind: "namespace" },
+  {
+    identity: { name: "+", schema: "s" },
+    kind: "operator",
+    left: sigType,
+    right: sigType,
+  },
+  { identity: { name: "+", schema: "s" }, kind: "operator", right: sigType },
+  { kind: "cast", source: sigType, target: sigType },
+  { identity: { name: "c", schema: "s" }, kind: "operatorClass", method: "btree" },
+  { kind: "extension", name: "pgcrypto" },
+];
+
+test("security labels decode on every comment target kind and round-trip", () => {
+  const labels = labelTargets.flatMap((target) => [
+    { label: "secret", provider: "dummy", target },
+    { label: "public", target },
+  ]);
+  const model = withSecurityLabels(...labels);
+  assert.equal(Effect.runSync(decodeDatabaseSchema(model)), model);
+  assert.deepEqual(Effect.runSync(decodeDatabaseSchema(JSON.parse(JSON.stringify(model)))), model);
+});
+
+test("a security label target of an unknown kind or with the wrong fields fails at its path", () => {
+  for (const [target, path] of [
+    [{ kind: "role", name: "r" }, "$database.securityLabels[0].target.kind"],
+    [
+      { extra: 1, identity: { name: "t" }, kind: "table" },
+      "$database.securityLabels[0].target.extra",
+    ],
+    [{ column: "id", kind: "column" }, "$database.securityLabels[0].target.table"],
+    [
+      { column: "id", kind: "column", table: { name: "t" }, view: { name: "v" } },
+      "$database.securityLabels[0].target.view",
+    ],
+    [{ identity: { name: "f" }, kind: "function" }, "$database.securityLabels[0].target.signature"],
+    [
+      { identity: { name: "s", schema: "x" }, kind: "namespace" },
+      "$database.securityLabels[0].target.identity.schema",
+    ],
+    [{ identity: { name: "+" }, kind: "operator" }, "$database.securityLabels[0].target.right"],
+    [{ identity: { name: "t" } }, "$database.securityLabels[0].target.kind"],
+  ] as const) {
+    const result = Effect.runSync(
+      Effect.result(decodeDatabaseSchema(withSecurityLabels({ label: "x", target }))),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof SchemaModelError);
+    assert.equal(result.failure.path, path);
+  }
+});
+
+test("a security label without text label fails at its path", () => {
+  const target = { kind: "server", name: "s" };
+  for (const [item, path] of [
+    [{ target }, "$database.securityLabels[0].label"],
+    [{ label: null, target }, "$database.securityLabels[0].label"],
+    [{ label: "x", provider: 1, target }, "$database.securityLabels[0].provider"],
+  ] as const) {
+    const result = Effect.runSync(Effect.result(decodeDatabaseSchema(withSecurityLabels(item))));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof SchemaModelError);
+    assert.equal(result.failure.path, path);
+  }
+});

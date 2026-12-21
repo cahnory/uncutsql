@@ -214,17 +214,21 @@ const view = (value: unknown, path: string): Check =>
     }
     yield* semanticValue(item.query, `${path}.query`);
   });
+const namespaceIdentity = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const identity = yield* record(value, path);
+    yield* fields(identity, ["catalog", "name"], path);
+    yield* text(identity.name, `${path}.name`);
+    if (Object.hasOwn(identity, "catalog")) {
+      yield* text(identity.catalog, `${path}.catalog`);
+    }
+  });
 const namespace = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
     yield* fields(item, ["identity", "name", "options", "comment"], path);
     yield* comment(item, path);
-    const identity = yield* record(item.identity, `${path}.identity`);
-    yield* fields(identity, ["catalog", "name"], `${path}.identity`);
-    yield* text(identity.name, `${path}.identity.name`);
-    if (Object.hasOwn(identity, "catalog")) {
-      yield* text(identity.catalog, `${path}.identity.catalog`);
-    }
+    yield* namespaceIdentity(item.identity, `${path}.identity`);
     yield* text(item.name, `${path}.name`);
     yield* properties(item.options, `${path}.options`);
   });
@@ -279,6 +283,97 @@ const namedProperties = (value: unknown, path: string): Check =>
     yield* properties(item.definition, `${path}.definition`);
   });
 
+/** Comment targets whose only key is the identity of a table-level object (`CommentTarget`). */
+const identityTargetKinds = [
+  "domain",
+  "enum",
+  "sequence",
+  "table",
+  "type",
+  "view",
+  "conversion",
+  "statistics",
+  "textSearchConfiguration",
+  "textSearchDictionary",
+  "textSearchParser",
+  "textSearchTemplate",
+];
+/** Comment targets whose only key is a name. */
+const nameTargetKinds = [
+  "eventTrigger",
+  "accessMethod",
+  "language",
+  "publication",
+  "subscription",
+  "foreignDataWrapper",
+  "server",
+  "extension",
+];
+
+/** A `CommentTarget`, checked per kind: each kind's keys are exactly those of its variant. */
+const commentTarget = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* text(item.kind, `${path}.kind`);
+    const kind = item.kind as string;
+    const at = (key: string) => `${path}.${key}`;
+    if (identityTargetKinds.includes(kind)) {
+      yield* fields(item, ["kind", "identity"], path);
+      yield* identity(item.identity, at("identity"));
+    } else if (nameTargetKinds.includes(kind)) {
+      yield* fields(item, ["kind", "name"], path);
+      yield* text(item.name, at("name"));
+    } else if (kind === "column") {
+      yield* fields(item, ["kind", "column", "table"], path);
+      yield* text(item.column, at("column"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "viewColumn") {
+      yield* fields(item, ["kind", "column", "view"], path);
+      yield* text(item.column, at("column"));
+      yield* identity(item.view, at("view"));
+    } else if (kind === "index") {
+      yield* fields(item, ["kind", "index", "table"], path);
+      yield* text(item.index, at("index"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "constraint") {
+      yield* fields(item, ["kind", "constraint", "table"], path);
+      yield* constraint(item.constraint, at("constraint"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "function") {
+      yield* fields(item, ["kind", "identity", "signature"], path);
+      yield* identity(item.identity, at("identity"));
+      yield* array(item.signature, at("signature"), semanticValue);
+    } else if (kind === "trigger" || kind === "policy" || kind === "rule") {
+      yield* fields(item, ["kind", "name", "target"], path);
+      yield* text(item.name, at("name"));
+      yield* identity(item.target, at("target"));
+    } else if (kind === "transform") {
+      yield* fields(item, ["kind", "language", "type"], path);
+      yield* text(item.language, at("language"));
+      yield* semanticValue(item.type, at("type"));
+    } else if (kind === "operator") {
+      yield* fields(item, ["kind", "identity", "left", "right"], path);
+      yield* identity(item.identity, at("identity"));
+      if (Object.hasOwn(item, "left")) {
+        yield* semanticValue(item.left, at("left"));
+      }
+      yield* semanticValue(item.right, at("right"));
+    } else if (kind === "cast") {
+      yield* fields(item, ["kind", "source", "target"], path);
+      yield* semanticValue(item.source, at("source"));
+      yield* semanticValue(item.target, at("target"));
+    } else if (kind === "operatorFamily" || kind === "operatorClass") {
+      yield* fields(item, ["kind", "identity", "method"], path);
+      yield* identity(item.identity, at("identity"));
+      yield* text(item.method, at("method"));
+    } else if (kind === "namespace") {
+      yield* fields(item, ["kind", "identity"], path);
+      yield* namespaceIdentity(item.identity, at("identity"));
+    } else {
+      return yield* fail(at("kind"), "a recognized comment target kind");
+    }
+  });
+
 /** A security label: its text, optional provider and the labelled object. */
 const securityLabel = (value: unknown, path: string): Check =>
   Result.gen(function* () {
@@ -288,7 +383,7 @@ const securityLabel = (value: unknown, path: string): Check =>
     if (Object.hasOwn(item, "provider")) {
       yield* text(item.provider, `${path}.provider`);
     }
-    yield* semanticValue(item.target, `${path}.target`);
+    yield* commentTarget(item.target, `${path}.target`);
   });
 
 const transform = (value: unknown, path: string): Check =>

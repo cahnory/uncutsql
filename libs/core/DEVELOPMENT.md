@@ -382,8 +382,8 @@ removed (`IS NULL`) has no entry. Labels are not checked.
 - SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
   (`UnsupportedSecurityLabel`, `Security label on <description> cannot be written: the <dialect>
   subset has no security labels yet; remove it`). PostgreSQL generates them (`libs/postgresql/DEVELOPMENT.md#security-labels`).
-- Not decoded yet: `decodeDatabaseSchema` has no `securityLabels` key and no `CommentTarget` decoder,
-  so a model file holding labels is refused as an unknown key.
+- `decodeDatabaseSchema` checks `securityLabels` and the `CommentTarget` kind of each label: keys per
+  kind are exact, and an unknown kind fails at `…securityLabels[i].target.kind`.
 
 ### Rules
 
