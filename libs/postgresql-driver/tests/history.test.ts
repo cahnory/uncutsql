@@ -9,6 +9,7 @@ import { catalogFingerprint } from "../src/catalog.ts";
 import type { PostgresSession } from "../src/connection.ts";
 import { emptyFingerprint, emptySchema, readHistory, recordMigration } from "../src/history.ts";
 import type { HistorySession } from "../src/history.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 /** The `pg_attribute` rows of a well-formed history table. */
 const historyColumns = [
@@ -112,7 +113,9 @@ test("the fingerprint has the entries of the empty one, with one row per enum", 
       return { rows: sql.includes("pg_enum") ? [row] : [] };
     },
   } as unknown as PostgresSession;
-  const fingerprint = await Effect.runPromise(catalogFingerprint(session, ["public"]));
+  const fingerprint = await Effect.runPromise(
+    catalogFingerprint(session, wholeObjects(["public"])),
+  );
   assert.deepEqual(Object.keys(fingerprint).toSorted(), Object.keys(emptyFingerprint).toSorted());
   assert.deepEqual(fingerprint.enums, [row]);
   const [query] = queries.filter((sql) => sql.includes("pg_enum"));

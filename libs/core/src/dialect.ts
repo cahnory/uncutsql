@@ -152,6 +152,11 @@ export interface TypeChangeSupport {
   readonly conversionKind: (change: TypeChange) => "explicit" | "implicit";
   readonly displayTypes: (change: TypeChange) => { source: string; target: string };
   /**
+   * Whether the table holds no data of the database's own (a PostgreSQL foreign table): dropping,
+   * recreating, or retyping a column of it asks no loss or fit question.
+   */
+  readonly holdsNoData?: (table: DatabaseTable) => boolean;
+  /**
    * The attribute names of a composite type, in order; undefined for any other type. Core never
    * reads a type's `definition`; it asks the attribute-rename question from these (ADR 0057
    * Decision 6.2).
@@ -195,7 +200,7 @@ export type FitGuardAnswer =
 export interface SchemaKey {
   /** Folded identity: `tableKey` for a relation or type, the schema name for a schema. */
   readonly key: string;
-  /** PostgreSQL: `relation`, `type`, `schema`. */
+  /** PostgreSQL: `relation`, `type`, `schema`, `transform`. */
   readonly kind: string;
 }
 

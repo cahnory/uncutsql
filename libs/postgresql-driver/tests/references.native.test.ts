@@ -16,6 +16,7 @@ import { inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
 import { inspectExternalReferences } from "../src/references.ts";
 import { applyExtracted } from "./first-migration.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -26,7 +27,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 const scope = ["public"];
 
 const extract = async (client: pg.Client) => {
-  const inspection = await Effect.runPromise(inspectForExtract(client, scope));
+  const inspection = await Effect.runPromise(inspectForExtract(client, wholeObjects(scope)));
   const { units } = await Effect.runPromise(omitDependents(client, inspection));
   const result = await Effect.runPromise(inspectExternalReferences(client, scope, units));
   return { ...result, lines: formatExtractOmissions(result.omitted) };

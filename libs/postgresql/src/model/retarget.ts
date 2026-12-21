@@ -241,7 +241,8 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
       return result({ actions, table: relationName(schema, table) });
     }
-    case "CommentOn": {
+    case "CommentOn":
+    case "SecurityLabel": {
       const target = statement.target as unknown as Record_;
       const kind = target["kind"];
       if (kind === "TABLE" || kind === "VIEW") {
@@ -281,6 +282,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         ...(where === undefined ? {} : { where: rewrite(where, scope) }),
       });
     }
+    case "CreateForeignTable":
     case "CreateTable": {
       const { inherits, name, schema } = statement;
       const likeSource = (source: { readonly name: string; readonly schema?: string }) => ({
@@ -334,6 +336,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
     case "CreateView":
     case "QueryStatement":
       return result({ query: rewrite(statement.query) });
+    case "DropForeignTable":
     case "DropTable":
       return result({
         tables: statement.tables.map((item) => ({

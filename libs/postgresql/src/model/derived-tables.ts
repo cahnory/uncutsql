@@ -31,7 +31,7 @@ import { namingColumn } from "./scopes.ts";
 /** The column names of the table a reference reads; `undefined` when not known. */
 export type NamesOf = (reference: TableReference) => readonly string[] | undefined;
 
-/** Whether a table reference has inheritance descendants, which it reads without `ONLY`. */
+/** Whether a table reference reads rows of other tables: descendants without `ONLY`, or a foreign table. */
 export type Descends = (reference: TableReference) => boolean;
 
 /** What another query reads by name: a derived table, or a CTE. */
@@ -361,7 +361,7 @@ export const opaqueSource = (
 ): boolean => {
   switch (item?._tag) {
     case "TableReference": {
-      return item.sample !== undefined || (item.only !== true && descends(item));
+      return item.sample !== undefined || descends(item);
     }
     case "JsonTable":
     case "TableFunction":

@@ -7,6 +7,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterIndex, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
+import type { CreateForeignTable } from "../codecs/create-foreign-table.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
@@ -30,6 +31,7 @@ import {
 } from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
+import { columnOptionList, isForeignTable, serverOf, tableOptionList } from "./foreign-tables.ts";
 import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
 import { declaredPart, parentsOf } from "./inheritance.ts";
 import { withoutForeignKeyClones } from "./partition-foreign-keys.ts";
@@ -152,6 +154,7 @@ export const columnSyntax = (
     const storage = yield* entryText(storageKind, "storage");
     const compression = yield* entryText(compressionKind, "method");
     const others: ColumnConstraint[] = yield* Effect.forEach(constraints, columnConstraintSyntax);
+    const options = columnOptionList(leading);
     return {
       _tag: "ColumnDefinition" as const,
       ...(typeof collation === "string" ? { collation } : {}),
@@ -159,6 +162,7 @@ export const columnSyntax = (
       ...(compression === undefined ? {} : { compression }),
       constraints: others,
       name: column.name,
+      ...(options === undefined ? {} : { options }),
       ...(storage === undefined ? {} : { storage: storage.toLowerCase() }),
       type: type.success,
     };
@@ -166,9 +170,68 @@ export const columnSyntax = (
 
 /**
  * The `CREATE TABLE` statement of a table model, with a qualified name. A catalog, an undeclared
- * namespace, options or values the subset cannot write fail with `EncodeError`.
+ * namespace, options or values the subset cannot write fail with `EncodeError`. A foreign table is
+ * written by `foreignTableSyntax`.
  */
 export const tableSyntax = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+  serials: SerialColumns | undefined = undefined,
+  byKey: ReadonlyMap<string, DatabaseTable> | undefined = undefined,
+): Effect.Effect<CreateTable, EncodeError> =>
+  isForeignTable(table)
+    ? refuse(
+        `Table ${table.identity?.schema}.${table.name} is a foreign table, which this migration step does not write yet`,
+      )
+    : tableDefinition(table, declared, serials, byKey);
+
+/** The `CREATE FOREIGN TABLE` statement of a foreign table model (ADR 0073 Decision 9.1). */
+export const foreignTableSyntax = (
+  table: DatabaseTable,
+  declared: ReadonlySet<string>,
+  serials: SerialColumns | undefined = undefined,
+  byKey: ReadonlyMap<string, DatabaseTable> | undefined = undefined,
+): Effect.Effect<CreateForeignTable, EncodeError> =>
+  Effect.gen(function* () {
+    const server = serverOf(table);
+    const created = yield* tableDefinition(table, declared, serials, byKey);
+    const label = `Table ${created.schema}.${created.name}`;
+    if (server === undefined) {
+      return yield* refuse(`${label} is not a foreign table`);
+    }
+    if (
+      created.ofType !== undefined ||
+      created.partitionBy !== undefined ||
+      created.parameters !== undefined ||
+      created.tablespace !== undefined ||
+      created.unlogged !== undefined ||
+      created.using !== undefined
+    ) {
+      return yield* refuse(`${label} is a foreign table with properties it cannot have`);
+    }
+    if (
+      created.partitionOf !== undefined &&
+      (table.columns ?? []).some((column) => columnOptionList(column.constraints) !== undefined)
+    ) {
+      return yield* refuse(
+        `${label} is a foreign partition with column options, which are written by ALTER FOREIGN TABLE`,
+      );
+    }
+    const options = tableOptionList(table);
+    return {
+      _tag: "CreateForeignTable" as const,
+      elements: created.elements,
+      ifNotExists: false,
+      ...(created.inherits === undefined ? {} : { inherits: created.inherits }),
+      name: created.name,
+      ...(options.length === 0 ? {} : { options }),
+      ...(created.partitionOf === undefined ? {} : { partitionOf: created.partitionOf }),
+      schema: created.schema!,
+      server,
+    };
+  });
+
+const tableDefinition = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   serials: SerialColumns | undefined = undefined,
@@ -389,7 +452,9 @@ export const tableStatements = (
   byKey: ReadonlyMap<string, DatabaseTable> | undefined = undefined,
 ): Effect.Effect<readonly Statement[], EncodeError> =>
   Effect.gen(function* () {
-    const created = yield* tableSyntax(table, declared, serials, byKey);
+    const created = isForeignTable(table)
+      ? yield* foreignTableSyntax(table, declared, serials, byKey)
+      : yield* tableSyntax(table, declared, serials, byKey);
     if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
       return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
     }

@@ -1,0 +1,4 @@
+{
+  "public.messages.body": { "action": "drop" },
+  "public.rooms": { "action": "drop" }
+}

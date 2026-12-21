@@ -21,6 +21,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { ExtensionMember } from "../codecs/create-extension.ts";
 import {
   functionText,
   memberOrder,
@@ -29,8 +30,8 @@ import {
 } from "../model/extension-members.ts";
 import type { ModelObject } from "../model/extension-members.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
+import { extensionSchema } from "../model/extensions/declarations.ts";
 import { isAggregate, typeSyntax } from "../model/functions.ts";
-import { defaultNamespace } from "../model/identity.ts";
 import type { FunctionSignature, MigrationOperation } from "./plan.ts";
 
 /** What the lowering needs of the members: the models and migration it reads, and the operations. */
@@ -50,12 +51,22 @@ export interface MemberPlan {
 
 /** The procedures that hold an object before and after, which a change of membership alone makes. */
 const pairedTags: ReadonlySet<string> = new Set([
+  "AlterAccessMethod",
+  "AlterCast",
   "AlterCollation",
+  "AlterConversion",
   "AlterDomain",
   "AlterEnum",
   "AlterEventTrigger",
+  "AlterForeignData",
+  "AlterLanguage",
   "AlterNamespace",
+  "AlterOperator",
+  "AlterOperatorClass",
+  "AlterOperatorFamily",
   "AlterSequence",
+  "AlterTextSearchObject",
+  "AlterTransform",
   "AlterType",
   "ReplaceFunction",
   "ReplaceView",
@@ -89,11 +100,97 @@ const substitute = (value: unknown, replaced: ReadonlyMap<object, object>): unkn
 const sameValue = (left: unknown, right: unknown): boolean =>
   schemaValueEqual(left as SchemaValue, right as SchemaValue);
 
+/** The order keys of the members of the before model that `test` accepts. */
+type MemberFinder = (test: (member: ExtensionMember) => boolean) => readonly string[];
+
+/** The catalog kinds' drop operations name a member by its syntax; the order key is found among the members. */
+const catalogDrop = (
+  operation: MigrationOperation,
+  find: MemberFinder,
+): readonly string[] | undefined => {
+  const named = (kind: string, name: string, schema?: string) =>
+    find(
+      (member) =>
+        member.kind === kind &&
+        "name" in member &&
+        member.name === name &&
+        (schema === undefined || ("schema" in member && member.schema === schema)),
+    );
+  switch (operation._tag) {
+    case "DropAccessMethod":
+      return named("ACCESS METHOD", operation.name);
+    case "DropConversion":
+      return named("CONVERSION", operation.name, operation.schema);
+    case "DropLanguage":
+      return named("LANGUAGE", operation.name);
+    case "DropTextSearch":
+      return named(`TEXT SEARCH ${operation.kind.toUpperCase()}`, operation.name, operation.schema);
+    case "DropForeignData":
+      return operation.kind === "userMapping"
+        ? []
+        : named(operation.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER", operation.name);
+    case "DropCast":
+      return find(
+        (member) =>
+          member.kind === "CAST" &&
+          sameValue(member.source, operation.source) &&
+          sameValue(member.target, operation.target),
+      );
+    case "DropTransform":
+      return find(
+        (member) =>
+          member.kind === "TRANSFORM" &&
+          member.language === operation.statement.language &&
+          sameValue(member.type, operation.statement.type),
+      );
+    case "DropOperatorClass": {
+      const { method, name, schema } = operation.statement;
+      return find(
+        (member) =>
+          member.kind ===
+            (operation.statement._tag === "DropOperatorClass"
+              ? "OPERATOR CLASS"
+              : "OPERATOR FAMILY") &&
+          "method" in member &&
+          member.method === method &&
+          member.name === name &&
+          (schema === undefined || ("schema" in member && member.schema === schema)),
+      );
+    }
+    case "DropOperator": {
+      const { left, name, right, schema } = operation.operator;
+      const same = find(
+        (member) =>
+          member.kind === "OPERATOR" &&
+          member.name === name &&
+          (schema === undefined || member.schema === schema),
+      );
+      return same.length <= 1
+        ? same
+        : find(
+            (member) =>
+              member.kind === "OPERATOR" &&
+              member.name === name &&
+              (schema === undefined || member.schema === schema) &&
+              sameValue(member.left, left?.type) &&
+              sameValue(member.right, right.type),
+          );
+    }
+    default:
+      return undefined;
+  }
+};
+
 /** The member ids of a drop: the order keys of `modelObjects`, for the kinds a drop operation names. */
 const droppedBy = (
   operation: MigrationOperation,
   functionId: (signature: FunctionSignature) => string | undefined,
+  find: MemberFinder,
 ): readonly string[] => {
+  const catalog = catalogDrop(operation, find);
+  if (catalog !== undefined) {
+    return catalog;
+  }
   const keyed = (kind: number, items: readonly TableIdentity[]) =>
     items.map((item) => `${kind} ${tableKey(item)}`);
   switch (operation._tag) {
@@ -125,8 +222,9 @@ const withoutDropped = (
   operation: MigrationOperation,
   gone: ReadonlySet<string>,
   functionId: (signature: FunctionSignature) => string | undefined,
+  find: MemberFinder,
 ): MigrationOperation | undefined => {
-  const ids = droppedBy(operation, functionId);
+  const ids = droppedBy(operation, functionId, find);
   if (!ids.some((id) => gone.has(id))) {
     return operation;
   }
@@ -291,9 +389,9 @@ export const planMembers = (
         (result, { after: next, before: old }) =>
           followed(
             result,
-            old.schema ?? defaultNamespace,
-            next.schema ?? defaultNamespace,
-            namesOf(old.name, old.schema ?? defaultNamespace),
+            extensionSchema(old),
+            extensionSchema(next),
+            namesOf(old.name, extensionSchema(old)),
             memo,
           ) as T,
         value,
@@ -320,6 +418,8 @@ export const planMembers = (
         procedure._tag === "DropExtension" ? [procedure.extension.name] : [],
       ),
     );
+    const find: MemberFinder = (test) =>
+      objectsBefore.filter(({ member }) => test(member)).map(({ order }) => order);
     const functions = (before.functions ?? []).map((fn: DatabaseFunction) => ({
       aggregate: isAggregate(fn),
       fn,
@@ -338,7 +438,7 @@ export const planMembers = (
       return (exact.length === 1 ? exact : candidates.length === 1 ? candidates : [])[0]?.id;
     };
     const finish: MemberPlan["finish"] = (operations, marks) => {
-      const dropped = new Set(operations.flatMap((item) => droppedBy(item, functionId)));
+      const dropped = new Set(operations.flatMap((item) => droppedBy(item, functionId, find)));
       const gone = new Set<string>();
       const released: (ModelObject & { readonly extension: string })[] = [];
       for (const [id, item] of was) {
@@ -362,7 +462,8 @@ export const planMembers = (
       const positions: number[] = [];
       operations.forEach((operation) => {
         positions.push(kept.length);
-        const next = gone.size === 0 ? operation : withoutDropped(operation, gone, functionId);
+        const next =
+          gone.size === 0 ? operation : withoutDropped(operation, gone, functionId, find);
         if (next !== undefined) {
           kept.push(next);
         }

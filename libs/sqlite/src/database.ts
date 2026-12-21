@@ -6,11 +6,18 @@ import {
   enumObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
   functionLabel,
   NotModelledYet,
   OpaqueStatement,
+  operatorFamilyLabel,
+  operatorLabel,
+  publicationMemberLabel,
+  publicationMemberObjects,
   SchemaDiffError,
   schemaValueEqual,
+  securityLabelObjects,
+  textSearchLabel,
   UnmatchedTransaction,
   validateDatabase,
 } from "@uncutsql/core";
@@ -2346,6 +2353,171 @@ const fromDatabaseSchemaOf = (
             .map(
               (item) =>
                 `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: languages, transforms, access methods and conversions are refused by name.
+    if (database.languages?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.languages
+            .map(
+              (item) =>
+                `Language ${item.name} cannot be written: the SQLite subset has no procedural languages`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.transforms?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.transforms
+            .map(
+              (item) =>
+                `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the SQLite subset has no transforms`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.accessMethods?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.accessMethods
+            .map(
+              (item) =>
+                `Access method ${item.name} cannot be written: the SQLite subset has no access methods`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.conversions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.conversions
+            .map(
+              (item) =>
+                `Conversion ${item.name} cannot be written: the SQLite subset has no conversions`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 13.6: security labels are refused by their object.
+    const labels = securityLabelObjects([database]);
+    if (labels.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: labels
+            .map(
+              (item) =>
+                `Security label on ${item.description} cannot be written: the SQLite subset has no security labels yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: publications and subscriptions are refused by name.
+    if (database.publications?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.publications
+            .map(
+              (item) =>
+                `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    const members = publicationMemberObjects([database]);
+    if (members.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: members
+            .map(
+              (item) =>
+                `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the SQLite subset has no publications yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.subscriptions?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.subscriptions
+            .map(
+              (item) =>
+                `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operators and casts are refused by name.
+    if (database.operators?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operators
+            .map(
+              (item) =>
+                `Operator ${operatorLabel(item)} cannot be written: the SQLite subset has no operators`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    if (database.casts?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.casts
+            .map(
+              (item) =>
+                `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: operator families are refused by name.
+    if (database.operatorFamilies?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.operatorFamilies
+            .map(
+              (item) =>
+                `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: foreign data is refused by name.
+    if (database.foreignData?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.foreignData
+            .map(
+              (item) =>
+                `${foreignDataLabel(item)} cannot be written: the SQLite subset has no foreign data yet; remove it`,
+            )
+            .join("; "),
+        }),
+      );
+    }
+    // ADR 0073 Decision 2.1: text search objects are refused by name.
+    if (database.textSearch?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.textSearch
+            .map(
+              (item) =>
+                `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
             )
             .join("; "),
         }),

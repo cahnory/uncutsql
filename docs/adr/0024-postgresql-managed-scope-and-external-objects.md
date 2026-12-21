@@ -48,6 +48,8 @@
 
 ## Decision 2 — Syntax: `DECLARE EXTERNAL TABLE` and `DECLARE EXTERNAL FUNCTION`
 
+**Amended (2026-12-21, PGC-11)** by [ADR 0073 Decision 17](0073-postgresql-catalog-objects.md#decision-17--database-wide-objects-managed-by-declaration-external-publications-wrappers-and-servers): `DECLARE EXTERNAL PUBLICATION`, `DECLARE EXTERNAL FOREIGN DATA WRAPPER` and `DECLARE EXTERNAL SERVER` declare database-wide objects that another tool owns.
+
 PostgreSQL has no statement that declares an object without creating it. The declaration therefore uses a leading keyword that PostgreSQL does not accept in this form. Running a schema file with psql fails on it rather than creating the object. `CREATE EXTERNAL TABLE` was rejected: it reads as a creation, and other engines (Hive, Redshift, Snowflake) use it for tables whose data is stored elsewhere.
 
 ```
@@ -143,6 +145,8 @@ export interface DatabaseSchema {
 - **Refusal in other dialects (invariant 2).** SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB have no syntax for externals. They refuse a JSON-restored model with non-empty `externals` in `fromDatabaseSchema` and `planMigration`, naming each external: "External table auth.users cannot be written: the SQLite subset has no external objects yet". The code is `UnsupportedExternal`. Until PGA-02-5, the PostgreSQL dialect refuses them the same way.
 
 ## Decision 4 — Introspection and drift
+
+**Amended (2026-12-21, PGC-11)** by [ADR 0073 Decision 17](0073-postgresql-catalog-objects.md#decision-17--database-wide-objects-managed-by-declaration-external-publications-wrappers-and-servers): the scope also holds the database-wide objects the model holds (publications, subscriptions, foreign data wrappers, servers, user mappings, languages, access methods, casts and transforms). The others are outside the managed scope, as objects of unmanaged schemas are, and the members of managed tables in external publications are compared.
 
 - **Scope.** `inspectDatabase` and `catalogFingerprint` take the list of managed namespace names. `userNamespace` (`inspect.ts:29-31`) becomes `managedNamespace(alias, scope)`, which requires `nspname` to be in the list and keeps the `pg_*`, `information_schema` and temporary-schema exclusions. Every query of both files uses it. `runMigrations` passes:
   - to verify the tip, the names in the tip snapshot's `namespaces`, or `public` for an empty history (`history.ts:46-51`);

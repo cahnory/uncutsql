@@ -4,12 +4,15 @@ import type {
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
+  DatabasePublication,
   DatabaseTable,
 } from "@uncutsql/core";
 
 import type { Statement } from "../codecs/schema.ts";
 import { enumModel } from "./enums.ts";
+import { serverId, wrapperId } from "./foreign-data.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 
 /** The lists of externals that reading a document keeps, which the seed is written into. */
@@ -18,7 +21,9 @@ export interface ExternalLists {
   /** The external enums by table key, which type names resolve against. */
   readonly enumTypes: Map<string, DatabaseEnum>;
   readonly extensions: DatabaseExtension[];
+  readonly foreignData: DatabaseForeignData[];
   readonly functions: DatabaseFunction[];
+  readonly publications: DatabasePublication[];
   readonly tables: readonly DatabaseTable[][];
 }
 
@@ -27,8 +32,12 @@ export interface Seed {
   readonly isSeeded: (item: object) => boolean;
   /** Stops seeding the extension, which the document declares as external from here on. */
   readonly shadowExtension: (name: string) => void;
+  /** Stops seeding the wrapper or server, which the document declares as external from here on. */
+  readonly shadowForeignData: (kind: "foreignDataWrapper" | "server", name: string) => void;
   /** Stops seeding the function, which the document declares as external from here on. */
   readonly shadowFunction: (fn: DatabaseFunction) => void;
+  /** Stops seeding the publication, which the document declares as external from here on. */
+  readonly shadowPublication: (name: string) => void;
   /** Rewrites the seeded entries of the lists for the structure as it is now. */
   readonly sync: () => void;
 }
@@ -55,7 +64,10 @@ export const seedExternals = (
   statements: readonly Statement[],
   managed: {
     readonly extensions: readonly DatabaseExtension[];
+    /** The managed wrappers and servers, by `wrapperId` and `serverId`. */
+    readonly foreignData: ReadonlyMap<string, unknown>;
     readonly namespaces: ReadonlyMap<string, unknown>;
+    readonly publications: ReadonlyMap<string, unknown>;
   },
   lists: ExternalLists,
 ): Seed => {
@@ -81,8 +93,19 @@ export const seedExternals = (
   );
   const functions = externals?.functions ?? [];
   const extensions = externals?.extensions ?? [];
-  const seeded = new Set<object>([...enums, ...tables, ...functions, ...extensions]);
+  const publications = externals?.publications ?? [];
+  const foreignData = externals?.foreignData ?? [];
+  const seeded = new Set<object>([
+    ...enums,
+    ...tables,
+    ...functions,
+    ...extensions,
+    ...publications,
+    ...foreignData,
+  ]);
   const shadowedExtensions = new Set<string>();
+  const shadowedPublications = new Set<string>();
+  const shadowedForeignData = new Set<string>();
   const shadowedFunctions = new Set<string>();
   const unmanaged = (schema: string | undefined) =>
     !managed.namespaces.has(schema ?? defaultNamespace);
@@ -90,10 +113,18 @@ export const seedExternals = (
   const tableHeads = lists.tables.map(head);
   const extensionHead = head(lists.extensions);
   const functionHead = head(lists.functions);
+  const publicationHead = head(lists.publications);
+  const foreignDataHead = head(lists.foreignData);
+  const foreignDataId = (item: DatabaseForeignData) =>
+    item.kind === "foreignDataWrapper" || item.kind === "server"
+      ? JSON.stringify([item.kind, item.name])
+      : "";
   return {
     isSeeded: (item) => seeded.has(item),
     shadowExtension: (name) => shadowedExtensions.add(name),
+    shadowForeignData: (kind, name) => shadowedForeignData.add(JSON.stringify([kind, name])),
     shadowFunction: (fn) => shadowedFunctions.add(functionKey(fn)),
+    shadowPublication: (name) => shadowedPublications.add(name),
     sync: () => {
       if (!seeded.size) {
         return;
@@ -111,6 +142,20 @@ export const seedExternals = (
       functionHead(
         functions.filter(
           (item) => unmanaged(item.identity.schema) && !shadowedFunctions.has(functionKey(item)),
+        ),
+      );
+      publicationHead(
+        publications.filter(
+          (item) => !shadowedPublications.has(item.name) && !managed.publications.has(item.name),
+        ),
+      );
+      foreignDataHead(
+        foreignData.filter(
+          (item) =>
+            !shadowedForeignData.has(foreignDataId(item)) &&
+            !managed.foreignData.has(
+              item.kind === "server" ? serverId(item.name) : wrapperId(item.name),
+            ),
         ),
       );
       extensionHead(

@@ -4,8 +4,13 @@
 // with these output rules in place of its own.
 import { Result } from "effect";
 
-import { extensionObjects, tableKey } from "@uncutsql/core";
-import type { DatabaseDomain, DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
+import { extensionObjects, tableKey, textSearchKey } from "@uncutsql/core";
+import type {
+  DatabaseDomain,
+  DatabaseFunction,
+  DatabaseOperator,
+  DatabaseSchema,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateTableAs } from "../codecs/create-table/types.ts";
@@ -29,19 +34,37 @@ import {
   toDataType,
 } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { castFunction } from "./declared-casts.ts";
 import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
-import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { defaultExtension } from "./extensions/declarations.ts";
+import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
+import {
+  declaresUnlistedExtension,
+  defaultExtension,
+  extensionSchema,
+} from "./extensions/declarations.ts";
 import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import {
+  isOperatorFunction,
+  isShellOperator,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorOperands,
+  operatorReference,
+  sameTypes,
+} from "./operators.ts";
 import { rangeConstructors } from "./range-types.ts";
 import { specialCall } from "./special-calls.ts";
 import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
 import type { JsonTyping } from "./sql-json.ts";
 import { checkIsDocument, xmlColumnNames, xmlTableColumns, xmlTags, xmlType } from "./sql-xml.ts";
+import { namedKind, writtenTextSearchName } from "./text-search-uses.ts";
+import type { TextSearchNamed } from "./text-search-uses.ts";
+import { textSearchSource } from "./text-search.ts";
 import {
+  castPair,
   castRefusal,
   catalogOutputs,
   commonType,
@@ -50,10 +73,18 @@ import {
   literal,
   nullifResult,
   operatorResult,
+  resolutionType,
   typeLabel,
   typeNamed,
+  withDeclaredCasts,
 } from "./type-resolution.ts";
-import type { ArgumentLabel, CallCandidate, Typed } from "./type-resolution.ts";
+import type {
+  ArgumentLabel,
+  CallCandidate,
+  DeclaredCasts,
+  OperatorCandidate,
+  Typed,
+} from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
@@ -315,7 +346,10 @@ export interface ExpressionProblem {
     | "AmbiguousFunctionCall"
     | "IncompatibleChange"
     | "UndeclaredColumn"
-    | "UndeclaredFunction";
+    | "UndeclaredFunction"
+    | "UndeclaredOperator"
+    | "UndeclaredTextSearchConfiguration"
+    | "UndeclaredTextSearchDictionary";
   readonly message: string;
 }
 
@@ -359,6 +393,62 @@ const extensionTypeOf = (written: string, schema: string): DataType | undefined 
         ? undefined
         : { name: base, schema };
   return type && (array ? { ...type, dimensions: 1 } : type);
+};
+
+/**
+ * The casts the structure declares and those of its declared catalog extensions, by context (ADR
+ * 0073 Decision 5.2): what the typing adds to the built-in cast table. `undefined` when there are none.
+ */
+export const declaredCastsOf = (structure: DatabaseSchema): DeclaredCasts | undefined => {
+  const explicit = new Set<string>();
+  const assignment = new Set<string>();
+  const implicit = new Set<string>();
+  const functions = new Set<string>();
+  const add = (
+    source: DataType | undefined,
+    target: DataType | undefined,
+    context: string | undefined,
+    runs: boolean,
+  ) => {
+    if (source === undefined || target === undefined) {
+      return;
+    }
+    const pair = castPair(resolutionType(source), resolutionType(target));
+    explicit.add(pair);
+    if (context === "assignment" || context === "implicit") {
+      assignment.add(pair);
+    }
+    if (context === "implicit") {
+      implicit.add(pair);
+    }
+    if (runs) {
+      functions.add(pair);
+    }
+  };
+  for (const cast of structure.casts ?? []) {
+    const context = cast.definition["postgresql:context"];
+    add(
+      cast.source as unknown as DataType,
+      cast.target as unknown as DataType,
+      typeof context === "string" ? context : undefined,
+      castFunction(cast) !== undefined,
+    );
+  }
+  for (const found of extensionObjects(structure)) {
+    if (found.name === defaultExtension.name) {
+      continue;
+    }
+    const schema = extensionSchema(found);
+    for (const cast of extensionByName(found.name)?.casts ?? []) {
+      add(
+        extensionTypeOf(cast.source, schema),
+        extensionTypeOf(cast.target, schema),
+        cast.context,
+        cast.method === "function",
+      );
+    }
+  }
+  return explicit.size === 0 ? undefined : { assignment, explicit, functions, implicit };
 };
 
 const resultRules = (
@@ -469,7 +559,7 @@ const resultRules = (
       });
     const provided = extensionFunctions(name).flatMap(({ extension, value }) => {
       const found = declaredExtensions.get(extension.name);
-      return found !== undefined && (found.schema ?? defaultNamespace) === where
+      return found !== undefined && extensionSchema(found) === where
         ? [
             {
               defaults: value.defaults ?? 0,
@@ -528,6 +618,17 @@ const resultRules = (
       types,
       problem,
       labels,
+      (parameters) => {
+        if (parameters.length !== args.length) {
+          return;
+        }
+        args.forEach((argument, at) => {
+          const kind = namedKind({ name: parameters[at] });
+          if (kind !== undefined && argument._tag === "StringLiteral") {
+            checkTextSearchName(kind, argument.value);
+          }
+        });
+      },
     );
     // `type(value)`, when no function of that name matches, casts.
     return (
@@ -540,22 +641,123 @@ const resultRules = (
     );
   };
 
-  // A declared extension may define operators the catalog does not hold.
-  const operatorProblem = declaredExtensions.size === 0 ? problem : undefined;
+  // An unlisted extension may define operators the model does not hold (ADR 0073 Decision 15.1).
+  const operatorProblem = declaresUnlistedExtension([...declaredExtensions.values()])
+    ? undefined
+    : problem;
 
   /**
-   * What an operator call is. `OPERATOR(schema.op)` names the schema of the operator: the catalog
-   * holds `pg_catalog`'s, so an operator of another schema (an extension's, which the model does
-   * not list) is untyped, and never refused.
+   * A string constant that PostgreSQL reads as the name of a configuration or a dictionary (cast to
+   * `regconfig` or `regdictionary`, or passed where a call takes one; ADR 0073 Decision 7.5): the
+   * object must exist, among the built-in, declared and catalog-extension ones. A number and a
+   * name of another catalog are not read, and a schema that does not exist is the same refusal; an unlisted extension may provide any.
+   */
+  const checkTextSearchName = (kind: TextSearchNamed, text: string): void => {
+    const written = writtenTextSearchName(text);
+    if (written === undefined || declaresUnlistedExtension([...declaredExtensions.values()])) {
+      return;
+    }
+    const scope = {
+      extensions: [...declaredExtensions.values()],
+      objects: new Map(
+        (structure.textSearch ?? []).map((item) => [textSearchKey(item), item] as const),
+      ),
+    };
+    if (textSearchSource(kind, written, scope) === undefined) {
+      problem({
+        code:
+          kind === "configuration"
+            ? "UndeclaredTextSearchConfiguration"
+            : "UndeclaredTextSearchDictionary",
+        message: `text search ${kind} "${written.schema === undefined ? "" : `${written.schema}.`}${written.name}" does not exist`,
+      });
+    }
+  };
+
+  /** The result of the function `operator` runs, as a resolution type; `undefined` when unknown. */
+  const operatorFunctionResult = (operator: DatabaseOperator): string | undefined => {
+    const ref = operatorReference(operator, operatorFunctionKey);
+    if (ref === undefined) {
+      return undefined;
+    }
+    const wanted = operatorFunctionTypes(operator, operatorFunctionKey);
+    if (ref.schema === "pg_catalog") {
+      const builtin = builtinFunctions().find(
+        (fn) =>
+          fn.name === ref.name && fn.kind === "function" && sameTypes(fn.argumentTypes, wanted),
+      );
+      if (builtin !== undefined) {
+        return builtin.result;
+      }
+    }
+    const provided = extensionFunctions(ref.name).find(({ extension, value }) => {
+      const found = declaredExtensions.get(extension.name);
+      return (
+        found !== undefined &&
+        extensionSchema(found) === ref.schema &&
+        sameTypes(value.arguments, wanted)
+      );
+    });
+    if (provided !== undefined) {
+      const type = extensionTypeOf(provided.value.result, ref.schema);
+      return type === undefined ? undefined : resolutionType(type);
+    }
+    const declared = functions.find((fn) => isOperatorFunction(fn, ref, wanted));
+    const result = declared === undefined ? undefined : declaredResult(declared, structure.domains);
+    return result === undefined ? undefined : resolutionType(result);
+  };
+
+  /** The operators of `schema` named `name` the model holds, declared or an extension's, as candidates. */
+  const operatorCandidates = (schema: string, name: string): readonly OperatorCandidate[] => [
+    ...(structure.operators ?? [])
+      .filter((operator) => operator.identity.schema === schema && operator.identity.name === name)
+      .map((operator): OperatorCandidate => {
+        const { left, right } = operatorOperands(operator);
+        return {
+          params: left === undefined ? [right] : [left, right],
+          result: operatorFunctionResult(operator),
+          ...(isShellOperator(operator) ? { shell: true as const } : {}),
+        };
+      }),
+    ...[...declaredExtensions.values()].flatMap((found) =>
+      extensionSchema(found) === schema
+        ? (extensionByName(found.name)?.operators ?? [])
+            .filter((operator) => operator.name === name)
+            .map((operator): OperatorCandidate => {
+              const operand = (written: string): string => {
+                const type = extensionTypeOf(written, schema);
+                return type === undefined ? "any" : resolutionType(type);
+              };
+              const result = extensionTypeOf(operator.result, schema);
+              return {
+                params:
+                  operator.left === null
+                    ? [operand(operator.right)]
+                    : [operand(operator.left), operand(operator.right)],
+                result: result === undefined ? undefined : resolutionType(result),
+              };
+            })
+        : [],
+    ),
+  ];
+
+  /**
+   * What an operator call is. An unqualified operator is searched in `pg_catalog` and then in the
+   * default schema; `OPERATOR(schema.op)` in that schema alone (ADR 0073 Decision 3.3).
    */
   const operatorType = (
     use: { readonly explicit?: true; readonly operator: string; readonly schema?: string },
     left: Typed | "none",
     right: Typed,
   ): Typed =>
-    use.schema !== undefined && use.schema !== "pg_catalog"
-      ? undefined
-      : operatorResult(use.operator, left, right, operatorProblem);
+    operatorResult(use.operator, left, right, operatorProblem, {
+      catalog: use.schema === undefined || use.schema === "pg_catalog",
+      declared:
+        use.schema === "pg_catalog"
+          ? []
+          : operatorCandidates(use.schema ?? defaultNamespace, use.operator),
+      ...(use.schema === undefined ? {} : { schema: use.schema }),
+    });
 
   /**
    * The types of the operands of a comparison. Two row constructors have as many entries each, and
@@ -672,6 +874,16 @@ const resultRules = (
       case "CastExpression": {
         if (isRegclass(expression.type)) {
           return undefined;
+        }
+        const named = namedKind(expression.type);
+        if (named !== undefined) {
+          const operand =
+            expression._tag === "TypedLiteral" ? expression.value : expression.expression;
+          if (typeof operand === "string") {
+            checkTextSearchName(named, operand);
+          } else if (operand._tag === "StringLiteral") {
+            checkTextSearchName(named, operand.value);
+          }
         }
         const type = toDataType(expression.type);
         if (!Result.isSuccess(type)) {
@@ -805,7 +1017,10 @@ const resultRules = (
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
         if (expression.function === "NULLIF") {
-          return nullifResult(types[0], types[1]);
+          return nullifResult(types[0], types[1], {
+            catalog: true,
+            declared: operatorCandidates(defaultNamespace, "="),
+          });
         }
         if (expression.function === "COALESCE") {
           // A `NULL` argument is dropped before the types are resolved.
@@ -1092,13 +1307,15 @@ export const analyseQuery = (
 } => {
   const problems = new Map<string, ExpressionProblem>();
   const rules = resultRules(structure, problems);
-  const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
-    ctes: new Map(),
-    ...(outer === undefined ? {} : { levels: [Array.isArray(outer) ? outer : [outer]] }),
-    ...(parameters === undefined ? {} : { parameters }),
-    relation: modelRelation(structure, rules),
-    rules,
-  });
+  const columns = withDeclaredCasts(declaredCastsOf(structure), () =>
+    outputColumns(resolveQuery(query) as unknown as Record_, {
+      ctes: new Map(),
+      ...(outer === undefined ? {} : { levels: [Array.isArray(outer) ? outer : [outer]] }),
+      ...(parameters === undefined ? {} : { parameters }),
+      relation: modelRelation(structure, rules),
+      rules,
+    }),
+  );
   return {
     columns: columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" })),
     problems: [...problems.values()],

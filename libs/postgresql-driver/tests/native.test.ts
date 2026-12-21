@@ -49,6 +49,7 @@ import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 import { parseScript } from "../src/script.ts";
 import { baseTypeSql } from "./base-type.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -133,14 +134,14 @@ const declared = (text: string) =>
 const userNamespaces = (client: pg.Client) => Effect.runPromise(listUserNamespaces(client));
 
 const inspected = async (client: pg.Client) =>
-  inspectDatabase(client, await userNamespaces(client));
+  inspectDatabase(client, wholeObjects(await userNamespaces(client)));
 
 /** The live canonical model and fingerprint, read in one transaction as the driver does. */
 const read = async (client: pg.Client, managed?: readonly string[]) => {
   await client.query("BEGIN");
   try {
     await Effect.runPromise(setUpTransaction(client));
-    const scope = managed ?? (await userNamespaces(client));
+    const scope = wholeObjects(managed ?? (await userNamespaces(client)));
     const model = await Effect.runPromise(inspectDatabase(client, scope));
     const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
     // The previous search_path is restored.
@@ -286,21 +287,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "type public.mood is owned by extension plpgsql",
   ],
   [
-    // An access method outside the six built-in ones, as an extension would add.
-    `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
-      CREATE OPERATOR CLASS int4_hash2 DEFAULT FOR TYPE integer USING hash2 AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX h ON t USING hash2 (a)`,
-    "index public.h",
-  ],
-  [
-    // An operator class outside the built-in ones, as an extension or a user would add.
-    `${table} CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-        OPERATOR 1 =, FUNCTION 1 hashint4(integer);
-      CREATE INDEX o ON t USING hash (a int4_hash2)`,
-    "index public.o",
-  ],
-  [
     `${table} CREATE INDEX o ON t USING brin (a int4_bloom_ops(false_positive_rate = 0.05))`,
     "index public.o",
   ],
@@ -308,37 +294,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE INDEX i ON t (a) INCLUDE (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE INDEX i ON t (a) WITH (fillfactor = 50)`, "index public.i"],
   [`${table} CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT`, "index public.i"],
-  [
-    "CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq)",
-    "operator public.===",
-  ],
-  [
-    `CREATE OPERATOR CLASS int4_hash2 FOR TYPE integer USING hash AS
-      OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
-    "operator class public.int4_hash2",
-  ],
-  ["CREATE OPERATOR FAMILY fam USING btree", "operator family public.fam"],
-  [
-    "CREATE TEXT SEARCH CONFIGURATION my_cfg (COPY = simple)",
-    "text search configuration public.my_cfg",
-  ],
-  [
-    "CREATE TEXT SEARCH DICTIONARY my_dict (TEMPLATE = simple)",
-    "text search dictionary public.my_dict",
-  ],
-  [
-    `CREATE TEXT SEARCH PARSER my_parser (START = prsd_start, GETTOKEN = prsd_nexttoken,
-      END = prsd_end, LEXTYPES = prsd_lextype)`,
-    "text search parser public.my_parser",
-  ],
-  [
-    "CREATE TEXT SEARCH TEMPLATE my_template (LEXIZE = dsimple_lexize)",
-    "text search template public.my_template",
-  ],
-  [
-    "CREATE CONVERSION my_conversion FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
-    "conversion public.my_conversion",
-  ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
 ];
 
@@ -679,7 +634,9 @@ native("the fingerprint uses ordinal positions and shows identity sequence names
 
 native("the fingerprint is read inside a transaction only", async () => {
   await server.withDatabase(async (client) => {
-    const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(catalogFingerprint(client, wholeObjects(["public"]))),
+    );
     assert.match(error.message, /inside a transaction/);
   });
 });
@@ -1179,7 +1136,10 @@ native("an external extension in an unmanaged schema types managed objects", asy
     assert.deepEqual(rewritten(modelOf(text)), model);
     // Neither names nor classes depend on the search_path of the session.
     await client.query("SET search_path = public, extensions");
-    assert.deepEqual(await Effect.runPromise(inspectDatabase(client, ["public"])), model);
+    assert.deepEqual(
+      await Effect.runPromise(inspectDatabase(client, wholeObjects(["public"]))),
+      model,
+    );
   });
   // The generated migration of the same schema applies and verifies.
   await server.withDatabase(async (client) => {
@@ -1230,7 +1190,9 @@ for (const [name, text, object] of [
     [extension],
     async (client) => {
       await client.query(text);
-      const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+      const error = await Effect.runPromise(
+        Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+      );
       assert.equal(error.message, `Unsupported live schema object ${object}`);
     },
   );
@@ -1723,7 +1685,9 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     const disabled = "Unsupported live schema object disabled trigger public.t.x";
     assert.deepEqual(await failures(), [disabled, disabled]);
     await client.query("BEGIN");
-    const fingerprint = await Effect.runPromise(catalogFingerprint(client, ["public"]));
+    const fingerprint = await Effect.runPromise(
+      catalogFingerprint(client, wholeObjects(["public"])),
+    );
     await client.query("COMMIT");
     assert.equal(fingerprint.triggers[0]?.["enabled"], "D");
     await client.query("ALTER TABLE t ENABLE TRIGGER x");
@@ -2689,11 +2653,13 @@ native("an invalid index in the managed scope is refused by name", async () => {
       await writer.query("ROLLBACK");
     });
     assert.equal((await applyFailure(target, files, models[1]!)).message, refusal);
-    const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+    );
     assert.equal(error.message, refusal);
     // The exemption that resumption needs.
     const model = await Effect.runPromise(
-      inspectDatabase(client, ["public"], {
+      inspectDatabase(client, wholeObjects(["public"]), {
         exemptInvalidIndexes: [{ name: "orders_created_idx", schema: "public" }],
       }),
     );
@@ -3512,8 +3478,17 @@ test(
       const available = new Set(rows.map((row) => row.name as string));
       const installed = extensionCatalog.filter(({ name }) => available.has(name));
       assert.ok(installed.length > 0);
+      // A procedural language whose library the server cannot load fails with 58P01 (ADR 0073 15.4).
+      const unloadable: string[] = [];
       for (const { name } of installed) {
-        await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        try {
+          await client.query(`CREATE EXTENSION IF NOT EXISTS "${name}" CASCADE`);
+        } catch (error) {
+          if ((error as { code?: string }).code !== "58P01") {
+            throw error;
+          }
+          unloadable.push(name);
+        }
       }
       const enums = await client.query(`SELECT t.typname FROM pg_type t
         JOIN pg_depend d ON d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e'
@@ -3521,7 +3496,7 @@ test(
       assert.deepEqual(enums.rows, []);
       const missing = extensionCatalog.filter(({ name }) => !available.has(name));
       context.diagnostic(
-        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}`,
+        `catalog extensions checked: ${installed.length} of ${extensionCatalog.length}; unavailable: ${missing.map(({ name }) => name).join(", ")}; library not loadable: ${unloadable.join(", ")}`,
       );
     });
   },
@@ -3569,6 +3544,11 @@ native(
 
 const migrationCases = new URL("../../postgresql/tests/fixtures/migrations/", import.meta.url);
 const caseScript = (file: string): string => readFileSync(new URL(file, migrationCases), "utf8");
+/** A side of a pair as the server runs it: the case's `setup.sql` first, `DECLARE` statements not run. */
+const caseSide = (name: string, side: "after" | "before"): string => {
+  const setup = new URL(`${name}/setup.sql`, migrationCases);
+  return `${existsSync(setup) ? readFileSync(setup, "utf8") : ""}\n${caseScript(`${name}/${side}.sql`).replaceAll(/^DECLARE EXTERNAL\b[^;]*;/gim, "")}`;
+};
 
 const enumPair = "CREATE TYPE e AS ENUM (); CREATE TABLE t (a e)";
 const triggerPair = `CREATE TABLE t (a integer); ${triggerFunction}`;
@@ -3578,9 +3558,7 @@ const differingPairs: readonly (readonly [string, string, string])[] = [
   ...globSync("*/after.sql", { cwd: migrationCases })
     .map((file) => file.slice(0, -"/after.sql".length))
     .toSorted()
-    .map(
-      (name) => [name, caseScript(`${name}/before.sql`), caseScript(`${name}/after.sql`)] as const,
-    ),
+    .map((name) => [name, caseSide(name, "before"), caseSide(name, "after")] as const),
   ["comments", commented.replaceAll(/^COMMENT ON .*$/gm, ""), commented],
   ["enum labels", enumPair, enumPair.replace("()", "('x')")],
   [

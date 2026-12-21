@@ -1,0 +1,1 @@
+-- Empty: the table and every text search object are dropped.

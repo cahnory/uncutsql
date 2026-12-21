@@ -16,6 +16,7 @@ import type {
 import { defaultNamespace } from "./identity.ts";
 import { indexTermModel, indexTermSyntax } from "./indexes.ts";
 import type { ColumnTypes } from "./indexes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 import { defaultSyntax, sequenceProperties } from "./sequences.ts";
 import { indexStorageParameters, textParameters } from "./storage-parameters.ts";
 import { defaultTablespace } from "./table-options.ts";
@@ -50,6 +51,8 @@ export const storageKind = "Storage";
 export const compressionKind = "Compression";
 export const statisticsKind = "Statistics";
 export const optionsKind = "Options";
+/** The `OPTIONS` of a column of a foreign table (ADR 0073 Decision 9.1): `options`, `{ name, value }` in written order. */
+export const fdwOptionsKind = "FdwOptions";
 
 /**
  * The inheritance of a column (ADR 0056 Decision 4.6), the last leading entry: `count` is the
@@ -64,6 +67,7 @@ const leadingKinds: readonly string[] = [
   compressionKind,
   statisticsKind,
   optionsKind,
+  fdwOptionsKind,
   inheritedKind,
 ];
 
@@ -134,6 +138,7 @@ const keyMethod = (item: { readonly withoutOverlaps?: true }): string =>
 /** PostgreSQL's refusal of the `WITH (…)` list of a key's index, or `undefined` when it holds. */
 export const constraintIndexRefusal = (
   item: ColumnConstraint | TableConstraint,
+  like?: string,
 ): string | undefined => {
   if (
     (item._tag !== "PrimaryKey" && item._tag !== "Unique" && item._tag !== "Exclude") ||
@@ -146,6 +151,7 @@ export const constraintIndexRefusal = (
       ? (item.method ?? "btree")
       : keyMethod(item as { readonly withoutOverlaps?: true }),
     item.parameters,
+    item._tag === "Exclude" ? like : undefined,
   );
   return "refusal" in checked ? checked.refusal : undefined;
 };
@@ -155,9 +161,11 @@ export const constraintIndexRefusal = (
  * as the checked `name=value` texts of `reloptions`, and `tablespace`; each is absent when empty or
  * default. A bad list is refused by `constraintIndexRefusal` before the model is built.
  */
-const keyIndex = (item: KeyIndex, method = "btree"): Properties => {
+const keyIndex = (item: KeyIndex, method = "btree", like?: string): Properties => {
   const checked =
-    item.parameters === undefined ? undefined : indexStorageParameters(method, item.parameters);
+    item.parameters === undefined
+      ? undefined
+      : indexStorageParameters(method, item.parameters, like);
   const parameters = checked !== undefined && "parameters" in checked ? checked.parameters : [];
   return {
     ...(item.include === undefined || item.include.length === 0
@@ -247,8 +255,9 @@ const excludeElementModel = (
   method: string,
   element: ExcludeElement,
   columnTypes: ColumnTypes,
+  declared: ClassScope | undefined,
 ): SchemaValue => ({
-  ...(indexTermModel(method, element, columnTypes) as Properties),
+  ...(indexTermModel(method, element, columnTypes, declared) as Properties),
   operator: element.operator.operator,
   ...(element.operator.schema === undefined ? {} : { operatorSchema: element.operator.schema }),
 });
@@ -260,15 +269,19 @@ const excludeElementModel = (
 export const tableConstraintModel = (
   item: TableConstraint,
   columnTypes: ColumnTypes = () => undefined,
+  like?: string,
+  declared?: ClassScope,
 ): Constraint => {
   switch (item._tag) {
     case "Exclude": {
       const method = item.method ?? "btree";
       return constraint(item._tag, {
         ...named(item),
-        elements: item.elements.map((element) => excludeElementModel(method, element, columnTypes)),
+        elements: item.elements.map((element) =>
+          excludeElementModel(method, element, columnTypes, declared),
+        ),
         ...(method === "btree" ? {} : { method }),
-        ...keyIndex(item, method),
+        ...keyIndex(item, method, like),
         ...(item.where === undefined ? {} : { where: value(item.where) }),
         ...deferrabilityProperties(item),
       });

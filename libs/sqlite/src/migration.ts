@@ -2,17 +2,36 @@ import { Data, Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  accessMethodObjects,
+  castObjects,
   commentObjects,
+  conversionObjects,
   tableKey as databaseTableKey,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
   externalObjects,
+  foreignDataLabel,
+  foreignDataObjects,
   functionLabel,
+  languageObjects,
+  operatorFamilyLabel,
+  operatorFamilyObjects,
+  operatorLabel,
+  operatorObjects,
   pairedColumns,
   policyObjects,
+  procedureMembers,
+  publicationMemberLabel,
+  publicationMemberObjects,
+  publicationObjects,
   ruleObjects,
+  securityLabelObjects,
   statisticsObjects,
+  subscriptionObjects,
+  textSearchLabel,
+  textSearchObjects,
+  transformObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -107,6 +126,18 @@ export interface MigrationDiagnostic {
     | "UnsupportedComment"
     | "UnsupportedEnum"
     | "UnsupportedEventTrigger"
+    | "UnsupportedLanguage"
+    | "UnsupportedTransform"
+    | "UnsupportedAccessMethod"
+    | "UnsupportedConversion"
+    | "UnsupportedPublication"
+    | "UnsupportedSecurityLabel"
+    | "UnsupportedSubscription"
+    | "UnsupportedOperator"
+    | "UnsupportedCast"
+    | "UnsupportedOperatorFamily"
+    | "UnsupportedTextSearch"
+    | "UnsupportedForeignData"
     | "UnsupportedRule"
     | "UnsupportedPolicy"
     | "UnsupportedStatistics"
@@ -524,11 +555,89 @@ const lowerMigrationOf = (
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
       })),
     );
+    // ADR 0073 Decision 13.6: security labels are refused by their object, in the models and in
+    // `SetSecurityLabel` procedures.
+    sequenceDiagnostics.push(
+      ...securityLabelObjects(
+        [previous, next],
+        procedures.procedures.flatMap((procedure) =>
+          procedure._tag === "SetSecurityLabel" ? [procedure] : [],
+        ),
+      ).map((item) => ({
+        code: "UnsupportedSecurityLabel" as const,
+        message: `Security label on ${item.description} cannot be written: the SQLite subset has no security labels yet; remove it`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
     sequenceDiagnostics.push(
       ...eventTriggerObjects(previous, next).map((item) => ({
         code: "UnsupportedEventTrigger" as const,
         message: `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers yet; remove the event trigger`,
         table: { name: item.name, schema: "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...languageObjects(previous, next).map((item) => ({
+        code: "UnsupportedLanguage" as const,
+        message: `Language ${item.name} cannot be written: the SQLite subset has no procedural languages yet; remove the language`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...transformObjects(previous, next).map((item) => ({
+        code: "UnsupportedTransform" as const,
+        message: `Transform for ${JSON.stringify(item.type)} language ${item.language} cannot be written: the SQLite subset has no transforms yet; remove the transform`,
+        table: { name: item.language, schema: "main" },
+      })),
+      ...accessMethodObjects(previous, next).map((item) => ({
+        code: "UnsupportedAccessMethod" as const,
+        message: `Access method ${item.name} cannot be written: the SQLite subset has no access methods yet; remove the access method`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...publicationObjects(previous, next).map((item) => ({
+        code: "UnsupportedPublication" as const,
+        message: `Publication ${item.name} cannot be written: the SQLite subset has no publications yet; remove it`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...publicationMemberObjects([previous, next], procedureMembers(procedures.procedures)).map(
+        (item) => ({
+          code: "UnsupportedPublication" as const,
+          message: `Member ${publicationMemberLabel(item)} of publication ${item.publication} cannot be written: the SQLite subset has no publications yet; remove it`,
+          table: { name: item.table.name, schema: item.table.schema ?? "main" },
+        }),
+      ),
+      ...subscriptionObjects(previous, next).map((item) => ({
+        code: "UnsupportedSubscription" as const,
+        message: `Subscription ${item.name} cannot be written: the SQLite subset has no subscriptions yet; remove it`,
+        table: { name: item.name, schema: "main" },
+      })),
+      ...conversionObjects(previous, next).map((item) => ({
+        code: "UnsupportedConversion" as const,
+        message: `Conversion ${item.name} cannot be written: the SQLite subset has no conversions yet; remove the conversion`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...operatorObjects(previous, next).map((item) => ({
+        code: "UnsupportedOperator" as const,
+        message: `Operator ${operatorLabel(item)} cannot be written: the SQLite subset has no operators yet; remove the operator`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...castObjects(previous, next).map((item) => ({
+        code: "UnsupportedCast" as const,
+        message: `Cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} cannot be written: the SQLite subset has no casts yet; remove the cast`,
+        table: { name: JSON.stringify(item.source), schema: "main" },
+      })),
+      ...operatorFamilyObjects(previous, next).map((item) => ({
+        code: "UnsupportedOperatorFamily" as const,
+        message: `Operator family ${operatorFamilyLabel(item)} cannot be written: the SQLite subset has no operator families yet; remove the operator family`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...textSearchObjects(previous, next).map((item) => ({
+        code: "UnsupportedTextSearch" as const,
+        message: `${textSearchLabel(item).replace("text search", "Text search")} cannot be written: the SQLite subset has no text search objects yet; remove it`,
+        table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+      ...foreignDataObjects(previous, next).map((item) => ({
+        code: "UnsupportedForeignData" as const,
+        message: `${foreignDataLabel(item)} cannot be written: the SQLite subset has no foreign data yet; remove it`,
+        table: { name: item.kind === "userMapping" ? item.server : item.name, schema: "main" },
       })),
     );
     sequenceDiagnostics.push(
@@ -1027,6 +1136,7 @@ const lowerMigrationOf = (
       }
       if (
         procedure._tag === "SetComment" ||
+        procedure._tag === "SetSecurityLabel" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "enum" in procedure ||
@@ -1040,12 +1150,36 @@ const lowerMigrationOf = (
         "extension" in procedure ||
         "eventTrigger" in procedure ||
         procedure._tag === "AlterEventTrigger" ||
+        "language" in procedure ||
+        procedure._tag === "AlterLanguage" ||
+        "transform" in procedure ||
+        procedure._tag === "AlterTransform" ||
+        "accessMethod" in procedure ||
+        procedure._tag === "AlterAccessMethod" ||
+        "conversion" in procedure ||
+        procedure._tag === "AlterConversion" ||
+        "operator" in procedure ||
+        procedure._tag === "AlterOperator" ||
+        "cast" in procedure ||
+        procedure._tag === "AlterCast" ||
+        "family" in procedure ||
+        procedure._tag === "AlterOperatorFamily" ||
+        "textSearch" in procedure ||
+        procedure._tag === "AlterTextSearchObject" ||
+        "foreignData" in procedure ||
+        procedure._tag === "AlterForeignData" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||
         procedure._tag === "AlterPolicy" ||
         "statistics" in procedure ||
         procedure._tag === "AlterStatistics" ||
+        "publication" in procedure ||
+        procedure._tag === "AlterPublication" ||
+        "member" in procedure ||
+        procedure._tag === "AlterPublicationMember" ||
+        "subscription" in procedure ||
+        procedure._tag === "AlterSubscription" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

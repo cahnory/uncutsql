@@ -8,6 +8,7 @@ import type { DataType } from "./data-type.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
 import type { ColumnTypes } from "./indexes.ts";
 import { defaultOperatorClass, extensionColumnDefault } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
 
 /*
  * Temporal keys (ADR 0056 Decision 2.1, PGT-05-6): `UNIQUE` and `PRIMARY KEY` with `WITHOUT
@@ -64,6 +65,7 @@ export const temporalKeyProblems = (
   item: PrimaryKeyTableConstraint | UniqueTableConstraint,
   columnTypes: ColumnTypes,
   scope: ExtensionScope,
+  declared?: ClassScope,
 ): readonly TemporalKeyProblem[] => {
   if (item.withoutOverlaps !== true) {
     return [];
@@ -89,10 +91,10 @@ export const temporalKeyProblems = (
   }
   for (const column of item.columns.slice(0, -1)) {
     const type = columnTypes(column);
-    if (type === undefined || defaultOperatorClass("gist", type) !== undefined) {
+    if (type === undefined || defaultOperatorClass("gist", type, declared) !== undefined) {
       continue;
     }
-    const provided = extensionColumnDefault("gist", type);
+    const provided = extensionColumnDefault("gist", type, declared);
     const provider = provided === undefined ? undefined : scope.earlier(provided.extension.name);
     if (provider === undefined) {
       return [

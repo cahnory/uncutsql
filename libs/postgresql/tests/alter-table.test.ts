@@ -213,16 +213,18 @@ test("every other action, form and statement is a committed error that names it"
 });
 
 test("other ALTER and leading verbs keep their generic messages", () => {
-  for (const source of [
-    "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    "ALTER PUBLICATION p RENAME TO q",
-  ]) {
+  for (const source of ["ALTER ROLE s RENAME TO q"]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),
       /\(other statements are not supported\)/,
       source,
     );
   }
+  // `ALTER FOREIGN` reads wrappers and tables.
+  assert.match(
+    failure(documents as unknown as typeof statements, "ALTER FOREIGN VIEW t RENAME TO q"),
+    /Expected ALTER FOREIGN DATA WRAPPER/,
+  );
   assert.match(
     failure(documents as unknown as typeof statements, "ROLLBACK"),
     /The ROLLBACK statement at 1:1 is not supported yet/,
@@ -233,7 +235,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE ROLE x"),
-    /INDEX, POLICY, PROCEDURE, RULE, SCHEMA, SEQUENCE, STATISTICS, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
+    /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

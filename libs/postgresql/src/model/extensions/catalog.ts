@@ -7,11 +7,13 @@ import type {
   ExtensionOperatorClass,
   ExtensionType,
 } from "./entry.ts";
+import { languageExtensions } from "./languages.ts";
 import { vectorExtension } from "./vector.ts";
 
 /** The supported extensions, in name order. */
 export const extensionCatalog: readonly ExtensionEntry[] = [
   ...contribExtensions,
+  ...languageExtensions,
   vectorExtension,
 ].toSorted((left, right) => (left.name < right.name ? -1 : 1));
 
@@ -53,11 +55,6 @@ const defaultClasses = new Map(
   operatorClasses
     .filter((found) => found.value.default)
     .map((found) => [classKey(found.value.method, found.value.input), found]),
-);
-
-/** The names of every extension operator class, whatever its method. */
-export const extensionOperatorClassNames: ReadonlySet<string> = new Set(
-  operatorClasses.map(({ value }) => value.name),
 );
 
 /** Every extension operator class named `name`, one per method that has it. */

@@ -14,7 +14,7 @@ import type {
   ExtractOmission,
   SchemaValue,
 } from "@uncutsql/core";
-import { extensionByName } from "@uncutsql/postgresql";
+import { extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
@@ -71,14 +71,14 @@ const unitsQuery = (scope: readonly string[]): string => {
   const qualified = (name: string) => `n.nspname || '.' || ${name}`;
   return `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
-      CASE WHEN c.relkind IN ('r', 'p') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
+      CASE WHEN c.relkind IN ('r', 'p', 'f') THEN 'table' WHEN c.relkind = 'v' THEN 'view'
         WHEN c.relkind = 'm' THEN 'materialized view' WHEN c.relkind = 'S' THEN 'sequence'
         ELSE 'index' END AS kind,
       ${qualified("c.relname")} AS name
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_index x ON x.indexrelid = c.oid
     LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
+    WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S', 'i', 'I') AND ${managed} AND ${notExtensionRelation("c")}
       AND ${notHistory("n", "c")} AND (t.oid IS NULL OR ${notHistory("n", "t")})
       AND ${constraintIndexTable("c")} IS NULL AND NOT (c.relkind = 'S' AND ${identityOwned("c")})
     UNION ALL
@@ -366,10 +366,10 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
   const refuse = (id: string, kind: string, name: string, suffix?: string) =>
     add(id, () => refused(id, kind, name, suffix));
 
-  /** An extension installed outside the scope; `plpgsql` is the model's default entry. */
+  /** An extension installed outside the scope; one in its fixed schema is managed (ADR 0073 15.3). */
   const extension = (name: string): readonly string[] => {
     const schema = catalog.extensions.get(name)!;
-    if (name === "plpgsql" || scope.includes(schema)) {
+    if (fixedExtensionSchema(name) === schema || scope.includes(schema)) {
       return [];
     }
     const id = `extension:${name}`;

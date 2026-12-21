@@ -174,6 +174,7 @@ const definitionObject =
 const databaseType = definitionObject(["base", "composite", "range", "shell"]);
 const databaseDomain = definitionObject();
 const databaseCollation = definitionObject();
+const databaseConversion = definitionObject();
 const databaseFunction = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -213,17 +214,21 @@ const view = (value: unknown, path: string): Check =>
     }
     yield* semanticValue(item.query, `${path}.query`);
   });
+const namespaceIdentity = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const identity = yield* record(value, path);
+    yield* fields(identity, ["catalog", "name"], path);
+    yield* text(identity.name, `${path}.name`);
+    if (Object.hasOwn(identity, "catalog")) {
+      yield* text(identity.catalog, `${path}.catalog`);
+    }
+  });
 const namespace = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
     yield* fields(item, ["identity", "name", "options", "comment"], path);
     yield* comment(item, path);
-    const identity = yield* record(item.identity, `${path}.identity`);
-    yield* fields(identity, ["catalog", "name"], `${path}.identity`);
-    yield* text(identity.name, `${path}.identity.name`);
-    if (Object.hasOwn(identity, "catalog")) {
-      yield* text(identity.catalog, `${path}.identity.catalog`);
-    }
+    yield* namespaceIdentity(item.identity, `${path}.identity`);
     yield* text(item.name, `${path}.name`);
     yield* properties(item.options, `${path}.options`);
   });
@@ -268,6 +273,232 @@ const eventTrigger = (value: unknown, path: string): Check =>
     yield* semanticValue(item.definition, `${path}.definition`);
   });
 
+/** A named object whose definition is properties: languages, publications and subscriptions. */
+const namedProperties = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.name, `${path}.name`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+/** Comment targets whose only key is the identity of a table-level object (`CommentTarget`). */
+const identityTargetKinds = [
+  "domain",
+  "enum",
+  "sequence",
+  "table",
+  "type",
+  "view",
+  "conversion",
+  "statistics",
+  "textSearchConfiguration",
+  "textSearchDictionary",
+  "textSearchParser",
+  "textSearchTemplate",
+];
+/** Comment targets whose only key is a name. */
+const nameTargetKinds = [
+  "eventTrigger",
+  "accessMethod",
+  "language",
+  "publication",
+  "subscription",
+  "foreignDataWrapper",
+  "server",
+  "extension",
+];
+
+/** A `CommentTarget`, checked per kind: each kind's keys are exactly those of its variant. */
+const commentTarget = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* text(item.kind, `${path}.kind`);
+    const kind = item.kind as string;
+    const at = (key: string) => `${path}.${key}`;
+    if (identityTargetKinds.includes(kind)) {
+      yield* fields(item, ["kind", "identity"], path);
+      yield* identity(item.identity, at("identity"));
+    } else if (nameTargetKinds.includes(kind)) {
+      yield* fields(item, ["kind", "name"], path);
+      yield* text(item.name, at("name"));
+    } else if (kind === "column") {
+      yield* fields(item, ["kind", "column", "table"], path);
+      yield* text(item.column, at("column"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "viewColumn") {
+      yield* fields(item, ["kind", "column", "view"], path);
+      yield* text(item.column, at("column"));
+      yield* identity(item.view, at("view"));
+    } else if (kind === "index") {
+      yield* fields(item, ["kind", "index", "table"], path);
+      yield* text(item.index, at("index"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "constraint") {
+      yield* fields(item, ["kind", "constraint", "table"], path);
+      yield* constraint(item.constraint, at("constraint"));
+      yield* identity(item.table, at("table"));
+    } else if (kind === "function") {
+      yield* fields(item, ["kind", "identity", "signature"], path);
+      yield* identity(item.identity, at("identity"));
+      yield* array(item.signature, at("signature"), semanticValue);
+    } else if (kind === "trigger" || kind === "policy" || kind === "rule") {
+      yield* fields(item, ["kind", "name", "target"], path);
+      yield* text(item.name, at("name"));
+      yield* identity(item.target, at("target"));
+    } else if (kind === "transform") {
+      yield* fields(item, ["kind", "language", "type"], path);
+      yield* text(item.language, at("language"));
+      yield* semanticValue(item.type, at("type"));
+    } else if (kind === "operator") {
+      yield* fields(item, ["kind", "identity", "left", "right"], path);
+      yield* identity(item.identity, at("identity"));
+      if (Object.hasOwn(item, "left")) {
+        yield* semanticValue(item.left, at("left"));
+      }
+      yield* semanticValue(item.right, at("right"));
+    } else if (kind === "cast") {
+      yield* fields(item, ["kind", "source", "target"], path);
+      yield* semanticValue(item.source, at("source"));
+      yield* semanticValue(item.target, at("target"));
+    } else if (kind === "operatorFamily" || kind === "operatorClass") {
+      yield* fields(item, ["kind", "identity", "method"], path);
+      yield* identity(item.identity, at("identity"));
+      yield* text(item.method, at("method"));
+    } else if (kind === "namespace") {
+      yield* fields(item, ["kind", "identity"], path);
+      yield* namespaceIdentity(item.identity, at("identity"));
+    } else {
+      return yield* fail(at("kind"), "a recognized comment target kind");
+    }
+  });
+
+/** A security label: its text, optional provider and the labelled object. */
+const securityLabel = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["label", "provider", "target"], path);
+    yield* text(item.label, `${path}.label`);
+    if (Object.hasOwn(item, "provider")) {
+      yield* text(item.provider, `${path}.provider`);
+    }
+    yield* commentTarget(item.target, `${path}.target`);
+  });
+
+const transform = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["language", "type", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.language, `${path}.language`);
+    yield* semanticValue(item.type, `${path}.type`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const accessMethod = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "kind", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* text(item.name, `${path}.name`);
+    if (item.kind !== "index" && item.kind !== "table") {
+      yield* fail(`${path}.kind`, '"index" or "table"');
+    }
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const operator = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "left", "right", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    if (Object.hasOwn(item, "left")) {
+      yield* semanticValue(item.left, `${path}.left`);
+    }
+    yield* semanticValue(item.right, `${path}.right`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const operatorClass = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const operatorFamily = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "method", "definition", "classes", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* text(item.method, `${path}.method`);
+    yield* properties(item.definition, `${path}.definition`);
+    if (Object.hasOwn(item, "classes")) {
+      yield* array(item.classes, `${path}.classes`, operatorClass);
+    }
+  });
+
+const textSearchObject = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "kind", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* identity(item.identity, `${path}.identity`);
+    if (
+      item.kind !== "configuration" &&
+      item.kind !== "dictionary" &&
+      item.kind !== "parser" &&
+      item.kind !== "template"
+    ) {
+      yield* fail(`${path}.kind`, '"configuration", "dictionary", "parser" or "template"');
+    }
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const cast = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["source", "target", "definition", "comment"], path);
+    yield* comment(item, path);
+    yield* semanticValue(item.source, `${path}.source`);
+    yield* semanticValue(item.target, `${path}.target`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const foreignDataOption = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "value"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* text(item.value, `${path}.value`);
+  });
+
+const foreignData = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    if (item.kind === "userMapping") {
+      yield* fields(item, ["kind", "role", "server", "definition", "options"], path);
+      yield* text(item.role, `${path}.role`);
+      yield* text(item.server, `${path}.server`);
+    } else {
+      if (item.kind !== "foreignDataWrapper" && item.kind !== "server") {
+        return yield* fail(`${path}.kind`, '"foreignDataWrapper", "server" or "userMapping"');
+      }
+      yield* fields(item, ["kind", "name", "definition", "options", "comment"], path);
+      yield* comment(item, path);
+      yield* text(item.name, `${path}.name`);
+    }
+    yield* properties(item.definition, `${path}.definition`);
+    if (Object.hasOwn(item, "options")) {
+      yield* array(item.options, `${path}.options`, foreignDataOption);
+    }
+  });
+
 const rule = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -304,10 +535,57 @@ const databaseEnum = (value: unknown, path: string): Check =>
     );
   });
 
+/** An empty `definition`: externals carry only a name. */
+const emptyDefinition = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const definition = yield* record(value, path);
+    if (Reflect.ownKeys(definition).length) {
+      yield* fail(path, "an empty object");
+    }
+  });
+
+const externalPublication = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* emptyDefinition(item.definition, `${path}.definition`);
+  });
+
+const externalForeignData = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    if (item.kind !== "foreignDataWrapper" && item.kind !== "server") {
+      return yield* fail(`${path}.kind`, '"foreignDataWrapper" or "server"');
+    }
+    yield* fields(item, ["kind", "name", "definition"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* emptyDefinition(item.definition, `${path}.definition`);
+  });
+
+const publicationMember = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["publication", "table", "definition"], path);
+    yield* text(item.publication, `${path}.publication`);
+    yield* identity(item.table, `${path}.table`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const externals = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["enums", "extensions", "functions", "tables"], path);
+    yield* fields(
+      item,
+      ["enums", "extensions", "foreignData", "functions", "publications", "tables"],
+      path,
+    );
+    if (Object.hasOwn(item, "foreignData")) {
+      yield* array(item.foreignData, `${path}.foreignData`, externalForeignData);
+    }
+    if (Object.hasOwn(item, "publications")) {
+      yield* array(item.publications, `${path}.publications`, externalPublication);
+    }
     if (Object.hasOwn(item, "enums")) {
       yield* array(item.enums, `${path}.enums`, databaseEnum);
     }
@@ -337,16 +615,68 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "externals",
         "extensions",
         "eventTriggers",
+        "languages",
+        "transforms",
+        "accessMethods",
+        "conversions",
         "rules",
         "policies",
+        "publications",
+        "publicationMembers",
         "statistics",
+        "subscriptions",
+        "securityLabels",
         "enums",
         "types",
         "domains",
         "collations",
+        "casts",
+        "operators",
+        "operatorFamilies",
+        "textSearch",
+        "foreignData",
       ],
       "$database",
     );
+    if (Object.hasOwn(database, "foreignData")) {
+      yield* array(database.foreignData, "$database.foreignData", foreignData);
+    }
+    if (Object.hasOwn(database, "casts")) {
+      yield* array(database.casts, "$database.casts", cast);
+    }
+    if (Object.hasOwn(database, "textSearch")) {
+      yield* array(database.textSearch, "$database.textSearch", textSearchObject);
+    }
+    if (Object.hasOwn(database, "operators")) {
+      yield* array(database.operators, "$database.operators", operator);
+    }
+    if (Object.hasOwn(database, "operatorFamilies")) {
+      yield* array(database.operatorFamilies, "$database.operatorFamilies", operatorFamily);
+    }
+    if (Object.hasOwn(database, "languages")) {
+      yield* array(database.languages, "$database.languages", namedProperties);
+    }
+    if (Object.hasOwn(database, "transforms")) {
+      yield* array(database.transforms, "$database.transforms", transform);
+    }
+    if (Object.hasOwn(database, "accessMethods")) {
+      yield* array(database.accessMethods, "$database.accessMethods", accessMethod);
+    }
+    if (Object.hasOwn(database, "publications")) {
+      yield* array(database.publications, "$database.publications", namedProperties);
+    }
+    if (Object.hasOwn(database, "publicationMembers")) {
+      yield* array(database.publicationMembers, "$database.publicationMembers", publicationMember);
+    }
+    if (Object.hasOwn(database, "subscriptions")) {
+      yield* array(database.subscriptions, "$database.subscriptions", namedProperties);
+    }
+    if (Object.hasOwn(database, "securityLabels")) {
+      yield* array(database.securityLabels, "$database.securityLabels", securityLabel);
+    }
+    if (Object.hasOwn(database, "conversions")) {
+      yield* array(database.conversions, "$database.conversions", databaseConversion);
+    }
     if (Object.hasOwn(database, "types")) {
       yield* array(database.types, "$database.types", databaseType);
     }

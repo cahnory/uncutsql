@@ -35,6 +35,21 @@ CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION named(a integer, b integer DEFAULT 1) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION dtext(integer) RETURNS text LANGUAGE sql AS 'SELECT $1::text';
+CREATE FUNCTION dadd(integer, integer) RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+CREATE FUNCTION dcat(text, integer) RETURNS text LANGUAGE sql AS 'SELECT $1';
+CREATE FUNCTION dneg(integer) RETURNS numeric LANGUAGE sql AS 'SELECT 1::numeric';
+CREATE OPERATOR @+@ (FUNCTION = dadd, LEFTARG = integer, RIGHTARG = integer);
+CREATE OPERATOR @+@ (FUNCTION = dcat, LEFTARG = text, RIGHTARG = integer);
+CREATE OPERATOR @#@ (FUNCTION = dneg, RIGHTARG = integer);
+CREATE EXTENSION citext;
+CREATE TYPE shade AS ENUM ('light', 'dark');
+CREATE TABLE dc (sh shade, ci citext, i integer);
+CREATE FUNCTION shade_int(shade) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION shade_big(shade) RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+CREATE FUNCTION big_shade(bigint) RETURNS shade LANGUAGE sql AS 'SELECT ''light''::shade';
+CREATE CAST (shade AS integer) WITH FUNCTION shade_int(shade) AS IMPLICIT;
+CREATE CAST (shade AS bigint) WITH FUNCTION shade_big(shade);
+CREATE CAST (bigint AS shade) WITH FUNCTION big_shade(bigint);
 CREATE AGGREGATE dsum(integer) (SFUNC = int4pl, STYPE = integer);
 CREATE AGGREGATE dstar(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');
 CREATE AGGREGATE dfinal(integer) (SFUNC = int4pl, STYPE = integer, FINALFUNC = dtext);
@@ -54,6 +69,43 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  // ADR 0073 Decision 3.3: the result of a declared operator is its function's, resolved as a
+  // built-in operator is, through implicit casts and with `OPERATOR(schema.op)`.
+  ...group("declared operators", [
+    [
+      "SELECT i @+@ i AS a, t @+@ i AS b, si @+@ i AS c, i @+@ 1 AS d FROM s",
+      "a:bigint",
+      "b:text",
+      "c:bigint",
+      "d:bigint",
+    ],
+    ["SELECT @#@ i AS a, @#@ si AS b FROM s", "a:numeric", "b:numeric"],
+    [
+      "SELECT i OPERATOR(public.@+@) i AS a, OPERATOR(public.@#@) i AS b, i OPERATOR(pg_catalog.+) i AS c FROM s",
+      "a:bigint",
+      "b:numeric",
+      "c:integer",
+    ],
+  ]),
+  // ADR 0073 Decisions 5.2 and 5.3: declared and extension casts join the cast table. An explicit
+  // cast to and from an enum, an implicit one that changes operator and function resolution, and
+  // citext's implicit cast to text (the extension cast).
+  ...group("declared casts", [
+    [
+      "SELECT bi::shade AS a, sh::bigint AS b, CAST(bi AS shade) AS c FROM s, dc",
+      "a:shade",
+      "b:bigint",
+      "c:shade",
+    ],
+    [
+      "SELECT sh + 1 AS a, sh = 1 AS b, abs(sh) AS c, sh * i AS d FROM dc",
+      "a:integer",
+      "b:boolean",
+      "c:integer",
+      "d:integer",
+    ],
+    ["SELECT length(ci) AS a, upper(ci) AS b FROM dc", "a:integer", "b:text"],
+  ]),
   ...group("calls of declared aggregates", [
     [
       "SELECT dsum(i) AS a, dstar(*) AS b, dfinal(i) AS c, dsum(DISTINCT i) AS d, dsum(i) FILTER (WHERE i > 0) AS e FROM s",

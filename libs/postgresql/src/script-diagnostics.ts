@@ -7,6 +7,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
+import { userMappingId } from "./model/foreign-data.ts";
 import { defaultNamespace } from "./model/identity.ts";
 import { schemaName } from "./model/schema-elements.ts";
 
@@ -36,6 +37,18 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
+  const publications = new Set<string>();
+  const subscriptions = new Set<string>();
+  const languages = new Set<string>();
+  const operators = new Set<string>();
+  const casts = new Set<string>();
+  const foreignDataWrappers = new Set<string>();
+  const servers = new Set<string>();
+  const userMappings = new Set<string>();
+  const operatorClasses = new Set<string>();
+  const operatorFamilies = new Set<string>();
+  /** Parsers, templates and dictionaries, as `kind:name`. */
+  const textSearch = new Set<string>();
   const rules = new Set<string>();
   const policies = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
@@ -55,6 +68,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "CreateForeignTable":
       case "CreateIndex":
       case "CreateTable":
       case "CreateView":
@@ -184,8 +198,99 @@ export const declaredNames = (statements: readonly Statement[]) => {
         eventTriggers.add(statement.name);
         break;
       }
+      case "CreatePublication": {
+        publications.add(statement.name);
+        break;
+      }
+      case "AlterPublicationRename": {
+        publications.add(statement.to);
+        break;
+      }
+      case "CreateSubscription": {
+        subscriptions.add(statement.name);
+        break;
+      }
+      case "AlterSubscriptionRename": {
+        subscriptions.add(statement.to);
+        break;
+      }
       case "AlterEventTriggerRename": {
         eventTriggers.add(statement.to);
+        break;
+      }
+      case "CreateLanguage": {
+        languages.add(statement.name);
+        break;
+      }
+      // A class names its family, which it creates when no `FAMILY` is written.
+      case "CreateOperatorClass": {
+        operatorClasses.add(statement.name);
+        if (statement.family === undefined) {
+          operatorFamilies.add(statement.name);
+        }
+        break;
+      }
+      case "CreateOperatorFamily": {
+        operatorFamilies.add(statement.name);
+        break;
+      }
+      case "AlterOperatorClassRename": {
+        operatorClasses.add(statement.to);
+        break;
+      }
+      case "AlterOperatorFamilyRename": {
+        operatorFamilies.add(statement.to);
+        break;
+      }
+      case "AlterLanguageRename": {
+        languages.add(statement.to);
+        break;
+      }
+      case "CreateForeignDataWrapper": {
+        foreignDataWrappers.add(statement.name);
+        break;
+      }
+      case "AlterForeignDataWrapperRename": {
+        foreignDataWrappers.add(statement.to);
+        break;
+      }
+      case "CreateServer": {
+        servers.add(statement.name);
+        break;
+      }
+      case "AlterServerRename": {
+        servers.add(statement.to);
+        break;
+      }
+      case "CreateUserMapping": {
+        userMappings.add(userMappingId(statement.role, statement.server));
+        break;
+      }
+      case "CreateTextSearchConfiguration":
+      case "CreateTextSearchParser":
+      case "CreateTextSearchTemplate":
+      case "CreateTextSearchDictionary": {
+        textSearch.add(
+          `${statement._tag.slice("CreateTextSearch".length).toLowerCase()}:${statement.name}`,
+        );
+        break;
+      }
+      case "AlterTextSearchRename": {
+        textSearch.add(`${statement.kind}:${statement.target}`);
+        break;
+      }
+      case "CreateCast": {
+        casts.add(`${statement.source.name}>${statement.target.name}`);
+        break;
+      }
+      case "CreateOperator": {
+        // A link names a shell the statement creates.
+        operators.add(statement.name);
+        for (const link of [statement.commutator, statement.negator]) {
+          if (link !== undefined) {
+            operators.add(link.name);
+          }
+        }
         break;
       }
       default: {
@@ -193,7 +298,27 @@ export const declaredNames = (statements: readonly Statement[]) => {
       }
     }
   }
-  return { eventTriggers, extensions, namespaces, policies, qualified, relations, rules, triggers };
+  return {
+    casts,
+    eventTriggers,
+    extensions,
+    foreignDataWrappers,
+    languages,
+    namespaces,
+    operatorClasses,
+    operatorFamilies,
+    operators,
+    policies,
+    publications,
+    qualified,
+    relations,
+    rules,
+    servers,
+    subscriptions,
+    textSearch,
+    triggers,
+    userMappings,
+  };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -224,6 +349,126 @@ const external = (statements: readonly Statement[]) => {
         typeof statement.name === "string" &&
         !names.eventTriggers.has(statement.name)
       );
+    }
+    if (code === "UndeclaredPublication") {
+      // The publication may be declared by another document.
+      return statement._tag === "DropPublication"
+        ? statement.names.some((name) => !names.publications.has(name))
+        : "name" in statement &&
+            typeof statement.name === "string" &&
+            !names.publications.has(statement.name);
+    }
+    if (code === "UndeclaredSubscription") {
+      // The subscription may be declared by another document.
+      return "name" in statement && typeof statement.name === "string"
+        ? !names.subscriptions.has(statement.name)
+        : false;
+    }
+    if (code === "UndeclaredLanguage") {
+      // The language may be declared by another document: a routine names it in its options.
+      const named =
+        statement._tag === "CreateFunction"
+          ? statement.options.find((option) => option._tag === "Language")?.name
+          : "name" in statement && typeof statement.name === "string"
+            ? statement.name
+            : undefined;
+      return named !== undefined && !names.languages.has(named);
+    }
+    if (code === "UndeclaredUserMapping") {
+      // The user mapping may be declared by another document.
+      return (
+        (statement._tag === "AlterUserMapping" || statement._tag === "DropUserMapping") &&
+        !names.userMappings.has(userMappingId(statement.role, statement.server))
+      );
+    }
+    if (code === "UndeclaredForeignDataWrapper" || code === "UndeclaredServer") {
+      // The wrapper or server may be declared by another document: a server names its wrapper.
+      const named =
+        statement._tag === "CreateServer" && code === "UndeclaredForeignDataWrapper"
+          ? statement.wrapper
+          : statement._tag === "DropForeignDataWrapper" || statement._tag === "DropServer"
+            ? statement.names[0]
+            : statement._tag === "CreateUserMapping" ||
+                statement._tag === "AlterUserMapping" ||
+                statement._tag === "DropUserMapping" ||
+                statement._tag === "CreateForeignTable" ||
+                statement._tag === "ImportForeignSchema"
+              ? statement.server
+              : "name" in statement && typeof statement.name === "string"
+                ? statement.name
+                : undefined;
+      return (
+        named !== undefined &&
+        !(code === "UndeclaredServer" ? names.servers : names.foreignDataWrappers).has(named)
+      );
+    }
+    if (code === "UndeclaredCast") {
+      // The cast may be declared by another document.
+      return (
+        statement._tag === "DropCast" &&
+        !names.casts.has(`${statement.source.name}>${statement.target.name}`)
+      );
+    }
+    if (code.startsWith("UndeclaredTextSearch")) {
+      // The object may be declared by another document: the statement's own name, or the template a
+      // dictionary names.
+      const kind = code.slice("UndeclaredTextSearch".length).toLowerCase();
+      // A configuration names its parser and its source, and a mapping its dictionaries.
+      const referenced =
+        statement._tag === "CreateTextSearchDictionary" && kind === "template"
+          ? [statement.template]
+          : statement._tag === "CreateTextSearchConfiguration" && kind === "parser"
+            ? [statement.parser]
+            : statement._tag === "CreateTextSearchConfiguration" && kind === "configuration"
+              ? [statement.copy]
+              : statement._tag === "AlterTextSearchMapping" && kind === "dictionary"
+                ? statement.action === "replace"
+                  ? [statement.old, statement.new]
+                  : statement.action === "drop"
+                    ? []
+                    : statement.dictionaries
+                : undefined;
+      const named =
+        statement._tag === "DropTextSearch"
+          ? statement.names.map((item) => item.name)
+          : referenced !== undefined
+            ? referenced.flatMap((item) => (item === undefined ? [] : [item.name]))
+            : "name" in statement && typeof statement.name === "string"
+              ? [statement.name]
+              : [];
+      return named.some((name) => !names.textSearch.has(`${kind}:${name}`));
+    }
+    if (code === "UndeclaredOperator") {
+      // The operator may be declared by another document.
+      const named =
+        statement._tag === "DropOperator"
+          ? statement.operators.map((item) => item.name)
+          : "name" in statement && typeof statement.name === "string"
+            ? [statement.name]
+            : [];
+      return named.some((name) => !names.operators.has(name));
+    }
+    if (
+      (code === "UndeclaredOperatorClass" || code === "UndeclaredOperatorFamily") &&
+      /^(Alter|Create|Drop)Operator(Class|Family)/.test(statement._tag)
+    ) {
+      // The class or family may be declared by another document: the statement's own name, the
+      // family a class joins, or a sort family.
+      const written = statement as {
+        readonly family?: { readonly name: string };
+        readonly items?: readonly { readonly orderBy?: { readonly name: string } }[];
+        readonly name: string;
+      };
+      const families = [
+        ...(written.family === undefined ? [] : [written.family.name]),
+        ...(written.items ?? []).flatMap((item) =>
+          item.orderBy === undefined ? [] : [item.orderBy.name],
+        ),
+        ...(statement._tag.includes("Family") ? [written.name] : []),
+      ];
+      return code === "UndeclaredOperatorClass"
+        ? !names.operatorClasses.has(written.name)
+        : families.some((name) => !names.operatorFamilies.has(name));
     }
     if (code === "UndeclaredPolicy") {
       // The policy may be declared by another document.

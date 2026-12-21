@@ -76,6 +76,7 @@ and an optional typed `owner { table, column }`.
   `UnsupportedTableOption` ("Table t has option k, which a PostgreSQL table does not have; remove the
   option or use a table property (…)", `optionDiagnostics` in `migration/lower.ts`), for created and
   changed tables alike. MySQL and DuckDB keep refusing every table option by name.
+- A table that holds data and becomes one that holds none (`TypeChangeSupport.holdsNoData`, a PostgreSQL foreign table) is split by `splitDataLoss` into `TableRemoved` and `TableAdded` in every diff the decisions review (prepare, merge, resolve, and down's inverted diff): it asks the removed-table question, and a removed and an added table are rename candidates only when `holdsNoData` gives the same answer for both. `planDownMigration` guards the table drop of an up that made a local table from a data-less one.
 - Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
   compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
   with `diffSequences(before, after, sequenceRenames(changes))`.
@@ -128,6 +129,31 @@ writers omit them, `decodeDatabaseSchema` rejects unknown fields and the CLI loc
   schemas. No dialect sets it yet.
 - SQLite (also D1 and libSQL), MySQL, MariaDB and DuckDB refuse non-empty externals in
   `fromDatabaseSchema` and in lowering of either model (`UnsupportedExternal`).
+- Publications, wrappers and servers ([ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md)
+  Decision 17.2): `externals.publications` (`DatabasePublication`) and `externals.foreignData`
+  (`DatabaseForeignData` of kind `foreignDataWrapper` or `server`), declared by name with an empty
+  `definition` and no options or comment; `decodeDatabaseSchema` refuses anything else, and a user
+  mapping. `validateDatabase` reports `DuplicateExternal` for two of one kind and name, and
+  `DuplicatePublication`, `DuplicateForeignDataWrapper` or `DuplicateServer` (`<Kind> <name> is both
+  managed and external`) when the model also holds a managed one. `externalObjects` labels them
+  `External publication p`, `External foreign data wrapper w` and `External server s`;
+  `changedExternals` reports them with the kinds `publication`, `foreignDataWrapper` and `server`,
+  keyed by name and listed after the other kinds, and the CLI's `describeExternalChange` names them
+  `publication p`, `foreign data wrapper w` and `server s`.
+- Members of external publications (Decision 17.3): `DatabaseSchema.publicationMembers` holds
+  `DatabasePublicationMember { publication, table, definition }`, one per publication and managed
+  table; `definition` is the dialect's column list and row filter, never read by core. A second
+  entry with one `publicationMemberKey` is `DuplicatePublication` (`Duplicate member <schema.table>
+  of publication <p>`). `diffDatabases` pairs by that key: `PublicationMemberAdded`,
+  `PublicationMemberRemoved` (removals first) and `PublicationMemberChanged`, with the procedures
+  `CreatePublicationMember`, `DropPublicationMember` and `AlterPublicationMember { before, after }`;
+  `planDownMigration` swaps them and names the table as it was before the up migration's renames.
+  Members follow table renames in `changes` and in the rename reviewer (`diffPublicationMembers`),
+  as security labels do, so a renamed table keeps its member. SQLite, MySQL, MariaDB and DuckDB
+  refuse members, in the models and in member procedures (`procedureMembers`), with
+  `UnsupportedPublication`: `Member <schema.table> of publication <p> cannot be written: the
+  <dialect> subset has no publications yet; remove it`. PostgreSQL writes them (`DECLARE EXTERNAL …`,
+  `ALTER PUBLICATION … ADD TABLE`).
 
 ### Extensions
 
@@ -173,6 +199,216 @@ optional (see Comments).
   `libs/postgresql/DEVELOPMENT.md` "Event triggers").
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
+
+### Languages
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.languages` holds `DatabaseLanguage { name, definition, comment? }`; `definition`
+holds the handler, inline and validator functions and trust, dialect-normalized and never read by
+core. Absent and `[]` are the same value; `languageKey` is the name.
+
+- `validateDatabase`: `DuplicateLanguage` (`language "x" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `LanguageAdded`, `LanguageRemoved` and
+  `LanguageChanged`. Comments: `CommentTarget` `{ kind: "language", name }`, labelled `language x`.
+- Procedures: `CreateLanguage`, `DropLanguage` and `AlterLanguage`; `planDownMigration` swaps them.
+  `languageObjects(...models)` lists languages once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedLanguage`).
+
+### Transforms
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.transforms` holds `DatabaseTransform { language, type, definition, comment? }`:
+`type` is the dialect-normalized type and `language` the language name. Absent and `[]` are the same
+value; `transformKey` is `[type, language]`, as `functionKey` stringifies its signature.
+
+- `validateDatabase`: `DuplicateTransform` (`transform for type <type> language "x" already exists`).
+- `diffDatabases` pairs by key and compares definitions: `TransformAdded`, `TransformRemoved` and
+  `TransformChanged`. Comments: `CommentTarget` `{ kind: "transform", language, type }`, labelled
+  `transform for <JSON of type> language x`.
+- Procedures: `CreateTransform`, `DropTransform` and `AlterTransform`; `planDownMigration` swaps
+  them. `transformObjects(...models)` lists transforms once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedTransform`).
+
+### Access methods
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.accessMethods` holds `DatabaseAccessMethod { name, kind, definition, comment? }`,
+`kind` `"index"` or `"table"`. Absent and `[]` are the same value; names are unique per database.
+
+- `validateDatabase`: `DuplicateAccessMethod` (`access method "x" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `AccessMethodAdded`, `AccessMethodRemoved`
+  and `AccessMethodChanged`. A different `kind` under the same name is a removal and an addition, and
+  its comment is not compared. Comments: `CommentTarget` `{ kind: "accessMethod", name }`, labelled
+  `access method x`.
+- Procedures: `CreateAccessMethod`, `DropAccessMethod` and `AlterAccessMethod`; `planDownMigration`
+  swaps them. `accessMethodObjects(...models)` lists them once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedAccessMethod`).
+
+### Conversions
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.conversions` holds `DatabaseConversion { identity, name, definition, comment? }`;
+`identity` is the schema and the name. Absent and `[]` are the same value; `conversionKey` is the
+identity.
+
+- `validateDatabase`: `DuplicateConversion` (`conversion "s.n" already exists`).
+- `diffDatabases` pairs by identity and compares definitions: `ConversionAdded`, `ConversionRemoved`
+  and `ConversionChanged`. Comments: `CommentTarget` `{ kind: "conversion", identity }`, labelled
+  `conversion s.n`.
+- Procedures: `CreateConversion`, `DropConversion` and `AlterConversion`; `planDownMigration` swaps
+  them. `conversionObjects(...models)` lists conversions once by identity.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedConversion`).
+
+### Operators
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.operators` holds `DatabaseOperator { identity, left?, right, definition, comment? }`;
+`identity` is the schema and the name, and `left` is absent for a prefix operator. Absent and `[]`
+are the same value; `operatorKey` is the identity with the left and right types (`null` for no left
+type). `operatorLabel` is `s.name(left, right)`, with `NONE` for no left type.
+
+- `validateDatabase`: `DuplicateOperator` (`operator <label> already exists`).
+- `diffDatabases` pairs by key and compares definitions: `OperatorAdded`, `OperatorRemoved` and
+  `OperatorChanged`. Comments: `CommentTarget` `{ kind: "operator", identity, left?, right }`,
+  labelled `operator <label>`.
+- Procedures: `CreateOperator`, `DropOperator` and `AlterOperator`; `planDownMigration` swaps them.
+  `operatorObjects(...models)` lists operators once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedOperator`).
+
+### Casts
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.casts` holds `DatabaseCast { source, target, definition, comment? }`, one per
+source and target type. Absent and `[]` are the same value; `castKey` is the two types.
+
+- `validateDatabase`: `DuplicateCast` (`cast from type <source> to type <target> already exists`).
+- `diffDatabases` pairs by key and compares definitions: `CastAdded`, `CastRemoved` and
+  `CastChanged`. Comments: `CommentTarget` `{ kind: "cast", source, target }`, labelled
+  `cast (source AS target)`.
+- Procedures: `CreateCast`, `DropCast` and `AlterCast`; `planDownMigration` swaps them.
+  `castObjects(...models)` lists casts once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedCast`).
+
+### Operator families and classes
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.operatorFamilies` holds `DatabaseOperatorFamily { identity, method, definition,
+classes?, comment? }`; `identity` is the schema and the name, and `method` the access method. Each
+family lists its `DatabaseOperatorClass { identity, definition, comment? }` in `classes`. Absent and
+`[]` are the same value. `operatorFamilyKey` is the identity and the method; `operatorClassKey` is
+the method and the class identity. `operatorFamilyLabel` and `operatorClassLabel` are
+`s.name USING method`.
+
+- `validateDatabase`: `DuplicateOperatorFamily` (`operator family "<name>" for access method
+  "<method>" already exists in schema "<schema>"`), and `DuplicateOperatorClass` with the same
+  wording for `operator class`. A class key is unique across all families of its method.
+- `diffDatabases` pairs families by key and compares definitions: `OperatorFamilyAdded`,
+  `OperatorFamilyRemoved` (carrying the family with its classes, and no class changes) and
+  `OperatorFamilyChanged`. Inside each family both models hold, classes pair by class key:
+  `OperatorClassAdded`, `OperatorClassRemoved` (each with `family: { identity, method }`) and
+  `OperatorClassChanged`. A class that moves to another family is a removal and an addition.
+  Removals are listed first. Comments: `CommentTarget` `{ kind: "operatorFamily" | "operatorClass",
+  identity, method }`, labelled `operator family <label>` and `operator class <label>`.
+- Procedures: `CreateOperatorFamily`, `DropOperatorFamily`, `AlterOperatorFamily`, and the same for
+  classes with `family: { identity, method }` (`CreateOperatorClass`, `DropOperatorClass`,
+  `AlterOperatorClass`). `planDownMigration` swaps them. `operatorFamilyObjects(...models)` lists
+  each family once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedOperatorFamily`).
+
+### Text search
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.textSearch` holds `DatabaseTextSearchObject { kind, identity, definition, comment? }`,
+where `kind` is `parser`, `template`, `dictionary` or `configuration`. Absent and `[]` are the same
+value. `textSearchKey` is the kind and the identity; `textSearchLabel` is `text search <kind> s.name`.
+
+- `validateDatabase`: `DuplicateTextSearchParser`, `DuplicateTextSearchTemplate`,
+  `DuplicateTextSearchDictionary` and `DuplicateTextSearchConfiguration`, worded `text search <kind>
+  "<name>" already exists in schema "<schema>"`.
+- `diffDatabases` pairs by key and compares definitions: `TextSearchObjectAdded`,
+  `TextSearchObjectRemoved` and `TextSearchObjectChanged`. Comments: `CommentTarget` `{ kind:
+  "textSearchParser" | "textSearchTemplate" | "textSearchDictionary" | "textSearchConfiguration",
+  identity }` (`textSearchTargetKind` maps a kind to its target), labelled `text search <kind> <label>`.
+- Procedures: `CreateTextSearchObject`, `DropTextSearchObject` and `AlterTextSearchObject`;
+  `planDownMigration` swaps them. `textSearchObjects(...models)` lists each object once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedTextSearch`).
+
+### Foreign data
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.foreignData` holds `DatabaseForeignData`: `{ kind: "foreignDataWrapper" | "server",
+name, definition, options?, comment? }` or `{ kind: "userMapping", role, server, definition,
+options? }`. `definition` holds the dialect's handler, validator, wrapper, type, version and owner
+under keys core never reads. `options` is an ordered list of `{ name, value }`, absent when empty.
+Absent and `[]` are the same value. `foreignDataKey` is the kind and the name, or the kind, role and
+server of a user mapping; `foreignDataLabel` is `foreign-data wrapper <name>`, `server <name>` or
+`user mapping for <role> server <server>`.
+
+- `validateDatabase`: `DuplicateForeignDataWrapper`, `DuplicateServer` and `DuplicateUserMapping`,
+  worded as PostgreSQL does (`foreign-data wrapper "x" already exists`, `server "x" already exists`,
+  `user mapping for "r" already exists for server "s"`).
+- `diffDatabases` pairs by key: `ForeignDataAdded`, `ForeignDataRemoved` and `ForeignDataChanged`
+  (the definition or the options differ). Options are compared by name and value; their written
+  order is not compared, but two equal names with other values are a change.
+- Comments: `CommentTarget` `{ kind: "foreignDataWrapper" | "server", name }`. A user mapping has no
+  comment and no comment target.
+- Procedures: `CreateForeignData`, `DropForeignData` and `AlterForeignData`; `planDownMigration`
+  swaps them. `foreignDataObjects(...models)` lists each object once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedForeignData`, `<label> cannot be written: the <dialect> subset has no foreign data
+  yet; remove it`).
+
+### Publications and subscriptions
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decision 2.1.
+`DatabaseSchema.publications` holds `DatabasePublication { name, definition, comment? }` and
+`DatabaseSchema.subscriptions` holds `DatabaseSubscription { name, definition, comment? }`. Both are
+keyed by name per database; absent and `[]` are the same value.
+
+- `validateDatabase`: `DuplicatePublication` (`publication "<name>" already exists`) and
+  `DuplicateSubscription` (`subscription "<name>" already exists`).
+- `diffDatabases` pairs by name and compares definitions: `PublicationAdded`, `PublicationRemoved`,
+  `PublicationChanged` and the three `Subscription…` entries. Comments: `CommentTarget`
+  `{ kind: "publication" | "subscription", name }`, labelled `publication <name>` and
+  `subscription <name>`.
+- Procedures: `CreatePublication`, `DropPublication` and `AlterPublication`, and the same for
+  subscriptions; `planDownMigration` swaps them. `publicationObjects(...models)` and
+  `subscriptionObjects(...models)` list them once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the lists in `fromDatabaseSchema` and in lowering
+  (`UnsupportedPublication`, `UnsupportedSubscription`).
+
+### Security labels
+
+[ADR 0073](../../docs/adr/0073-postgresql-catalog-objects.md) Decisions 2.1 and 13.6.
+`DatabaseSchema.securityLabels` holds `DatabaseSecurityLabel { target, provider?, label }`, one per
+target and provider. `target` is a `CommentTarget`, named as `COMMENT ON` names it; `provider` is
+absent for a label written without `FOR`. Absent and `[]` are the same value. A label that is
+removed (`IS NULL`) has no entry. Labels are not checked.
+
+- `securityLabelKey` (the comment label of the target, and the provider) pairs labels. No code fits a
+  repeated key, so `validateDatabase` does not report one; `diffDatabases` pairs by the key and
+  `new Map` keeps the later entry.
+- `diffDatabases` compares labels by key: removals, then additions, then `SecurityLabelChanged` for a
+  different label text. A change of provider is a removal and an addition. Labels are paired across the renames of
+  `changes`, as comments are (table, column, sequence, enum, type, domain); `decisions.ts` recomputes
+  them after the reviewer's renames, and a removed label carries the after name.
+- Procedure: `SetSecurityLabel { target, provider?, after?, before? }`, one per change; an absent
+  `after` is `IS NULL`. `planDownMigration` swaps `before` and `after` as for `SetComment`.
+  `securityLabelObjects(models, targets?)` lists labels once by key; its `description` is what
+  `SECURITY LABEL ON` names (`table s.n`).
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedSecurityLabel`, `Security label on <description> cannot be written: the <dialect>
+  subset has no security labels yet; remove it`). PostgreSQL generates them (`libs/postgresql/DEVELOPMENT.md#security-labels`).
+- `decodeDatabaseSchema` checks `securityLabels` and the `CommentTarget` kind of each label: keys per
+  kind are exact, and an unknown kind fails at `…securityLabels[i].target.kind`.
 
 ### Rules
 
@@ -311,8 +547,9 @@ not check the names against the view. Writers omit both fields when empty.
   `*Changed` changes ignore `comment`, so a comment-only difference gives exactly one
   `CommentChanged`, as for triggers and sequences; `diffComments` pairs them as their own diff does,
   across table renames. Types, domains and collations keep their comment inside `diffObjects` (their
-  `*Changed` changes) and get no `CommentTarget` kind. Procedures and aggregates use the `function`
-  target.
+  `*Changed` changes) and get no comment target from `commentTargets`. `CommentTarget` has `domain`
+  and `type` (`identity`), labelled `domain s.n` and `type s.n`, for security labels only (ADR 0073
+  Decision 13.6). Procedures and aggregates use the `function` target.
 - Procedure: `SetComment`, one per change. `planDownMigration` swaps `before` and `after` and names
   the target as before the table, column, sequence and enum renames.
 - Language service: `SchemaNameContext` has `comment`. Breaking for exhaustive consumers.

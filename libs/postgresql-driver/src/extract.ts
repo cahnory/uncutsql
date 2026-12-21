@@ -5,11 +5,27 @@ import { isDeepStrictEqual } from "node:util";
 
 import { Effect } from "effect";
 
-import { functionKey, sortExtractOmissions, tableKey, triggerKey } from "@uncutsql/core";
+import {
+  foreignDataKey,
+  foreignDataLabel,
+  functionKey,
+  operatorClassKey,
+  operatorClassLabel,
+  operatorFamilyKey,
+  operatorFamilyLabel,
+  operatorKey,
+  operatorLabel,
+  sortExtractOmissions,
+  tableKey,
+  textSearchKey,
+  triggerKey,
+} from "@uncutsql/core";
 import type {
+  DatabaseCast,
   DatabaseExternals,
   DatabaseFunction,
   DatabaseSchema,
+  DatabaseTransform,
   DatabaseTrigger,
   ExtractOptions,
   ExtractResult,
@@ -37,6 +53,7 @@ import {
 import type { ExtractInspection, Refusal } from "./inspect.ts";
 import { omitDependents, omitUnits } from "./omissions.ts";
 import { inspectExternalReferences } from "./references.ts";
+import { everyObject } from "./scope.ts";
 
 const defaultScope = ["public"];
 
@@ -111,6 +128,12 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS name, pg_get_partkeydef(c.oid) AS text
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind = 'p' AND ${managed}`,
+    publications: `SELECT ${unitAddress("pg_publication", "p.oid")} AS unit, n.nspname AS schema,
+        c.relname AS "table", p.pubname AS name, pg_get_expr(r.prqual, r.prrelid) AS text
+      FROM pg_publication_rel r
+      JOIN pg_publication p ON p.oid = r.prpubid
+      ${relation("r.prrelid")}
+      WHERE r.prqual IS NOT NULL AND ${managed}`,
     statistics: `SELECT ${unitAddress("pg_statistic_ext", "s.oid")} AS unit, n.nspname AS schema,
         s.stxname AS name, pg_get_statisticsobjdef(s.oid) AS text
       FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace
@@ -161,6 +184,7 @@ const readDefinitions = (
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
       partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
+      publications: yield* read<Items<"publications">>("publications"),
       statistics: yield* read<Items<"statistics">>("statistics"),
       triggers: yield* read<Items<"triggers">>("triggers"),
       views: yield* read<Items<"views">>("views"),
@@ -194,6 +218,8 @@ const entriesOf = (
     `${identity.schema}.${identity.name}`;
   const identified = (item: { readonly identity: { name: string; schema?: string } }) =>
     tableKey(item.identity);
+  const transformKey = ({ language, type }: DatabaseTransform) =>
+    `for ${JSON.stringify(type)} language ${language}`;
   const triggered = ({ name, target }: DatabaseTrigger) =>
     `${target.schema}.${target.name}.${name}`;
   add("schema", model.namespaces, named, named);
@@ -208,6 +234,38 @@ const entriesOf = (
   add("view", model.views, identified, qualified);
   add("trigger", model.triggers, triggerKey, triggered);
   add("statistics", model.statistics, identified, qualified);
+  add("language", model.languages, named, named);
+  add("access method", model.accessMethods, named, named);
+  add("conversion", model.conversions, identified, qualified);
+  add("operator", model.operators, operatorKey, operatorLabel);
+  add("foreign data", model.foreignData, foreignDataKey, foreignDataLabel);
+  add("publication", model.publications, named, named);
+  add("subscription", model.subscriptions, named, named);
+  add(
+    "text search",
+    model.textSearch,
+    textSearchKey,
+    ({ identity, kind }) => `${kind} ${identity.schema}.${identity.name}`,
+  );
+  // A family is compared without its classes, which are entries of their own.
+  add(
+    "operator family",
+    model.operatorFamilies?.map(({ classes: _classes, ...family }) => family),
+    operatorFamilyKey,
+    operatorFamilyLabel,
+  );
+  for (const family of model.operatorFamilies ?? []) {
+    add(
+      "operator class",
+      family.classes,
+      (item) => operatorClassKey(family.method, item),
+      (item) => operatorClassLabel({ identity: item.identity, method: family.method }),
+    );
+  }
+  const castLabel = ({ source, target }: DatabaseCast) =>
+    `from ${JSON.stringify(source)} to ${JSON.stringify(target)}`;
+  add("cast", model.casts, castLabel, castLabel);
+  add("transform", model.transforms, transformKey, transformKey);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);
@@ -287,7 +345,10 @@ export const extractSchema = (
   Effect.gen(function* () {
     const scope = options.managedSchemas ?? defaultScope;
     const notes = yield* checkScope(session, scope);
-    const inspection = yield* inspectForExtract(session, scope);
+    const inspection = yield* inspectForExtract(session, {
+      namespaces: scope,
+      objects: everyObject,
+    });
     yield* catalogQuery(session, "search path", "SET LOCAL search_path = pg_catalog");
     const definitions = yield* readDefinitions(session, scope, inspection.units);
     yield* catalogQuery(session, "search path", "SET LOCAL search_path = public");

@@ -495,3 +495,30 @@ test("comments of tables, views, materialized views and columns resolve into the
   assert.equal("comment" in table(resolution, "plain"), false);
   assert.equal("comment" in relation(resolution, "plain"), false);
 });
+
+test("a foreign table resolves to the same semantic schema as a table with its columns (ADR 0073 Decision 9.1)", () => {
+  const columns = `(id integer NOT NULL, name text, qty integer NOT NULL DEFAULT 0, note text COLLATE "C")`;
+  const plain = resolve(`
+    CREATE TABLE items ${columns};
+    CREATE TABLE owners (id integer PRIMARY KEY, name text NOT NULL);
+    COMMENT ON COLUMN items.name IS 'n';
+  `);
+  const foreignModel = modelOf(`
+    CREATE FOREIGN DATA WRAPPER w;
+    CREATE SERVER s FOREIGN DATA WRAPPER w;
+    CREATE FOREIGN TABLE items (
+      id integer OPTIONS (column_name 'remote_id') NOT NULL,
+      name text,
+      qty integer NOT NULL DEFAULT 0,
+      note text COLLATE "C"
+    ) SERVER s OPTIONS (schema_name 'remote', table_name 'things');
+    CREATE TABLE owners (id integer PRIMARY KEY, name text NOT NULL);
+    COMMENT ON COLUMN items.name IS 'n';
+  `);
+  const foreignItems = foreignModel.tables.find(({ name }) => name === "items")!;
+  assert.deepEqual(foreignItems.options?.["postgresql:server"], { name: "s" });
+  assert.ok(foreignItems.options?.["postgresql:options"]);
+  const idColumn = foreignItems.columns.find(({ name }) => name === "id")!;
+  assert.ok(idColumn.constraints?.some(({ kind }) => kind === "FdwOptions"));
+  assert.deepEqual(resolveModel(foreignModel), plain);
+});

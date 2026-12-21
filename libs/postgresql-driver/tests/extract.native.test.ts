@@ -19,6 +19,7 @@ import { inspectDatabase, inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
 import { baseTypeSql } from "./base-type.ts";
 import { applyExtracted } from "./first-migration.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -29,7 +30,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 const scope = ["public"];
 
 const extract = async (client: pg.Client) => {
-  const inspection = await Effect.runPromise(inspectForExtract(client, scope));
+  const inspection = await Effect.runPromise(inspectForExtract(client, wholeObjects(scope)));
   const result = await Effect.runPromise(omitDependents(client, inspection));
   return { ...result, inspection, lines: formatExtractOmissions(result.omitted) };
 };
@@ -45,10 +46,6 @@ const omissions = `
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
   CREATE TABLE public.counts (id integer PRIMARY KEY, n public.pos);
   CREATE INDEX counts_id ON public.counts (id);
-  CREATE FUNCTION public.same(a integer, b integer) RETURNS boolean LANGUAGE sql
-    AS 'SELECT a = b';
-  CREATE OPERATOR public.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = public.same);
-  CREATE VIEW public.compared AS SELECT 1 OPERATOR(public.===) 1 AS same;
   CREATE TABLE public.orders (id integer PRIMARY KEY, code integer, note text NOT NULL)
     WITH (fillfactor = 70);
   CREATE INDEX orders_code ON public.orders (code);
@@ -61,24 +58,22 @@ native("test 3: refused units and their dependents are omitted", () =>
     await client.query(omissions);
     const { inspection, lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported operator public.===",
       "unsupported column type pos public.counts.n",
       "unsupported column type pos public.events.mood",
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
       "unsupported type public.pos",
-      "dependent view public.compared (depends on operator public.===)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
       "dependent view public.event_ids (depends on column type pos public.events.mood)",
       "dependent table public.event_tags (depends on column type pos public.events.mood)",
     ]);
     // Refused units are gone before the dependents are omitted.
     assert.deepEqual(names(inspection.model.tables), ["event_tags", "orders"]);
-    assert.deepEqual(names(inspection.model.views), ["compared", "event_ids"]);
+    assert.deepEqual(names(inspection.model.views), ["event_ids"]);
     assert.deepEqual(names(model.tables), ["orders"]);
     assert.deepEqual(names(model.tables[0]?.indexes), ["orders_note"]);
-    assert.deepEqual(names(model.functions), ["same"]);
+    assert.equal(model.functions, undefined);
     assert.equal(model.views, undefined);
   }),
 );
@@ -146,7 +141,10 @@ native("physical attributes are reported and the objects are kept", () =>
         "unsupported storage parameter fillfactor public.t_pkey",
         "unsupported tablespace extract_space public.u",
       ]);
-      assert.deepEqual(model, await Effect.runPromise(inspectDatabase(client, scope)));
+      assert.deepEqual(
+        model,
+        await Effect.runPromise(inspectDatabase(client, wholeObjects(scope))),
+      );
       // Table-column storage and statistics targets are read into the model, not listed.
       const table = model.tables.find(({ name }) => name === "t");
       const constraintsOf = (column: string) =>
@@ -324,7 +322,7 @@ const everything = `
 
 const fingerprintOf = async (client: pg.Client, managed: readonly string[]) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const fingerprint = await Effect.runPromise(catalogFingerprint(client, managed));
+  const fingerprint = await Effect.runPromise(catalogFingerprint(client, wholeObjects(managed)));
   await client.query("COMMIT");
   return fingerprint;
 };
@@ -482,11 +480,43 @@ native("test 8: apply refuses the database of test 3 with the first refusal", ()
     const target = (await server.cluster()).url(client.database!);
     const message =
       "index public.orders_code is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
-    const failure = await Effect.runPromise(Effect.flip(inspectDatabase(client, scope)));
+    const failure = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(scope))),
+    );
     assert.equal(failure.message, message);
     const refused = await Effect.runPromise(
       Effect.flip(applyMigrations(target, [], { namespaces: [], tables: [] }, () => Effect.void)),
     );
     assert.equal(refused.message, message);
   }),
+);
+
+// ADR 0073 Decisions 15.3 and 15.4: a procedural language is read from pg_catalog, without schema.
+// It runs only where the server lists the language and its library loads.
+test(
+  "an installed procedural language is extracted from pg_catalog without schema",
+  { skip: server.skip },
+  async (t) => {
+    await server.withDatabase(async (client) => {
+      const name = "plperl";
+      const listed = await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [
+        name,
+      ]);
+      if (listed.rowCount === 0) {
+        t.skip(`extension ${name} is not available on this server`);
+        return;
+      }
+      try {
+        await client.query(`CREATE EXTENSION ${name}`);
+      } catch (error) {
+        if (error instanceof pg.DatabaseError && error.code === "58P01") {
+          t.skip(`the library of extension ${name} cannot be loaded on this server`);
+          return;
+        }
+        throw error;
+      }
+      const model = await Effect.runPromise(inspectDatabase(client, wholeObjects(scope)));
+      assert.deepEqual(model.extensions, [{ name: "plperl", version: "1.0" }, { name: "plpgsql" }]);
+    });
+  },
 );

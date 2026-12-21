@@ -5,32 +5,47 @@ import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  OpaqueStatement,
+  operatorKey,
   policyKey,
+  publicationMemberKey,
   ruleKey,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
+  textSearchKey,
   triggerKey,
   validateDatabase,
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
+  DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
+  DatabaseTextSearchObject,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -44,6 +59,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
+import type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
 import type { AlterFunctionStatement } from "./codecs/alter-function.ts";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type {
@@ -59,14 +75,18 @@ import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTableColumnFdwOptions,
   AlterTableMoveAll,
   AlterTablePropertyAction,
+  AlterTableSetOptions,
   AlterTableSetRule,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
-import type { CommentOn } from "./codecs/comment.ts";
+import type { CreateCast, DropCast } from "./codecs/cast.ts";
+import type { CommentOn, CommentTarget } from "./codecs/comment.ts";
+import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
   AlterCollation,
@@ -77,6 +97,7 @@ import type {
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtension } from "./codecs/create-extension.ts";
+import type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
 import type {
   AtomicStatement,
@@ -87,6 +108,7 @@ import type {
 import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
+import type { QualifiedName } from "./codecs/create-table/clauses.ts";
 import type {
   ColumnDefinition,
   CreateTable,
@@ -114,7 +136,10 @@ import { assignedColumns } from "./codecs/data-statements.ts";
 import type { Delete, SetClause, Update } from "./codecs/data-statements.ts";
 import type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
@@ -135,15 +160,50 @@ import type {
   DropEventTrigger,
 } from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperStatement,
+  AlterServerStatement,
+  AlterUserMapping,
+  CreateForeignDataWrapper,
+  CreateServer,
+  CreateUserMapping,
+  DropForeignDataWrapper,
+  DropServer,
+  DropUserMapping,
+} from "./codecs/foreign-data.ts";
+import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import type { Merge } from "./codecs/merge.ts";
+import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "./codecs/operator-class.ts";
+import type {
+  AlterOperator,
+  CreateOperator,
+  DropOperator,
+  OperandType,
+  OperatorSignature,
+} from "./codecs/operator.ts";
+import type { AlterOption, CreateOption } from "./codecs/options.ts";
 import { policyMessages } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
+import type {
+  AlterPublication,
+  CreatePublication,
+  DropPublication,
+  PublicationObject,
+} from "./codecs/publication.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 import type { AlterRuleRename, CreateRule, DropRule, RuleAction } from "./codecs/rule.ts";
 import type { Statement } from "./codecs/schema.ts";
+import type { SecurityLabel } from "./codecs/security-label.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type {
   Insert,
@@ -152,7 +212,23 @@ import type {
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
-import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
+import type {
+  AlterSubscription,
+  CreateSubscription,
+  DropSubscription,
+} from "./codecs/subscription.ts";
+import type {
+  AlterTextSearch,
+  AlterTextSearchMapping,
+  CreateTextSearchConfiguration,
+  CreateTextSearchDictionary,
+  CreateTextSearchParser,
+  CreateTextSearchTemplate,
+  DropTextSearch,
+  TextSearchKind,
+} from "./codecs/text-search.ts";
+import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
+import { isPseudoTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
@@ -168,8 +244,25 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import { accessMethodStatements } from "./model/access-method-statements.ts";
+import {
+  accessMethodModel,
+  accessMethodSource,
+  capabilitiesOf,
+  declaredMethodClassProblems,
+  dropAccessMethodDependents,
+  resolveIndexMethod,
+  tableMethodProblem,
+  withResolvedMethods,
+} from "./model/access-methods.ts";
+import type { AccessMethodScope } from "./model/access-methods.ts";
 import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
-import { alterRoutine, keptByReplace, writtenRoutineName } from "./model/alter-function.ts";
+import {
+  alterRoutine,
+  followOperatorUses,
+  keptByReplace,
+  writtenRoutineName,
+} from "./model/alter-function.ts";
 import {
   alterIndex,
   attachPartitionIndex,
@@ -196,14 +289,20 @@ import {
   columnsOf,
   createdNotNull,
   dependTrigger,
+  describedOperator,
   dropColumn,
   dropConstraint,
   dropFunctions,
   dropIndexes,
+  dropOperators,
   dropSequences,
   dropTables,
+  dropTextSearchUses,
   dropTrigger,
   dropViews,
+  foreignAttachIndexRefusal,
+  foreignAttachKeyRefusal,
+  foreignPartitionRefusal,
   holderOfName,
   identitiesAfterPersistence,
   identityInTable,
@@ -215,6 +314,9 @@ import {
   moveView,
   ownedSequencesAfterPersistence,
   relationKindOf,
+  removeServer,
+  removeTextSearch,
+  removeWrapper,
   renameColumn,
   renameConstraint,
   renameIdentitySequence,
@@ -224,7 +326,9 @@ import {
   renameView,
   renameViewColumn,
   saved,
+  serverTableKeys,
   setConstraintInheritance,
+  setIndexes,
   setSequencePersistence,
   setTriggerState,
   validateConstraint,
@@ -251,9 +355,9 @@ import type { CollationProblem, CollationReference, CollationScope } from "./mod
 import { definedEntries, statisticsEntry } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import { commandTag } from "./model/command-tags.ts";
+import { commentStatements } from "./model/comment-statements.ts";
 import {
   applyComments,
-  commentStatements,
   commentTypeProblems,
   functionComments,
   isUndeclared,
@@ -271,11 +375,23 @@ import {
   constraintIndexRefusal,
   constraintNames,
   createdValid,
+  fdwOptionsKind,
   foreignKeyReferences,
   hasOwnIndex,
   isLeadingKind,
   tableConstraintModel,
 } from "./model/constraints.ts";
+import {
+  conversionEncoding,
+  conversionFunctionShape,
+  conversionModel,
+  conversionSource,
+  conversionStatements,
+  hasDefaultConversion,
+  movedConversion,
+  orderConversions,
+  withConversionOwner,
+} from "./model/conversions.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
 import {
@@ -287,6 +403,16 @@ import {
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  castKey,
+  castStatements,
+  createCast,
+  existingCast,
+  isBinaryCoercible,
+  orderCasts,
+  typeFacts,
+} from "./model/declared-casts.ts";
+import type { CastTable, CastTypes } from "./model/declared-casts.ts";
 import {
   alteredDomain,
   baseOf,
@@ -330,20 +456,23 @@ import {
 } from "./model/event-triggers.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
+import { moveTextSearchObject } from "./model/extension-member-moves.ts";
 import {
   changeMember,
+  functionLabel as describeFunction,
   listMembers,
   lostMembers,
   memberStatements,
 } from "./model/extension-members.ts";
 import {
+  declaresUnlistedExtension,
   defaultExtension,
-  defaultExtensionSchema,
   extensionModel,
   extensionPositions,
   extensionProblems,
   extensionSchema,
   extensionStatements,
+  fixedExtensionSchema,
   isDefaultExtension,
   orderExtensions,
   requiredExtensions,
@@ -361,10 +490,54 @@ import {
   orderExternals,
 } from "./model/externals.ts";
 import {
+  alteredServer,
+  alteredWrapper,
+  applyOptions,
+  foreignDataStatements,
+  isExternalForeignData,
+  mappingName,
+  mappingRole,
+  mappingWithOptions,
+  orderForeignData,
+  renamedForeignData,
+  serverId,
+  serverMappings,
+  serverModel,
+  serverWrapper,
+  userMappingId,
+  userMappingModel,
+  withForeignDataOwner,
+  withWrapperName,
+  wrapperFunctionShapes,
+  wrapperId,
+  wrapperModel,
+  wrapperReference,
+  wrapperServers,
+  wrapperSource,
+} from "./model/foreign-data.ts";
+import type {
+  NamedForeignData,
+  UserMapping,
+  WrapperFunctionReference,
+  WrapperScope,
+} from "./model/foreign-data.ts";
+import {
+  columnOptionList,
+  fdwOptionsEntries,
+  foreignActionRefusal,
+  foreignElementRefusal,
+  foreignTableOptions,
+  isForeignTable,
+  optionsOnTableRefusal,
+  tableOptionList,
+} from "./model/foreign-tables.ts";
+import {
   callName,
+  isWrapperFunction,
   mayBeComposite,
   qualifyBuiltinCalls,
   resolveCalls,
+  resolveLanguageFunction,
 } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
@@ -382,6 +555,7 @@ import {
   routineKind,
   routineKindText,
   supportFunction,
+  typeValue,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
 import type { Properties } from "./model/functions.ts";
@@ -432,6 +606,16 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
+import { labelSlot, moveSlot, pruneLabels, readLabelSlot } from "./model/label-slots.ts";
+import {
+  languageFunctionNames,
+  languageModel,
+  languageSource,
+  languageStatements,
+  routineLanguage,
+  withLanguageOwner,
+} from "./model/languages.ts";
+import type { LanguageFunctionReference, LanguageScope } from "./model/languages.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import {
@@ -450,7 +634,57 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  classChanges,
+  dropClassUses,
+  registerClassOps,
+  renameClassUses,
+} from "./model/operator-class-uses.ts";
 import { hasDefaultBtreeClass } from "./model/operator-classes.ts";
+import type { ClassScope } from "./model/operator-classes.ts";
+import {
+  alterOperatorClass,
+  createOperatorClass,
+  createOperatorFamily,
+  dropOperatorClass,
+} from "./model/operator-families.ts";
+import type { FamilyScope, Outcome } from "./model/operator-families.ts";
+import { canonicalMembers, followOperator } from "./model/operator-family-members.ts";
+import {
+  operatorFamilyStatements,
+  orderOperatorFamilies,
+} from "./model/operator-family-writing.ts";
+import {
+  commutatorKey,
+  hashesKey,
+  isShellOperator,
+  joinKey,
+  joinTypes,
+  linkOperator,
+  mergesKey,
+  movedOperator,
+  moveOperator,
+  negatorKey,
+  operatorDescription,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorModel,
+  operatorOperands,
+  operatorParamsProblem,
+  operatorReference,
+  operatorSignature,
+  operatorSource,
+  operatorStatements,
+  operatorText,
+  orderOperators,
+  resolveOperatorFunction,
+  restrictKey,
+  restrictTypes,
+  returnsCatalogType,
+  withOperatorKey,
+  withOperatorOwner,
+} from "./model/operators.ts";
+import type { OperatorProblem, OperatorReference } from "./model/operators.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -503,7 +737,12 @@ import {
 } from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
-import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
+import {
+  analyseQuery,
+  createTableInsert,
+  declaredCastsOf,
+  selectIntoTable,
+} from "./model/query-result-types.ts";
 import type { OuterRelation } from "./model/query-result-types.ts";
 import {
   multirangeIdentity,
@@ -512,7 +751,19 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
-import { partsRewrite, rewrittenFacts, ruleRewrite, rulesRefusal } from "./model/rule-rewrite.ts";
+import {
+  transformId,
+  transformText,
+  transformUsers,
+  typeText,
+} from "./model/routine-transforms.ts";
+import {
+  partsRewrite,
+  replicaWritesOf,
+  rewrittenFacts,
+  ruleRewrite,
+  rulesRefusal,
+} from "./model/rule-rewrite.ts";
 import {
   byRule,
   firingRules,
@@ -528,6 +779,11 @@ import {
 import type { ListColumn } from "./model/rules.ts";
 import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
 import { systemColumns } from "./model/scopes.ts";
+import {
+  foldSecurityLabels,
+  resolveSecurityLabel,
+  securityLabelStatements,
+} from "./model/security-labels.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -556,6 +812,7 @@ import {
   accessMethodOf,
   alteredTableOptions,
   clusterOnOption,
+  foreignOptionsOption,
   movedByAll,
   ofTypeOption,
   partitionByOption,
@@ -591,6 +848,56 @@ import type {
   TemporarySequences,
   TemporaryTable,
 } from "./model/temporary-tables.ts";
+import {
+  alteredOptions,
+  builtinConfigurationParser,
+  builtinMappings,
+  configurationMappings,
+  configurationModel,
+  configurationParser,
+  dictionaryModel,
+  dictionaryOptions,
+  dictionaryTemplate,
+  droppedTokens,
+  mappedTokens,
+  optionsProblem,
+  orderTextSearch,
+  parserFunctions,
+  parserModel,
+  parserTokenTypes,
+  quotedName,
+  recordedOptions,
+  replacedDictionary,
+  templateFunctions,
+  templateModel,
+  textSearchFunctionShapes,
+  textSearchSource,
+  textSearchStatements,
+  textSearchUsers,
+  unknownToken,
+  withMappings,
+  withTextSearchOwner,
+} from "./model/text-search.ts";
+import type {
+  TextSearchMapping,
+  TextSearchReference,
+  TextSearchScope,
+  TextSearchSource,
+} from "./model/text-search.ts";
+import {
+  clauseTransforms,
+  cycleFunctions,
+  functionsOf,
+  orderWithTransforms,
+  withoutClause,
+} from "./model/transform-order.ts";
+import { transformStatements } from "./model/transform-statements.ts";
+import {
+  resolveRoutineTransforms,
+  resolveTransformFunction,
+  transformFunctionProblem,
+  transformModel,
+} from "./model/transforms.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import {
   orderTriggers,
@@ -600,7 +907,39 @@ import {
 } from "./model/triggers.ts";
 import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
-import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
+
+registerClassOps({ dropConstraint, dropIndexes, dropTables, dropTypes, setIndexes });
+import {
+  byPublication,
+  changeObjects,
+  externalMembersOf,
+  filterProblem,
+  initialPublication,
+  publicationDefinition,
+  publicationMemberStatements,
+  publicationState,
+  publicationStatements,
+  replicaWriteRefusal,
+  systemColumnNames,
+  viaRootRefusal,
+  withParameters,
+  withPublicationOwner,
+} from "./model/publications.ts";
+import type { PublicationMember, PublicationState, ResolvedObjects } from "./model/publications.ts";
+import {
+  bySubscription,
+  createdSubscription,
+  skipRefusal,
+  subscriptionDefinition,
+  subscriptionEnabled,
+  subscriptionPublications,
+  subscriptionRefreshed,
+  subscriptionState,
+  subscriptionStatements,
+  subscriptionWithParameters,
+  withSubscriptionOwner,
+} from "./model/subscriptions.ts";
+import { lacksAssignment, typeLabel, withDeclaredCasts } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
   attributesOf,
@@ -669,6 +1008,8 @@ interface TableHooks {
     /** The table the expression is typed over, when the position has columns in scope. */
     over?: () => DatabaseTable | undefined,
   ) => T;
+  /** The declared operator classes, for the classes an `EXCLUDE` writes (ADR 0073 Decision 4.3). */
+  readonly classes: () => ClassScope;
   /** What PostgreSQL refuses in `COLLATE` on a column of `type`: no such collation, or a type with none. */
   readonly collation: (
     reference: CollationReference,
@@ -679,6 +1020,8 @@ interface TableHooks {
     item: ExcludeTableConstraint,
     columnTypes: ColumnTypes,
   ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
+  /** The built-in method whose capabilities the declared index method has (ADR 0073 Decision 6.3). */
+  readonly indexLike: (written: string | undefined) => string | undefined;
   /**
    * The column of the parent that a partition's `name [WITH OPTIONS] …` element names: present
    * exactly when the table is a partition, whose elements take their types from its parent.
@@ -918,7 +1261,10 @@ const tableModel = (
                     }),
               }
             : element;
-      const refusedIndex = constraintIndexRefusal(element);
+      const refusedIndex = constraintIndexRefusal(
+        element,
+        element._tag === "Exclude" ? hooks.indexLike(element.method) : undefined,
+      );
       if (refusedIndex !== undefined) {
         report("IncompatibleChange", `${label}: ${refusedIndex}`);
       }
@@ -954,7 +1300,14 @@ const tableModel = (
         }
       }
       // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
-      const model = createdValid(tableConstraintModel(written, declaredTypes));
+      const model = createdValid(
+        tableConstraintModel(
+          written,
+          declaredTypes,
+          written._tag === "Exclude" ? hooks.indexLike(written.method) : undefined,
+          hooks.classes(),
+        ),
+      );
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
@@ -989,6 +1342,7 @@ const tableModel = (
         ? parentColumn.constraints.filter((item) => item.kind === collateKind)
         : collateEntries(element)),
       ...("entries" in defined ? defined.entries : []),
+      ...fdwOptionsEntries(element.options),
       ...element.constraints.map((original) => {
         const constraint =
           original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
@@ -1295,6 +1649,10 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ALTER COLUMN ${action.column} SET (…)`;
     case "ResetColumnOptions":
       return `ALTER COLUMN ${action.column} RESET (…)`;
+    case "SetOptions":
+      return "OPTIONS (…)";
+    case "AlterColumnOptions":
+      return `ALTER COLUMN ${action.column} OPTIONS (…)`;
     case "SetPersistence":
       return `SET ${action.persistence}`;
     case "SetAccessMethod":
@@ -1468,7 +1826,7 @@ const isColumnChange = (action: AlterTableStatementAction): action is ColumnChan
   columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
-const commentIdentity = ({ target }: CommentOn): TableIdentity => {
+const commentIdentity = ({ target }: { readonly target: CommentTarget }): TableIdentity => {
   switch (target.kind) {
     case "COLUMN":
     case "CONSTRAINT":
@@ -1761,13 +2119,60 @@ const setsSearchPath = (statement: Statement): string | undefined => {
 const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
     case "CommentOn":
+    case "SecurityLabel":
       return commentIdentity(statement);
     case "AlterEventTriggerOwner":
     case "AlterEventTriggerRename":
     case "AlterEventTriggerState":
+    case "AlterPublicationObjects":
+    case "AlterPublicationOwner":
+    case "AlterPublicationParameters":
+    case "AlterPublicationRename":
+    case "CreatePublication":
+    case "AlterSubscriptionConnection":
+    case "AlterSubscriptionOwner":
+    case "AlterSubscriptionParameters":
+    case "AlterSubscriptionPublications":
+    case "AlterSubscriptionRefresh":
+    case "AlterSubscriptionRename":
+    case "AlterSubscriptionSkip":
+    case "AlterSubscriptionState":
+    case "CreateSubscription":
+    case "DropSubscription":
+    case "AlterLanguageOwner":
+    case "AlterLanguageRename":
+    case "CreateAccessMethod":
     case "CreateEventTrigger":
+    case "CreateLanguage":
+    case "DropAccessMethod":
     case "DropEventTrigger":
+    case "DropLanguage":
+    case "AlterForeignDataWrapper":
+    case "AlterForeignDataWrapperOwner":
+    case "AlterForeignDataWrapperRename":
+    case "CreateForeignDataWrapper":
+    case "AlterServer":
+    case "AlterServerOwner":
+    case "AlterServerRename":
+    case "CreateServer":
+    case "DeclareExternalForeignDataWrapper":
+    case "DeclareExternalPublication":
+    case "DeclareExternalServer":
       return { name: statement.name };
+    case "DropForeignDataWrapper":
+    case "DropPublication":
+    case "DropServer":
+      return { name: statement.names[0]! };
+    case "CreateTransform":
+    case "DropTransform":
+      return {
+        name: `${(statement.type as { readonly name: string }).name} ${statement.language}`,
+      };
+    case "CreateCast":
+    case "DropCast":
+      return {
+        name: `${(statement.source as { readonly name: string }).name} ${(statement.target as { readonly name: string }).name}`,
+      };
     case "AlterPolicyChange":
     case "AlterPolicyRename":
     case "AlterRuleRename":
@@ -1783,8 +2188,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.schema, statement.table);
     case "DropIndex":
       return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
+    case "DropForeignTable":
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "ImportForeignSchema":
+      return { name: statement.server };
     case "DropView":
       return relationIdentity(statement.views[0]!.schema, statement.views[0]!.name);
     case "Truncate":
@@ -1841,6 +2249,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         relationIdentity(statement.schema, statement.table).schema,
         statement.name ?? statement.table,
       );
+    case "DropOperator":
+      return relationIdentity(statement.operators[0]!.schema, statement.operators[0]!.name);
+    case "DropTextSearch":
+      return relationIdentity(statement.names[0]!.schema, statement.names[0]!.name);
     case "DropExtension":
       return { name: statement.extensions[0]!.name };
     case "AlterExtensionMember":
@@ -1858,6 +2270,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterSchemaOwner":
     case "AlterSchemaRename":
       return { name: statement.name };
+    case "AlterUserMapping":
+    case "CreateUserMapping":
+    case "DropUserMapping":
+      return { name: statement.server };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -2037,6 +2453,7 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
   const entries = new Set<string>();
   for (const statement of statements) {
     switch (statement._tag) {
+      case "CreateForeignTable":
       case "CreateIndex":
       case "CreateSequence":
       case "CreateTable":
@@ -2072,7 +2489,10 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
         entries.add("types:*");
         break;
       case "DeclareExternalExtension":
+      case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalPublication":
+      case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return undefined;
@@ -2131,11 +2551,14 @@ type DataFact = { facts: DataFacts; position: number; statement: Statement };
  * `replayAfter` fail.
  */
 interface ReplayCopy {
+  readonly accessMethods: ReadonlyMap<string, DatabaseAccessMethod>;
   readonly addedLabels: ReadonlySet<string>;
   readonly adopting: ReadonlySet<string>;
   readonly anyEncoding: ReadonlySet<string>;
+  readonly casts: ReadonlyMap<string, DatabaseCast>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly comments: ReadonlyMap<string, string>;
+  readonly conversions: ReadonlyMap<string, DatabaseConversion>;
   readonly dataFacts: readonly DataFact[];
   readonly diagnostics: readonly DiffDiagnostic[];
   readonly documentEnums: readonly DatabaseEnum[];
@@ -2146,15 +2569,23 @@ interface ReplayCopy {
   readonly extensions: readonly DatabaseExtension[];
   readonly externalEnums: readonly DatabaseEnum[];
   readonly externalExtensions: readonly DatabaseExtension[];
+  readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalPublicationMembers: ReadonlyMap<string, DatabasePublication>;
+  readonly externalPublications: readonly DatabasePublication[];
   readonly externalTables: readonly DatabaseTable[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
   readonly failed: ReadonlySet<string>;
+  readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly languages: ReadonlyMap<string, DatabaseLanguage>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly operatorFamilies: ReadonlyMap<string, DatabaseOperatorFamily>;
+  readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly origin: ReadonlyMap<string, number>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
+  readonly publications: ReadonlyMap<string, DatabasePublication>;
   readonly relations: ReadonlyMap<string, DatabaseTable>;
   /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
   readonly removedExtensions: readonly string[];
@@ -2162,9 +2593,12 @@ interface ReplayCopy {
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
+  readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
+  readonly textSearch: ReadonlyMap<string, DatabaseTextSearchObject>;
+  readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   readonly types: ReadonlyMap<string, DatabaseType>;
   /** The materialized views known unpopulated (ADR 0061 Decision 5.3). */
@@ -2247,6 +2681,7 @@ const replayWalk = (
     const declaredRelations = new Set<string>();
     for (const statement of statements) {
       switch (statement._tag) {
+        case "CreateForeignTable":
         case "CreateIndex":
         case "CreateSequence":
         case "CreateTable":
@@ -2267,6 +2702,16 @@ const replayWalk = (
     // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
     const collations = new Map<string, DatabaseCollation>(from?.collations);
     const anyEncoding = new Set<string>(from?.anyEncoding);
+    // Conversions by `tableKey` of their identity (ADR 0073 Decisions 5.4 to 5.6); the built-in ones are not here.
+    const conversions = new Map<string, DatabaseConversion>(from?.conversions);
+    // Declared text search parsers, templates and dictionaries by `textSearchKey` (ADR 0073 Decision 7); the built-in and extension ones are not here.
+    const textSearch = new Map<string, DatabaseTextSearchObject>(from?.textSearch);
+    // Declared foreign data wrappers and servers by `foreignDataKey` (ADR 0073 Decision 8); the wrappers of catalog extensions are not here.
+    const foreignData = new Map<string, DatabaseForeignData>(from?.foreignData);
+    // Operators by `operatorKey` (ADR 0073 Decisions 3.1 and 3.2), shells included; built-in ones are not here.
+    const operators = new Map<string, DatabaseOperator>(from?.operators);
+    // Declared operator families by `operatorFamilyKey`, with their classes (ADR 0073 Decision 4).
+    const operatorFamilies = new Map<string, DatabaseOperatorFamily>(from?.operatorFamilies);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -2326,6 +2771,57 @@ const replayWalk = (
     // Every database starts with `plpgsql`, as with `public` (ADR 0061 Decision 13.4).
     const extensions: DatabaseExtension[] = [...(from?.extensions ?? [defaultExtension])];
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    // External publications, wrappers and servers, by name (ADR 0073 Decision 17.2).
+    const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
+    /** The managed members of each external publication, by name (Decision 17.3). */
+    const externalPublicationMembers = new Map<string, DatabasePublication>(
+      from?.externalPublicationMembers,
+    );
+    const externalForeignData: DatabaseForeignData[] = [...(from?.externalForeignData ?? [])];
+    /** Whether the server is managed or external, which foreign tables and user mappings accept. */
+    const serverKnown = (name: string) =>
+      foreignData.get(serverId(name))?.kind === "server" ||
+      isExternalForeignData(externalForeignData, "server", name);
+    // Languages by name (ADR 0073 Decision 6.1); the extensions' and the built-in ones are not here.
+    const languages = new Map<string, DatabaseLanguage>(from?.languages);
+    const languageScope = (): LanguageScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      languages,
+    });
+    // Declared access methods by name (ADR 0073 Decision 6.3); the built-in and extension ones are not here.
+    const transforms = new Map<string, DatabaseTransform>(from?.transforms);
+    // Declared casts by `castKey` (ADR 0073 Decision 5.1); the built-in ones and the extensions' are not here.
+    const casts = new Map<string, DatabaseCast>(from?.casts);
+    const accessMethods = new Map<string, DatabaseAccessMethod>(from?.accessMethods);
+    /** The declared operator classes that index checks resolve against (ADR 0073 Decision 4.3). */
+    const classScope = (): ClassScope => ({
+      coercible: (from, to) =>
+        isBinaryCoercible(
+          from as unknown as Parameters<typeof isBinaryCoercible>[0],
+          to as unknown as Parameters<typeof isBinaryCoercible>[1],
+          castTypes(),
+          castTable(),
+        ),
+      families: operatorFamilies,
+      unlisted: declaresUnlistedExtension([...extensions, ...externalExtensions]),
+    });
+    const accessMethodScope = (): AccessMethodScope => ({
+      accessMethods,
+      classes: classScope(),
+      extensions: [...extensions, ...externalExtensions],
+    });
+    /** The problem of the table access method a statement writes, or none when it resolves. */
+    const tableMethodRefusal = (written: string | undefined) =>
+      written === undefined ? undefined : tableMethodProblem(written, accessMethodScope());
+    /** The built-in method whose capabilities the declared method `written` has, if any. */
+    const indexLike = (written: string | undefined) =>
+      written === undefined ? undefined : capabilitiesOf(written, accessMethodScope());
+    /** The problems of the access method of an index or exclusion constraint that does not resolve. */
+    const indexMethodProblems = (written: string | undefined) => {
+      const found =
+        written === undefined ? undefined : resolveIndexMethod(written, accessMethodScope());
+      return found !== undefined && "problem" in found ? [found.problem] : [];
+    };
     /** Whether an earlier statement, or the database, declares the extension, managed or external. */
     const isDeclaredExtension = (name: string) =>
       extensions.some((item) => item.name === name) ||
@@ -2391,20 +2887,33 @@ const replayWalk = (
       return found.every((table) => table !== undefined) ? (found as DatabaseTable[]) : [];
     };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
-      ...excludeProblems(item, columnTypes).map((message) => ({
-        code: "UnsupportedIndexMethodOption",
-        message,
-      })),
-      ...indexExtensionProblems(excludeAsIndex(item), extensionScope, columnTypes).map(
-        ({ code, column, message }) => ({
-          code,
+      ...indexMethodProblems(item.method).map(({ code, message }) => ({ code, message })),
+      ...excludeProblems(item, columnTypes, indexLike(item.method), classScope()).map(
+        (message) => ({
+          code: "UnsupportedIndexMethodOption",
+          message,
+        }),
+      ),
+      ...declaredMethodClassProblems(excludeAsIndex(item), columnTypes, accessMethodScope()).map(
+        ({ column, message }) => ({
+          code: "UndeclaredOperatorClass",
           ...(column === undefined ? {} : { column }),
           message,
         }),
       ),
+      ...indexExtensionProblems(
+        excludeAsIndex(item),
+        extensionScope,
+        columnTypes,
+        classScope(),
+      ).map(({ code, column, message }) => ({
+        code,
+        ...(column === undefined ? {} : { column }),
+        message,
+      })),
     ];
     const temporalKeyProblemsOf: TableHooks["temporalKeyProblems"] = (item, columnTypes) =>
-      temporalKeyProblems(item, columnTypes, extensionScope);
+      temporalKeyProblems(item, columnTypes, extensionScope, classScope());
     const calls = <T>(
       identity: TableIdentity,
       position: CallPosition,
@@ -2428,9 +2937,15 @@ const replayWalk = (
       if (
         resolved.problems.length === 0 &&
         typedPositions.has(position) &&
-        (["FunctionCall", "BinaryExpression", "UnaryExpression", "CastExpression"] as const).some(
-          (tag) => taggedNodes(resolved.node, tag).length > 0,
-        )
+        (
+          [
+            "FunctionCall",
+            "BinaryExpression",
+            "UnaryExpression",
+            "CastExpression",
+            "TypedLiteral",
+          ] as const
+        ).some((tag) => taggedNodes(resolved.node, tag).length > 0)
       ) {
         const table = position === "default" ? undefined : over?.();
         const registered =
@@ -3163,6 +3678,11 @@ const replayWalk = (
           return analysis.columns;
         };
         /** `RETURN expression`: typed as the one column of a query over the parameters. */
+        /** Whether no assignment cast, built in or declared, converts `from` to `to`. */
+        const lacksAssigned = (from: DataType, to: DataType): boolean =>
+          withDeclaredCasts(declaredCastsOf(modelUserTypes<DatabaseSchema>(declaredSchema())), () =>
+            lacksAssignment(from, to),
+          );
         const returnColumn = (expression: Expression) => {
           undeclared(expression);
           reads(expression);
@@ -3206,7 +3726,7 @@ const replayWalk = (
             isRecord(declaredType) &&
             typeof declaredType["name"] === "string" &&
             !hasOutput &&
-            lacksAssignment(result, declaredType as unknown as DataType)
+            lacksAssigned(result, declaredType as unknown as DataType)
           ) {
             report(
               identity,
@@ -3338,7 +3858,7 @@ const replayWalk = (
                 );
               } else if (
                 last[0]!.type !== "untyped" &&
-                lacksAssignment(last[0]!.type as DataType, declaredType as unknown as DataType)
+                lacksAssigned(last[0]!.type as DataType, declaredType as unknown as DataType)
               ) {
                 mismatch(
                   `Final statement returns ${typeLabel(last[0]!.type as DataType)} instead of ${typeLabel(declaredType as unknown as DataType)} at column 1.`,
@@ -3352,19 +3872,13 @@ const replayWalk = (
       for (const problem of problems) {
         report(identity, problem.code, `${noun} ${label}: ${problem.message}`);
       }
-      if (statement.options.some((option) => option._tag === "Transform")) {
-        // The transforms a function names are objects of a later roadmap (ADR 0061 Decision 15.2).
-        report(
-          identity,
-          NotModelledYet,
-          `${noun} ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
-        );
-        return;
-      }
-      // The language `plpgsql` is the extension of that name: without it PostgreSQL refuses the
-      // function (ADR 0061 Decision 13.4). Other language names stay as written (Decision 7.4).
+      // The language resolves in the order of ADR 0073 Decision 6.5. `plpgsql` is the extension of
+      // that name unless a language declares it: without either PostgreSQL refuses the function (ADR
+      // 0061 Decision 13.4).
       const language = statement.options.find((option) => option._tag === "Language");
-      if (language?.name === defaultExtension.name && !isDeclaredExtension(language.name)) {
+      const resolvedLanguage =
+        language === undefined ? "found" : routineLanguage(language.name, languageScope());
+      if (language !== undefined && resolvedLanguage === "missing-extension") {
         refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
           code: "UndeclaredExtension",
           missing: JSON.stringify(["extension", language.name]),
@@ -3372,7 +3886,33 @@ const replayWalk = (
         });
         return;
       }
-      registerRoutine(fn, statement.orReplace, noun, identity, position);
+      if (language !== undefined && resolvedLanguage === "undeclared") {
+        refused(identity, `CREATE ${noun.toUpperCase()} ${label}`, {
+          code: "UndeclaredLanguage",
+          missing: JSON.stringify(["language", language.name]),
+          reason: `language "${language.name}" does not exist`,
+        });
+        return;
+      }
+      // `TRANSFORM FOR TYPE` stores the resolved types (ADR 0073 Decision 6.7).
+      const listed = fn.definition["postgresql:transforms"];
+      let stored = fn;
+      if (Array.isArray(listed)) {
+        const found = resolveRoutineTransforms(
+          listed as Properties[],
+          fn.definition["language"] as string,
+          { domains, transforms },
+        );
+        if ("problem" in found) {
+          report(identity, found.problem.code, `${noun} ${label}: ${found.problem.message}`);
+          return;
+        }
+        stored = {
+          ...fn,
+          definition: { ...fn.definition, "postgresql:transforms": found.types },
+        };
+      }
+      registerRoutine(stored, statement.orReplace, noun, identity, position);
     };
     /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
     const createTemporarySequence = (statement: CreateSequence) => {
@@ -3683,7 +4223,14 @@ const replayWalk = (
     };
     /** `ALTER EXTENSION` and `DROP EXTENSION`, at the statement `position`. */
     const changeExtension = (statement: AlterExtension | DropExtension, position: number) => {
-      const state = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const state = {
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        languages,
+        namespaces,
+      };
       if (statement._tag === "DropExtension") {
         const names = statement.extensions.map((item) => item.name);
         const before = keysBefore();
@@ -3709,7 +4256,7 @@ const replayWalk = (
       const moved: (readonly [string, string])[] = [];
       const refusal =
         statement._tag === "AlterExtensionMember"
-          ? changeMember(state, statement)
+          ? changeMember(state, statement, (target) => resolveComment(target, commentState()))
           : statement._tag === "AlterExtensionSetSchema"
             ? setExtensionSchema(state, name, statement.schema, undefined, moved)
             : updateExtension(state, name, statement.version?.value);
@@ -3731,7 +4278,9 @@ const replayWalk = (
         .slice(position + 1)
         .some(
           (item) =>
-            (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
+            (item._tag === "CreateExtension" ||
+              item._tag === "DeclareExternalExtension" ||
+              (item._tag === "CreateLanguage" && item.handler === undefined)) &&
             (item.name === name ||
               (item._tag === "CreateExtension" &&
                 item.cascade === true &&
@@ -3756,12 +4305,14 @@ const replayWalk = (
     const createExtension = (statement: CreateExtension) => {
       const extension = declaredExtension(statement);
       const existing = extensions.find((item) => item.name === extension.name);
-      // `plpgsql` is installed in `pg_catalog` only, which no document declares (checked natively).
-      if (extension.name === defaultExtension.name) {
+      // An extension with a fixed schema is installed there only, `pg_catalog` for `plpgsql` and the
+      // procedural languages, which no document declares (ADR 0073 Decision 15.3, checked natively).
+      const fixed = fixedExtensionSchema(extension.name);
+      if (fixed !== undefined) {
         if (existing === undefined && extension.schema !== undefined) {
           refused(extensionIdentity(extension), `CREATE EXTENSION ${extension.name}`, {
             code: "IncompatibleChange",
-            reason: `extension "${extension.name}" must be installed in schema "${defaultExtensionSchema}"`,
+            reason: `extension "${extension.name}" must be installed in schema "${fixed}"`,
           });
           return;
         }
@@ -3787,7 +4338,12 @@ const replayWalk = (
           for (const required of requiredExtensions(extension.name)) {
             if (![...extensions, ...externalExtensions].some((item) => item.name === required)) {
               consult?.(`extension:${required}`);
-              extensions.push({ name: required, schema: extensionSchema(extension) });
+              extensions.push({
+                name: required,
+                ...(fixedExtensionSchema(required) === undefined
+                  ? { schema: extensionSchema(extension) }
+                  : {}),
+              });
             }
           }
         }
@@ -4089,8 +4645,10 @@ const replayWalk = (
     ): TableHooks => ({
       calls: (position, place, node, column, over) =>
         calls(identity, position, place, node, column, over),
+      classes: classScope,
       collation: collateProblem,
       excludeProblems: excludeProblemsOf,
+      indexLike,
       resolveDefault: (model, column) => resolveDefault(identity, model, column),
       scan: (place, node, column) => scan(identity, place, node, column),
       temporalKeyProblems: temporalKeyProblemsOf,
@@ -4191,6 +4749,10 @@ const replayWalk = (
       if ("refusal" in wanted) {
         return refuse(wanted.refusal.reason, wanted.refusal.code);
       }
+      const methodProblem = tableMethodRefusal(wanted.properties.using);
+      if (methodProblem !== undefined) {
+        return refuse(methodProblem.message, methodProblem.code);
+      }
       const properties = tableOptionsOf(wanted.properties);
       if ("refusal" in properties) {
         return refuse(properties.refusal);
@@ -4198,15 +4760,19 @@ const replayWalk = (
       if (partitionBy === undefined) {
         return properties.options;
       }
-      const key = partitionKeyModel(partitionBy, table, (expression) =>
-        calls(
-          identity,
-          "partition key",
-          `the partition key of table ${label}`,
-          expression,
-          undefined,
-          () => table,
-        ),
+      const key = partitionKeyModel(
+        partitionBy,
+        table,
+        (expression) =>
+          calls(
+            identity,
+            "partition key",
+            `the partition key of table ${label}`,
+            expression,
+            undefined,
+            () => table,
+          ),
+        classScope(),
       );
       if ("problem" in key) {
         return refuse(key.problem.reason, key.problem.code, key.problem.column);
@@ -4321,11 +4887,37 @@ const replayWalk = (
       table.options?.[partitionOfOption] === undefined
         ? {}
         : { [partitionOfOption]: table.options[partitionOfOption] };
-    const createTable = (written: CreateTable) => {
+    const createTable = (written: CreateTable, foreign?: CreateForeignTable) => {
       const identity = relationIdentity(written.schema, written.name);
+      const head = foreign === undefined ? "CREATE TABLE" : "CREATE FOREIGN TABLE";
       const typed = typedTable(written, identity, `${identity.schema}.${identity.name}`);
       if (typed === undefined) {
         return;
+      }
+      // PostgreSQL skips `IF NOT EXISTS` over an existing relation before it reads the elements.
+      if (foreign !== undefined && !(written.ifNotExists && relations.has(tableKey(identity)))) {
+        const reason = foreignElementRefusal(written.elements);
+        if (reason !== undefined) {
+          refused(identity, `${head} ${identity.schema}.${identity.name}`, {
+            code: "IncompatibleChange",
+            reason,
+          });
+          return;
+        }
+        for (const element of written.elements) {
+          if (element._tag === "ColumnDefinition" && element.options !== undefined) {
+            const applied = applyOptions([], element.options);
+            if ("problem" in applied) {
+              report(
+                identity,
+                applied.problem.code,
+                `${head} ${identity.schema}.${identity.name}: ${applied.problem.message}`,
+                element.name,
+              );
+              return;
+            }
+          }
+        }
       }
       const { statement } = typed;
       const { partitionOf } = statement;
@@ -4334,7 +4926,7 @@ const replayWalk = (
           ? undefined
           : partitionParent(
               identity,
-              `CREATE TABLE ${identity.schema}.${identity.name}`,
+              `${head} ${identity.schema}.${identity.name}`,
               partitionOf.parent,
               false,
             );
@@ -4348,7 +4940,7 @@ const replayWalk = (
         tableHooks(identity, {
           ...parentColumns(parent),
           like: (element) =>
-            likeCopy(element, identity, `CREATE TABLE ${identity.schema}.${identity.name}`),
+            likeCopy(element, identity, `${head} ${identity.schema}.${identity.name}`),
           taken: (name) => relationNameTaken(identity.schema, name),
         }),
       );
@@ -4370,7 +4962,7 @@ const replayWalk = (
         report(
           identity,
           "InvalidTemporaryTable",
-          `CREATE TABLE ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
+          `${head} ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
         );
         return;
       }
@@ -4379,7 +4971,7 @@ const replayWalk = (
         // IF NOT EXISTS leaves an existing table alone: its bound is not checked against itself.
         const placed = partitionedFrom(
           identity,
-          `CREATE TABLE ${identity.schema}.${identity.name}`,
+          `${head} ${identity.schema}.${identity.name}`,
           partitionOf,
           table,
           parent,
@@ -4390,19 +4982,48 @@ const replayWalk = (
         }
         table = placed;
       }
+      // The indexes a `LIKE` copies are not built on a foreign table, which PostgreSQL leaves out.
+      const copiedIndexes =
+        foreign === undefined
+          ? modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index))
+          : [];
       const options = newTableOptions(
         statement,
         identity,
         `${identity.schema}.${identity.name}`,
         table,
-        modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index)),
+        copiedIndexes,
       );
       if (options === undefined) {
         return;
       }
-      table = { ...table, options: { ...options, ...partitionOfEntry(table), ...typed.option } };
+      let foreignEntries: Readonly<Record<string, SchemaValue>> = {};
+      if (foreign !== undefined) {
+        foreignEntries = foreignTableOptions(foreign.server, foreign.options ?? []);
+        if (!taken(tableKey(identity))) {
+          const verb = `${head} ${identity.schema}.${identity.name}`;
+          if (!serverKnown(foreign.server)) {
+            report(
+              identity,
+              "UndeclaredServer",
+              `${verb}: server "${foreign.server}" does not exist`,
+            );
+            return;
+          }
+          if (isExternalForeignData(externalForeignData, "server", foreign.server)) {
+            uses.foreignData("server", foreign.server);
+          }
+          if (optionsAfter([], foreign.options ?? [], identity, verb) === undefined) {
+            return;
+          }
+        }
+      }
+      table = {
+        ...table,
+        options: { ...options, ...partitionOfEntry(table), ...typed.option, ...foreignEntries },
+      };
       if (statement.inherits !== undefined) {
-        const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
+        const verb = `${head} ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
         if (parents === undefined) {
           return;
@@ -4434,7 +5055,7 @@ const replayWalk = (
           report(
             identity,
             collision.code,
-            `CREATE TABLE ${identity.schema}.${identity.name}: ${collision.reason}`,
+            `${head} ${identity.schema}.${identity.name}: ${collision.reason}`,
             collision.column,
           );
         }
@@ -4450,15 +5071,22 @@ const replayWalk = (
             report(
               identity,
               "DuplicateConstraintName",
-              `CREATE TABLE ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
+              `${head} ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
             );
             return;
+          }
+          if (foreign !== undefined) {
+            const problem = foreignPartitionRefusal(structure, parentKey);
+            if (problem !== undefined) {
+              refused(identity, `${head} ${identity.schema}.${identity.name}`, problem);
+              return;
+            }
           }
           const failure = inheritIndexesAndKeys(structure, parentKey, key, () =>
             relations.set(key, table),
           );
           if (failure !== undefined) {
-            refused(identity, `CREATE TABLE ${identity.schema}.${identity.name}`, failure);
+            refused(identity, `${head} ${identity.schema}.${identity.name}`, failure);
             return;
           }
           const plan = triggerClonePlan(
@@ -4472,7 +5100,7 @@ const replayWalk = (
           }
         }
         addSerialSequences(identity, serials, statement.unlogged === true);
-        const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+        const copied = copiedIndexes;
         if (copied.length > 0) {
           tableIndexes.set(key, copied);
           for (const index of copied) {
@@ -4485,7 +5113,7 @@ const replayWalk = (
         copyComments(identity, modelled.likes);
         // INCLUDING STATISTICS copies each source's statistics objects, after the table (ADR 0061 14.3).
         for (const { copy } of modelled.likes) {
-          if (copy.flags.statistics) {
+          if (copy.flags.statistics && foreign === undefined) {
             const copies = likeStatistics(
               [...statistics.values()].filter((item) => tableKey(item.target) === copy.key),
               identity,
@@ -4506,10 +5134,25 @@ const replayWalk = (
           identity,
           statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
           statement.ifNotExists
-            ? `CREATE TABLE IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
+            ? `${head} IF NOT EXISTS ${identity.schema}.${identity.name} differs from the existing relation and would be skipped`
             : `Relation ${identity.schema}.${identity.name} is declared twice in its schema`,
         );
       }
+    };
+    /** `CREATE FOREIGN TABLE`: the table paths with a server and its options (ADR 0073 Decision 9.1). */
+    const createForeignTable = (written: CreateForeignTable) => {
+      createTable(
+        {
+          _tag: "CreateTable",
+          elements: written.elements,
+          ifNotExists: written.ifNotExists,
+          ...(written.inherits === undefined ? {} : { inherits: written.inherits }),
+          name: written.name,
+          ...(written.partitionOf === undefined ? {} : { partitionOf: written.partitionOf }),
+          ...(written.schema === undefined ? {} : { schema: written.schema }),
+        },
+        written,
+      );
     };
     /** The typed output columns of a view, or `undefined` when its query is not understood. */
     const viewOutput = (view: DatabaseView): readonly ViewColumn[] | undefined =>
@@ -4581,6 +5224,15 @@ const replayWalk = (
         );
         return;
       }
+      if (isForeignTable(relations.get(owner))) {
+        // `DefineIndex`: no index on a foreign table, whatever the index (PostgreSQL 18.7).
+        report(
+          identity,
+          "WrongObjectKind",
+          `CREATE INDEX ${identity.schema}.${identity.name}: cannot create index on relation ${JSON.stringify(target.name)}. This operation is not supported for foreign tables.`,
+        );
+        return;
+      }
       if (written.concurrently === true && isPartitioned(relations.get(owner))) {
         // PostgreSQL refuses it also with ONLY (checked natively).
         report(
@@ -4607,7 +5259,17 @@ const replayWalk = (
       if (undeclared.length) {
         return;
       }
-      const refusedParameters = indexParameterRefusal(statement);
+      const methodProblem = indexMethodProblems(statement.method)[0];
+      if (methodProblem !== undefined) {
+        report(
+          identity,
+          methodProblem.code,
+          `CREATE INDEX ${identity.schema}.${identity.name}: ${methodProblem.message}`,
+        );
+        return;
+      }
+      const like = indexLike(statement.method) as Parameters<typeof methodViolations>[2];
+      const refusedParameters = indexParameterRefusal(statement, like);
       if (refusedParameters !== undefined) {
         report(
           identity,
@@ -4665,17 +5327,34 @@ const replayWalk = (
           );
         }
       }
-      for (const violation of methodViolations(statement, columnTypes)) {
+      for (const problem of declaredMethodClassProblems(
+        statement,
+        columnTypes,
+        accessMethodScope(),
+      )) {
+        report(
+          identity,
+          "UndeclaredOperatorClass",
+          `Index ${identity.schema}.${identity.name}: ${problem.message}`,
+          problem.column,
+        );
+      }
+      for (const violation of methodViolations(statement, columnTypes, like, classScope())) {
         report(
           identity,
           "UnsupportedIndexMethodOption",
           `Index ${identity.schema}.${identity.name}: ${violation}`,
         );
       }
-      for (const problem of indexExtensionProblems(statement, extensionScope, columnTypes)) {
+      for (const problem of indexExtensionProblems(
+        statement,
+        extensionScope,
+        columnTypes,
+        classScope(),
+      )) {
         report(identity, problem.code, problem.message, problem.column);
       }
-      const index = indexModel(resolved, columnTypes);
+      const index = indexModel(resolved, columnTypes, like, classScope());
       // A term on a column the typing helper leaves untyped cannot be checked (ADR 0061 Decision 3.6).
       const untypedRead = viewOwner?.output?.find(
         (column) => column.type === "untyped" && indexUsesColumn(index, column.name),
@@ -4835,6 +5514,12 @@ const replayWalk = (
         return;
       }
       // A materialized view keeps the table properties of its `USING`, `WITH` and `TABLESPACE`.
+      const viewMethodProblem =
+        statement.materialized === true ? tableMethodRefusal(statement.using) : undefined;
+      if (viewMethodProblem !== undefined) {
+        report(plainIdentity, viewMethodProblem.code, `${verb}: ${viewMethodProblem.message}`);
+        return;
+      }
       const materializedProperties =
         statement.materialized === true ? materializedOptionsOf(statement) : { options: {} };
       if ("refusal" in materializedProperties) {
@@ -5029,9 +5714,11 @@ const replayWalk = (
       }
       return table;
     };
-    const dropTable = (statement: DropTable) => {
+    const dropTable = (statement: DropForeignTable | DropTable) => {
+      const foreignDrop = statement._tag === "DropForeignTable";
+      const noun = foreignDrop ? "FOREIGN TABLE" : "TABLE";
       const named = statement.tables.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP TABLE ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const verb = `DROP ${noun} ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
       // IF EXISTS skips the names that nothing has; another kind of relation, or an external
       // table, still refuses.
       const targets =
@@ -5053,15 +5740,30 @@ const replayWalk = (
           const other = relationKindOf(structure, key);
           refused(
             target,
-            `DROP TABLE ${label}`,
+            `DROP ${noun} ${label}`,
             other === undefined
               ? {
                   code: "UndeclaredTable",
                   missing: key,
-                  reason: `table ${label} is not declared by an earlier statement`,
+                  reason: `${foreignDrop ? "foreign table" : "table"} ${label} is not declared by an earlier statement`,
                 }
-              : { code: "WrongObjectKind", reason: `${label} is ${other}, not a table` },
+              : {
+                  code: "WrongObjectKind",
+                  reason: foreignDrop
+                    ? `"${target.name}" is not a foreign table. Use DROP ${other === "a view" ? "VIEW" : other === "an index" ? "INDEX" : "SEQUENCE"} to remove ${other}.`
+                    : `${label} is ${other}, not a table`,
+                },
           );
+          return;
+        }
+        // PostgreSQL's `DropErrorMsgWrongType`: a foreign table is dropped as one only.
+        if (isForeignTable(relations.get(key)) !== foreignDrop) {
+          refused(target, `DROP ${noun} ${label}`, {
+            code: "WrongObjectKind",
+            reason: foreignDrop
+              ? `"${target.name}" is not a foreign table. Use DROP TABLE to remove a table.`
+              : `"${target.name}" is not a table. Use DROP FOREIGN TABLE to remove a foreign table.`,
+          });
           return;
         }
       }
@@ -5385,6 +6087,12 @@ const replayWalk = (
           case "SetTablespace":
           case "SetParameters":
           case "ResetParameters": {
+            const setMethod =
+              action._tag === "SetAccessMethod" ? tableMethodRefusal(action.method) : undefined;
+            if (setMethod !== undefined) {
+              refused(identity, verb, { code: setMethod.code, reason: setMethod.message });
+              return;
+            }
             const altered = alteredTableOptions(current.options ?? {}, action);
             if ("refusal" in altered) {
               refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
@@ -5794,6 +6502,8 @@ const replayWalk = (
               | "AddColumn"
               | "AddConstraint"
               | "AddConstraintUsingIndex"
+              | "AlterColumnOptions"
+              | "SetOptions"
               | "SetTriggerState";
           }
       >,
@@ -5899,6 +6609,105 @@ const replayWalk = (
      * persistence change that breaks the rule that permanent tables reference only permanent
      * ones. Returns whether it refused.
      */
+    /**
+     * What PostgreSQL refuses before it runs a statement, for a foreign table or on one (ADR 0073
+     * Decision 9.2): `ALTER FOREIGN TABLE` on another relation, the actions it does not run on a
+     * foreign table, and `OPTIONS` on a table that is not foreign. The first action in written order.
+     */
+    const refusedAsForeign = (statement: AlterTable): boolean => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      const head = `ALTER ${statement.foreign === true ? "FOREIGN " : ""}TABLE ${target.schema}.${target.name}`;
+      if (statement.foreign === true && !isForeignTable(table) && relationKindOf(structure, key)) {
+        report(target, "WrongObjectKind", `${head}: "${target.name}" is not a foreign table`);
+        return true;
+      }
+      if (table === undefined) {
+        return false;
+      }
+      const foreign = isForeignTable(table);
+      for (const action of statement.actions) {
+        const refusal = foreign
+          ? foreignActionRefusal(action, target.name)
+          : action._tag === "SetOptions" || action._tag === "AlterColumnOptions"
+            ? {
+                code: "WrongObjectKind" as const,
+                reason: optionsOnTableRefusal(action, target.name, isPartitioned(table)),
+              }
+            : undefined;
+        if (refusal !== undefined) {
+          refused(target, `${head} ${actionText(action)}`, refusal);
+          return true;
+        }
+      }
+      return false;
+    };
+    /** `OPTIONS` of a foreign table or of one of its columns: `ADD`, `SET` and `DROP` in order. */
+    const alterOptions = (
+      statement: AlterTable,
+      action: AlterTableColumnFdwOptions | AlterTableSetOptions,
+      verb: string,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const current = action._tag === "SetOptions" ? tableOptionList(table) : [];
+      const column =
+        action._tag === "AlterColumnOptions"
+          ? table.columns.find((item) => item.name === action.column)
+          : undefined;
+      if (action._tag === "AlterColumnOptions" && column === undefined) {
+        refused(target, verb, {
+          code: "UndeclaredColumn",
+          column: action.column,
+          missing: missingColumn(key, action.column),
+          reason: `table ${target.schema}.${target.name} does not declare column ${action.column}`,
+        });
+        return;
+      }
+      const applied = applyOptions(
+        action._tag === "SetOptions" ? current : (columnOptionList(column!.constraints) ?? []),
+        action.options,
+      );
+      if ("problem" in applied) {
+        refused(target, verb, {
+          code: applied.problem.code,
+          ...(action._tag === "AlterColumnOptions" ? { column: action.column } : {}),
+          reason: applied.problem.message,
+        });
+        return;
+      }
+      if (action._tag === "SetOptions") {
+        const { [foreignOptionsOption]: _previous, ...rest } = table.options ?? {};
+        relations.set(key, {
+          ...table,
+          options:
+            applied.options.length === 0
+              ? rest
+              : { ...rest, [foreignOptionsOption]: applied.options },
+        });
+        return;
+      }
+      const entries = fdwOptionsEntries(applied.options.length === 0 ? undefined : applied.options);
+      relations.set(key, {
+        ...table,
+        columns: table.columns.map((item) =>
+          item.name === action.column
+            ? {
+                ...item,
+                constraints: [
+                  ...item.constraints.filter((constraint) => constraint.kind !== fdwOptionsKind),
+                  ...entries,
+                ],
+              }
+            : item,
+        ),
+      });
+    };
     const refusedBeforeApplying = (statement: AlterTable): boolean => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -5935,6 +6744,19 @@ const replayWalk = (
           const unlogged = action.persistence === "UNLOGGED";
           if (unlogged === (table.options?.[unloggedOption] === true)) {
             continue;
+          }
+          // A table a publication names itself is replicated: it must stay logged (`ATPrepChangePersistence`).
+          if (
+            unlogged &&
+            [...publications.values()].some((item) =>
+              publicationState(item.definition)?.members.some(
+                (member) => tableKey(member.identity) === key,
+              ),
+            )
+          ) {
+            return refuse(
+              `cannot change table "${target.name}" to unlogged because it is part of a publication. Unlogged relations cannot be replicated.`,
+            );
           }
           // Self-references are ignored, as PostgreSQL does.
           const others = [...relations.values()].filter((item) => tableKey(item.identity) !== key);
@@ -6012,6 +6834,12 @@ const replayWalk = (
         if (refusal !== undefined) {
           refused(target, verb, refusal);
         }
+        return;
+      }
+      const setMethod =
+        action._tag === "SetAccessMethod" ? tableMethodRefusal(action.method) : undefined;
+      if (setMethod !== undefined) {
+        refused(target, verb, { code: setMethod.code, reason: setMethod.message });
         return;
       }
       const next = alteredTableOptions(table.options, action);
@@ -6349,6 +7177,15 @@ const replayWalk = (
         if ("problem" in placed) {
           refused(target, verb, placed.problem);
         } else {
+          const foreignPartition = isForeignTable(partition);
+          // A foreign partition cannot take the unique indexes of its parent (checked before the triggers).
+          const indexProblem = foreignPartition
+            ? foreignAttachIndexRefusal(structure, key, partition.name)
+            : undefined;
+          if (indexProblem !== undefined) {
+            refused(target, verb, indexProblem);
+            return;
+          }
           // The row triggers of the parent are cloned: a trigger of the same name refuses.
           const plan = triggerClonePlan(
             structure,
@@ -6358,6 +7195,11 @@ const replayWalk = (
           );
           if ("refusal" in plan) {
             refused(target, verb, plan.refusal);
+            return;
+          }
+          const keyProblem = foreignPartition ? foreignAttachKeyRefusal(structure, key) : undefined;
+          if (keyProblem !== undefined) {
+            refused(target, verb, keyProblem);
             return;
           }
           const failure = inheritIndexesAndKeys(structure, key, partitionKey, () =>
@@ -6950,9 +7792,13 @@ const replayWalk = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
-      const verb = `ALTER TABLE ${label} ${actionText(action)}`;
+      const verb = `ALTER ${statement.foreign === true ? "FOREIGN " : ""}TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (action._tag === "SetOptions" || action._tag === "AlterColumnOptions") {
+        alterOptions(statement, action, verb);
         return;
       }
       if (action._tag === "Inherit" || action._tag === "NoInherit") {
@@ -7093,7 +7939,12 @@ const replayWalk = (
           | undefined;
       const model =
         action._tag === "AddConstraint"
-          ? tableConstraintModel(written!, addedTypes)
+          ? tableConstraintModel(
+              written!,
+              addedTypes,
+              written?._tag === "Exclude" ? indexLike(written.method) : undefined,
+              classScope(),
+            )
           : columnConstraintModel({
               _tag: "Default",
               expression: calls(
@@ -7173,7 +8024,14 @@ const replayWalk = (
         return;
       }
       const refusedIndex =
-        action._tag === "AddConstraint" ? constraintIndexRefusal(action.constraint) : undefined;
+        action._tag === "AddConstraint"
+          ? constraintIndexRefusal(
+              action.constraint,
+              action.constraint._tag === "Exclude"
+                ? indexLike(action.constraint.method)
+                : undefined,
+            )
+          : undefined;
       if (refusedIndex !== undefined) {
         report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
         return;
@@ -7229,7 +8087,7 @@ const replayWalk = (
       ) {
         return;
       }
-      if (refusedBeforeApplying(statement)) {
+      if (refusedAsForeign(statement) || refusedBeforeApplying(statement)) {
         return;
       }
       const start = diagnostics.length;
@@ -7421,6 +8279,8 @@ const replayWalk = (
     };
     // Event triggers, by name (ADR 0061 Decision 10.3). They fire nothing in replay (Decision 10.4).
     const eventTriggers = new Map<string, DatabaseEventTrigger>(from?.eventTriggers);
+    const publications = new Map<string, DatabasePublication>(from?.publications);
+    const subscriptions = new Map<string, DatabaseSubscription>(from?.subscriptions);
     const createEventTrigger = (statement: CreateEventTrigger) => {
       const made = eventTriggerModel(statement, callScope, eventTriggers.has(statement.name));
       if ("refusal" in made) {
@@ -7466,6 +8326,11 @@ const replayWalk = (
           }
           eventTriggers.delete(statement.name);
           eventTriggers.set(statement.to, { ...found, name: statement.to });
+          moveSlot(
+            comments,
+            slotOf("eventTrigger", statement.name),
+            slotOf("eventTrigger", statement.to),
+          );
           return;
       }
     };
@@ -7478,6 +8343,2049 @@ const replayWalk = (
         "UndeclaredEventTrigger",
         `DROP EVENT TRIGGER ${statement.name}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
       );
+    };
+    // Languages (ADR 0073 Decisions 6.1 and 6.2). `CREATE LANGUAGE` without a handler is `CREATE EXTENSION`.
+    const languageShapes = {
+      handler: { arguments: [], result: "language_handler" },
+      inline: { arguments: ["internal"] },
+      validator: { arguments: ["oid"] },
+    } as const;
+    const createLanguage = (statement: CreateLanguage) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE LANGUAGE ${statement.name}`;
+      if (statement.handler === undefined) {
+        createExtension({
+          _tag: "CreateExtension",
+          ifNotExists: statement.orReplace === true,
+          name: statement.name,
+        });
+        return;
+      }
+      // PostgreSQL looks the functions up in this order, before it looks at the name.
+      const found: {
+        -readonly [K in "handler" | "inline" | "validator"]?: LanguageFunctionReference;
+      } = {};
+      for (const role of ["handler", "inline", "validator"] as const) {
+        const written = statement[role];
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveLanguageFunction(
+          written,
+          languageShapes[role],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (resolved.problem !== undefined) {
+          report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+          return;
+        }
+        found[role] = resolved.function!;
+      }
+      const existing = languageSource(statement.name, languageScope());
+      const replaced = existing?.kind === "declared" ? existing.language : undefined;
+      if (existing !== undefined && !(statement.orReplace === true && replaced !== undefined)) {
+        report(
+          identity,
+          "DuplicateLanguage",
+          `${verb}: language "${statement.name}" already exists`,
+        );
+        return;
+      }
+      languages.set(
+        statement.name,
+        languageModel(statement, { ...found, handler: found.handler! }, replaced),
+      );
+    };
+    // Access methods (ADR 0073 Decision 6.3): `h(internal)` returns the handler type of the kind.
+    const accessMethodShapes = {
+      index: { arguments: ["internal"], result: "index_am_handler" },
+      table: { arguments: ["internal"], result: "table_am_handler" },
+    } as const;
+    const createAccessMethod = (statement: CreateAccessMethod) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE ACCESS METHOD ${statement.name}`;
+      // PostgreSQL looks the name up before the handler.
+      if (accessMethodSource(statement.name, accessMethodScope()) !== undefined) {
+        report(
+          identity,
+          "DuplicateAccessMethod",
+          `${verb}: access method "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const resolved = resolveLanguageFunction(
+        statement.handler,
+        accessMethodShapes[statement.kind],
+        callScope,
+        isDeclaredExtension(defaultExtension.name),
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      accessMethods.set(
+        statement.name,
+        accessMethodModel(statement.name, statement.kind, resolved.function!),
+      );
+    };
+    const dropAccessMethod = (statement: DropAccessMethod) => {
+      const identity = { name: statement.name };
+      const verb = `DROP ACCESS METHOD ${statement.name}`;
+      const source = accessMethodSource(statement.name, accessMethodScope());
+      if (source === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredAccessMethod",
+            `${verb}: access method "${statement.name}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (source.kind !== "declared") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop access method ${statement.name} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      const refusal = dropAccessMethodDependents(
+        structure,
+        source.method,
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
+      }
+      accessMethods.delete(statement.name);
+    };
+    // Conversions (ADR 0073 Decisions 5.4 to 5.6), in the order of PostgreSQL's `CreateConversionCommand`
+    // and `ConversionCreate`. The conversion function is not called, as PostgreSQL calls it at creation.
+    const createConversion = (statement: CreateConversion) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE ${statement.default === true ? "DEFAULT " : ""}CONVERSION ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in conversion ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Conversion ${label}`),
+        );
+        return;
+      }
+      const source = conversionEncoding(statement.source, "source");
+      if ("problem" in source) {
+        report(identity, "IncompatibleChange", `${verb}: ${source.problem}`);
+        return;
+      }
+      const destination = conversionEncoding(statement.destination, "destination");
+      if ("problem" in destination) {
+        report(identity, "IncompatibleChange", `${verb}: ${destination.problem}`);
+        return;
+      }
+      // PostgreSQL refuses it before it looks at the function.
+      if (source.name === "SQL_ASCII" || destination.name === "SQL_ASCII") {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: encoding conversion to or from "SQL_ASCII" is not supported`,
+        );
+        return;
+      }
+      const resolved = resolveLanguageFunction(
+        statement.function,
+        conversionFunctionShape,
+        callScope,
+        isDeclaredExtension(defaultExtension.name),
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      const key = tableKey(identity);
+      if (conversions.has(key)) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: conversion ${JSON.stringify(identity.name)} already exists`,
+        );
+        return;
+      }
+      // Only CREATE checks the default (Decision 5.6): SET SCHEMA and RENAME TO may leave two.
+      if (
+        statement.default === true &&
+        hasDefaultConversion(identity.schema!, source.name, destination.name, conversions)
+      ) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: default conversion for ${source.name} to ${destination.name} already exists`,
+        );
+        return;
+      }
+      conversions.set(
+        key,
+        conversionModel(identity, {
+          default: statement.default === true,
+          destination: destination.name,
+          function: resolved.function!,
+          source: source.name,
+        }),
+      );
+    };
+    /** The conversion a statement names, after reporting why it names none. */
+    const namedConversion = (
+      statement: AlterConversion | DropConversion,
+      verb: string,
+      quiet: boolean,
+    ): DatabaseConversion | "builtin" | undefined => {
+      const identity = statementIdentity(statement);
+      if (
+        statement.schema !== undefined &&
+        statement.schema !== "pg_catalog" &&
+        !namespaces.has(statement.schema)
+      ) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(statement.schema)} does not exist, or no earlier statement declares it`,
+          );
+        }
+        return undefined;
+      }
+      const found = conversionSource(statement, conversions);
+      if (found === undefined) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredConversion",
+            `${verb}: conversion ${JSON.stringify(statement.name)} does not exist`,
+          );
+        }
+        return undefined;
+      }
+      return found.kind === "builtin" ? "builtin" : found.conversion;
+    };
+    const alterConversion = (statement: AlterConversion) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb =
+        statement._tag === "AlterConversionRename"
+          ? `ALTER CONVERSION ${label} RENAME TO ${statement.target}`
+          : statement._tag === "AlterConversionSetSchema"
+            ? `ALTER CONVERSION ${label} SET SCHEMA ${statement.target}`
+            : `ALTER CONVERSION ${label} OWNER TO`;
+      const found = namedConversion(statement, verb, false);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        // A built-in conversion is no object of a schema file (Decision 5.5).
+        report(
+          identity,
+          "UndeclaredConversion",
+          `${verb}: conversion ${JSON.stringify(statement.name)} is built in, which no schema file declares`,
+        );
+        return;
+      }
+      const key = tableKey(found.identity);
+      if (statement._tag === "AlterConversionOwner") {
+        conversions.set(
+          key,
+          withConversionOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      const renamed = statement._tag === "AlterConversionRename";
+      const moved = relationIdentity(
+        renamed ? found.identity.schema : statement.target,
+        renamed ? statement.target : found.identity.name,
+      );
+      if (!renamed && !namespaces.has(moved.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema ${JSON.stringify(moved.schema)} does not exist, or no earlier statement declares it`,
+        );
+        return;
+      }
+      // A move into its own schema changes nothing; a rename to its own name is a duplicate.
+      if (!renamed && tableKey(moved) === key) {
+        return;
+      }
+      // Only the name is checked, not the default of the encodings (Decision 5.6).
+      if (conversions.has(tableKey(moved))) {
+        report(
+          identity,
+          "DuplicateConversion",
+          `${verb}: conversion ${JSON.stringify(moved.name)} already exists in schema ${JSON.stringify(moved.schema)}`,
+        );
+        return;
+      }
+      conversions.delete(key);
+      conversions.set(tableKey(moved), movedConversion(found, moved));
+    };
+    const dropConversion = (statement: DropConversion) => {
+      const identity = statementIdentity(statement);
+      const verb = `DROP CONVERSION ${identity.schema}.${identity.name}`;
+      const found = namedConversion(statement, verb, statement.ifExists === true);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop conversion ${statement.name} because it is required by the database system`,
+        );
+        return;
+      }
+      conversions.delete(tableKey(found.identity));
+    };
+    // Operators (ADR 0073 Decisions 3.1 and 3.2), in the order of PostgreSQL's `DefineOperator`,
+    // `OperatorCreate` and `AlterOperator`. The functions are not called.
+    const operatorContext = {
+      extensions: extensionScope,
+      hasNamespace: (schema: string) => namespaces.has(schema),
+    };
+    const operandValue = (operand: OperandType | undefined): SchemaValue | undefined =>
+      operand === undefined ? undefined : (typeValue(operand.type as never, []) as SchemaValue);
+    const operandTypes = (operator: Pick<DatabaseOperator, "left" | "right">) =>
+      operatorOperands(operator);
+    /** Resolves an estimator `written`, as `ValidateRestrictionEstimator` and `ValidateJoinEstimator` do. */
+    const estimator = (
+      written: { readonly name: string; readonly schema?: string },
+      role: "join" | "restriction",
+    ): { readonly function: OperatorReference } | OperatorProblem => {
+      const resolved = resolveOperatorFunction(
+        written,
+        role === "join" ? joinTypes : restrictTypes,
+        callScope,
+      );
+      if (resolved.problem !== undefined) {
+        return resolved.problem;
+      }
+      return returnsCatalogType(resolved.result, "float8")
+        ? { function: resolved.function! }
+        : {
+            code: "IncompatibleChange",
+            message: `${role} estimator function ${operatorText(written)} must return type float8`,
+          };
+    };
+    const createOperator = (statement: CreateOperator) => {
+      const identity = statementIdentity(statement);
+      const verb = `CREATE OPERATOR ${operatorText(statement)}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Operator ${statement.name}`),
+        );
+        return;
+      }
+      const invalid = (message: string) =>
+        report(identity, "IncompatibleChange", `${verb}: ${message}`);
+      if (statement.function === undefined) {
+        invalid("operator function must be specified");
+        return;
+      }
+      const left = operandValue(statement.left);
+      const right = operandValue(statement.right);
+      if (right === undefined) {
+        invalid(
+          left === undefined
+            ? "operator argument types must be specified"
+            : "operator right argument type must be specified. Postfix operators are not supported.",
+        );
+        return;
+      }
+      const operands = operandTypes({ ...(left === undefined ? {} : { left }), right });
+      const resolved = resolveOperatorFunction(
+        statement.function,
+        operands.left === undefined ? [operands.right] : [operands.left, operands.right],
+        callScope,
+      );
+      if (resolved.problem !== undefined) {
+        report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+        return;
+      }
+      const definition: Record<string, SchemaValue> = { [operatorFunctionKey]: resolved.function! };
+      for (const [written, role, key] of [
+        [statement.restrict, "restriction", restrictKey],
+        [statement.join, "join", joinKey],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        const found = estimator(written, role);
+        if ("code" in found) {
+          report(identity, found.code, `${verb}: ${found.message}`);
+          return;
+        }
+        definition[key] = found.function;
+      }
+      if (statement.hashes === true) {
+        definition[hashesKey] = true;
+      }
+      if (statement.merges === true) {
+        definition[mergesKey] = true;
+      }
+      const model = operatorModel(identity, left, right, definition);
+      const problem = operatorParamsProblem(model, resolved.result, {
+        commutator: statement.commutator !== undefined,
+        negator: statement.negator !== undefined,
+      });
+      if (problem !== undefined) {
+        report(identity, problem.code, `${verb}: ${problem.message}`);
+        return;
+      }
+      const key = operatorKey(model);
+      const existing = operators.get(key);
+      if (existing !== undefined && !isShellOperator(existing)) {
+        report(identity, "DuplicateOperator", `${verb}: operator ${statement.name} already exists`);
+        return;
+      }
+      // A shell keeps the links that other operators gave it (`OperatorCreate` fills it in); a link
+      // written to another operator is refused, as the engine does.
+      for (const [which, link, linkKey] of [
+        ["commutator", statement.commutator, commutatorKey],
+        ["negator", statement.negator, negatorKey],
+      ] as const) {
+        const kept = existing === undefined ? undefined : operatorReference(existing, linkKey);
+        if (
+          kept !== undefined &&
+          link !== undefined &&
+          (kept.name !== link.name || kept.schema !== (link.schema ?? defaultNamespace))
+        ) {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: ${which} operator ${kept.name} is already the ${which} of operator ${statement.name}`,
+          );
+          return;
+        }
+      }
+      const retained =
+        existing === undefined
+          ? model
+          : [commutatorKey, negatorKey].reduce((made, linkKey) => {
+              const kept = operatorReference(existing, linkKey);
+              return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
+            }, model);
+      let next: ReadonlyMap<string, DatabaseOperator> = new Map(operators).set(key, retained);
+      for (const [which, link] of [
+        ["commutator", statement.commutator],
+        ["negator", statement.negator],
+      ] as const) {
+        if (link === undefined) {
+          continue;
+        }
+        const linked = linkOperator(next, key, which, link, operatorContext);
+        if ("problem" in linked) {
+          report(identity, linked.problem.code, `${verb}: ${linked.problem.message}`);
+          return;
+        }
+        next = linked.operators;
+      }
+      next.forEach((value, at) => operators.set(at, value));
+    };
+    /** The operator a statement names, or "builtin" for one a schema file cannot change, after reporting why it names none. */
+    const namedOperator = (
+      written: OperatorSignature,
+      verb: string,
+      quiet: boolean,
+    ): DatabaseOperator | "builtin" | undefined => {
+      const identity = relationIdentity(written.schema, written.name);
+      const operands = operandTypes({
+        ...(written.left === undefined ? {} : { left: operandValue(written.left)! }),
+        right: operandValue(written.right)!,
+      });
+      // A schema that does not exist holds no operator: PostgreSQL says so, not 3F000.
+      const found =
+        written.schema !== undefined &&
+        written.schema !== "pg_catalog" &&
+        !namespaces.has(written.schema)
+          ? undefined
+          : operatorSource(written, operands, operators, extensionScope);
+      if (found === undefined) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredOperator",
+            `${verb}: operator does not exist: ${operatorSignature(operatorText(written), operands)}`,
+          );
+        }
+        return undefined;
+      }
+      return found.kind === "declared" ? found.operator : "builtin";
+    };
+    const alterOperator = (statement: AlterOperator) => {
+      const identity = statementIdentity(statement);
+      const verb = `ALTER OPERATOR ${operatorText(statement)}`;
+      const found = namedOperator(statement, verb, false);
+      if (found === undefined) {
+        return;
+      }
+      if (found === "builtin") {
+        // A built-in or extension operator is no object of a schema file.
+        report(
+          identity,
+          "UndeclaredOperator",
+          `${verb}: operator ${statement.name} is built in or provided by an extension, which no schema file declares`,
+        );
+        return;
+      }
+      const key = operatorKey(found);
+      if (statement._tag === "AlterOperatorOwner") {
+        operators.set(
+          key,
+          withOperatorOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterOperatorSetSchema") {
+        if (!namespaces.has(statement.target)) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(statement.target)} does not exist, or no earlier statement declares it`,
+          );
+          return;
+        }
+        if (statement.target === found.identity.schema) {
+          return;
+        }
+        const moved = movedOperator(found, statement.target);
+        if (operators.has(operatorKey(moved))) {
+          report(
+            identity,
+            "DuplicateOperator",
+            `${verb}: operator ${statement.name} already exists in schema ${JSON.stringify(statement.target)}`,
+          );
+          return;
+        }
+        // The expressions that use it keep meaning it (PostgreSQL holds them by OID).
+        const followers = followOperatorUses(structure, found, statement.target);
+        if (followers.conflicts.length > 0) {
+          report(
+            identity,
+            "NotModelledYet",
+            `${verb}: ${[...new Set(followers.conflicts)].join(", ")} use an operator named ${statement.name} that may be another one, which the model does not tell: the uses cannot follow the move`,
+          );
+          return;
+        }
+        followers.commit();
+        followOperator(operatorFamilies, found, statement.target);
+        moveOperator(operators, key, statement.target);
+        return;
+      }
+      // `SET ( … )`: the attributes in PostgreSQL's order, all or none.
+      const resolvedFunction = resolveOperatorFunction(
+        operatorReference(found, operatorFunctionKey)!,
+        operatorFunctionTypes(found, operatorFunctionKey),
+        callScope,
+      );
+      let next: ReadonlyMap<string, DatabaseOperator> = operators;
+      let current = found;
+      const fail = (problem: OperatorProblem) =>
+        report(identity, problem.code, `${verb}: ${problem.message}`);
+      for (const [written, role, definitionKey] of [
+        [statement.restrict, "restriction", restrictKey],
+        [statement.join, "join", joinKey],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        if (written === null) {
+          current = withOperatorKey(current, definitionKey, undefined);
+          continue;
+        }
+        const resolved = estimator(written, role);
+        if ("code" in resolved) {
+          fail(resolved);
+          return;
+        }
+        current = withOperatorKey(current, definitionKey, resolved.function);
+      }
+      for (const [flag, definitionKey] of [
+        [statement.hashes, hashesKey],
+        [statement.merges, mergesKey],
+      ] as const) {
+        if (flag === true) {
+          current = withOperatorKey(current, definitionKey, true);
+        }
+      }
+      const problem = operatorParamsProblem(current, resolvedFunction.result, {
+        commutator: statement.commutator !== undefined,
+        negator: statement.negator !== undefined,
+      });
+      if (problem !== undefined) {
+        fail(problem);
+        return;
+      }
+      next = new Map(next).set(key, current);
+      for (const [which, link] of [
+        ["commutator", statement.commutator],
+        ["negator", statement.negator],
+      ] as const) {
+        if (link === undefined) {
+          continue;
+        }
+        const set = operatorReference(current, which === "commutator" ? commutatorKey : negatorKey);
+        const wanted = link.schema ?? defaultNamespace;
+        if (set !== undefined && (set.name !== link.name || set.schema !== wanted)) {
+          fail({
+            code: "IncompatibleChange",
+            message: `operator attribute "${which}" cannot be changed if it has already been set`,
+          });
+          return;
+        }
+        const linked = linkOperator(next, key, which, link, operatorContext, false);
+        if ("problem" in linked) {
+          fail(linked.problem);
+          return;
+        }
+        next = linked.operators;
+      }
+      next.forEach((value, at) => operators.set(at, value));
+    };
+    const dropOperator = (statement: DropOperator) => {
+      const found: DatabaseOperator[] = [];
+      for (const item of statement.operators) {
+        const verb = `DROP OPERATOR ${operatorText(item)}`;
+        const identity = relationIdentity(item.schema, item.name);
+        const named = namedOperator(item, verb, statement.ifExists === true);
+        if (named === undefined) {
+          if (statement.ifExists === true) {
+            continue;
+          }
+          return;
+        }
+        if (named === "builtin") {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop operator ${operatorDescription(item.name, operandTypes({ ...(item.left === undefined ? {} : { left: operandValue(item.left)! }), right: operandValue(item.right)! }))} because it is required by the database system`,
+          );
+          return;
+        }
+        found.push(named);
+      }
+      const refusal = dropOperators(
+        structure,
+        new Map(found.map((item) => [operatorKey(item), describedOperator(item)])),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        const [first] = statement.operators;
+        refused(
+          relationIdentity(first!.schema, first!.name),
+          `DROP OPERATOR ${operatorText(first!)}`,
+          refusal,
+        );
+      }
+    };
+    // Operator families and classes (ADR 0073 Decisions 4.1, 4.2 and 14.4), in the order of
+    // PostgreSQL's `DefineOpFamily`, `DefineOpClass`, `AlterOpFamily` and `RemoveOpClassById`.
+    const familyScope = (): FamilyScope => ({
+      calls: callScope,
+      extensions: extensionScope,
+      families: operatorFamilies,
+      hasNamespace: (schema) => namespaces.has(schema),
+      methods: accessMethodScope(),
+      operators,
+      typeOf: (operand) => typeValue(operand.type as never, []) as SchemaValue,
+    });
+    const settleFamilies = (statement: Statement, outcome: Outcome) => {
+      if ("families" in outcome) {
+        operatorFamilies.clear();
+        outcome.families.forEach((family, key) => operatorFamilies.set(key, family));
+      } else if ("problem" in outcome) {
+        report(statementIdentity(statement), outcome.problem.code, outcome.problem.message);
+      }
+    };
+    const createFamilyStatement = (statement: CreateOperatorFamily) =>
+      settleFamilies(statement, createOperatorFamily(familyScope(), statement));
+    const createClassStatement = (statement: CreateOperatorClass) =>
+      settleFamilies(statement, createOperatorClass(familyScope(), statement));
+    const alterClassStatement = (statement: AlterOperatorClass) => {
+      const outcome = alterOperatorClass(familyScope(), statement);
+      if ("families" in outcome) {
+        // The terms that name a renamed or moved class follow it.
+        const { added, removed } = classChanges(
+          operatorFamilies.values(),
+          outcome.families.values(),
+        );
+        if (added.length === 1 && removed.length === 1) {
+          renameClassUses(structure, removed[0]!, added[0]!);
+        }
+      }
+      settleFamilies(statement, outcome);
+    };
+    const dropClassStatement = (statement: DropOperatorClass) => {
+      const outcome = dropOperatorClass(familyScope(), statement);
+      if ("families" in outcome) {
+        // What uses a dropped class, or a class of a dropped family, refuses it or goes with it.
+        const { removed } = classChanges(operatorFamilies.values(), outcome.families.values());
+        const isFamily = statement._tag === "DropOperatorFamily";
+        const name = `${statement.schema === undefined ? "" : `${statement.schema}.`}${statement.name}`;
+        const refusal = dropClassUses(
+          structure,
+          removed,
+          `operator ${isFamily ? "family" : "class"} ${name} for access method ${statement.method}`,
+          statement.cascade === true,
+        );
+        if (refusal !== undefined) {
+          refused(
+            statementIdentity(statement),
+            `DROP OPERATOR ${isFamily ? "FAMILY" : "CLASS"} ${name}`,
+            refusal,
+          );
+          return;
+        }
+      }
+      settleFamilies(statement, outcome);
+    };
+    // Casts (ADR 0073 Decision 5.1), in the order of PostgreSQL's `CreateCast` and `CastCreate`.
+    const castTypes = (): CastTypes => ({ domains, enums, types });
+    const castTable = (): CastTable => ({
+      casts,
+      extensions: [...extensions, ...externalExtensions].map((item) => item.name),
+    });
+    const createCastStatement = (statement: CreateCast) => {
+      const identity = statementIdentity(statement);
+      const source = typeValue(statement.source as never, []);
+      const target = typeValue(statement.target as never, []);
+      const verb = `CREATE CAST (${typeText(source)} AS ${typeText(target)})`;
+      for (const [role, written, value] of [
+        ["source", statement.source, source],
+        ["target", statement.target, target],
+      ] as const) {
+        if (isPseudoTypeName(written) || typeFacts(value, castTypes())?.kind === "p") {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: ${role} data type ${(written as { readonly name: string }).name} is a pseudo-type`,
+          );
+          return;
+        }
+      }
+      const created = createCast(statement, source, target, castTypes(), castTable(), callScope);
+      if (created.problem !== undefined) {
+        report(identity, created.problem.code, `${verb}: ${created.problem.message}`);
+        return;
+      }
+      casts.set(castKey(created.cast!), created.cast!);
+    };
+    const dropCastStatement = (statement: DropCast) => {
+      const identity = statementIdentity(statement);
+      const source = typeValue(statement.source as never, []);
+      const target = typeValue(statement.target as never, []);
+      const verb = `DROP CAST (${typeText(source)} AS ${typeText(target)})`;
+      const key = castKey({ source: source as SchemaValue, target: target as SchemaValue });
+      if (casts.has(key)) {
+        casts.delete(key);
+        return;
+      }
+      const existing = existingCast(source, target, castTable());
+      const text = `cast from ${typeText(source)} to ${typeText(target)}`;
+      if (existing?.kind === "builtin") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop ${text} because it is required by the database system`,
+        );
+      } else if (existing?.kind === "extension") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop ${text} because extension ${existing.extension} requires it`,
+        );
+      } else if (statement.ifExists !== true) {
+        report(
+          identity,
+          "UndeclaredCast",
+          `${verb}: cast from type ${typeText(source)} to type ${typeText(target)} does not exist`,
+        );
+      }
+    };
+    // Text search parsers, templates and dictionaries (ADR 0073 Decisions 7.1, 7.3, 7.6 and 14.4), in the
+    // order of PostgreSQL's `DefineTSParser`, `DefineTSTemplate`, `DefineTSDictionary` and `AlterTSDictionary`.
+    // The functions and the files of a dictionary are not run.
+    const textSearchScope = (): TextSearchScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      objects: textSearch,
+    });
+    const textSearchCode = (prefix: string, kind: TextSearchKind) =>
+      `${prefix}TextSearch${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+    const writtenText = (written: { readonly name: string; readonly schema?: string }) =>
+      `${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
+    const shownName = ({ name, schema }: TableIdentity) =>
+      schema === defaultNamespace ? name : `${schema}.${name}`;
+    /** The object a name reaches, after reporting why it reaches none; `"recorded"` when an unlisted extension may provide it. */
+    const namedTextSearch = (
+      kind: TextSearchKind,
+      written: { readonly name: string; readonly schema?: string },
+      identity: TableIdentity,
+      verb: string,
+      quiet: boolean,
+    ): TextSearchSource | "recorded" | undefined => {
+      if (
+        written.schema !== undefined &&
+        written.schema !== "pg_catalog" &&
+        !namespaces.has(written.schema)
+      ) {
+        if (!quiet) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb}: schema ${JSON.stringify(written.schema)} does not exist, or no earlier statement declares it`,
+          );
+        }
+        return undefined;
+      }
+      const found = textSearchSource(kind, written, textSearchScope());
+      if (found !== undefined) {
+        return found;
+      }
+      if (declaresUnlistedExtension([...extensions, ...externalExtensions])) {
+        return "recorded";
+      }
+      if (!quiet) {
+        report(
+          identity,
+          textSearchCode("Undeclared", kind),
+          `${verb}: text search ${kind} ${JSON.stringify(writtenText(written))} does not exist`,
+        );
+      }
+      return undefined;
+    };
+    /** Where the template of a dictionary, as recorded, comes from. */
+    const templateOf = (dictionary: DatabaseTextSearchObject) => {
+      const named = dictionaryTemplate(dictionary);
+      return named === undefined
+        ? undefined
+        : textSearchSource("template", named, textSearchScope());
+    };
+    const optionsOf = (source: TextSearchSource | "recorded" | undefined, template: string) =>
+      source === undefined || source === "recorded" || source.kind === "extension"
+        ? undefined
+        : source.kind === "builtin"
+          ? ({ kind: "builtin", name: template } as const)
+          : ({ item: source.item, kind: "declared" } as const);
+    /** The `{ name, schema }` a written name resolves to, as the model records it. */
+    const referenceOf = (
+      source: TextSearchSource | "recorded",
+      written: { readonly name: string; readonly schema?: string },
+    ): TextSearchReference =>
+      source === "recorded"
+        ? { name: written.name, schema: written.schema ?? defaultNamespace }
+        : source.kind === "builtin"
+          ? { name: written.name, schema: "pg_catalog" }
+          : source.kind === "declared"
+            ? { name: source.item.identity.name, schema: source.item.identity.schema! }
+            : { name: written.name, schema: source.schema };
+    // Configurations (ADR 0073 Decisions 7.1 and 7.2), in the order of PostgreSQL's `DefineTSConfiguration`.
+    const createConfiguration = (statement: CreateTextSearchConfiguration) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH CONFIGURATION ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search configuration ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search configuration ${label}`),
+        );
+        return;
+      }
+      let parser: TextSearchReference | undefined;
+      let mappings: readonly TextSearchMapping[] = [];
+      let sourceRef: TextSearchReference | undefined;
+      if (statement.parser !== undefined) {
+        const found = namedTextSearch("parser", statement.parser, identity, verb, false);
+        if (found === undefined) {
+          return;
+        }
+        parser = referenceOf(found, statement.parser);
+      }
+      if (statement.copy !== undefined) {
+        const found = namedTextSearch("configuration", statement.copy, identity, verb, false);
+        if (found === undefined) {
+          return;
+        }
+        if (found === "recorded" || found.kind === "extension") {
+          report(
+            identity,
+            "IncompatibleChange",
+            `${verb}: the parser and mappings of configuration ${JSON.stringify(writtenText(statement.copy))} are not known: ${found === "recorded" ? "an extension the catalog does not list is declared" : `extension ${found.extension} provides it`}`,
+          );
+          return;
+        }
+        sourceRef = referenceOf(found, statement.copy);
+        if (found.kind === "builtin") {
+          parser = builtinConfigurationParser(statement.copy.name);
+          mappings = builtinMappings(statement.copy.name);
+        } else {
+          parser = configurationParser(found.item);
+          mappings = configurationMappings(found.item) ?? [];
+        }
+      }
+      if (statement.parser !== undefined && sourceRef !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: cannot specify both PARSER and COPY options`,
+        );
+        return;
+      }
+      if (parser === undefined) {
+        report(identity, "IncompatibleChange", `${verb}: text search parser is required`);
+        return;
+      }
+      const key = textSearchKey({ identity, kind: "configuration" });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          "DuplicateTextSearchConfiguration",
+          `${verb}: duplicate key value violates unique constraint "pg_ts_config_cfgname_index"`,
+        );
+        return;
+      }
+      textSearch.set(key, configurationModel(identity, parser, mappings));
+    };
+    // `ALTER TEXT SEARCH CONFIGURATION … ADD | ALTER | DROP MAPPING`, as `AlterTSConfiguration` runs it:
+    // the token types (22023), then the dictionaries (42704), then the change.
+    const alterMapping = (statement: AlterTextSearchMapping) => {
+      const identity = statementIdentity(statement);
+      const verb = `ALTER TEXT SEARCH CONFIGURATION ${identity.schema}.${identity.name} ${statement.action.toUpperCase()} MAPPING`;
+      const found = namedTextSearch("configuration", statement, identity, verb, false);
+      if (found === undefined || found === "recorded") {
+        return;
+      }
+      if (found.kind !== "declared") {
+        notDeclared("configuration", identity, statement, verb, found);
+        return;
+      }
+      const item = found.item;
+      const parser = configurationParser(item);
+      const ids = parser === undefined ? undefined : parserTokenTypes(parser, textSearch);
+      const unknown = unknownToken(statement.tokens, ids);
+      if (unknown !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${unknown.message}`);
+        return;
+      }
+      const resolved: TextSearchReference[] = [];
+      for (const written of statement.action === "replace"
+        ? [statement.old, statement.new]
+        : statement.action === "drop"
+          ? []
+          : statement.dictionaries) {
+        const dictionary = namedTextSearch("dictionary", written, identity, verb, false);
+        if (dictionary === undefined) {
+          return;
+        }
+        resolved.push(referenceOf(dictionary, written));
+      }
+      const current = configurationMappings(item) ?? [];
+      const changed =
+        statement.action === "replace"
+          ? { mappings: replacedDictionary(current, statement.tokens, resolved[0]!, resolved[1]!) }
+          : statement.action === "drop"
+            ? droppedTokens(current, statement.tokens, statement.ifExists === true)
+            : mappedTokens(current, statement.tokens, resolved, statement.action === "alter", ids);
+      if ("message" in changed) {
+        report(identity, "IncompatibleChange", `${verb}: ${changed.message}`);
+        return;
+      }
+      textSearch.set(textSearchKey(item), withMappings(item, changed.mappings));
+    };
+    const createTextSearchFunctions = (
+      statement: CreateTextSearchParser | CreateTextSearchTemplate,
+    ) => {
+      const identity = statementIdentity(statement);
+      const kind = statement._tag === "CreateTextSearchParser" ? "parser" : "template";
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH ${kind.toUpperCase()} ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search ${kind} ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search ${kind} ${label}`),
+        );
+        return;
+      }
+      const resolved: Record<string, TextSearchReference | undefined> = {};
+      for (const parameter of kind === "parser" ? parserFunctions : templateFunctions) {
+        const written = (statement as unknown as Record<string, QualifiedName | undefined>)[
+          parameter
+        ];
+        if (written === undefined) {
+          continue;
+        }
+        const found = resolveLanguageFunction(
+          written,
+          textSearchFunctionShapes[parameter],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (found.problem !== undefined) {
+          report(identity, found.problem.code, `${verb}: ${found.problem.message}`);
+          return;
+        }
+        resolved[parameter] = found.function;
+      }
+      const missing = (
+        kind === "parser" ? ["start", "gettoken", "end", "lextypes"] : ["lexize"]
+      ).find((parameter) => resolved[parameter] === undefined);
+      if (missing !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: text search ${kind} ${missing} method is required`,
+        );
+        return;
+      }
+      const key = textSearchKey({ identity, kind });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          textSearchCode("Duplicate", kind),
+          `${verb}: duplicate key value violates unique constraint "pg_ts_${kind}_${kind === "parser" ? "prs" : "tmpl"}name_index"`,
+        );
+        return;
+      }
+      textSearch.set(
+        key,
+        kind === "parser"
+          ? parserModel(identity, resolved as never)
+          : templateModel(identity, resolved as never),
+      );
+    };
+    const createDictionary = (statement: CreateTextSearchDictionary) => {
+      const identity = statementIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE TEXT SEARCH DICTIONARY ${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in text search dictionary ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Text search dictionary ${label}`),
+        );
+        return;
+      }
+      if (statement.template === undefined) {
+        report(identity, "IncompatibleChange", `${verb}: text search template is required`);
+        return;
+      }
+      const source = namedTextSearch("template", statement.template, identity, verb, false);
+      if (source === undefined) {
+        return;
+      }
+      const template = referenceOf(source, statement.template);
+      const options = recordedOptions(statement.options);
+      const problem = optionsProblem(optionsOf(source, statement.template.name), options);
+      if (problem !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${problem}`);
+        return;
+      }
+      const key = textSearchKey({ identity, kind: "dictionary" });
+      if (textSearch.has(key)) {
+        report(
+          identity,
+          "DuplicateTextSearchDictionary",
+          `${verb}: duplicate key value violates unique constraint "pg_ts_dict_dictname_index"`,
+        );
+        return;
+      }
+      textSearch.set(key, dictionaryModel(identity, template, options));
+    };
+    /** Why a built-in or extension object is no object of a schema file (Decision 14.4). */
+    const notDeclared = (
+      kind: TextSearchKind,
+      identity: TableIdentity,
+      written: { readonly name: string },
+      verb: string,
+      source: Exclude<TextSearchSource, { kind: "declared" }>,
+    ) =>
+      report(
+        identity,
+        textSearchCode("Undeclared", kind),
+        `${verb}: text search ${kind} ${JSON.stringify(written.name)} is ${source.kind === "builtin" ? "built in" : `provided by extension ${source.extension}`}, which no schema file declares`,
+      );
+    const alterTextSearch = (statement: Exclude<AlterTextSearch, AlterTextSearchMapping>) => {
+      const identity = statementIdentity(statement);
+      const kind = statement._tag === "AlterTextSearchDictionary" ? "dictionary" : statement.kind;
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER TEXT SEARCH ${kind.toUpperCase()} ${label}${
+        statement._tag === "AlterTextSearchRename"
+          ? ` RENAME TO ${statement.target}`
+          : statement._tag === "AlterTextSearchSetSchema"
+            ? ` SET SCHEMA ${statement.target}`
+            : statement._tag === "AlterTextSearchOwner"
+              ? " OWNER TO"
+              : ""
+      }`;
+      const found = namedTextSearch(kind, statement, identity, verb, false);
+      if (found === undefined || found === "recorded") {
+        return;
+      }
+      if (found.kind !== "declared") {
+        notDeclared(kind, identity, statement, verb, found);
+        return;
+      }
+      const item = found.item;
+      const key = textSearchKey(item);
+      if (statement._tag === "AlterTextSearchOwner") {
+        textSearch.set(
+          key,
+          withTextSearchOwner(item, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterTextSearchDictionary") {
+        const options = alteredOptions(dictionaryOptions(item) ?? [], statement.options);
+        const named = dictionaryTemplate(item);
+        const template = templateOf(item);
+        const problem =
+          named === undefined
+            ? undefined
+            : optionsProblem(optionsOf(template, named.name), options);
+        if (problem !== undefined) {
+          report(identity, "IncompatibleChange", `${verb}: ${problem}`);
+          return;
+        }
+        // The owner and the comment stay.
+        const rebuilt = dictionaryModel(item.identity, named!, options);
+        textSearch.set(key, {
+          ...rebuilt,
+          ...(item.comment === undefined ? {} : { comment: item.comment }),
+          definition: {
+            ...rebuilt.definition,
+            ...(item.definition[ownerOption] === undefined
+              ? {}
+              : { [ownerOption]: item.definition[ownerOption] }),
+          },
+        });
+        return;
+      }
+      const renamed = statement._tag === "AlterTextSearchRename";
+      const moved = relationIdentity(
+        renamed ? item.identity.schema : statement.target,
+        renamed ? statement.target : item.identity.name,
+      );
+      if (!renamed && !namespaces.has(moved.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema ${JSON.stringify(moved.schema)} does not exist, or no earlier statement declares it`,
+        );
+        return;
+      }
+      // A move into its own schema changes nothing; a rename to its own name is a duplicate.
+      if (!renamed && tableKey(moved) === tableKey(item.identity)) {
+        return;
+      }
+      if (textSearch.has(textSearchKey({ identity: moved, kind }))) {
+        report(
+          identity,
+          textSearchCode("Duplicate", kind),
+          `${verb}: text search ${kind} ${JSON.stringify(moved.name)} already exists in schema ${JSON.stringify(moved.schema)}`,
+        );
+        return;
+      }
+      const refusal = moveTextSearchObject(structure, item, moved);
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+      }
+    };
+    const dropTextSearch = (statement: DropTextSearch) => {
+      const identity = statementIdentity(statement);
+      const kind = statement.kind;
+      const verb = `DROP TEXT SEARCH ${kind.toUpperCase()} ${statement.names.map((item) => `${item.schema ?? defaultNamespace}.${item.name}`).join(", ")}`;
+      const found: DatabaseTextSearchObject[] = [];
+      for (const written of statement.names) {
+        const source = namedTextSearch(kind, written, identity, verb, statement.ifExists === true);
+        if (source === undefined) {
+          if (statement.ifExists !== true) {
+            return;
+          }
+          continue;
+        }
+        if (source === "recorded") {
+          continue;
+        }
+        if (source.kind === "declared") {
+          found.push(source.item);
+          continue;
+        }
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop text search ${kind} ${quotedName(written.name)} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      // What names the object depends on it: `CASCADE` drops it (a template takes its dictionaries, and
+      // a dictionary or a parser the configurations that name it).
+      const gone = new Set(found.map((item) => textSearchKey(item)));
+      for (const item of found) {
+        const users = textSearchUsers(textSearch.values(), item).filter(
+          (user) => !gone.has(textSearchKey(user)),
+        );
+        if (users.length > 0 && statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop text search ${kind} ${shownName(item.identity)} because other objects depend on it (text search ${users[0]!.kind} ${shownName(users[0]!.identity)} depends on text search ${kind} ${shownName(item.identity)})`,
+          );
+          return;
+        }
+      }
+      // A stored expression that names one in a `regconfig` or `regdictionary` constant depends on it too,
+      // and so on what goes with it.
+      const dropped = new Map(found.map((item) => [textSearchKey(item), item]));
+      if (statement.cascade === true) {
+        for (const item of dropped.values()) {
+          for (const user of textSearchUsers(textSearch.values(), item)) {
+            dropped.set(textSearchKey(user), user);
+          }
+        }
+      }
+      const refusal = dropTextSearchUses(
+        structure,
+        new Map(
+          [...dropped].map(([key, item]) => [
+            key,
+            `text search ${item.kind} ${shownName(item.identity)}`,
+          ]),
+        ),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
+      }
+      for (const item of found) {
+        removeTextSearch(structure, textSearchKey(item));
+      }
+    };
+    // Transforms (ADR 0073 Decisions 6.4 and 6.7), in the order of PostgreSQL's `CreateTransform`.
+    const createTransform = (statement: CreateTransform) => {
+      const identity = statementIdentity(statement);
+      const type = typeValue(statement.type as never, []);
+      const text = typeText(type);
+      const verb = `CREATE TRANSFORM FOR ${text} LANGUAGE ${statement.language}`;
+      if (isPseudoTypeName(statement.type) || type["kind"] === "domain") {
+        const name = (statement.type as { readonly name: string }).name;
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: data type ${isPseudoTypeName(statement.type) ? name : text} is a ${isPseudoTypeName(statement.type) ? "pseudo-type" : "domain"}`,
+        );
+        return;
+      }
+      const resolvedLanguage = routineLanguage(statement.language, languageScope());
+      if (resolvedLanguage === "missing-extension" || resolvedLanguage === "undeclared") {
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.language}" does not exist`,
+        );
+        return;
+      }
+      const functionsOf: {
+        fromSql?: LanguageFunctionReference;
+        toSql?: LanguageFunctionReference;
+      } = {};
+      for (const [role, written, key] of [
+        ["FROM SQL", statement.fromSql, "fromSql"],
+        ["TO SQL", statement.toSql, "toSql"],
+      ] as const) {
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveTransformFunction(written, callScope);
+        const problem =
+          resolved.problem ?? transformFunctionProblem(resolved.function!, role, type);
+        if (problem !== undefined) {
+          report(identity, problem.code, `${verb}: ${problem.message}`);
+          return;
+        }
+        functionsOf[key] = { name: resolved.function!.name, schema: resolved.function!.schema };
+      }
+      const key = transformId(type, statement.language);
+      const existing = transforms.get(key);
+      if (existing !== undefined && statement.orReplace !== true) {
+        report(
+          identity,
+          "DuplicateTransform",
+          `${verb}: transform for type ${text} language "${statement.language}" already exists`,
+        );
+        return;
+      }
+      transforms.set(key, transformModel(type, statement.language, functionsOf, existing));
+    };
+    const dropTransform = (statement: DropTransform) => {
+      const identity = statementIdentity(statement);
+      const type = typeValue(statement.type as never, []);
+      const text = typeText(type);
+      const verb = `DROP TRANSFORM FOR ${text} LANGUAGE ${statement.language}`;
+      const resolvedLanguage = routineLanguage(statement.language, languageScope());
+      if (resolvedLanguage === "missing-extension" || resolvedLanguage === "undeclared") {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredLanguage",
+            `${verb}: language "${statement.language}" does not exist`,
+          );
+        }
+        return;
+      }
+      const key = transformId(type, statement.language);
+      const found = transforms.get(key);
+      if (found === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredTransform",
+            `${verb}: transform for type ${text} language "${statement.language}" does not exist`,
+          );
+        }
+        return;
+      }
+      const users = transformUsers(functions.values(), found);
+      if (users.length > 0) {
+        if (statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop ${transformText(found)} because other objects depend on it (${describeFunction(users[0]!)} depends on ${transformText(found)})`,
+          );
+          return;
+        }
+        const refusal = dropFunctions(
+          structure,
+          new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+          true,
+        );
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+          return;
+        }
+      }
+      transforms.delete(key);
+    };
+    const alterLanguage = (statement: AlterLanguage) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterLanguageRename"
+          ? `ALTER LANGUAGE ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER LANGUAGE ${statement.name} OWNER TO`;
+      const source = languageSource(statement.name, languageScope());
+      if (source === undefined) {
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.name}" does not exist`,
+        );
+        return;
+      }
+      if (source.kind !== "declared") {
+        // A built-in language or one of an extension is no object of a schema file.
+        report(
+          identity,
+          "UndeclaredLanguage",
+          `${verb}: language "${statement.name}" is ${source.kind === "builtin" ? "built in" : `provided by extension ${source.extension}`}, which no schema file declares`,
+        );
+        return;
+      }
+      if (statement._tag === "AlterLanguageOwner") {
+        languages.set(
+          statement.name,
+          withLanguageOwner(
+            source.language,
+            isOwnerWord(statement.role) ? undefined : statement.role,
+          ),
+        );
+        return;
+      }
+      // Renaming to its own name is a duplicate too.
+      if (languageSource(statement.to, languageScope()) !== undefined) {
+        report(identity, "DuplicateLanguage", `${verb}: language "${statement.to}" already exists`);
+        return;
+      }
+      languages.delete(statement.name);
+      languages.set(statement.to, { ...source.language, name: statement.to });
+      moveSlot(comments, slotOf("language", statement.name), slotOf("language", statement.to));
+      // PostgreSQL stores the OID: the routines follow the rename.
+      for (const [key, fn] of functions) {
+        if (fn.definition["language"] === statement.name) {
+          functions.set(key, { ...fn, definition: { ...fn.definition, language: statement.to } });
+        }
+      }
+      // So do the transforms, which the language's OID keys.
+      for (const transform of [...transforms.values()].filter(
+        (item) => item.language === statement.name,
+      )) {
+        transforms.delete(transformId(transform.type, transform.language));
+        transforms.set(transformId(transform.type, statement.to), {
+          ...transform,
+          language: statement.to,
+        });
+      }
+    };
+    const dropLanguage = (statement: DropLanguage) => {
+      const identity = { name: statement.name };
+      const verb = `DROP LANGUAGE ${statement.name}`;
+      const source = languageSource(statement.name, languageScope());
+      if (source === undefined) {
+        if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredLanguage",
+            `${verb}: language "${statement.name}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (source.kind !== "declared") {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: cannot drop language ${statement.name} because ${source.kind === "builtin" ? "it is required by the database system" : `extension ${source.extension} requires it`}`,
+        );
+        return;
+      }
+      const dependentTransforms = [...transforms.values()].filter(
+        (transform) => transform.language === statement.name,
+      );
+      if (dependentTransforms.length > 0 && statement.cascade !== true) {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: ${transformText(dependentTransforms[0]!)} depends on language ${statement.name}`,
+        );
+        return;
+      }
+      const users = [...functions.values()].filter(
+        (fn) => fn.definition["language"] === statement.name,
+      );
+      if (users.length > 0) {
+        if (statement.cascade !== true) {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: ${describeFunction(users[0]!)} depends on language ${statement.name}`,
+          );
+          return;
+        }
+        const refusal = dropFunctions(
+          structure,
+          new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+          true,
+        );
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+          return;
+        }
+      }
+      for (const transform of dependentTransforms) {
+        transforms.delete(transformId(transform.type, transform.language));
+      }
+      languages.delete(statement.name);
+    };
+    // Foreign data wrappers and servers (ADR 0073 Decisions 8.1, 8.2 and 8.4), in the order of
+    // `CreateForeignDataWrapper`, `AlterForeignDataWrapper`, `CreateForeignServer` and
+    // `AlterForeignServer` (`foreigncmds.c`), then the user mappings of Decision 8.3.
+    const wrapperScope = (): WrapperScope => ({
+      extensions: [...extensions, ...externalExtensions],
+      externalForeignData,
+      foreignData,
+    });
+    /** The refusal of a statement that alters or drops what another tool owns (Decision 17.2). */
+    const refuseExternal = (name: string, code: string, verb: string, noun: string) =>
+      report({ name }, code, `${verb}: ${noun} "${name}" is external, which another tool owns`);
+    const externalServer = (name: string) =>
+      isExternalForeignData(externalForeignData, "server", name);
+    const externalPublication = (name: string) =>
+      externalPublications.some((item) => item.name === name);
+    /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER | SERVER` (Decision 17.2). */
+    const declareExternalForeignData = (
+      statement: DeclareExternalForeignDataWrapper | DeclareExternalServer,
+    ) => {
+      const identity = { name: statement.name };
+      const wrapper = statement._tag === "DeclareExternalForeignDataWrapper";
+      const noun = wrapper ? "foreign-data wrapper" : "server";
+      const verb = `DECLARE EXTERNAL ${wrapper ? "FOREIGN DATA WRAPPER" : "SERVER"} ${statement.name}`;
+      tooLong(identity, `${wrapper ? "foreign data wrapper" : "server"} ${statement.name}`, [
+        statement.name,
+      ]);
+      const source = wrapper ? wrapperSource(statement.name, wrapperScope()) : undefined;
+      const held = wrapper
+        ? source !== undefined && source.kind !== "external"
+        : foreignData.has(serverId(statement.name));
+      if (held) {
+        report(
+          identity,
+          wrapper ? "DuplicateForeignDataWrapper" : "DuplicateServer",
+          `${verb}: ${noun} "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const kind = wrapper ? "foreignDataWrapper" : "server";
+      externalForeignData.push({ definition: {}, kind, name: statement.name });
+      seed.shadowForeignData(kind, statement.name);
+    };
+    const declareExternalPublication = (statement: DeclareExternalPublication) => {
+      const identity = { name: statement.name };
+      tooLong(identity, `publication ${statement.name}`, [statement.name]);
+      if (publications.has(statement.name)) {
+        report(
+          identity,
+          "DuplicatePublication",
+          `DECLARE EXTERNAL PUBLICATION ${statement.name}: publication "${statement.name}" already exists`,
+        );
+        return;
+      }
+      externalPublications.push({ definition: {}, name: statement.name });
+      seed.shadowPublication(statement.name);
+    };
+    /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
+    const wrapperFunctions = (
+      statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
+      identity: TableIdentity,
+      verb: string,
+    ): { -readonly [K in "handler" | "validator"]?: WrapperFunctionReference } | undefined => {
+      const found: { -readonly [K in "handler" | "validator"]?: WrapperFunctionReference } = {};
+      for (const role of ["handler", "validator"] as const) {
+        const written = statement[role];
+        if (written === undefined) {
+          continue;
+        }
+        const resolved = resolveLanguageFunction(
+          written,
+          wrapperFunctionShapes[role],
+          callScope,
+          isDeclaredExtension(defaultExtension.name),
+        );
+        if (resolved.problem !== undefined) {
+          report(identity, resolved.problem.code, `${verb}: ${resolved.problem.message}`);
+          return undefined;
+        }
+        found[role] = resolved.function!;
+      }
+      return found;
+    };
+    /** The options after `list`, or `undefined` once the refusal is reported. */
+    const optionsAfter = (
+      current: NonNullable<NamedForeignData["options"]>,
+      list: readonly (AlterOption | CreateOption)[],
+      identity: TableIdentity,
+      verb: string,
+    ): NonNullable<NamedForeignData["options"]> | undefined => {
+      const applied = applyOptions(current, list);
+      if ("problem" in applied) {
+        report(identity, applied.problem.code, `${verb}: ${applied.problem.message}`);
+        return undefined;
+      }
+      return applied.options;
+    };
+    const createWrapper = (statement: CreateForeignDataWrapper) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE FOREIGN DATA WRAPPER ${statement.name}`;
+      if (wrapperSource(statement.name, wrapperScope()) !== undefined) {
+        report(
+          identity,
+          "DuplicateForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const functionsFound = wrapperFunctions(statement, identity, verb);
+      if (functionsFound === undefined) {
+        return;
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        wrapperId(statement.name),
+        wrapperModel(statement.name, functionsFound, options),
+      );
+    };
+    /** The wrapper a statement names, after reporting why it names none. */
+    const alterableWrapper = (name: string, verb: string): NamedForeignData | undefined => {
+      const identity = { name };
+      const source = wrapperSource(name, wrapperScope());
+      if (source === undefined) {
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${name}" does not exist`,
+        );
+        return undefined;
+      }
+      if (source.kind === "external") {
+        refuseExternal(name, "UndeclaredForeignDataWrapper", verb, "foreign-data wrapper");
+        return undefined;
+      }
+      if (source.kind !== "declared") {
+        // A wrapper of an extension is no object of a schema file (Decision 14.4).
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${name}" is provided by extension ${source.extension}, which no schema file declares`,
+        );
+        return undefined;
+      }
+      return source.wrapper;
+    };
+    const alterWrapper = (statement: AlterForeignDataWrapperStatement) => {
+      const identity = { name: statement.name };
+      const head = `ALTER FOREIGN DATA WRAPPER ${statement.name}`;
+      const verb =
+        statement._tag === "AlterForeignDataWrapperRename"
+          ? `${head} RENAME TO ${statement.to}`
+          : statement._tag === "AlterForeignDataWrapperOwner"
+            ? `${head} OWNER TO`
+            : head;
+      const wrapper = alterableWrapper(statement.name, verb);
+      if (wrapper === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterForeignDataWrapperOwner") {
+        foreignData.set(
+          wrapperId(statement.name),
+          withForeignDataOwner(wrapper, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterForeignDataWrapperRename") {
+        // Renaming to its own name is a duplicate too.
+        if (wrapperSource(statement.to, wrapperScope()) !== undefined) {
+          report(
+            identity,
+            "DuplicateForeignDataWrapper",
+            `${verb}: foreign-data wrapper "${statement.to}" already exists`,
+          );
+          return;
+        }
+        // PostgreSQL stores the OID: the servers follow the rename.
+        for (const server of wrapperServers(foreignData.values(), statement.name)) {
+          foreignData.set(serverId(server.name), withWrapperName(server, statement.to));
+        }
+        foreignData.delete(wrapperId(statement.name));
+        foreignData.set(wrapperId(statement.to), renamedForeignData(wrapper, statement.to));
+        return;
+      }
+      const functionsFound = wrapperFunctions(statement, identity, verb);
+      if (functionsFound === undefined) {
+        return;
+      }
+      const options = optionsAfter(wrapper.options ?? [], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        wrapperId(statement.name),
+        alteredWrapper(wrapper, statement, functionsFound, options),
+      );
+    };
+    const dropWrappers = (statement: DropForeignDataWrapper) => {
+      const identity = { name: statement.names[0]! };
+      const verb = `DROP FOREIGN DATA WRAPPER ${statement.names.join(", ")}`;
+      const dropped = new Set<string>();
+      for (const name of statement.names) {
+        const source = wrapperSource(name, wrapperScope());
+        if (source === undefined) {
+          if (statement.ifExists !== true) {
+            report(
+              identity,
+              "UndeclaredForeignDataWrapper",
+              `${verb}: foreign-data wrapper "${name}" does not exist`,
+            );
+            return;
+          }
+        } else if (source.kind === "external") {
+          refuseExternal(name, "UndeclaredForeignDataWrapper", verb, "foreign-data wrapper");
+          return;
+        } else if (source.kind === "extension") {
+          report(
+            identity,
+            "DependentObject",
+            `${verb}: cannot drop foreign-data wrapper ${name} because extension ${source.extension} requires it`,
+          );
+          return;
+        } else if (source.kind === "declared") {
+          dropped.add(name);
+        }
+      }
+      if (statement.cascade !== true) {
+        for (const name of dropped) {
+          const [server] = wrapperServers(foreignData.values(), name);
+          if (server !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: server ${server.name} depends on foreign-data wrapper ${name}`,
+            );
+            return;
+          }
+        }
+      }
+      for (const name of dropped) {
+        removeWrapper(structure, name);
+      }
+    };
+    const createForeignServer = (statement: CreateServer) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE SERVER ${statement.name}`;
+      const existing = foreignData.get(serverId(statement.name));
+      if (existing === undefined && externalServer(statement.name)) {
+        // Nothing of an external server is known, so `IF NOT EXISTS` cannot tell it is the same.
+        report(
+          identity,
+          statement.ifNotExists === true ? "IgnoredIfNotExists" : "DuplicateServer",
+          statement.ifNotExists === true
+            ? `CREATE SERVER IF NOT EXISTS ${statement.name} differs from the existing server and would be skipped`
+            : `${verb}: server "${statement.name}" already exists`,
+        );
+        return;
+      }
+      if (existing !== undefined) {
+        if (statement.ifNotExists === true) {
+          const applied = applyOptions([], statement.options ?? []);
+          const { [ownerOption]: _owner, ...kept } = existing.definition as Record<
+            string,
+            SchemaValue
+          >;
+          const same =
+            !("problem" in applied) &&
+            schemaValueEqual(
+              { ...existing, definition: kept } as unknown as SchemaValue,
+              serverModel(
+                statement.name,
+                statement.wrapper,
+                statement,
+                applied.options,
+              ) as unknown as SchemaValue,
+            );
+          if (!same) {
+            report(
+              identity,
+              "IgnoredIfNotExists",
+              `CREATE SERVER IF NOT EXISTS ${statement.name} differs from the existing server and would be skipped`,
+            );
+          }
+          return;
+        }
+        report(identity, "DuplicateServer", `${verb}: server "${statement.name}" already exists`);
+        return;
+      }
+      const resolved = serverWrapper(statement.wrapper, wrapperScope());
+      if (resolved === "undeclared") {
+        report(
+          identity,
+          "UndeclaredForeignDataWrapper",
+          `${verb}: foreign-data wrapper "${statement.wrapper}" does not exist`,
+        );
+        return;
+      }
+      if (resolved === "external") {
+        uses.foreignData("foreignDataWrapper", statement.wrapper);
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(
+        serverId(statement.name),
+        serverModel(statement.name, statement.wrapper, statement, options),
+      );
+    };
+    /** The server a statement names, after reporting why it names none. */
+    const alterableServer = (name: string, verb: string): NamedForeignData | undefined => {
+      const found = foreignData.get(serverId(name));
+      if (found === undefined && externalServer(name)) {
+        refuseExternal(name, "UndeclaredServer", verb, "server");
+        return undefined;
+      }
+      if (found === undefined || found.kind === "userMapping") {
+        report({ name }, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
+        return undefined;
+      }
+      return found;
+    };
+    const alterForeignServer = (statement: AlterServerStatement) => {
+      const identity = { name: statement.name };
+      const head = `ALTER SERVER ${statement.name}`;
+      const verb =
+        statement._tag === "AlterServerRename"
+          ? `${head} RENAME TO ${statement.to}`
+          : statement._tag === "AlterServerOwner"
+            ? `${head} OWNER TO`
+            : head;
+      const server = alterableServer(statement.name, verb);
+      if (server === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterServerOwner") {
+        foreignData.set(
+          serverId(statement.name),
+          withForeignDataOwner(server, isOwnerWord(statement.role) ? undefined : statement.role),
+        );
+        return;
+      }
+      if (statement._tag === "AlterServerRename") {
+        if (foreignData.has(serverId(statement.to)) || externalServer(statement.to)) {
+          report(identity, "DuplicateServer", `${verb}: server "${statement.to}" already exists`);
+          return;
+        }
+        // The user mappings and the foreign tables follow the rename (PostgreSQL stores the server's OID).
+        for (const key of serverTableKeys(structure, statement.name)) {
+          const table = relations.get(key)!;
+          relations.set(key, {
+            ...table,
+            options: {
+              ...table.options,
+              ...foreignTableOptions(
+                statement.to,
+                (table.options?.["postgresql:options"] as readonly CreateOption[] | undefined) ??
+                  [],
+              ),
+            },
+          });
+        }
+        for (const mapping of serverMappings(foreignData.values(), statement.name)) {
+          foreignData.delete(userMappingId(mapping.role, statement.name));
+          foreignData.set(userMappingId(mapping.role, statement.to), {
+            ...mapping,
+            server: statement.to,
+          });
+        }
+        foreignData.delete(serverId(statement.name));
+        foreignData.set(serverId(statement.to), renamedForeignData(server, statement.to));
+        return;
+      }
+      const options = optionsAfter(server.options ?? [], statement.options ?? [], identity, verb);
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(serverId(statement.name), alteredServer(server, statement, options));
+    };
+    const dropServers = (statement: DropServer) => {
+      const identity = { name: statement.names[0]! };
+      const verb = `DROP SERVER ${statement.names.join(", ")}`;
+      const dropped: string[] = [];
+      for (const name of statement.names) {
+        if (!foreignData.has(serverId(name)) && externalServer(name)) {
+          refuseExternal(name, "UndeclaredServer", verb, "server");
+          return;
+        }
+        if (!foreignData.has(serverId(name))) {
+          if (statement.ifExists !== true) {
+            report(identity, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
+            return;
+          }
+        } else {
+          dropped.push(name);
+        }
+      }
+      if (statement.cascade !== true) {
+        for (const name of dropped) {
+          const [foreignTable] = serverTableKeys(structure, name);
+          if (foreignTable !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: foreign table ${relations.get(foreignTable)!.name} depends on server ${name}`,
+            );
+            return;
+          }
+          const [mapping] = serverMappings(foreignData.values(), name);
+          if (mapping !== undefined) {
+            report(
+              identity,
+              "DependentObject",
+              `${verb}: user mapping for ${mappingName(mapping.role)} on server ${name} depends on server ${name}`,
+            );
+            return;
+          }
+        }
+      }
+      for (const name of dropped) {
+        removeServer(structure, name);
+      }
+    };
+    /**
+     * `IMPORT FOREIGN SCHEMA` (ADR 0073 Decision 10): the names are checked, then the statement is
+     * refused, as the tables it creates are decided by the remote server when it runs.
+     */
+    const importForeignSchema = (statement: ImportForeignSchema) => {
+      const identity = { name: statement.server };
+      const verb = `IMPORT FOREIGN SCHEMA ${statement.remote} FROM SERVER ${statement.server} INTO ${statement.into}`;
+      if (!serverKnown(statement.server)) {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      if (externalServer(statement.server)) {
+        uses.foreignData("server", statement.server);
+      }
+      if (!namespaces.has(statement.into)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `${verb}: schema "${statement.into}" does not exist; ${externalHint}`,
+        );
+        return;
+      }
+      report(
+        identity,
+        OpaqueStatement,
+        `${verb}: write \`CREATE FOREIGN TABLE\` for each table instead`,
+      );
+    };
+    /** The user mapping a statement names, the server being checked first as PostgreSQL does. */
+    const mappingOf = (
+      statement: AlterUserMapping | CreateUserMapping | DropUserMapping,
+    ): { readonly found?: UserMapping; readonly id: string; readonly server: boolean } => {
+      const id = userMappingId(statement.role, statement.server);
+      const found = foreignData.get(id);
+      if (externalServer(statement.server)) {
+        uses.foreignData("server", statement.server);
+      }
+      return {
+        id,
+        server: serverKnown(statement.server),
+        ...(found?.kind === "userMapping" ? { found } : {}),
+      };
+    };
+    const missingMapping = (statement: AlterUserMapping | DropUserMapping, verb: string) =>
+      report(
+        { name: statement.server },
+        "UndeclaredUserMapping",
+        `${verb}: user mapping for "${mappingName(mappingRole(statement.role))}" does not exist for server "${statement.server}"`,
+      );
+    const createUserMapping = (statement: CreateUserMapping) => {
+      const identity = { name: statement.server };
+      const verb = `CREATE USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      const options = optionsAfter([], statement.options ?? [], identity, verb);
+      const role = mappingRole(statement.role);
+      const name = mappingName(role);
+      if (found !== undefined) {
+        if (statement.ifNotExists !== true) {
+          report(
+            identity,
+            "DuplicateUserMapping",
+            `${verb}: user mapping for "${name}" already exists for server "${statement.server}"`,
+          );
+        } else if (
+          options === undefined ||
+          !schemaValueEqual(
+            found as unknown as SchemaValue,
+            userMappingModel(statement.role, statement.server, options) as unknown as SchemaValue,
+          )
+        ) {
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `CREATE USER MAPPING IF NOT EXISTS FOR ${name} SERVER ${statement.server} differs from the existing user mapping and would be skipped`,
+          );
+        }
+        return;
+      }
+      if (options === undefined) {
+        return;
+      }
+      foreignData.set(id, userMappingModel(statement.role, statement.server, options));
+    };
+    const alterUserMapping = (statement: AlterUserMapping) => {
+      const identity = { name: statement.server };
+      const verb = `ALTER USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        report(
+          identity,
+          "UndeclaredServer",
+          `${verb}: server "${statement.server}" does not exist`,
+        );
+        return;
+      }
+      if (found === undefined) {
+        missingMapping(statement, verb);
+        return;
+      }
+      const options = optionsAfter(found.options ?? [], statement.options, identity, verb);
+      if (options !== undefined) {
+        foreignData.set(id, mappingWithOptions(found, options));
+      }
+    };
+    const dropUserMapping = (statement: DropUserMapping) => {
+      const verb = `DROP USER MAPPING FOR ${statement.role} SERVER ${statement.server}`;
+      const { found, id, server } = mappingOf(statement);
+      if (!server) {
+        if (statement.ifExists !== true) {
+          report(
+            { name: statement.server },
+            "UndeclaredServer",
+            `${verb}: server "${statement.server}" does not exist`,
+          );
+        }
+        return;
+      }
+      if (found === undefined) {
+        if (statement.ifExists !== true) {
+          missingMapping(statement, verb);
+        }
+        return;
+      }
+      foreignData.delete(id);
     };
     // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
     // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
@@ -7967,6 +10875,7 @@ const replayWalk = (
       verb: string,
       part: string,
       written: Expression,
+      onType?: (type: unknown) => void,
     ): Expression | undefined => {
       const before = diagnostics.length;
       const place = `the ${part} expression of ${verb}`;
@@ -8010,8 +10919,12 @@ const replayWalk = (
       }
       // The typing of `calls` reports its own problems; the rest are typed here once.
       if (diagnostics.length === before) {
-        for (const found of analysed(wrapped.query).problems) {
+        const analysis = analysed(wrapped.query);
+        for (const found of analysis.problems) {
           report(target, found.code, `${place}: ${found.message}`);
+        }
+        if (diagnostics.length === before) {
+          onType?.(analysis.columns?.[0]?.type);
         }
       }
       return diagnostics.length > before ? undefined : resolved;
@@ -8156,6 +11069,548 @@ const replayWalk = (
       }
       report(target, "UndeclaredPolicy", `${verb}: ${missingPolicy(statement.name, target)}`);
     };
+    // Publications, by name (ADR 0073 Decision 11).
+    const missingPublication = (name: string) =>
+      `publication ${JSON.stringify(name)} does not exist`;
+    /**
+     * The relations a publication object names (`OpenTableList`, publicationcmds.c): the table, its
+     * inheritance descendants unless `ONLY`, each checked as `check_publication_add_relation` does
+     * (`add`), with the column list and the row filter resolved. A table named twice is one member.
+     */
+    const publicationObjects = (
+      name: string,
+      verb: string,
+      objects: readonly PublicationObject[],
+      add: boolean,
+    ): ResolvedObjects | undefined => {
+      const identity = { name };
+      const tables: PublicationMember[] = [];
+      const schemas: string[] = [];
+      const seen = new Set<string>();
+      const filtered = new Set<string>();
+      const listed = new Set<string>();
+      const fail = (code: string, message: string) => {
+        report(identity, code, `${verb}: ${message}`);
+        return undefined;
+      };
+      for (const item of objects) {
+        if (item._tag === "PublicationSchema") {
+          const schema = item.current === true ? defaultNamespace : item.schema!;
+          if (add && /^pg_|^information_schema$/.test(schema)) {
+            return fail(
+              "IncompatibleChange",
+              `cannot add schema ${JSON.stringify(schema)} to publication. This operation is not supported for system schemas.`,
+            );
+          }
+          if (!namespaces.has(schema)) {
+            return fail("UndeclaredNamespace", `schema ${JSON.stringify(schema)} does not exist`);
+          }
+          if (!schemas.includes(schema)) {
+            schemas.push(schema);
+          }
+          continue;
+        }
+        const target = relationIdentity(item.schema, item.table);
+        const key = tableKey(target);
+        const table = relations.get(key);
+        if (table === undefined) {
+          consult?.(`relation:${key}`);
+          if (temporaryOf(temporaries, item.schema, item.table) !== undefined) {
+            return fail(
+              "IncompatibleChange",
+              add
+                ? `cannot add relation ${JSON.stringify(target.name)} to publication. This operation is not supported for temporary tables.`
+                : `relation ${JSON.stringify(target.name)} is not part of the publication`,
+            );
+          }
+          const kind = views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "materialized views"
+              : "views"
+            : sequences.has(key)
+              ? "sequences"
+              : indexes.has(key)
+                ? "indexes"
+                : /^pg_|^information_schema$/.test(target.schema!)
+                  ? "system tables"
+                  : undefined;
+          if (kind !== undefined) {
+            return fail(
+              "IncompatibleChange",
+              add
+                ? `cannot add relation ${JSON.stringify(target.name)} to publication. This operation is not supported for ${kind}.`
+                : `relation ${JSON.stringify(target.name)} is not part of the publication`,
+            );
+          }
+          refused(identity, verb, {
+            code: "UndeclaredTable",
+            missing: key,
+            reason: `relation ${JSON.stringify(target.name)} does not exist, or no earlier CREATE TABLE declares ${target.schema}.${target.name}`,
+          });
+          return undefined;
+        }
+        const written = table!;
+        // The column list, in the order of the table's columns, as PostgreSQL stores it.
+        let columns: readonly string[] | undefined;
+        if (item.columns !== undefined) {
+          const seenColumns = new Set<string>();
+          for (const column of item.columns) {
+            const found = written.columns.find((candidate) => candidate.name === column);
+            if (found === undefined) {
+              return fail(
+                systemColumnNames.has(column) ? "IncompatibleChange" : "UndeclaredColumn",
+                systemColumnNames.has(column)
+                  ? `cannot use system column ${JSON.stringify(column)} in publication column list`
+                  : `column ${JSON.stringify(column)} of relation ${JSON.stringify(target.name)} does not exist`,
+              );
+            }
+            if (seenColumns.has(column)) {
+              return fail(
+                "IncompatibleChange",
+                `duplicate column ${JSON.stringify(column)} in publication column list`,
+              );
+            }
+            seenColumns.add(column);
+            const generated = found.constraints.find((entry) => entry.kind === "Generated");
+            if (generated !== undefined && generated.properties["storage"] !== "STORED") {
+              return fail(
+                "IncompatibleChange",
+                `cannot use virtual generated column ${JSON.stringify(column)} in publication column list`,
+              );
+            }
+          }
+          columns = written.columns
+            .filter((candidate) => seenColumns.has(candidate.name))
+            .map((candidate) => candidate.name);
+        }
+        let where: Expression | undefined;
+        if (item.where !== undefined) {
+          where = publicationFilter(target, verb, written, item.where);
+          if (where === undefined) {
+            return undefined;
+          }
+        }
+        const family = [
+          { key, table: written },
+          ...(item.only === true || isPartitioned(written)
+            ? []
+            : descendantKeys(relations, key).map((child) => ({
+                key: child,
+                table: relations.get(child)!,
+              }))),
+        ];
+        for (const [index, member] of family.entries()) {
+          if (seen.has(member.key)) {
+            // Only a table the statement names is checked: its descendants are skipped.
+            if (index > 0) {
+              continue;
+            }
+            if (item.where !== undefined || filtered.has(member.key)) {
+              return fail(
+                "IncompatibleChange",
+                `conflicting or redundant WHERE clauses for table ${JSON.stringify(target.name)}`,
+              );
+            }
+            if (item.columns !== undefined || listed.has(member.key)) {
+              return fail(
+                "IncompatibleChange",
+                `conflicting or redundant column lists for table ${JSON.stringify(target.name)}`,
+              );
+            }
+            continue;
+          }
+          seen.add(member.key);
+          if (where !== undefined) {
+            filtered.add(member.key);
+          }
+          if (columns !== undefined) {
+            listed.add(member.key);
+          }
+          if (add) {
+            const kind = isForeignTable(member.table)
+              ? "foreign tables"
+              : member.table.options?.[unloggedOption] === true
+                ? "unlogged tables"
+                : undefined;
+            if (kind !== undefined) {
+              return fail(
+                "IncompatibleChange",
+                `cannot add relation ${JSON.stringify(member.table.name)} to publication. This operation is not supported for ${kind}.`,
+              );
+            }
+          }
+          tables.push({
+            ...(columns === undefined ? {} : { columns }),
+            identity: member.table.identity,
+            ...(where === undefined ? {} : { where: where as unknown as SchemaValue }),
+          });
+        }
+      }
+      return { schemas, tables };
+    };
+    /** A row filter, resolved and checked as `TransformPubWhereClauses` and `check_simple_rowfilter_expr` do. */
+    const publicationFilter = (
+      target: TableIdentity,
+      verb: string,
+      table: DatabaseTable,
+      written: Expression,
+    ): Expression | undefined => {
+      let type: unknown;
+      const resolved = policyExpression(target, verb, "WHERE", written, (found) => {
+        type = found;
+      });
+      if (resolved === undefined) {
+        return undefined;
+      }
+      if (type !== undefined && type !== "untyped" && typeLabel(type as DataType) !== "boolean") {
+        report(
+          target,
+          "IncompatibleChange",
+          `${verb}: argument of PUBLICATION WHERE must be type boolean, not type ${typeLabel(type as DataType)}`,
+        );
+        return undefined;
+      }
+      const problem = filterProblem(resolved, table);
+      if (problem !== undefined) {
+        report(target, problem.code, `${verb}: ${problem.message}`);
+        return undefined;
+      }
+      return resolved;
+    };
+    const partitionedTable = (identity: TableIdentity) =>
+      isPartitioned(relations.get(tableKey(identity)));
+    const createPublication = (statement: CreatePublication) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE PUBLICATION ${statement.name}`;
+      tooLong(identity, `publication ${statement.name}`, [statement.name]);
+      if (publications.has(statement.name) || externalPublication(statement.name)) {
+        report(
+          identity,
+          "DuplicatePublication",
+          `${verb}: publication ${JSON.stringify(statement.name)} already exists`,
+        );
+        return;
+      }
+      let state = initialPublication(statement.parameters, statement.allTables === true);
+      if (statement.objects !== undefined) {
+        const resolved = publicationObjects(statement.name, verb, statement.objects, true);
+        if (resolved === undefined) {
+          return;
+        }
+        const changed = changeObjects(statement.name, state, "ADD", resolved, partitionedTable);
+        if ("refusal" in changed) {
+          report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+          return;
+        }
+        state = changed.state;
+      }
+      publications.set(statement.name, {
+        definition: publicationDefinition(state),
+        name: statement.name,
+      });
+    };
+    /**
+     * `ALTER PUBLICATION <external> ADD | DROP | SET TABLE` acts on the managed members, checked as a
+     * managed publication's are; everything else of an external publication is refused (Decision 17.3).
+     */
+    const alterExternalPublication = (statement: AlterPublication, verb: string) => {
+      const identity = { name: statement.name };
+      if (statement._tag !== "AlterPublicationObjects") {
+        refuseExternal(statement.name, "UndeclaredPublication", verb, "publication");
+        return;
+      }
+      if (statement.objects.some((item) => item._tag === "PublicationSchema")) {
+        report(
+          identity,
+          "UndeclaredPublication",
+          `${verb}: publication "${statement.name}" is external, which another tool owns; only its TABLE members among managed tables are managed`,
+        );
+        return;
+      }
+      uses.publication(statement.name);
+      const held = externalPublicationMembers.get(statement.name);
+      const state =
+        (held && publicationState(held.definition)) ?? initialPublication(undefined, false);
+      const resolved = publicationObjects(
+        statement.name,
+        verb,
+        statement.objects,
+        statement.action !== "DROP",
+      );
+      if (resolved === undefined) {
+        return;
+      }
+      const changed = changeObjects(
+        statement.name,
+        state,
+        statement.action,
+        resolved,
+        partitionedTable,
+      );
+      if ("refusal" in changed) {
+        report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+        return;
+      }
+      externalPublicationMembers.set(statement.name, {
+        definition: publicationDefinition(changed.state),
+        name: statement.name,
+      });
+    };
+    const alterPublication = (statement: AlterPublication) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterPublicationRename"
+          ? `ALTER PUBLICATION ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER PUBLICATION ${statement.name}`;
+      const found = publications.get(statement.name);
+      if (found === undefined && externalPublication(statement.name)) {
+        alterExternalPublication(statement, verb);
+        return;
+      }
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredPublication",
+          `${verb}: ${missingPublication(statement.name)}, or no earlier CREATE PUBLICATION declares it`,
+        );
+        return;
+      }
+      const state = publicationState(found.definition);
+      if (state === undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${verb}: the publication has a definition UncutSQL cannot read`,
+        );
+        return;
+      }
+      const set = (next: PublicationState) =>
+        publications.set(statement.name, { ...found, definition: publicationDefinition(next) });
+      switch (statement._tag) {
+        case "AlterPublicationRename": {
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (publications.has(statement.to) || externalPublication(statement.to)) {
+            report(
+              identity,
+              "DuplicatePublication",
+              `${verb}: publication ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          tooLong(identity, `publication ${statement.to}`, [statement.to]);
+          publications.delete(statement.name);
+          publications.set(statement.to, { ...found, name: statement.to });
+          moveSlot(
+            comments,
+            slotOf("publication", statement.name),
+            slotOf("publication", statement.to),
+          );
+          return;
+        }
+        case "AlterPublicationOwner":
+          set(
+            withPublicationOwner(state, isOwnerWord(statement.role) ? undefined : statement.role),
+          );
+          return;
+        case "AlterPublicationParameters": {
+          const next = withParameters(state, statement.parameters);
+          if (state.viaRoot && !next.viaRoot) {
+            const refusal = viaRootRefusal(statement.name, next, partitionedTable);
+            if (refusal !== undefined) {
+              report(identity, refusal.refusal.code, `${verb}: ${refusal.refusal.message}`);
+              return;
+            }
+          }
+          set(next);
+          return;
+        }
+        case "AlterPublicationObjects": {
+          const resolved = publicationObjects(
+            statement.name,
+            verb,
+            statement.objects,
+            statement.action !== "DROP",
+          );
+          if (resolved === undefined) {
+            return;
+          }
+          const changed = changeObjects(
+            statement.name,
+            state,
+            statement.action,
+            resolved,
+            partitionedTable,
+          );
+          if ("refusal" in changed) {
+            report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+            return;
+          }
+          set(changed.state);
+          return;
+        }
+      }
+    };
+    const dropPublication = (statement: DropPublication) => {
+      const owned = statement.names.find(
+        (name) => !publications.has(name) && externalPublication(name),
+      );
+      if (owned !== undefined) {
+        refuseExternal(
+          owned,
+          "UndeclaredPublication",
+          `DROP PUBLICATION ${statement.names.join(", ")}`,
+          "publication",
+        );
+        return;
+      }
+      const missing = statement.names.filter((name) => !publications.has(name));
+      if (missing.length > 0 && statement.ifExists !== true) {
+        report(
+          { name: missing[0]! },
+          "UndeclaredPublication",
+          `DROP PUBLICATION ${statement.names.join(", ")}: ${missingPublication(missing[0]!)}, or no earlier CREATE PUBLICATION declares it`,
+        );
+        return;
+      }
+      for (const name of statement.names) {
+        publications.delete(name);
+      }
+    };
+    // Subscriptions, by name (ADR 0073 Decision 12). Replay checks neither the connection nor the
+    // remote publications (Decision 16.3), and a subscription has no data-flow effect (Decision 12.3).
+    const missingSubscription = (name: string) =>
+      `subscription ${JSON.stringify(name)} does not exist`;
+    const createSubscription = (statement: CreateSubscription) => {
+      const identity = { name: statement.name };
+      const verb = `CREATE SUBSCRIPTION ${statement.name}`;
+      tooLong(identity, `subscription ${statement.name}`, [statement.name]);
+      if (subscriptions.has(statement.name)) {
+        report(
+          identity,
+          "DuplicateSubscription",
+          `${verb}: subscription ${JSON.stringify(statement.name)} already exists`,
+        );
+        return;
+      }
+      const made = createdSubscription(
+        statement.name,
+        statement.connection,
+        statement.publications,
+        statement.parameters,
+      );
+      if ("refusal" in made) {
+        report(identity, made.refusal.code, `${verb}: ${made.refusal.message}`);
+        return;
+      }
+      subscriptions.set(statement.name, {
+        definition: subscriptionDefinition(statement.name, made.state),
+        name: statement.name,
+      });
+    };
+    const alterSubscription = (statement: AlterSubscription) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterSubscriptionRename"
+          ? `ALTER SUBSCRIPTION ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER SUBSCRIPTION ${statement.name}`;
+      const found = subscriptions.get(statement.name);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredSubscription",
+          `${verb}: ${missingSubscription(statement.name)}, or no earlier CREATE SUBSCRIPTION declares it`,
+        );
+        return;
+      }
+      const state = subscriptionState(statement.name, found.definition);
+      if (state === undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `${verb}: the subscription has a definition UncutSQL cannot read`,
+        );
+        return;
+      }
+      const store = (made: ReturnType<typeof subscriptionEnabled>, name = statement.name) => {
+        if ("refusal" in made) {
+          report(identity, made.refusal.code, `${verb}: ${made.refusal.message}`);
+          return;
+        }
+        if (name !== statement.name) {
+          subscriptions.delete(statement.name);
+          moveSlot(comments, slotOf("subscription", statement.name), slotOf("subscription", name));
+        }
+        subscriptions.set(name, {
+          ...found,
+          definition: subscriptionDefinition(name, made.state),
+          name,
+        });
+      };
+      switch (statement._tag) {
+        case "AlterSubscriptionRename": {
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (subscriptions.has(statement.to)) {
+            report(
+              identity,
+              "DuplicateSubscription",
+              `${verb}: subscription ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          tooLong(identity, `subscription ${statement.to}`, [statement.to]);
+          // The slot keeps its name: the state holds it resolved.
+          store({ state }, statement.to);
+          return;
+        }
+        case "AlterSubscriptionOwner":
+          store({
+            state: withSubscriptionOwner(
+              state,
+              isOwnerWord(statement.role) ? undefined : statement.role,
+            ),
+          });
+          return;
+        case "AlterSubscriptionConnection":
+          store({ state: { ...state, connection: statement.connection } });
+          return;
+        case "AlterSubscriptionParameters":
+          store(subscriptionWithParameters(state, statement.parameters));
+          return;
+        case "AlterSubscriptionState":
+          store(subscriptionEnabled(state, statement.enabled));
+          return;
+        case "AlterSubscriptionPublications":
+          store(
+            subscriptionPublications(
+              statement.name,
+              state,
+              statement.action,
+              statement.publications,
+              statement.refresh !== false,
+            ),
+          );
+          return;
+        case "AlterSubscriptionRefresh":
+          store(subscriptionRefreshed(state));
+          return;
+        case "AlterSubscriptionSkip": {
+          const refused = skipRefusal(statement.lsn);
+          if (refused !== undefined) {
+            report(identity, refused.code, `${verb}: ${refused.message}`);
+          }
+          return;
+        }
+      }
+    };
+    const dropSubscription = (statement: DropSubscription) => {
+      if (!subscriptions.delete(statement.name) && statement.ifExists !== true) {
+        report(
+          { name: statement.name },
+          "UndeclaredSubscription",
+          `DROP SUBSCRIPTION ${statement.name}: ${missingSubscription(statement.name)}, or no earlier CREATE SUBSCRIPTION declares it`,
+        );
+      }
+    };
     // Extended statistics, by schema and name (ADR 0061 Decision 14.2).
     const statistics = new Map<string, DatabaseStatistics>(from?.statistics);
     /**
@@ -8258,6 +11713,7 @@ const replayWalk = (
         type === undefined ||
         type === "untyped" ||
         hasDefaultBtreeClass(type as DataType, {
+          classes: classScope(),
           domainBase: (domain) => {
             const found = domains.get(tableKey({ name: domain.name, schema: domain.schema! }));
             return found === undefined ? undefined : baseOf(found);
@@ -8751,11 +12207,7 @@ const replayWalk = (
       if (types.get(key)?.kind === "shell") {
         types.delete(key);
         // A comment on the shell is keyed by the type slot; the enum is keyed by its own slot.
-        const text = comments.get(slotOf("type", key));
-        if (text !== undefined) {
-          comments.delete(slotOf("type", key));
-          comments.set(slotOf("enum", key), text);
-        }
+        moveSlot(comments, slotOf("type", key), slotOf("enum", key));
         enums.set(key, item);
         enumTypes.removed.delete(key);
         return;
@@ -8819,6 +12271,7 @@ const replayWalk = (
           : range
             ? (() => {
                 const found = rangeModel(statement, {
+                  classes: classScope(),
                   collationProblem: (reference) => collationProblem(reference, collationScope),
                   functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                   shell: completes,
@@ -9536,28 +12989,90 @@ const replayWalk = (
       ...(from?.unresolved ?? []),
     ];
     const commentState = (): CommentState => ({
+      accessMethods,
+      casts,
       collations,
+      conversions,
       domains,
       enums,
       eventTriggers,
       extensions,
+      extensionScope,
       externalEnums: enumTypes.external,
       externalExtensions,
+      externalForeignData,
       externalFunctions,
+      externalPublications,
       externalTables,
+      foreignData,
       functions,
       indexes,
+      languages,
       namespaces,
+      operatorFamilies,
+      operators,
       policies,
+      publications,
       rules,
       schemas: enumTypes.namespaces,
       sequences,
       statistics,
+      subscriptions,
       tables: relations,
+      textSearch,
+      transforms,
       triggers,
       types,
       views,
     });
+    /** Whether a label was recorded, so that the objects that hold their own comment are checked. */
+    let labelled = [...comments.keys()].some((slot) => readLabelSlot(slot) !== undefined);
+    /** A label goes with its object: those that hold their own comment are checked after each statement. */
+    const pruneAttachedLabels = () =>
+      pruneLabels(comments, (kind, key) => {
+        switch (kind) {
+          case "domain":
+            return domains.has(key);
+          case "eventTrigger":
+            return eventTriggers.has(key);
+          case "language":
+            return languages.has(key);
+          case "publication":
+            return publications.has(key);
+          case "subscription":
+            return subscriptions.has(key);
+          default:
+            return undefined;
+        }
+      });
+    /** `SECURITY LABEL` (ADR 0073 Decision 13): recorded as written, not checked. */
+    const securityLabel = (statement: SecurityLabel) => {
+      const identity = commentIdentity(statement);
+      const invalidTypes = commentTypeProblems(statement.target);
+      for (const problem of invalidTypes) {
+        report(identity, problem.code, problem.message);
+      }
+      if (invalidTypes.length) {
+        return;
+      }
+      const resolution = resolveSecurityLabel(statement.target, commentState());
+      if ("code" in resolution) {
+        report(
+          identity,
+          resolution.code,
+          resolution.message,
+          statement.target.kind === "COLUMN" ? statement.target.column : undefined,
+        );
+        return;
+      }
+      const slot = labelSlot(statement.provider, resolution.slot);
+      if (statement.label === undefined) {
+        comments.delete(slot);
+      } else {
+        comments.set(slot, statement.label);
+        labelled = true;
+      }
+    };
     const commentOn = (statement: CommentOn) => {
       const identity = commentIdentity(statement);
       const column = statement.target.kind === "COLUMN" ? statement.target.column : undefined;
@@ -9597,8 +13112,41 @@ const replayWalk = (
         return true;
       };
       switch (kind) {
+        case "accessMethod":
+          return update(accessMethods);
+        case "cast":
+          return update(casts);
         case "collation":
           return update(collations);
+        case "conversion":
+          return update(conversions);
+        case "foreignDataWrapper":
+        case "server":
+          foreignData.set(
+            key,
+            set(foreignData.get(key)! as { readonly comment?: string }) as never,
+          );
+          return true;
+        case "language":
+          return update(languages);
+        case "operator":
+          return update(operators);
+        case "operatorFamily":
+          return update(operatorFamilies);
+        case "operatorClass": {
+          const family = operatorFamilies.get(key)!;
+          operatorFamilies.set(key, {
+            ...family,
+            classes: (family.classes ?? []).map((item) =>
+              tableKey(item.identity) === name ? set(item) : item,
+            ),
+          });
+          return true;
+        }
+        case "textSearch":
+          return update(textSearch);
+        case "transform":
+          return update(transforms);
         case "domain":
           return update(domains);
         case "domainConstraint":
@@ -9606,6 +13154,10 @@ const replayWalk = (
           return true;
         case "eventTrigger":
           return update(eventTriggers);
+        case "publication":
+          return update(publications);
+        case "subscription":
+          return update(subscriptions);
         case "policy":
           return update(policies);
         case "rule":
@@ -9841,12 +13393,10 @@ const replayWalk = (
      */
     const data = (statement: DataStatement, position: number, runs = true) => {
       relate(statement);
-      const { facts, refusals } = resolveDataStatement(
-        structure,
-        temporaries,
-        statement,
-        (relation) => uses.relation(relation),
+      const resolution = resolveDataStatement(structure, temporaries, statement, (relation) =>
+        uses.relation(relation),
       );
+      const { facts, refusals } = resolution;
       for (const { identity, refusal, verb } of refusals) {
         refused(identity, verb, refusal);
       }
@@ -9860,6 +13410,26 @@ const replayWalk = (
             : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
           rewritten,
         );
+      }
+      if (refusals.length === 0 && rewritten === undefined) {
+        // The updates and deletes it runs, on a table a publication publishes them from (Decision 11.4).
+        const at = statementIdentity(statement);
+        const written = replicaWritesOf(
+          structure,
+          temporaries,
+          statement,
+          resolution,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${at.schema}.${at.name}`,
+        );
+        for (const { action, identity, verb } of written) {
+          const problem = replicaWriteRefusal(structure, identity, action);
+          if (problem !== undefined) {
+            refused(identity, verb, { code: problem.code, reason: problem.message });
+            break;
+          }
+        }
       }
       dataFacts.push({
         facts: rewrittenFacts(structure, temporaries, statement, facts),
@@ -9989,6 +13559,18 @@ const replayWalk = (
       ...(types.size ? { types: [...types.values()] } : {}),
       ...(domains.size ? { domains: [...domains.values()] } : {}),
       ...(collations.size ? { collations: [...collations.values()] } : {}),
+      ...(conversions.size
+        ? { conversions: [...orderConversions([...conversions.values()])] }
+        : {}),
+      ...(textSearch.size ? { textSearch: [...orderTextSearch([...textSearch.values()])] } : {}),
+      ...(foreignData.size
+        ? { foreignData: [...orderForeignData([...foreignData.values()])] }
+        : {}),
+      ...(operators.size ? { operators: [...orderOperators([...operators.values()])] } : {}),
+      ...(operatorFamilies.size
+        ? { operatorFamilies: [...orderOperatorFamilies([...operatorFamilies.values()])] }
+        : {}),
+      ...(casts.size ? { casts: [...orderCasts([...casts.values()])] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size
@@ -10014,16 +13596,41 @@ const replayWalk = (
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
+      ...(publications.size
+        ? { publications: [...publications.values()].sort(byPublication) }
+        : {}),
+      ...(externalPublicationMembers.size
+        ? { publicationMembers: externalMembersOf(externalPublicationMembers) }
+        : {}),
+      ...(subscriptions.size
+        ? { subscriptions: [...subscriptions.values()].sort(bySubscription) }
+        : {}),
+      ...(accessMethods.size
+        ? { accessMethods: [...accessMethods.values()].sort(byAccessMethod) }
+        : {}),
+      ...(languages.size ? { languages: [...languages.values()].sort(byLanguage) } : {}),
+      ...(transforms.size ? { transforms: [...transforms.values()].sort(byTransform) } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
       externalTables.length ||
       externalFunctions.length ||
-      externalExtensions.length
+      externalExtensions.length ||
+      externalForeignData.length ||
+      externalPublications.length
         ? {
             externals: {
               ...(externalEnums.length ? { enums: externalEnums } : {}),
               ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
+              ...(externalForeignData.length
+                ? {
+                    foreignData: externalForeignData as Extract<
+                      DatabaseForeignData,
+                      { readonly kind: "foreignDataWrapper" | "server" }
+                    >[],
+                  }
+                : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
+              ...(externalPublications.length ? { publications: externalPublications } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
@@ -10143,6 +13750,15 @@ const replayWalk = (
         );
         return;
       }
+      const asMethodProblem = tableMethodRefusal(statement.using);
+      if (asMethodProblem !== undefined) {
+        report(
+          identity,
+          asMethodProblem.code,
+          `CREATE TABLE ${identity.schema}.${identity.name}: ${asMethodProblem.message}`,
+        );
+        return;
+      }
       const properties = tableOptionsOf({
         parameters: statement.parameters,
         tablespace: statement.tablespace,
@@ -10226,32 +13842,44 @@ const replayWalk = (
     const seed = seedExternals(
       options.externals,
       statements,
-      { extensions, namespaces },
+      { extensions, foreignData, namespaces, publications },
       {
         enums: [externalEnums, documentEnums],
         enumTypes: externalTypes,
         extensions: externalExtensions,
+        foreignData: externalForeignData,
         functions: externalFunctions,
+        publications: externalPublications,
         tables: [externalTables, documentTables],
       },
     );
     const structure: TypeStructure = {
+      accessMethods,
+      casts,
       comments,
+      conversions,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
       domains,
       enums,
       eventTriggers,
       externalEnums: documentEnums,
+      externalPublicationMembers,
       externalTables: documentTables,
+      foreignData,
       functions,
       indexes,
+      operatorFamilies,
+      operators,
       policies,
+      publications,
       relations,
       rules,
       sequences,
       statistics,
       tableIndexes,
+      textSearch,
+      transforms,
       triggers,
       types,
       unpopulated,
@@ -10264,6 +13892,7 @@ const replayWalk = (
         collations,
         extensions,
         externalExtensions,
+        languages,
         namespaces,
       }).length > 0;
     const uses = externalUses(
@@ -10271,8 +13900,10 @@ const replayWalk = (
       {
         declaredTables: externalTables,
         extensions: externalExtensions,
+        foreignData: externalForeignData,
         functions: externalFunctions,
         managed: (key) => relations.has(key) || views.has(key) || sequences.has(key),
+        publications: externalPublications,
         tables: () => structure.externalTables,
       },
       options.onExternalUse,
@@ -10398,7 +14029,30 @@ const replayWalk = (
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
       // Extension type names take the model form before the statement is read.
       const extended = resolveExtensionTypes(written, extensionScope);
-      for (const problem of extended.problems) {
+      // The types of a transform: a name that resolves nowhere ends the statement (PostgreSQL refuses
+      // it first), and `DROP TRANSFORM IF EXISTS` skips it without a word.
+      const ofTransform =
+        written._tag === "CreateCast" ||
+        written._tag === "DropCast" ||
+        written._tag === "CreateOperator" ||
+        written._tag === "AlterOperatorOwner" ||
+        written._tag === "AlterOperatorSet" ||
+        written._tag === "AlterOperatorSetSchema" ||
+        written._tag === "DropOperator" ||
+        written._tag === "CreateOperatorClass" ||
+        written._tag === "AlterOperatorFamilyAdd" ||
+        written._tag === "AlterOperatorFamilyDrop" ||
+        written._tag === "CreateTransform" ||
+        written._tag === "DropTransform" ||
+        (written._tag === "CreateFunction" &&
+          written.options.some((option) => option._tag === "Transform"));
+      const quiet =
+        (written._tag === "DropTransform" && written.ifExists === true) ||
+        (written._tag === "DropCast" && written.ifExists === true) ||
+        (written._tag === "DropOperator" &&
+          written.ifExists === true &&
+          written.operators.length === 1);
+      for (const problem of quiet ? [] : extended.problems) {
         report(
           statementIdentity(extended.statement),
           "UndeclaredType",
@@ -10412,14 +14066,23 @@ const replayWalk = (
         enumTypes,
         uses.enum,
       );
-      problems.forEach(reportEnum);
+      if (!quiet) {
+        problems.forEach(reportEnum);
+      }
+      if (ofTransform && (extended.problems.length > 0 || problems.length > 0)) {
+        locate(before, position);
+        continue;
+      }
       // Outside a migration, the identity position copy is an ordinary query (ADR 0036 Decision 2.1).
       const read =
         resolved._tag === "SequencePositionCopy" && !inMigration(position)
           ? positionCopyQuery(resolved)
           : resolved;
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
-      const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
+      const statement = withResolvedMethods(
+        read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read,
+        accessMethodScope(),
+      );
       transactionRules(statement, position);
       // `$n` has a value only in a SQL-standard function body and in PREPARE.
       const stray = strayParameter(statement);
@@ -10467,7 +14130,14 @@ const replayWalk = (
       const applied = onStatement?.(position, statement, replayState);
       // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
       // the statement and checked after it.
-      const memberView = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const memberView = {
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        languages,
+        namespaces,
+      };
       const held =
         membersSeen && statement._tag !== "AlterExtensionMember"
           ? listMembers(memberView)
@@ -10508,6 +14178,11 @@ const replayWalk = (
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {
             commentOn(statement);
+          }
+          break;
+        case "SecurityLabel":
+          if (!extended.problems.length && !problems.length) {
+            securityLabel(statement);
           }
           break;
         case "AlterFunction":
@@ -10595,6 +14270,15 @@ const replayWalk = (
         case "DropTable":
           dropAnyTable(statement);
           break;
+        case "DropForeignTable":
+          dropTable(statement);
+          break;
+        case "CreateForeignTable":
+          createForeignTable(statement);
+          break;
+        case "ImportForeignSchema":
+          importForeignSchema(statement);
+          break;
         case "DropIndex":
         case "DropTrigger":
         case "DropView":
@@ -10650,6 +14334,34 @@ const replayWalk = (
         case "DropPolicy":
           dropPolicy(statement);
           break;
+        case "CreatePublication":
+          createPublication(statement);
+          break;
+        case "AlterPublicationObjects":
+        case "AlterPublicationOwner":
+        case "AlterPublicationParameters":
+        case "AlterPublicationRename":
+          alterPublication(statement);
+          break;
+        case "DropPublication":
+          dropPublication(statement);
+          break;
+        case "CreateSubscription":
+          createSubscription(statement);
+          break;
+        case "AlterSubscriptionConnection":
+        case "AlterSubscriptionOwner":
+        case "AlterSubscriptionParameters":
+        case "AlterSubscriptionPublications":
+        case "AlterSubscriptionRefresh":
+        case "AlterSubscriptionRename":
+        case "AlterSubscriptionSkip":
+        case "AlterSubscriptionState":
+          alterSubscription(statement);
+          break;
+        case "DropSubscription":
+          dropSubscription(statement);
+          break;
         case "CreateStatistics":
           createStatistics(statement);
           break;
@@ -10682,11 +14394,141 @@ const replayWalk = (
         case "DropEventTrigger":
           dropEventTrigger(statement);
           break;
+        case "CreateAccessMethod":
+          createAccessMethod(statement);
+          break;
+        case "CreateConversion":
+          createConversion(statement);
+          break;
+        case "AlterConversionOwner":
+        case "AlterConversionRename":
+        case "AlterConversionSetSchema":
+          alterConversion(statement);
+          break;
+        case "DropConversion":
+          dropConversion(statement);
+          break;
+        case "CreateTextSearchParser":
+        case "CreateTextSearchTemplate":
+          createTextSearchFunctions(statement);
+          break;
+        case "CreateTextSearchConfiguration":
+          createConfiguration(statement);
+          break;
+        case "AlterTextSearchMapping":
+          alterMapping(statement);
+          break;
+        case "CreateTextSearchDictionary":
+          createDictionary(statement);
+          break;
+        case "AlterTextSearchDictionary":
+        case "AlterTextSearchOwner":
+        case "AlterTextSearchRename":
+        case "AlterTextSearchSetSchema":
+          alterTextSearch(statement);
+          break;
+        case "DropTextSearch":
+          dropTextSearch(statement);
+          break;
+        case "CreateOperator":
+          createOperator(statement);
+          break;
+        case "AlterOperatorOwner":
+        case "AlterOperatorSet":
+        case "AlterOperatorSetSchema":
+          alterOperator(statement);
+          break;
+        case "DropOperator":
+          dropOperator(statement);
+          break;
+        case "CreateOperatorFamily":
+          createFamilyStatement(statement);
+          break;
+        case "CreateOperatorClass":
+          createClassStatement(statement);
+          break;
+        case "AlterOperatorClassOwner":
+        case "AlterOperatorClassRename":
+        case "AlterOperatorClassSetSchema":
+        case "AlterOperatorFamilyAdd":
+        case "AlterOperatorFamilyDrop":
+        case "AlterOperatorFamilyOwner":
+        case "AlterOperatorFamilyRename":
+        case "AlterOperatorFamilySetSchema":
+          alterClassStatement(statement);
+          break;
+        case "DropOperatorClass":
+        case "DropOperatorFamily":
+          dropClassStatement(statement);
+          break;
+        case "CreateCast":
+          createCastStatement(statement);
+          break;
+        case "DropCast":
+          dropCastStatement(statement);
+          break;
+        case "CreateTransform":
+          createTransform(statement);
+          break;
+        case "DropTransform":
+          dropTransform(statement);
+          break;
+        case "DropAccessMethod":
+          dropAccessMethod(statement);
+          break;
+        case "CreateLanguage":
+          createLanguage(statement);
+          break;
+        case "AlterLanguageOwner":
+        case "AlterLanguageRename":
+          alterLanguage(statement);
+          break;
+        case "DropLanguage":
+          dropLanguage(statement);
+          break;
+        case "CreateForeignDataWrapper":
+          createWrapper(statement);
+          break;
+        case "AlterForeignDataWrapper":
+        case "AlterForeignDataWrapperOwner":
+        case "AlterForeignDataWrapperRename":
+          alterWrapper(statement);
+          break;
+        case "DropForeignDataWrapper":
+          dropWrappers(statement);
+          break;
+        case "CreateServer":
+          createForeignServer(statement);
+          break;
+        case "AlterServer":
+        case "AlterServerOwner":
+        case "AlterServerRename":
+          alterForeignServer(statement);
+          break;
+        case "DropServer":
+          dropServers(statement);
+          break;
+        case "CreateUserMapping":
+          createUserMapping(statement);
+          break;
+        case "AlterUserMapping":
+          alterUserMapping(statement);
+          break;
+        case "DropUserMapping":
+          dropUserMapping(statement);
+          break;
         case "CreateView":
           createView(statement);
           break;
         case "DeclareExternalFunction":
           declareExternalFunction(statement);
+          break;
+        case "DeclareExternalPublication":
+          declareExternalPublication(statement);
+          break;
+        case "DeclareExternalForeignDataWrapper":
+        case "DeclareExternalServer":
+          declareExternalForeignData(statement);
           break;
         case "DeclareExternalTable":
           declareExternalTable(statement);
@@ -10725,6 +14567,7 @@ const replayWalk = (
           break;
       }
       if (
+        statement._tag === "CreateForeignTable" ||
         statement._tag === "CreateTable" ||
         statement._tag === "CreateTableAs" ||
         statement._tag === "CreateView"
@@ -10740,9 +14583,11 @@ const replayWalk = (
         }
       }
       if (
+        statement._tag === "CreateForeignTable" ||
         statement._tag === "CreateTable" ||
         statement._tag === "AlterTable" ||
         statement._tag === "AlterTableMoveAll" ||
+        statement._tag === "DropForeignTable" ||
         statement._tag === "DropTable" ||
         statement._tag === "DropTrigger"
       ) {
@@ -10777,15 +14622,21 @@ const replayWalk = (
           forgetDropped(keys, position);
         }
       }
+      if (labelled) {
+        pruneAttachedLabels();
+      }
       applied?.();
       locate(before, position);
     }
     const copy = (): ReplayCopy => ({
+      accessMethods,
       addedLabels,
       adopting,
       anyEncoding,
+      casts,
       collations,
       comments,
+      conversions,
       dataFacts,
       diagnostics,
       documentEnums,
@@ -10796,15 +14647,23 @@ const replayWalk = (
       extensions,
       externalEnums,
       externalExtensions,
+      externalForeignData,
       externalFunctions,
+      externalPublicationMembers,
+      externalPublications,
       externalTables,
       externalTypes,
       failed,
+      foreignData,
       functions,
       indexes,
+      languages,
       namespaces,
+      operatorFamilies,
+      operators,
       origin,
       policies,
+      publications,
       relations,
       removedExtensions: [...extensionPositions(statements).keys()].filter(
         (name) => !declaredExtensions.has(name),
@@ -10813,9 +14672,12 @@ const replayWalk = (
       rules,
       sequences,
       statistics,
+      subscriptions,
       tableIndexes,
       temporaries,
       temporarySequences,
+      textSearch,
+      transforms,
       triggers,
       types,
       unpopulated,
@@ -10980,7 +14842,9 @@ const replayWalk = (
       ).forEach(reportEnum);
       // Casts keep their type names while the statements are read; the model holds enum values.
       const declarations = declaredSchema();
-      const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
+      const database = modelUserTypes<DatabaseSchema>(
+        foldSecurityLabels(applyComments(declarations, comments), comments),
+      );
       for (const { column, identity, message } of unknownEnumValues(database)) {
         report(identity, "UnknownEnumValue", message, column);
       }
@@ -11051,6 +14915,15 @@ const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
   compareCodePoints(functionKey(left), functionKey(right));
 
 const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger): number =>
+  compareCodePoints(left.name, right.name);
+
+const byAccessMethod = (left: DatabaseAccessMethod, right: DatabaseAccessMethod): number =>
+  compareCodePoints(left.name, right.name);
+
+const byTransform = (left: DatabaseTransform, right: DatabaseTransform): number =>
+  compareCodePoints(transformText(left), transformText(right));
+
+const byLanguage = (left: DatabaseLanguage, right: DatabaseLanguage): number =>
   compareCodePoints(left.name, right.name);
 
 const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number =>
@@ -11174,6 +15047,68 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
       [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
     ) &&
+    // Publications are written by name.
+    schemaValueEqual(
+      [...(model.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
+      [...(restored.publications ?? [])].sort(byPublication) as unknown as SchemaValue,
+    ) &&
+    // Subscriptions are written by name.
+    schemaValueEqual(
+      [...(model.subscriptions ?? [])].sort(bySubscription) as unknown as SchemaValue,
+      [...(restored.subscriptions ?? [])].sort(bySubscription) as unknown as SchemaValue,
+    ) &&
+    // Access methods are written by name.
+    schemaValueEqual(
+      [...(model.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
+      [...(restored.accessMethods ?? [])].sort(byAccessMethod) as unknown as SchemaValue,
+    ) &&
+    // Conversions are written by schema and name.
+    schemaValueEqual(
+      orderConversions(model.conversions ?? []) as unknown as SchemaValue,
+      orderConversions(restored.conversions ?? []) as unknown as SchemaValue,
+    ) &&
+    // Text search objects are written by kind, schema and name.
+    schemaValueEqual(
+      orderTextSearch(model.textSearch ?? []) as unknown as SchemaValue,
+      orderTextSearch(restored.textSearch ?? []) as unknown as SchemaValue,
+    ) &&
+    // Wrappers and servers are written by kind and name.
+    schemaValueEqual(
+      orderForeignData(model.foreignData ?? []) as unknown as SchemaValue,
+      orderForeignData(restored.foreignData ?? []) as unknown as SchemaValue,
+    ) &&
+    // Operators are written by schema, name and operand types; a shell no full operator names is refused.
+    schemaValueEqual(
+      orderOperators(model.operators ?? []) as unknown as SchemaValue,
+      orderOperators(restored.operators ?? []) as unknown as SchemaValue,
+    ) &&
+    // Operator families are written by schema, name and method, their classes inside; the members
+    // a class does not own are the family's whichever statement writes them.
+    schemaValueEqual(
+      canonicalMembers(
+        orderOperatorFamilies(model.operatorFamilies ?? []),
+        new Map((model.accessMethods ?? []).map((item) => [item.name, item])),
+      ) as unknown as SchemaValue,
+      canonicalMembers(
+        orderOperatorFamilies(restored.operatorFamilies ?? []),
+        new Map((restored.accessMethods ?? []).map((item) => [item.name, item])),
+      ) as unknown as SchemaValue,
+    ) &&
+    // Casts are written by source and target.
+    schemaValueEqual(
+      orderCasts(model.casts ?? []) as unknown as SchemaValue,
+      orderCasts(restored.casts ?? []) as unknown as SchemaValue,
+    ) &&
+    // Transforms are written by type and language.
+    schemaValueEqual(
+      [...(model.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
+      [...(restored.transforms ?? [])].sort(byTransform) as unknown as SchemaValue,
+    ) &&
+    // Languages are written by name.
+    schemaValueEqual(
+      [...(model.languages ?? [])].sort(byLanguage) as unknown as SchemaValue,
+      [...(restored.languages ?? [])].sort(byLanguage) as unknown as SchemaValue,
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
@@ -11230,6 +15165,65 @@ export const fromDatabaseSchema = (
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }
+    const languageWritten = languageStatements(model.languages ?? []);
+    if ("error" in languageWritten) {
+      return yield* refuse(languageWritten.error);
+    }
+    const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
+    if ("error" in accessMethodWritten) {
+      return yield* refuse(accessMethodWritten.error);
+    }
+    const conversionWritten = conversionStatements(model.conversions ?? []);
+    if ("error" in conversionWritten) {
+      return yield* refuse(conversionWritten.error);
+    }
+    const textSearchWritten = textSearchStatements(model.textSearch ?? []);
+    if ("error" in textSearchWritten) {
+      return yield* refuse(textSearchWritten.error);
+    }
+    const operatorWritten = operatorStatements(model.operators ?? []);
+    if ("error" in operatorWritten) {
+      return yield* refuse(operatorWritten.error);
+    }
+    const familyWritten = operatorFamilyStatements(
+      model.operatorFamilies ?? [],
+      new Map((model.accessMethods ?? []).map((item) => [item.name, item])),
+    );
+    if ("error" in familyWritten) {
+      return yield* refuse(familyWritten.error);
+    }
+    const castWritten = castStatements(model.casts ?? []);
+    if ("error" in castWritten) {
+      return yield* refuse(castWritten.error);
+    }
+    const transformWritten = transformStatements(model.transforms ?? []);
+    if ("error" in transformWritten) {
+      return yield* refuse(transformWritten.error);
+    }
+    if (model.publications !== undefined && !Array.isArray(model.publications)) {
+      return yield* refuse("Database model contains malformed publications");
+    }
+    const hasDescendants = (identity: TableIdentity) =>
+      [...model.tables].some((table) =>
+        parentsOf(table).some((parent) => parentKey(parent) === tableKey(identity)),
+      );
+    const publicationWritten = publicationStatements(model.publications ?? [], hasDescendants);
+    if ("error" in publicationWritten) {
+      return yield* refuse(publicationWritten.error);
+    }
+    const externalMemberWritten = publicationMemberStatements(
+      [...(model.publicationMembers ?? [])].sort((left, right) =>
+        compareCodePoints(publicationMemberKey(left), publicationMemberKey(right)),
+      ),
+      hasDescendants,
+    );
+    if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
+      return yield* refuse("Database model contains malformed subscriptions");
+    }
+    const subscriptionWritten = subscriptionStatements(model.subscriptions ?? []);
+    if ("error" in subscriptionWritten) {
+      return yield* refuse(subscriptionWritten.error);
+    }
     const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
     if ("error" in eventTriggerWritten) {
       return yield* refuse(eventTriggerWritten.error);
@@ -11253,7 +15247,10 @@ export const fromDatabaseSchema = (
     const views = publicNames.size
       ? qualifyBuiltinCalls(model.views ?? [], publicNames)
       : (model.views ?? []);
-    const orderedFunctions = orderFunctions(model.functions ?? []);
+    const orderedFunctions = orderFunctions(
+      model.functions ?? [],
+      languageFunctionNames(model.languages ?? []),
+    );
     if (orderedFunctions === undefined) {
       return yield* refuse(
         "Database model contains functions whose argument defaults call each other in a cycle",
@@ -11394,18 +15391,107 @@ export const fromDatabaseSchema = (
     );
     // A function whose body reads a relation follows the tables and views (`lateFunctionKeys`).
     const lateKeys = lateFunctionKeys(orderedFunctions);
-    const writtenFunctions = yield* Effect.forEach(
-      publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
-      (item) =>
-        Effect.map(routineSyntax(item, declared), (created) => ({
+    // A foreign data wrapper follows its handler and validator, a server its wrapper (Decision 8).
+    const lateWrappers = new Set(
+      (model.foreignData ?? []).flatMap((item) =>
+        item.kind === "foreignDataWrapper" &&
+        (["handler", "validator"] as const).some((role) => {
+          const ref = wrapperReference(item, role);
+          return (
+            ref !== undefined &&
+            orderedFunctions.some(
+              (fn) =>
+                fn.name === ref.name &&
+                fn.identity.schema === ref.schema &&
+                isWrapperFunction(fn, role) &&
+                lateKeys.has(functionKey(fn)),
+            )
+          );
+        })
+          ? [item.name]
+          : [],
+      ),
+    );
+    const foreignWritten = foreignDataStatements(model.foreignData ?? [], lateWrappers);
+    if ("error" in foreignWritten) {
+      return yield* refuse(foreignWritten.error);
+    }
+    // Functions on a cycle through transforms are written without their clause, then replaced with it
+    // (ADR 0073 Decision 6.9).
+    const stagedFunctions = cycleFunctions(orderedFunctions, model.transforms ?? []);
+    const sourceFunctions = publicNames.size
+      ? qualifyBuiltinCalls(orderedFunctions, publicNames)
+      : orderedFunctions;
+    const writtenFunctions = yield* Effect.forEach(sourceFunctions, (item) =>
+      Effect.map(
+        routineSyntax(
+          stagedFunctions.has(functionKey(item)) ? withoutClause(item) : item,
+          declared,
+        ),
+        (created) => ({
           late: lateKeys.has(functionKey(item)),
           statements: [created, ...functionOwner(item), ...functionComments(item)],
-        })),
+        }),
+      ),
     );
-    const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);
-    const lateFunctions = writtenFunctions
-      .filter((item) => item.late)
-      .map((item) => item.statements);
+    const completions = yield* Effect.forEach(
+      sourceFunctions.filter((item) => stagedFunctions.has(functionKey(item))),
+      (item) =>
+        Effect.map(
+          routineSyntax(item, declared),
+          (created) => [functionKey(item), { ...created, orReplace: true } as Statement] as const,
+        ),
+    );
+    const completionOf = new Map(completions);
+    // A language follows the functions it names and precedes the first routine written in it; one
+    // that holds a transform is its own step, ahead of the transform.
+    const transformLanguages = new Set((model.transforms ?? []).map((item) => item.language));
+    const standaloneLanguages = new Map(
+      [...languageFunctionNames(model.languages ?? [])].filter(([name]) =>
+        transformLanguages.has(name),
+      ),
+    );
+    const pendingLanguages = new Map(
+      [...languageWritten.byName].filter(([name]) => !standaloneLanguages.has(name)),
+    );
+    const indexOf = new Map(orderedFunctions.map((item, at) => [item, at] as const));
+    const lateTransforms = new Set(
+      (model.transforms ?? [])
+        .filter((item) =>
+          functionsOf(item, orderedFunctions).some((fn) => lateKeys.has(functionKey(fn))),
+        )
+        .map((item) => transformId(item.type, item.language)),
+    );
+    const earlyGroups: (readonly Statement[])[] = [];
+    const lateGroups: (readonly Statement[])[] = [];
+    for (const step of orderWithTransforms({
+      functions: orderedFunctions,
+      languages: standaloneLanguages,
+      staged: stagedFunctions,
+      transforms: model.transforms ?? [],
+    })) {
+      if (step._ === "language") {
+        earlyGroups.push(languageWritten.byName.get(step.name) ?? []);
+      } else if (step._ === "transform") {
+        const id = transformId(step.transform.type, step.transform.language);
+        (lateTransforms.has(id) ? lateGroups : earlyGroups).push([transformWritten.byId.get(id)!]);
+      } else if (step._ === "complete") {
+        const late =
+          lateKeys.has(functionKey(step.fn)) ||
+          clauseTransforms(step.fn).some((id) => lateTransforms.has(id));
+        (late ? lateGroups : earlyGroups).push([completionOf.get(functionKey(step.fn))!]);
+      } else {
+        const item = writtenFunctions[indexOf.get(step.fn)!]!;
+        const name = step.fn.definition["language"];
+        const own = typeof name === "string" ? pendingLanguages.get(name) : undefined;
+        if (typeof name === "string") {
+          pendingLanguages.delete(name);
+        }
+        (item.late ? lateGroups : earlyGroups).push([...(own ?? []), ...item.statements]);
+      }
+    }
+    const functions = [...earlyGroups, [...pendingLanguages.values()].flat()];
+    const lateFunctions = lateGroups;
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = yield* indexWritings(tables);
@@ -11566,6 +15652,19 @@ export const fromDatabaseSchema = (
       ...lateOrdered.flatMap(typeOrDomain),
       ...sequences.flat(),
       ...functions.flat(),
+      // An access method follows its handler function and precedes the relations that use it.
+      ...accessMethodWritten.statements,
+      // A conversion follows its function and its schema.
+      ...conversionWritten.statements,
+      // A wrapper follows its handler and validator, a server its wrapper.
+      ...foreignWritten.early,
+      // A parser or template follows its functions, a dictionary its template.
+      ...textSearchWritten.statements,
+      // An operator follows the functions and types it names.
+      ...operatorWritten.statements,
+      ...familyWritten.statements,
+      // A cast follows its function and its types.
+      ...castWritten.statements,
       ...domainSplit.deferred
         .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),
@@ -11574,6 +15673,7 @@ export const fromDatabaseSchema = (
       ...owners,
       ...viewGroups.flat(),
       ...lateFunctions.flat(),
+      ...foreignWritten.late,
       ...domainSplit.deferred
         .filter(({ calls }) => [...calls].some((key) => lateKeys.has(key)))
         .map(({ statement }) => statement),
@@ -11597,12 +15697,20 @@ export const fromDatabaseSchema = (
       ...policyWritten,
       // Statistics follow their table and every function their expressions call.
       ...statisticsWritten,
+      // Publications follow their tables and schemas (ADR 0073 Decision 11).
+      ...publicationWritten.statements,
+      // The managed members of external publications follow their tables (Decision 17.3).
+      ...externalMemberWritten,
+      // A subscription writes into tables, which exist; it is created without connecting (Decision 12.4).
+      ...subscriptionWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
       // The comments of the objects that carry theirs, once all of them are created.
       ...objectComments(model),
       // Members join their extension once the member and the extension exist (Decision 13.3).
       ...memberWritten,
+      // Labels follow every object and comment they name (ADR 0073 Decision 13).
+      ...securityLabelStatements(model),
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

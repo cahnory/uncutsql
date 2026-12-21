@@ -19,20 +19,29 @@ import type {
 import type {
   AllColumns,
   AlterCollation,
+  AlterConversion,
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
+  AlterForeignDataWrapperStatement,
   AlterFunctionStatement,
   AlterIndexStatement,
+  AlterLanguage,
   AlterMaterializedViewStatement,
+  AlterOperator,
+  AlterOperatorClass,
   AlterPolicyChange,
   AlterPolicyRename,
+  AlterPublication,
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
+  AlterServerStatement,
   AlterStatistics,
+  AlterSubscription,
   AlterTable,
   AlterTableMoveAll,
+  AlterTextSearch,
   AlterTrigger,
   AlterTypeAddValue,
   AlterTypeAttributes,
@@ -42,6 +51,7 @@ import type {
   AlterTypeRenameValue,
   AlterTypeSet,
   AlterTypeSetSchema,
+  AlterUserMapping,
   AlterView,
   Begin,
   ColumnConstraint,
@@ -50,53 +60,86 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateAccessMethod,
   CreateAggregate,
   CreateBaseType,
+  CreateCast,
   CreateCollationStatement,
   CreateCompositeType,
+  CreateConversion,
   CreateDomain,
   CreateEnumType,
   CreateEventTrigger,
   CreateExtension,
+  CreateForeignDataWrapper,
+  CreateForeignTable,
   CreateFunction,
   CreateIndex,
+  CreateLanguage,
+  CreateOperator,
+  CreateOperatorClass,
+  CreateOperatorFamily,
   CreatePolicy,
+  CreatePublication,
   CreateRangeType,
   CreateRule,
   CreateSchema,
   CreateSequence,
+  CreateServer,
   CreateShellType,
   CreateStatistics,
+  CreateSubscription,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  CreateTextSearch,
+  CreateTransform,
   CreateTrigger,
+  CreateUserMapping,
   CreateView,
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
   Delete,
   DerivedTable,
+  DropAccessMethod,
+  DropCast,
   DropCollation,
+  DropConversion,
   DropDomain,
   DropEventTrigger,
   DropExtension,
+  DropForeignDataWrapper,
+  DropForeignTable,
   DropFunction,
   DropIndex,
+  DropLanguage,
+  DropOperator,
+  DropOperatorClass,
   DropPolicy,
+  DropPublication,
   DropRule,
   DropSchema,
   DropSequence,
+  DropServer,
   DropStatistics,
+  DropSubscription,
   DropTable,
+  DropTextSearch,
+  DropTransform,
   DropTrigger,
   DropType,
+  DropUserMapping,
   DropView,
   Expression,
   ExpressionColumn,
   FromItem,
   FromList,
+  ImportForeignSchema,
   Insert,
   Join,
   JsonTable,
@@ -111,6 +154,7 @@ import type {
   QueryStatement,
   RefreshMaterializedView,
   ResultColumn,
+  SecurityLabel,
   SelectCore,
   SequencePositionCopy,
   Statement,
@@ -160,6 +204,10 @@ assertType<
     Statement,
     | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterForeignDataWrapperStatement
+    | AlterLanguage
+    | AlterServerStatement
+    | AlterUserMapping
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
@@ -169,8 +217,11 @@ assertType<
     | AlterEventTrigger
     | AlterPolicyChange
     | AlterPolicyRename
+    | AlterPublication
+    | AlterSubscription
     | AlterStatistics
     | AlterRuleRename
+    | AlterTextSearch
     | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
@@ -181,6 +232,7 @@ assertType<
     | AlterTypeSet
     | AlterTypeSetSchema
     | CommentOn
+    | SecurityLabel
     | SequencePositionCopy
     | Merge
     | AlterCollation
@@ -202,21 +254,57 @@ assertType<
     | CreateSequence
     | CreateTable
     | CreateEventTrigger
+    | CreateForeignDataWrapper
+    | CreateForeignTable
+    | CreateLanguage
+    | CreateServer
+    | CreateUserMapping
+    | CreateAccessMethod
+    | DropAccessMethod
+    | CreateTextSearch
+    | CreateTransform
+    | DropTextSearch
+    | DropTransform
+    | AlterConversion
+    | AlterOperator
+    | AlterOperatorClass
+    | CreateCast
+    | DropCast
+    | CreateConversion
+    | CreateOperator
+    | CreateOperatorClass
+    | CreateOperatorFamily
+    | DropConversion
+    | DropOperator
+    | DropOperatorClass
     | CreatePolicy
+    | CreatePublication
+    | CreateSubscription
     | CreateStatistics
     | CreateRule
     | CreateTrigger
     | CreateView
     | DeclareExternalExtension
+    | DeclareExternalForeignDataWrapper
+    | DeclareExternalPublication
+    | DeclareExternalServer
     | DeclareExternalFunction
     | DeclareExternalTable
     | DeclareExternalType
     | AlterExtension
     | DropEventTrigger
+    | DropForeignDataWrapper
+    | DropForeignTable
+    | ImportForeignSchema
+    | DropLanguage
+    | DropServer
+    | DropUserMapping
     | DropExtension
     | DropFunction
     | DropIndex
     | DropPolicy
+    | DropPublication
+    | DropSubscription
     | DropStatistics
     | DropRule
     | DropSchema

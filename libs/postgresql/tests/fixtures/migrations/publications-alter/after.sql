@@ -1,0 +1,11 @@
+CREATE SCHEMA app;
+CREATE TABLE app.u (id integer PRIMARY KEY);
+CREATE TABLE t (id integer PRIMARY KEY, name text, active boolean);
+CREATE TABLE w (id integer PRIMARY KEY, label text);
+CREATE TABLE x (id integer PRIMARY KEY);
+CREATE PUBLICATION p1 FOR TABLE t (id, active), w WHERE (id > 5), x WITH (publish = 'insert, delete');
+CREATE PUBLICATION p2 FOR TABLES IN SCHEMA public;
+CREATE PUBLICATION p3 FOR ALL TABLES;
+CREATE PUBLICATION p4 FOR TABLE x;
+CREATE PUBLICATION p5 FOR TABLE x;
+COMMENT ON PUBLICATION p1 IS 'changed';

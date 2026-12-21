@@ -1,6 +1,9 @@
 import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { createAccessMethodRule, dropAccessMethodRule } from "./codecs/access-method.ts";
+import type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
+import { alterForeignTableRule } from "./codecs/alter-foreign-table.ts";
 import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
 import { alterMaterializedViewRule } from "./codecs/alter-materialized-view.ts";
@@ -15,8 +18,16 @@ import { alterTriggerRule } from "./codecs/alter-trigger.ts";
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import { alterViewRule } from "./codecs/alter-view.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
+import { createCastRule, dropCastRule } from "./codecs/cast.ts";
+import type { CreateCast, DropCast } from "./codecs/cast.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import {
+  alterConversionRule,
+  createConversionRule,
+  dropConversionRule,
+} from "./codecs/conversion.ts";
+import type { AlterConversion, CreateConversion, DropConversion } from "./codecs/conversion.ts";
 import { createAggregateRule } from "./codecs/create-aggregate.ts";
 import type { CreateAggregate } from "./codecs/create-aggregate.ts";
 import {
@@ -33,6 +44,8 @@ import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/crea
 import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
 import type { AlterExtension, CreateExtension } from "./codecs/create-extension.ts";
+import type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+import { createForeignTableRule, dropForeignTableRule } from "./codecs/create-foreign-table.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
 import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
@@ -76,13 +89,19 @@ import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/da
 import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
+  declareExternalForeignDataWrapperRule,
   declareExternalFunctionRule,
+  declareExternalPublicationRule,
+  declareExternalServerRule,
   declareExternalTableRule,
   declareExternalTypeRule,
 } from "./codecs/declare-external.ts";
 import type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
@@ -126,12 +145,60 @@ import {
 } from "./codecs/expression/postgresql-members.ts";
 import { precedence } from "./codecs/expression/precedence.ts";
 import type { Expression } from "./codecs/expression/types.ts";
+import {
+  alterForeignDataWrapperRule,
+  alterServerRule,
+  alterUserMappingRule,
+  createForeignDataWrapperRule,
+  createServerRule,
+  createUserMappingRule,
+  dropForeignDataWrapperRule,
+  dropServerRule,
+  dropUserMappingRule,
+} from "./codecs/foreign-data.ts";
+import type {
+  AlterForeignDataWrapperStatement,
+  AlterServerStatement,
+  AlterUserMapping,
+  CreateForeignDataWrapper,
+  CreateServer,
+  CreateUserMapping,
+  DropForeignDataWrapper,
+  DropServer,
+  DropUserMapping,
+} from "./codecs/foreign-data.ts";
+import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+import { importForeignSchemaRule } from "./codecs/import-foreign-schema.ts";
+import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
+import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
 import type { Merge } from "./codecs/merge.ts";
+import {
+  alterOperatorClassRule,
+  createOperatorClassRule,
+  createOperatorFamilyRule,
+  dropOperatorClassRule,
+  operatorKinds,
+  operatorWords,
+} from "./codecs/operator-class.ts";
+import type {
+  AlterOperatorClass,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+} from "./codecs/operator-class.ts";
+import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codecs/operator.ts";
+import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
+import {
+  alterPublicationRule,
+  createPublicationRule,
+  dropPublicationRule,
+} from "./codecs/publication.ts";
+import type { AlterPublication, CreatePublication, DropPublication } from "./codecs/publication.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
 import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
@@ -149,6 +216,8 @@ import {
   statementRule,
 } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
+import { securityLabelRule } from "./codecs/security-label.ts";
+import type { SecurityLabel } from "./codecs/security-label.ts";
 import {
   beginRule,
   commitRule,
@@ -172,6 +241,24 @@ import {
   dropStatisticsRule,
 } from "./codecs/statistics.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
+import {
+  alterSubscriptionRule,
+  createSubscriptionRule,
+  dropSubscriptionRule,
+} from "./codecs/subscription.ts";
+import type {
+  AlterSubscription,
+  CreateSubscription,
+  DropSubscription,
+} from "./codecs/subscription.ts";
+import {
+  alterTextSearchRule,
+  createTextSearchRule,
+  dropTextSearchRule,
+} from "./codecs/text-search.ts";
+import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./codecs/text-search.ts";
+import { createTransformRule, dropTransformRule } from "./codecs/transform.ts";
+import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { copyLexicon, freezeLexicon, postgresLexicon } from "./lexer/lexicon.ts";
@@ -182,27 +269,44 @@ export interface PostgresqlGrammar {
   /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
   /** `ALTER COLLATION [schema.]name` with one action. */
   readonly alterCollation: Codec<AlterCollation>;
+  /** `ALTER CONVERSION [schema.]name` with `RENAME TO`, `OWNER TO` or `SET SCHEMA`. */
+  readonly alterConversion: Codec<AlterConversion>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
+  /** `ALTER FOREIGN DATA WRAPPER name`: its functions, `OPTIONS`, `OWNER TO` and `RENAME TO`. */
+  readonly alterForeignDataWrapper: Codec<AlterForeignDataWrapperStatement>;
+  /** `ALTER FOREIGN TABLE`: the `ALTER TABLE` node with `foreign`. */
+  readonly alterForeignTable: Codec<AlterTable>;
+  readonly alterLanguage: Codec<AlterLanguage>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  /** `ALTER OPERATOR name (left, right)` with `SET (…)`, `SET SCHEMA` or `OWNER TO`. */
+  readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
+  readonly alterPublication: Codec<AlterPublication>;
   /** `ALTER RULE name ON table RENAME TO new`. */
   readonly alterRule: Codec<AlterRuleRename>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
   readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
+  /** `ALTER SERVER name`: `VERSION`, `OPTIONS`, `OWNER TO` and `RENAME TO`. */
+  readonly alterServer: Codec<AlterServerStatement>;
   /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
   readonly alterStatistics: Codec<AlterStatistics>;
+  readonly alterSubscription: Codec<AlterSubscription>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
+  /** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name` with one action. */
+  readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
+  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
+  readonly alterUserMapping: Codec<AlterUserMapping>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
   readonly alterView: Codec<AlterView>;
   /** `BEGIN`. */
@@ -217,50 +321,76 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
+  readonly createAccessMethod: Codec<CreateAccessMethod>;
   /**
    * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
    * of ADR 0023 Decision 3, with the body kept raw.
    */
   readonly createAggregate: Codec<CreateAggregate>;
+  /** `CREATE CAST (source AS target) WITH FUNCTION f | WITHOUT FUNCTION | WITH INOUT [AS …]`. */
+  readonly createCast: Codec<CreateCast>;
   /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
   readonly createCollation: Codec<CreateCollationStatement>;
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
+  /** `CREATE [DEFAULT] CONVERSION [schema.]name FOR 'source' TO 'destination' FROM function`. */
+  readonly createConversion: Codec<CreateConversion>;
   readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EVENT TRIGGER name ON event [WHEN …] EXECUTE FUNCTION f()`. */
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
+  /** `CREATE FOREIGN DATA WRAPPER name [HANDLER h | NO HANDLER] [VALIDATOR v | NO VALIDATOR] [OPTIONS (…)]`. */
+  readonly createForeignDataWrapper: Codec<CreateForeignDataWrapper>;
+  readonly createForeignTable: Codec<CreateForeignTable>;
   readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
    * [WHERE predicate]`.
    */
   readonly createIndex: Codec<CreateIndex>;
+  readonly createLanguage: Codec<CreateLanguage>;
+  /** `CREATE OPERATOR name (FUNCTION = f, LEFTARG = t, …)`. */
+  readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
+  readonly createPublication: Codec<CreatePublication>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
   readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
   readonly createSequence: Codec<CreateSequence>;
+  /** `CREATE SERVER [IF NOT EXISTS] name [TYPE 't'] [VERSION 'v'] FOREIGN DATA WRAPPER w [OPTIONS (…)]`. */
+  readonly createServer: Codec<CreateServer>;
   /** `CREATE STATISTICS [IF NOT EXISTS] [name] [(kinds)] ON terms FROM table`. */
   readonly createStatistics: Codec<CreateStatistics>;
+  readonly createSubscription: Codec<CreateSubscription>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
   /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
   readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
+  /** `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name (parameters)`. */
+  readonly createTextSearch: Codec<CreateTextSearch>;
+  readonly createTransform: Codec<CreateTransform>;
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
+  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
+  readonly createUserMapping: Codec<CreateUserMapping>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
+  /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER name`. */
+  readonly declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper>;
   /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  /** `DECLARE EXTERNAL PUBLICATION name`. */
+  readonly declareExternalPublication: Codec<DeclareExternalPublication>;
+  /** `DECLARE EXTERNAL SERVER name`. */
+  readonly declareExternalServer: Codec<DeclareExternalServer>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   /** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )`. */
@@ -274,37 +404,58 @@ export interface PostgresqlGrammar {
   readonly defaultExpression: Codec<Expression>;
   /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
   readonly deleteStatement: Codec<Delete>;
+  readonly dropAccessMethod: Codec<DropAccessMethod>;
+  /** `DROP CAST [IF EXISTS] (source AS target) [CASCADE | RESTRICT]`. */
+  readonly dropCast: Codec<DropCast>;
   /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropCollation: Codec<DropCollation>;
+  /** `DROP CONVERSION [IF EXISTS] [schema.]name [CASCADE | RESTRICT]`. */
+  readonly dropConversion: Codec<DropConversion>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropDomain: Codec<DropDomain>;
   /** `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]`. */
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
+  /** `DROP FOREIGN DATA WRAPPER [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropForeignDataWrapper: Codec<DropForeignDataWrapper>;
+  readonly dropForeignTable: Codec<DropForeignTable>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  readonly dropLanguage: Codec<DropLanguage>;
+  /** `DROP OPERATOR [IF EXISTS] name (left, right) [, …] [CASCADE | RESTRICT]`. */
+  readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
+  readonly dropPublication: Codec<DropPublication>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
   readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
+  /** `DROP SERVER [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropServer: Codec<DropServer>;
   /** `DROP STATISTICS [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropStatistics: Codec<DropStatistics>;
+  readonly dropSubscription: Codec<DropSubscription>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
+  /** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropTextSearch: Codec<DropTextSearch>;
+  readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
+  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
+  readonly dropUserMapping: Codec<DropUserMapping>;
   /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  readonly importForeignSchema: Codec<ImportForeignSchema>;
   /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
   /** A frozen copy of the grammar's key words. */
@@ -325,6 +476,7 @@ export interface PostgresqlGrammar {
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
+  readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
@@ -413,6 +565,20 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createTable = createTableRule({
     columnConstraint,
     columnDefinition,
+    indexTerm: constraintLexical.indexTerm,
+    names,
+    partitionBound,
+    tableConstraint,
+  });
+  const foreignColumnDefinition = columnDefinitionRule({
+    columnConstraint,
+    foreign: true,
+    names,
+    typeName: type,
+  });
+  const createForeignTable = createForeignTableRule({
+    columnConstraint,
+    columnDefinition: foreignColumnDefinition,
     indexTerm: constraintLexical.indexTerm,
     names,
     partitionBound,
@@ -552,6 +718,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterPolicy = alterPolicyRule(names, expression);
   const createPolicy = createPolicyRule(names, expression);
   const dropPolicy = dropPolicyRule(names);
+  const alterPublication = alterPublicationRule(names, expression);
+  const createPublication = createPublicationRule(names, expression);
+  const dropPublication = dropPublicationRule(names);
+  const alterSubscription = alterSubscriptionRule(names);
+  const createSubscription = createSubscriptionRule(names);
+  const dropSubscription = dropSubscriptionRule(names);
   const alterStatistics = alterStatisticsRule(names);
   const createStatistics = createStatisticsRule(names, expression);
   const dropStatistics = dropStatisticsRule(names);
@@ -567,10 +739,60 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterEventTrigger = alterEventTriggerRule(names);
   const createEventTrigger = createEventTriggerRule(names);
   const dropEventTrigger = dropEventTriggerRule(names);
+  const alterForeignDataWrapper = alterForeignDataWrapperRule(names);
+  const createForeignDataWrapper = createForeignDataWrapperRule(names);
+  const dropForeignDataWrapper = dropForeignDataWrapperRule(names);
+  const dropForeignTable = dropForeignTableRule(names);
+  const importForeignSchema = importForeignSchemaRule(names);
+  const alterServer = alterServerRule(names);
+  const createServer = createServerRule(names);
+  const dropServer = dropServerRule(names);
+  const alterUserMapping = alterUserMappingRule(names);
+  const createUserMapping = createUserMappingRule(names);
+  const dropUserMapping = dropUserMappingRule(names);
+  const alterLanguage = alterLanguageRule(names);
+  const createLanguage = createLanguageRule(names);
+  const dropLanguage = dropLanguageRule(names);
+  const createAccessMethod = createAccessMethodRule(names);
+  const dropAccessMethod = dropAccessMethodRule(names);
   const dropType = dropTypeRule(names);
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
   const dropCollation = dropCollationRule(names);
+  const alterConversion = alterConversionRule(names);
+  const createConversion = createConversionRule(names);
+  const dropConversion = dropConversionRule(names);
+  const operatorRules = { names, typeName: type };
+  // `CREATE | ALTER | DROP OPERATOR CLASS | FAMILY` share their keys with the operator statements.
+  const alterOperator = operatorKinds(
+    operatorWords.alter,
+    [operatorWords.class, operatorWords.family],
+    alterOperatorRule(operatorRules),
+    alterOperatorClassRule(operatorRules),
+    (value): value is AlterOperatorClass => /^AlterOperator(Class|Family)/.test(value._tag),
+  );
+  const createOperator = operatorKinds(
+    operatorWords.create,
+    [operatorWords.class, operatorWords.family],
+    createOperatorRule(operatorRules),
+    operatorKinds(
+      operatorWords.create,
+      [operatorWords.family],
+      createOperatorClassRule(operatorRules),
+      createOperatorFamilyRule(operatorRules),
+      (value): value is CreateOperatorFamily => value._tag === "CreateOperatorFamily",
+    ),
+    (value): value is CreateOperatorClass | CreateOperatorFamily => value._tag !== "CreateOperator",
+  );
+  const dropOperator = operatorKinds(
+    operatorWords.drop,
+    [operatorWords.class, operatorWords.family],
+    dropOperatorRule(operatorRules),
+    dropOperatorClassRule(operatorRules),
+    (value): value is DropOperatorClass => value._tag !== "DropOperator",
+  );
+  const createCast = createCastRule({ names, typeName: type });
+  const dropCast = dropCastRule({ typeName: type });
   const domainRules = { checkExpression, defaultExpression, names, typeName: type };
   const alterDomain = alterDomainRule(domainRules);
   const createDomain = createDomainRule(domainRules);
@@ -584,7 +806,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropView = dropViewRule(names);
   const setDefaultExpression = withoutSubqueries(expression, "DEFAULT expressions");
   const alterView = alterViewRule({ names, setDefaultExpression });
-  const alterTable = alterTableRule({
+  const alterTableRules = {
     columnDefinition,
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
@@ -594,87 +816,142 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     tableConstraint,
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
+  };
+  const alterTable = alterTableRule(alterTableRules);
+  const alterForeignTable = alterForeignTableRule({
+    ...alterTableRules,
+    columnDefinition: foreignColumnDefinition,
   });
   const alterTableMoveAll = alterTableMoveAllRule(names);
   const alterFunction = alterFunctionRule({ names, typeName: type });
   const alterIndex = alterIndexRule(names);
   const alterMaterializedView = alterMaterializedViewRule(names);
   const alterSequence = alterSequenceRule(names, type);
+  const alterTextSearch = alterTextSearchRule(names);
+  const createTextSearch = createTextSearchRule(names);
+  const dropTextSearch = dropTextSearchRule(names);
   const alterTrigger = alterTriggerRule(names);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
+  const declareExternalForeignDataWrapper = declareExternalForeignDataWrapperRule(names);
+  const declareExternalPublication = declareExternalPublicationRule(names);
+  const declareExternalServer = declareExternalServerRule(names);
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
   const createType = createTypeRule({ names, typeName: type });
+  const createTransform = createTransformRule({ names, typeName: type });
+  const dropTransform = dropTransformRule({ names, typeName: type });
   const alterType = alterTypeRule({ names, typeName: type });
   const commentOn = commentOnRule({ names, typeName: type });
+  const securityLabel = securityLabelRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterCollation,
+      alterConversion,
       alterDomain,
       alterEventTrigger,
       alterExtension,
+      alterForeignDataWrapper,
+      alterForeignTable,
       alterFunction,
       alterIndex,
+      alterLanguage,
       alterMaterializedView,
+      alterOperator,
       alterPolicy,
+      alterPublication,
       alterRule,
       alterSchema,
       alterSequence,
+      alterServer,
       alterStatistics,
+      alterSubscription,
       alterTable,
       alterTableMoveAll,
+      alterTextSearch,
       alterTrigger,
       alterType,
+      alterUserMapping,
       alterView,
       begin,
       commentOn,
       commit,
+      createAccessMethod,
       createAggregate,
+      createCast,
       createCollation,
+      createConversion,
       createDomain,
       createEventTrigger,
       createExtension,
+      createForeignDataWrapper,
+      createForeignTable,
       createFunction,
       createIndex,
+      createLanguage,
+      createOperator,
       createPolicy,
+      createPublication,
       createRule,
       createSchema,
       createSequence,
+      createServer,
       createStatistics,
+      createSubscription,
       createTable,
       createTableAs,
       createTemporaryTable,
+      createTextSearch,
+      createTransform,
       createTrigger,
       createType,
+      createUserMapping,
       createView,
       declareExternalExtension,
+      declareExternalForeignDataWrapper,
       declareExternalFunction,
+      declareExternalPublication,
+      declareExternalServer,
       declareExternalTable,
       declareExternalType,
       deleteStatement,
+      dropAccessMethod,
+      dropCast,
       dropCollation,
+      dropConversion,
       dropDomain,
       dropEventTrigger,
       dropExtension,
+      dropForeignDataWrapper,
+      dropForeignTable,
       dropFunction,
       dropIndex,
+      dropLanguage,
+      dropOperator,
       dropPolicy,
+      dropPublication,
       dropRule,
       dropSchema,
       dropSequence,
+      dropServer,
       dropStatistics,
+      dropSubscription,
       dropTable,
+      dropTextSearch,
+      dropTransform,
       dropTrigger,
       dropType,
+      dropUserMapping,
       dropView,
+      importForeignSchema,
       insert,
       lockTable,
       merge,
       prepare,
       queryStatement,
       refreshMaterializedView,
+      securityLabel,
       sequencePositionCopy,
       truncate,
       update: updateStatement,
@@ -684,18 +961,28 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statement = statementRule(statements);
   return Object.freeze({
     alterCollation,
+    alterConversion,
     alterDomain,
     alterEventTrigger,
     alterExtension,
+    alterForeignDataWrapper,
+    alterForeignTable,
+    alterLanguage,
     alterMaterializedView,
+    alterOperator,
     alterPolicy,
+    alterPublication,
     alterRule,
     alterSchema,
     alterSequence,
+    alterServer,
     alterStatistics,
+    alterSubscription,
     alterTable,
+    alterTextSearch,
     alterTrigger,
     alterType,
+    alterUserMapping,
     alterView,
     begin,
     columnConstraint,
@@ -703,46 +990,76 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     commentOn,
     commit,
+    createAccessMethod,
     createAggregate,
+    createCast,
     createCollation,
+    createConversion,
     createDomain,
     createEventTrigger,
     createExtension,
+    createForeignDataWrapper,
+    createForeignTable,
     createFunction,
     createIndex,
+    createLanguage,
+    createOperator,
     createPolicy,
+    createPublication,
     createRule,
     createSchema,
     createSequence,
+    createServer,
     createStatistics,
+    createSubscription,
     createTable,
     createTableAs,
     createTemporaryTable,
+    createTextSearch,
+    createTransform,
     createTrigger,
     createType,
+    createUserMapping,
     createView,
     declareExternalExtension,
+    declareExternalForeignDataWrapper,
     declareExternalFunction,
+    declareExternalPublication,
+    declareExternalServer,
     declareExternalTable,
     declareExternalType,
     defaultExpression,
     deleteStatement,
+    dropAccessMethod,
+    dropCast,
     dropCollation,
+    dropConversion,
     dropDomain,
     dropEventTrigger,
     dropExtension,
+    dropForeignDataWrapper,
+    dropForeignTable,
     dropFunction,
     dropIndex,
+    dropLanguage,
+    dropOperator,
     dropPolicy,
+    dropPublication,
     dropRule,
     dropSchema,
     dropSequence,
+    dropServer,
     dropStatistics,
+    dropSubscription,
     dropTable,
+    dropTextSearch,
+    dropTransform,
     dropTrigger,
     dropType,
+    dropUserMapping,
     dropView,
     expression,
+    importForeignSchema,
     insert,
     lexicon: freezeLexicon(lexicon),
     lockTable,
@@ -752,6 +1069,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     query,
     refreshMaterializedView,
     schema: schemaRule(statement),
+    securityLabel,
     sequencePositionCopy,
     statement,
     statements,
@@ -855,6 +1173,9 @@ export const alterType: Codec<AlterType> = grammar.alterType;
 /** `COMMENT ON` of the default grammar. */
 export const commentOn: Codec<CommentOn> = grammar.commentOn;
 
+/** `SECURITY LABEL` of the default grammar. */
+export const securityLabel: Codec<SecurityLabel> = grammar.securityLabel;
+
 /** `CREATE TYPE … AS ENUM` of the default grammar. */
 export const createType: Codec<CreateType> = grammar.createType;
 
@@ -905,3 +1226,14 @@ export const declareExternalFunction: Codec<DeclareExternalFunction> =
 
 /** `DECLARE EXTERNAL TABLE` of the default grammar. */
 export const declareExternalTable: Codec<DeclareExternalTable> = grammar.declareExternalTable;
+
+/** `DECLARE EXTERNAL PUBLICATION` of the default grammar. */
+export const declareExternalPublication: Codec<DeclareExternalPublication> =
+  grammar.declareExternalPublication;
+
+/** `DECLARE EXTERNAL FOREIGN DATA WRAPPER` of the default grammar. */
+export const declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper> =
+  grammar.declareExternalForeignDataWrapper;
+
+/** `DECLARE EXTERNAL SERVER` of the default grammar. */
+export const declareExternalServer: Codec<DeclareExternalServer> = grammar.declareExternalServer;

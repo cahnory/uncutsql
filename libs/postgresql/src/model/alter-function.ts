@@ -2,8 +2,14 @@
 // the entry, `SET` and `RESET` as `proconfig` takes them, renames and moves with the callers that
 // follow, the owner, and the dependency on an extension. Checked natively on PostgreSQL 18.7
 // (`tests/native/alter-function.ts`).
-import { functionKey, functionLabel } from "@uncutsql/core";
-import type { DatabaseFunction, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { functionKey, functionLabel, textSearchKey } from "@uncutsql/core";
+import type {
+  DatabaseFunction,
+  DatabaseOperator,
+  DatabaseTextSearchObject,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { functionOnlyActions } from "../codecs/alter-function.ts";
@@ -12,7 +18,17 @@ import { isOwnerWord } from "../codecs/alter-table.ts";
 import { aggregateSupports } from "./aggregates.ts";
 import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
-import { callReaches, eventTriggerFunction, returnsSet } from "./function-calls.ts";
+import { conversionFunction } from "./conversions.ts";
+import { castFunction, castText, isCastFunction } from "./declared-casts.ts";
+import { wrapperReference } from "./foreign-data.ts";
+import {
+  callReaches,
+  eventTriggerFunction,
+  isTextSearchFunction,
+  isWrapperFunction,
+  operatorUseOf,
+  returnsSet,
+} from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
 import {
   callableFunctions,
@@ -24,9 +40,21 @@ import {
   supportFunction,
 } from "./functions.ts";
 import type { Properties } from "./functions.ts";
-import { memberOfKey, relationIdentity } from "./identity.ts";
+import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
+import { followFunction } from "./operator-family-members.ts";
+import {
+  builtinOperatorNamed,
+  isOperatorFunction,
+  operatorFunctionTypes,
+  operatorReference,
+  visibleOperators,
+  withOperatorKey,
+} from "./operators.ts";
 import { mapChildren } from "./query-nodes.ts";
+import { transformText } from "./routine-transforms.ts";
+import { namedDeclared, textSearchConstants, textSearchConstantText } from "./text-search-uses.ts";
+import { textSearchFunctionUses, withFunction } from "./text-search.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { ownerKey } from "./types.ts";
 
@@ -165,36 +193,37 @@ interface Callers {
   readonly conflicts: string[];
 }
 
+/** How a store of expressions is rewritten: which nodes, and how each one follows. */
+interface Follow {
+  readonly matches: (node: Properties) => boolean;
+  /** The node rewritten, or `"conflict"` when it cannot be told from another it may mean. */
+  readonly rewrite: (node: Properties) => Properties | "conflict";
+}
+
 /**
- * Rewrites the resolved calls to `from` in every object that holds one, so that they reach `to`:
- * PostgreSQL holds them by OID. A call that reaches `from` among other overloads cannot be told
- * from them, and its object is named in `conflicts` and nothing is rewritten. `commit` stores the
- * rewritten objects.
+ * Rewrites the nodes `follow` matches in every object that holds an expression, as PostgreSQL holds
+ * what they resolve to by OID. A node that cannot be told from another is named in `conflicts` and
+ * nothing is rewritten. With `move`, the objects that hold the function by name follow it too.
+ * `commit` stores the rewritten objects.
  */
-const followCallers = (
+const followStored = (
   state: TypeStructure,
-  from: DatabaseFunction,
-  to: DatabaseFunction,
+  follow: Follow,
+  move?: { readonly from: DatabaseFunction; readonly to: DatabaseFunction },
 ): Callers => {
-  const callable = callableFunctions(state.functions.values(), true);
   const conflicts: string[] = [];
   let holder = "";
-  const call = (node: Properties): Properties => {
-    const reached = callReaches(node, callable);
-    if (!reached.includes(from)) {
-      return node;
-    }
-    if (reached.length > 1) {
-      conflicts.push(holder);
-      return node;
-    }
-    return { ...node, name: to.name, schema: to.identity.schema! };
-  };
   const walk = (value: unknown): unknown => {
     const inner = mapChildren(value, (item) => walk(item));
-    return isRecord(inner) && inner["_tag"] === "FunctionCall" && typeof inner["name"] === "string"
-      ? call(inner as Properties)
-      : inner;
+    if (!isRecord(inner) || !follow.matches(inner as Properties)) {
+      return inner;
+    }
+    const next = follow.rewrite(inner as Properties);
+    if (next === "conflict") {
+      conflicts.push(holder);
+      return inner;
+    }
+    return next;
   };
   const named = ({ name, schema }: TableIdentity) => `${schema}.${name}`;
   const commits: (() => void)[] = [];
@@ -221,12 +250,13 @@ const followCallers = (
       const definition = walk(trigger.definition) as Properties;
       const executed = definition["function"];
       const runs =
+        move !== undefined &&
         isRecord(executed) &&
-        executed["name"] === from.name &&
-        executed["schema"] === from.identity.schema &&
-        from.signature.length === 0;
+        executed["name"] === move.from.name &&
+        executed["schema"] === move.from.identity.schema &&
+        move.from.signature.length === 0;
       const next = runs
-        ? { ...definition, function: { name: to.name, schema: to.identity.schema! } }
+        ? { ...definition, function: { name: move.to.name, schema: move.to.identity.schema! } }
         : definition;
       return next === trigger.definition ? trigger : { ...trigger, definition: next };
     },
@@ -240,7 +270,8 @@ const followCallers = (
   if (state.rules !== undefined) {
     store(state.rules, (rule) => `rule ${rule.name} on ${named(rule.target)}`);
   }
-  if (state.eventTriggers !== undefined) {
+  if (move !== undefined && state.eventTriggers !== undefined) {
+    const { from, to } = move;
     // An event trigger runs the overload without input parameters.
     store(
       state.eventTriggers,
@@ -262,11 +293,166 @@ const followCallers = (
       },
     );
   }
+  if (move !== undefined && state.casts !== undefined) {
+    const { from, to } = move;
+    // A cast runs the overload of the argument types it records.
+    store(
+      state.casts,
+      (item) => castText(item.source, item.target),
+      (item) => {
+        const ref = castFunction(item);
+        return ref !== undefined &&
+          ref.name === from.name &&
+          ref.schema === from.identity.schema &&
+          isCastFunction(from, ref)
+          ? {
+              ...item,
+              definition: {
+                ...item.definition,
+                "postgresql:function": { ...ref, name: to.name, schema: to.identity.schema! },
+              },
+            }
+          : item;
+      },
+    );
+  }
+  if (move !== undefined && state.conversions !== undefined) {
+    const { from, to } = move;
+    // A conversion runs the overload of six arguments.
+    store(
+      state.conversions,
+      (item) => `conversion ${named(item.identity)}`,
+      (item) => {
+        const executed = conversionFunction(item);
+        return executed !== undefined &&
+          executed.name === from.name &&
+          executed.schema === from.identity.schema &&
+          from.signature.length === 6
+          ? {
+              ...item,
+              definition: {
+                ...item.definition,
+                "postgresql:function": { name: to.name, schema: to.identity.schema! },
+              },
+            }
+          : item;
+      },
+    );
+  }
+  if (move !== undefined && state.foreignData !== undefined) {
+    const { from, to } = move;
+    // A wrapper runs its handler, which takes no argument, and its validator of `(text[], oid)`.
+    store(
+      state.foreignData,
+      (item) => `foreign-data wrapper ${item.kind === "userMapping" ? "" : item.name}`,
+      (item) => {
+        let next = item;
+        for (const [role, key] of [
+          ["handler", "postgresql:handler"],
+          ["validator", "postgresql:validator"],
+        ] as const) {
+          const ref = item.kind === "foreignDataWrapper" ? wrapperReference(item, role) : undefined;
+          if (
+            ref !== undefined &&
+            ref.name === from.name &&
+            ref.schema === from.identity.schema &&
+            isWrapperFunction(from, role)
+          ) {
+            next = {
+              ...next,
+              definition: {
+                ...next.definition,
+                [key]: { name: to.name, schema: to.identity.schema! },
+              },
+            };
+          }
+        }
+        return next;
+      },
+    );
+  }
+  if (move !== undefined && state.textSearch !== undefined) {
+    const { from, to } = move;
+    // A parser or template runs the overloads of the signatures PostgreSQL requires.
+    store(
+      state.textSearch,
+      (item) => `text search ${item.kind} ${named(item.identity)}`,
+      (item) =>
+        textSearchFunctionUses(item).reduce(
+          (next, use) =>
+            use.function.name === from.name &&
+            use.function.schema === from.identity.schema &&
+            isTextSearchFunction(from, use.function, use.parameter)
+              ? withFunction(next, use.function, { name: to.name, schema: to.identity.schema! })
+              : next,
+          item,
+        ),
+    );
+  }
+  if (move !== undefined && state.operators !== undefined) {
+    const { from, to } = move;
+    // An operator runs the overload of its operand types, and its estimators.
+    store(
+      state.operators,
+      (item) => `operator ${item.identity.name}`,
+      (item) => {
+        let next = item;
+        for (const key of ["postgresql:function", "postgresql:restrict", "postgresql:join"]) {
+          const ref = operatorReference(item, key);
+          const types = operatorFunctionTypes(item, key);
+          if (
+            ref !== undefined &&
+            ref.name === from.name &&
+            ref.schema === from.identity.schema &&
+            isOperatorFunction(from, ref, types)
+          ) {
+            next = withOperatorKey(next, key, { name: to.name, schema: to.identity.schema! });
+          }
+        }
+        return next;
+      },
+    );
+  }
+  if (move !== undefined && state.operatorFamilies !== undefined) {
+    // The support functions of families and classes run the overload by OID.
+    const { families } = { families: state.operatorFamilies };
+    commits.push(() => followFunction(families, move.from, move.to));
+  }
+  if (move !== undefined && state.transforms !== undefined) {
+    const { from, to } = move;
+    // A transform runs the overload with one `internal` argument.
+    store(
+      state.transforms,
+      (transform) => transformText(transform),
+      (transform) => {
+        const reaches = (key: string, value: unknown) =>
+          isRecord(value) &&
+          value["name"] === from.name &&
+          value["schema"] === from.identity.schema &&
+          from.signature.length === 1 &&
+          isRecord(from.signature[0]) &&
+          from.signature[0]["name"] === "internal"
+            ? { [key]: { name: to.name, schema: to.identity.schema! } }
+            : {};
+        const moved = {
+          ...reaches("postgresql:fromSql", transform.definition["postgresql:fromSql"]),
+          ...reaches("postgresql:toSql", transform.definition["postgresql:toSql"]),
+        };
+        return Object.keys(moved).length === 0
+          ? transform
+          : { ...transform, definition: { ...transform.definition, ...moved } };
+      },
+    );
+  }
   store(
     state.functions,
     (item) => `function ${named(item.identity)}`,
     (item) => {
       const walked = walk(item.definition) as typeof item.definition;
+      if (move === undefined) {
+        return walked === item.definition ? item : { ...item, definition: walked };
+      }
+      const { from, to } = move;
       const support = walked["support"];
       let definition: Properties =
         isRecord(support) &&
@@ -298,6 +484,101 @@ const followCallers = (
     }
   }
   return { commit: () => commits.forEach((commit) => commit()), conflicts };
+};
+
+/**
+ * Rewrites the resolved calls to `from` in every object that holds one, so that they reach `to`:
+ * PostgreSQL holds them by OID. A call that reaches `from` among other overloads cannot be told
+ * from them, and its object is named in `conflicts` and nothing is rewritten.
+ */
+const followCallers = (
+  state: TypeStructure,
+  from: DatabaseFunction,
+  to: DatabaseFunction,
+): Callers => {
+  const callable = callableFunctions(state.functions.values(), true);
+  return followStored(
+    state,
+    {
+      matches: (node) => node["_tag"] === "FunctionCall" && typeof node["name"] === "string",
+      rewrite: (node) => {
+        const reached = callReaches(node, callable);
+        if (!reached.includes(from)) {
+          return node;
+        }
+        return reached.length > 1
+          ? "conflict"
+          : { ...node, name: to.name, schema: to.identity.schema! };
+      },
+    },
+    { from, to },
+  );
+};
+
+/**
+ * Rewrites the uses of the operator `from` in every stored expression so that they still mean it
+ * in `schema`: PostgreSQL holds them by OID. A use is requalified, `OPERATOR(schema.op)`, unless
+ * the schema is the one an unqualified name searches. A use whose name may be a built-in operator,
+ * or another declared one, cannot be told from them and is named in `conflicts`.
+ */
+export const followOperatorUses = (
+  state: TypeStructure,
+  from: DatabaseOperator,
+  schema: string,
+): Callers =>
+  followStored(state, {
+    matches: (node) => operatorUseOf(node) !== undefined,
+    rewrite: (node) => {
+      const use = operatorUseOf(node)!;
+      const reached = visibleOperators(state.operators?.values(), use, use.arity);
+      if (!reached.includes(from)) {
+        return node;
+      }
+      if (reached.length > 1 || builtinOperatorNamed(use.name, use.arity)) {
+        return "conflict";
+      }
+      const { explicit: _explicit, schema: _schema, ...rest } = node;
+      return schema === defaultNamespace
+        ? (rest as Properties)
+        : { ...rest, explicit: true, schema };
+    },
+  });
+
+/**
+ * Rewrites the `regconfig` and `regdictionary` constants of every stored expression that name the
+ * text search object `from`, so that they name it as `to` (ADR 0073 Decision 7.5): PostgreSQL
+ * holds them by OID and prints the name qualified unless its schema is on the search path. A
+ * constant that may be one only (a call whose candidates differ at that argument) is named in
+ * `conflicts` and nothing is rewritten.
+ */
+export const followTextSearchUses = (
+  state: TypeStructure,
+  from: DatabaseTextSearchObject,
+  to: TableIdentity,
+): Callers => {
+  const functions = [...state.functions.values()];
+  const scope = { extensions: [], objects: state.textSearch ?? new Map() };
+  const text = textSearchConstantText(to);
+  return followStored(state, {
+    matches: (node) => textSearchConstants(node, functions).length > 0,
+    rewrite: (node) => {
+      let next: Properties = node;
+      for (const constant of textSearchConstants(node, functions)) {
+        const named = namedDeclared(constant, scope);
+        if (named === undefined || textSearchKey(named) !== textSearchKey(from)) {
+          continue;
+        }
+        if (!constant.sure) {
+          return "conflict";
+        }
+        // The constants of one call are rewritten one at a time, each from the node so far.
+        next = textSearchConstants(next, functions)
+          .find((item) => item.kind === constant.kind && item.text === constant.text)!
+          .replace(text) as Properties;
+      }
+      return next;
+    },
+  });
 };
 
 /**

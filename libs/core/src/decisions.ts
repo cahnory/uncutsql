@@ -11,7 +11,9 @@ import {
   diffDatabases,
   diffEnums,
   diffPolicies,
+  diffPublicationMembers,
   diffRules,
+  diffSecurityLabels,
   diffSequences,
   diffStatistics,
   diffTriggers,
@@ -248,7 +250,11 @@ const typeChangeReviews = (
       ...(renames?.types ? { typeRenames: renames.types } : {}),
     };
     const classification = support.classify(change);
-    if (classification === undefined || classification === "lossless") {
+    if (
+      classification === undefined ||
+      classification === "lossless" ||
+      support.holdsNoData?.(tableBefore) === true
+    ) {
       return;
     }
     const { source, target } = support.displayTypes(change);
@@ -447,6 +453,30 @@ const readersSentence = (table: TableIdentity, column: string, parent?: Generate
     : ` Generated columns ${names.join(", ")} read it.`;
 };
 
+/**
+ * A table that holds data and becomes one that holds none (a local table made foreign) loses its
+ * rows: for the decisions it is a removed table and an added one, not a changed table.
+ */
+const splitDataLoss = (diff: DatabaseDiff, support?: TypeChangeSupport): DatabaseDiff => {
+  const holdsNoData = support?.holdsNoData;
+  if (!holdsNoData) {
+    return diff;
+  }
+  return {
+    ...diff,
+    changes: diff.changes.flatMap((change): DatabaseDiff["changes"] =>
+      change._tag === "TableChanged" &&
+      holdsNoData(change.before) !== true &&
+      holdsNoData(change.after) === true
+        ? [
+            { _tag: "TableRemoved", definition: change.before, table: change.before.identity },
+            { _tag: "TableAdded", definition: change.after, table: change.after.identity },
+          ]
+        : [change],
+    ),
+  };
+};
+
 const questions = (
   diff: DatabaseDiff,
   parent?: GeneratedParent,
@@ -470,13 +500,21 @@ const questions = (
       return enumQuestions(change, diff);
     }
     if (change._tag === "TableRemoved") {
+      const holdsNoData = (table: DatabaseTable) => support?.holdsNoData?.(table) === true;
+      // A table that holds data is never renamed to one that holds none, nor the reverse.
       const names = diff.changes.flatMap((item) =>
-        item._tag === "TableAdded" && item.table.catalog === change.table.catalog
+        item._tag === "TableAdded" &&
+        item.table.catalog === change.table.catalog &&
+        holdsNoData(item.definition) === holdsNoData(change.definition)
           ? [candidateName(change.table, item.table)]
           : [],
       );
       // A string two added tables produce names neither of them.
       const candidates = names.filter((name) => names.indexOf(name) === names.lastIndexOf(name));
+      // A table with no data of its own has nothing to lose: no rename to choose, no question.
+      if (candidates.length === 0 && holdsNoData(change.definition)) {
+        return [];
+      }
       return [
         {
           candidates,
@@ -495,6 +533,9 @@ const questions = (
     const candidates = change.changes
       .filter((item) => item._tag === "ColumnAdded")
       .map((item) => item.column.key);
+    if (candidates.length === 0 && support?.holdsNoData?.(change.before) === true) {
+      return [];
+    }
     return change.changes
       .filter((item) => item._tag === "ColumnRemoved")
       .map((item) => ({
@@ -552,7 +593,8 @@ export function prepareMigrationDecisions(
 ) {
   return Effect.map(
     diffDatabases(before, after),
-    (diff) => rootReview(diff, before, after, typeChange, generated).document,
+    (diff) =>
+      rootReview(splitDataLoss(diff, typeChange), before, after, typeChange, generated).document,
   );
 }
 
@@ -1182,7 +1224,7 @@ export function mergeMigrationDecisions(
     }
     const before = yield* decodeDatabaseSchema(previous.before);
     const after = yield* decodeDatabaseSchema(previous.after);
-    const originalDiff = yield* diffDatabases(before, after);
+    const originalDiff = splitDataLoss(yield* diffDatabases(before, after), typeChange);
     const original = rootReview(originalDiff, before, after, typeChange).document;
     const { answers } = yield* reviewAnswers(
       original,
@@ -1220,7 +1262,7 @@ export function mergeMigrationDecisions(
       }
       return { ...question, resolution };
     };
-    const freshDiff = yield* diffDatabases(fresh.before, fresh.after);
+    const freshDiff = splitDataLoss(yield* diffDatabases(fresh.before, fresh.after), typeChange);
     const roots = rootReview(
       freshDiff,
       fresh.before,
@@ -1293,7 +1335,7 @@ export const resolveMigrationDecisions = (
   typeChange?: TypeChangeSupport,
 ) =>
   Effect.gen(function* () {
-    const diff = yield* diffDatabases(before, after);
+    const diff = splitDataLoss(yield* diffDatabases(before, after), typeChange);
     const { document: pending, typeChanges: roots } = rootReview(diff, before, after, typeChange);
     const fail = (message: string) => Effect.fail(new MigrationDecisionError({ message, pending }));
     if (supplied === undefined) {
@@ -1357,7 +1399,10 @@ export const resolveMigrationDecisions = (
     // Enum, trigger, sequence and comment changes depend on the renames the reviewer just decided.
     const renames = sequenceRenames(changes);
     const kept = changes.filter(
-      (change) => !/^(Comment|Enum|Policy|Rule|Sequence|Statistics|Trigger|Type)/.test(change._tag),
+      (change) =>
+        !/^(Comment|Enum|Policy|PublicationMember|Rule|SecurityLabel|Sequence|Statistics|Trigger|Type)/.test(
+          change._tag,
+        ),
     );
     const leading = (change: (typeof kept)[number]) => /^(Namespace|Extension)/.test(change._tag);
     const accepted = enumRenames(reviewed.diff, answers);
@@ -1378,7 +1423,12 @@ export const resolveMigrationDecisions = (
       ...diffSequences(before, after, renames),
     ];
     const resolved: DatabaseDiff = {
-      changes: [...withRenames, ...diffComments(before, after, withRenames)],
+      changes: [
+        ...withRenames,
+        ...diffComments(before, after, withRenames),
+        ...diffSecurityLabels(before, after, withRenames),
+        ...diffPublicationMembers(before, after, withRenames),
+      ],
       ...(dropGuards.length ? { dropGuards } : {}),
       ...(migrations.length ? { migrations } : {}),
       ...(typeChanges.length ? { typeChanges } : {}),
@@ -1537,7 +1587,7 @@ const reviewDown = (
   Effect.map(
     resolveMigrationDecisions(before, after, up, typeChange),
     ({ decisions: resolved, diff }) => {
-      const inverted = invertDiff(diff);
+      const inverted = splitDataLoss(invertDiff(diff), typeChange);
       const schemas = { after: before, before: after };
       const enumPart = invertedEnumRenames(
         diff.changes.flatMap((change) =>

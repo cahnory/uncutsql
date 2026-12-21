@@ -63,6 +63,7 @@ export const resolveProcedures = (
       // collations never reach here: `fromDatabaseSchema` refuses them.
       if (
         procedure._tag === "SetComment" ||
+        procedure._tag === "SetSecurityLabel" ||
         "sequence" in procedure ||
         "enum" in procedure ||
         "function" in procedure ||
@@ -72,12 +73,36 @@ export const resolveProcedures = (
         "extension" in procedure ||
         "eventTrigger" in procedure ||
         procedure._tag === "AlterEventTrigger" ||
+        "language" in procedure ||
+        procedure._tag === "AlterLanguage" ||
+        "transform" in procedure ||
+        procedure._tag === "AlterTransform" ||
+        "accessMethod" in procedure ||
+        procedure._tag === "AlterAccessMethod" ||
+        "conversion" in procedure ||
+        procedure._tag === "AlterConversion" ||
+        "operator" in procedure ||
+        procedure._tag === "AlterOperator" ||
+        "cast" in procedure ||
+        procedure._tag === "AlterCast" ||
+        "family" in procedure ||
+        procedure._tag === "AlterOperatorFamily" ||
+        "textSearch" in procedure ||
+        procedure._tag === "AlterTextSearchObject" ||
+        "foreignData" in procedure ||
+        procedure._tag === "AlterForeignData" ||
         "rule" in procedure ||
         procedure._tag === "ReplaceRule" ||
         "policy" in procedure ||
         procedure._tag === "AlterPolicy" ||
         "statistics" in procedure ||
         procedure._tag === "AlterStatistics" ||
+        "publication" in procedure ||
+        procedure._tag === "AlterPublication" ||
+        "member" in procedure ||
+        procedure._tag === "AlterPublicationMember" ||
+        "subscription" in procedure ||
+        procedure._tag === "AlterSubscription" ||
         ("after" in procedure && !("changes" in procedure))
       ) {
         continue;

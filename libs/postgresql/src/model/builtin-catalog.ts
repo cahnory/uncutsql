@@ -1,16 +1,29 @@
 /*
  * The built-in catalog: PostgreSQL 18.7's `pg_catalog` functions, aggregates, window functions,
- * operators, casts and types (ADR 0057 Decision 2.3). The rows are generated in
+ * operators, casts and types (ADR 0057 Decision 2.3), and the languages, access methods,
+ * conversions and encodings (ADR 0073 Decision 14.1). The rows are generated in
  * `builtin-catalog-data.ts` (DEVELOPMENT.md says how) and decoded on first use, so that loading
  * the dialect, and `toDatabaseSchema`, pay nothing for them. Types are `pg_type.typname`s, so
- * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`.
+ * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`. The text search
+ * objects are those of `pg_catalog` (`builtinTextSearchParsers()` and the others).
  */
 import {
+  accessMethodsRows,
   castsRows,
+  conversionsRows,
+  encodingsRows,
   functionsRows,
   internalsRows,
+  languagesRows,
+  operatorFamiliesRows,
   operatorsRows,
   settingsRows,
+  textSearchConfigurationsRows,
+  textSearchDictionariesRows,
+  textSearchMappingsRows,
+  textSearchParsersRows,
+  textSearchTemplatesRows,
+  textSearchTokenTypesRows,
   typesRows,
 } from "./builtin-catalog-data.ts";
 
@@ -62,8 +75,41 @@ export interface BuiltinType {
   readonly element: string | undefined;
   readonly name: string;
   readonly preferred: boolean;
+  /** `typalign`: `c`har, `s`hort, `i`nt or `d`ouble alignment. */
+  readonly typalign: string;
+  /** `typbyval`: the value is passed by value. */
+  readonly typbyval: boolean;
+  /** `typlen`: the length in bytes, -1 for varlena, -2 for a C string. */
+  readonly typlen: number;
   /** `pg_type.typtype`: `b`ase, `c`omposite, `d`omain, `e`num, `p`seudo, `r`ange, `m`ultirange. */
   readonly typtype: string;
+}
+
+export interface BuiltinLanguage {
+  readonly name: string;
+  /** `lanpltrusted`: a non-superuser may create it. */
+  readonly trusted: boolean;
+}
+
+export interface BuiltinAccessMethod {
+  readonly handler: string;
+  readonly name: string;
+  readonly type: "index" | "table";
+}
+
+export interface BuiltinOperatorFamily {
+  readonly method: string;
+  readonly name: string;
+}
+
+export interface BuiltinConversion {
+  /** `condefault`: the conversion the server picks for its encodings. */
+  readonly default: boolean;
+  readonly from: string;
+  readonly function: string;
+  readonly name: string;
+  readonly namespace: string;
+  readonly to: string;
 }
 
 const kinds: Readonly<Record<string, FunctionKind>> = {
@@ -151,7 +197,8 @@ export const builtinCasts = lazy((): readonly BuiltinCast[] =>
 
 export const builtinTypes = lazy((): readonly BuiltinType[] =>
   typesRows.map((row) => {
-    const [name, category, preferred, element, array, typtype, collatable] = row.split("\t");
+    const [name, category, preferred, element, array, typtype, collatable, typlen, byval, align] =
+      row.split("\t");
     return {
       array: optional(array),
       category: category!,
@@ -159,10 +206,281 @@ export const builtinTypes = lazy((): readonly BuiltinType[] =>
       element: optional(element),
       name: name!,
       preferred: preferred === "1",
+      typalign: align!,
+      typbyval: byval === "1",
+      typlen: Number(typlen),
       typtype: typtype!,
     };
   }),
 );
+
+/** The languages that are not extension members (`pg_language` without an `e` dependency). */
+export const builtinLanguages = lazy((): readonly BuiltinLanguage[] =>
+  languagesRows.map((row) => {
+    const [name, trusted] = row.split("\t");
+    return { name: name!, trusted: trusted === "1" };
+  }),
+);
+
+/** The access methods of `pg_am`: index and table methods, with their handler. */
+export const builtinAccessMethods = lazy((): readonly BuiltinAccessMethod[] =>
+  accessMethodsRows.map((row) => {
+    const [name, type, handler] = row.split("\t");
+    return { handler: handler!, name: name!, type: type === "index" ? "index" : "table" };
+  }),
+);
+
+/** The operator families of `pg_catalog` (`pg_opfamily`), with their access method. */
+export const builtinOperatorFamilies = lazy((): readonly BuiltinOperatorFamily[] =>
+  operatorFamiliesRows.map((row) => {
+    const [name, method] = row.split("\t");
+    return { method: method!, name: name! };
+  }),
+);
+
+/** The conversions of `pg_conversion`, with the encodings they convert between. */
+export const builtinConversions = lazy((): readonly BuiltinConversion[] =>
+  conversionsRows.map((row) => {
+    const [name, namespace, from, to, fn, isDefault] = row.split("\t");
+    return {
+      default: isDefault === "1",
+      from: from!,
+      function: fn!,
+      name: name!,
+      namespace: namespace!,
+      to: to!,
+    };
+  }),
+);
+
+/** The canonical names of the server encodings, `pg_encoding_to_char(i)` for `i` in 0..63. */
+export const builtinEncodings = lazy((): readonly string[] => encodingsRows);
+
+export interface BuiltinTextSearchParser {
+  /** `prsend`. */
+  readonly end: string;
+  /** `prstoken`, the `GETTOKEN` function. */
+  readonly gettoken: string;
+  /** `prsheadline`; absent for a parser without `HEADLINE`. */
+  readonly headline: string | undefined;
+  /** `prslextype`, the `LEXTYPES` function. */
+  readonly lextypes: string;
+  readonly name: string;
+  /** `prsstart`. */
+  readonly start: string;
+}
+
+export interface BuiltinTextSearchTemplate {
+  /** `tmplinit`; absent for a template without `INIT`. */
+  readonly init: string | undefined;
+  /** `tmpllexize`. */
+  readonly lexize: string;
+  readonly name: string;
+}
+
+export interface BuiltinTextSearchDictionary {
+  readonly name: string;
+  /** `dictinitoption` as stored (`language = 'english'`); absent when the dictionary has none. */
+  readonly options: string | undefined;
+  /** The name of `dicttemplate`. */
+  readonly template: string;
+}
+
+export interface BuiltinTextSearchMapping {
+  readonly dictionary: string;
+  /** `mapseqno`: the order of the dictionaries of one token. */
+  readonly sequence: number;
+  /** The token alias of `ts_token_type(parser)` that `maptokentype` names. */
+  readonly token: string;
+}
+
+export interface BuiltinTextSearchConfiguration {
+  /** The mappings of the configuration, sorted by token alias, then by `sequence`. */
+  readonly mappings: readonly BuiltinTextSearchMapping[];
+  readonly name: string;
+  /** The name of `cfgparser`. */
+  readonly parser: string;
+}
+
+export interface BuiltinTextSearchTokenType {
+  readonly alias: string;
+  /** `tokid` of `ts_token_type('default')`. */
+  readonly id: number;
+}
+
+/** The text search parsers of `pg_catalog` (`pg_ts_parser`), with their functions. */
+export const builtinTextSearchParsers = lazy((): readonly BuiltinTextSearchParser[] =>
+  textSearchParsersRows.map((row) => {
+    const [name, start, gettoken, end, headline, lextypes] = row.split("\t");
+    return {
+      end: end!,
+      gettoken: gettoken!,
+      headline: optional(headline),
+      lextypes: lextypes!,
+      name: name!,
+      start: start!,
+    };
+  }),
+);
+
+/** The text search templates of `pg_catalog` (`pg_ts_template`), with their functions. */
+export const builtinTextSearchTemplates = lazy((): readonly BuiltinTextSearchTemplate[] =>
+  textSearchTemplatesRows.map((row) => {
+    const [name, init, lexize] = row.split("\t");
+    return { init: optional(init), lexize: lexize!, name: name! };
+  }),
+);
+
+/** The text search dictionaries of `pg_catalog` (`pg_ts_dict`), with their template. */
+export const builtinTextSearchDictionaries = lazy((): readonly BuiltinTextSearchDictionary[] =>
+  textSearchDictionariesRows.map((row) => {
+    const [name, template, options] = row.split("\t");
+    return { name: name!, options: optional(options), template: template! };
+  }),
+);
+
+/**
+ * The text search configurations of `pg_catalog` (`pg_ts_config`), with their parser and their
+ * mappings (`pg_ts_config_map`), which are sorted by token alias and then by sequence number.
+ */
+export const builtinTextSearchConfigurations = lazy(
+  (): readonly BuiltinTextSearchConfiguration[] => {
+    const mappings = new Map<string, BuiltinTextSearchMapping[]>();
+    for (const row of textSearchMappingsRows) {
+      const [configuration, token, sequence, dictionary] = row.split("\t");
+      const list = mappings.get(configuration!) ?? [];
+      list.push({ dictionary: dictionary!, sequence: Number(sequence), token: token! });
+      mappings.set(configuration!, list);
+    }
+    return textSearchConfigurationsRows.map((row) => {
+      const [name, parser] = row.split("\t");
+      const ordered = (mappings.get(name!) ?? []).toSorted((left, right) =>
+        left.token === right.token
+          ? left.sequence - right.sequence
+          : left.token < right.token
+            ? -1
+            : 1,
+      );
+      return { mappings: ordered, name: name!, parser: parser! };
+    });
+  },
+);
+
+/** The token types of `ts_token_type('default')`, in `tokid` order. */
+export const builtinTextSearchTokenTypes = lazy((): readonly BuiltinTextSearchTokenType[] =>
+  textSearchTokenTypesRows
+    .map((row) => {
+      const [id, alias] = row.split("\t");
+      return { alias: alias!, id: Number(id) };
+    })
+    .toSorted((left, right) => left.id - right.id),
+);
+
+/**
+ * `pg_encname_tbl` of PostgreSQL 18.7 (`src/common/encnames.c`): each name `clean_encoding_name`
+ * produces (lowercase ASCII letters and digits) to its canonical encoding name. It holds the
+ * canonical names too, and the aliases (`unicode`, `latin1`, `win1251`, `sjis`…). The table was
+ * taken from the 18.7 binary's strings and the engine accepts exactly these names; the native
+ * test asserts each alias.
+ */
+export const encodingNameTable: ReadonlyMap<string, string> = new Map([
+  ["abc", "WIN1258"],
+  ["alt", "WIN866"],
+  ["big5", "BIG5"],
+  ["euccn", "EUC_CN"],
+  ["eucjis2004", "EUC_JIS_2004"],
+  ["eucjp", "EUC_JP"],
+  ["euckr", "EUC_KR"],
+  ["euctw", "EUC_TW"],
+  ["gb18030", "GB18030"],
+  ["gbk", "GBK"],
+  ["iso88591", "LATIN1"],
+  ["iso88592", "LATIN2"],
+  ["iso88593", "LATIN3"],
+  ["iso88594", "LATIN4"],
+  ["iso88595", "ISO_8859_5"],
+  ["iso88596", "ISO_8859_6"],
+  ["iso88597", "ISO_8859_7"],
+  ["iso88598", "ISO_8859_8"],
+  ["iso88599", "LATIN5"],
+  ["iso885910", "LATIN6"],
+  ["iso885913", "LATIN7"],
+  ["iso885914", "LATIN8"],
+  ["iso885915", "LATIN9"],
+  ["iso885916", "LATIN10"],
+  ["johab", "JOHAB"],
+  ["koi8", "KOI8R"],
+  ["koi8r", "KOI8R"],
+  ["koi8u", "KOI8U"],
+  ["latin1", "LATIN1"],
+  ["latin2", "LATIN2"],
+  ["latin3", "LATIN3"],
+  ["latin4", "LATIN4"],
+  ["latin5", "LATIN5"],
+  ["latin6", "LATIN6"],
+  ["latin7", "LATIN7"],
+  ["latin8", "LATIN8"],
+  ["latin9", "LATIN9"],
+  ["latin10", "LATIN10"],
+  ["mskanji", "SJIS"],
+  ["muleinternal", "MULE_INTERNAL"],
+  ["shiftjis", "SJIS"],
+  ["shiftjis2004", "SHIFT_JIS_2004"],
+  ["sjis", "SJIS"],
+  ["sqlascii", "SQL_ASCII"],
+  ["tcvn", "WIN1258"],
+  ["tcvn5712", "WIN1258"],
+  ["uhc", "UHC"],
+  ["unicode", "UTF8"],
+  ["utf8", "UTF8"],
+  ["vscii", "WIN1258"],
+  ["win", "WIN1251"],
+  ["win866", "WIN866"],
+  ["win874", "WIN874"],
+  ["win932", "SJIS"],
+  ["win936", "GBK"],
+  ["win949", "UHC"],
+  ["win950", "BIG5"],
+  ["win1250", "WIN1250"],
+  ["win1251", "WIN1251"],
+  ["win1252", "WIN1252"],
+  ["win1253", "WIN1253"],
+  ["win1254", "WIN1254"],
+  ["win1255", "WIN1255"],
+  ["win1256", "WIN1256"],
+  ["win1257", "WIN1257"],
+  ["win1258", "WIN1258"],
+  ["windows866", "WIN866"],
+  ["windows874", "WIN874"],
+  ["windows932", "SJIS"],
+  ["windows936", "GBK"],
+  ["windows949", "UHC"],
+  ["windows950", "BIG5"],
+  ["windows1250", "WIN1250"],
+  ["windows1251", "WIN1251"],
+  ["windows1252", "WIN1252"],
+  ["windows1253", "WIN1253"],
+  ["windows1254", "WIN1254"],
+  ["windows1255", "WIN1255"],
+  ["windows1256", "WIN1256"],
+  ["windows1257", "WIN1257"],
+  ["windows1258", "WIN1258"],
+]);
+
+/** PostgreSQL's `NAMEDATALEN`: a name of this many bytes or more is not an encoding. */
+const maxEncodingNameBytes = 64;
+
+/**
+ * The canonical name of the encoding `written` names, as `pg_char_to_encoding` reads it: the
+ * name is compared case-insensitively and without its non-alphanumeric characters (`UTF-8`,
+ * `utf_8`, `Unicode`). `undefined` for a name that names no encoding.
+ */
+export const encodingName = (written: string): string | undefined => {
+  if (new TextEncoder().encode(written).length >= maxEncodingNameBytes) {
+    return undefined;
+  }
+  return encodingNameTable.get(written.replace(/[^A-Za-z0-9]/g, "").toLowerCase());
+};
 
 /**
  * The names of the configuration parameters of `pg_settings`, in PostgreSQL's spelling (`DateStyle`,

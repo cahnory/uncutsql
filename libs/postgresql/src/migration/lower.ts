@@ -3,11 +3,14 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import {
   functionKey,
+  operatorClassKey,
+  operatorKey,
   policyKey,
   ruleKey,
   schemaValueEqual,
   statisticsKey,
   tableKey,
+  textSearchKey,
   triggerKey,
 } from "@uncutsql/core";
 import type {
@@ -19,6 +22,7 @@ import type {
   DatabaseIndex,
   DatabaseMigration,
   DatabaseNamespace,
+  DatabaseOperator,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -51,13 +55,27 @@ import {
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { castFunction, isCastFunction } from "../model/declared-casts.ts";
 import { dependencyOrder, referencedTypes } from "../model/domains.ts";
 import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
-import { defaultExtension, orderExtensions } from "../model/extensions/declarations.ts";
+import {
+  extensionSchema,
+  fixedExtensionSchema,
+  orderExtensions,
+} from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
-import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
+import { wrapperReference } from "../model/foreign-data.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
+import {
+  calledFunctionKeys,
+  calledOperatorKeys,
+  functionDependents,
+  operatorDependents,
+  textSearchDependents,
+} from "../model/function-calls.ts";
+import type { FunctionDependent } from "../model/function-calls.ts";
 import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
@@ -82,15 +100,23 @@ import {
   termColumn,
   withoutAlterOptions,
 } from "../model/indexes.ts";
-import { parentsFirst } from "../model/inheritance.ts";
+import { parentsFirst, parentsOf } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
+import { languageFunctionNames } from "../model/languages.ts";
 import { materializedPropertyStatements } from "../model/materialized-views.ts";
+import { modelClassUses } from "../model/operator-class-uses.ts";
+import type { ClassRef } from "../model/operator-class-uses.ts";
+import { isMemberFunction, isMemberOperator } from "../model/operator-family-members.ts";
+import { isOperatorFunction, operatorFunctions } from "../model/operators.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
 import { isPartitioned } from "../model/partitioning.ts";
+import { transformId, transformText, transformUsers } from "../model/routine-transforms.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
+  accessMethodOf,
+  accessMethodOption,
   knownKeys,
   partitionByOption,
   propertyActionsOf,
@@ -99,10 +125,19 @@ import {
 } from "../model/table-options.ts";
 import {
   columnSyntax,
+  foreignTableSyntax,
   indexPropertyStatements,
   tableAdditionConstraints,
   tableSyntax,
 } from "../model/tables.ts";
+import { namedTextSearchKeys, textSearchScopeOf } from "../model/text-search-uses.ts";
+import {
+  clauseTransforms,
+  cycleFunctions,
+  functionsOf,
+  orderWithTransforms,
+  withoutClause,
+} from "../model/transform-order.ts";
 import { triggerStateOf, withTriggerState } from "../model/trigger-states.ts";
 import {
   orderTriggers,
@@ -118,6 +153,7 @@ import {
   viewDefaultStatements,
   viewSyntax,
 } from "../model/views.ts";
+import { accessMethodOperations, splitMethodSettings } from "./access-methods.ts";
 import {
   applyRenames,
   identitySequence,
@@ -125,14 +161,17 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
+import { castName, castOperations } from "./cast-objects.ts";
 import {
   castable,
+  declaredAssignment,
   enumRetype,
   involvesExtensionType,
   keepsEveryValue,
   migrationCastable,
   outsideClosedList,
 } from "./casts.ts";
+import type { DeclaredCastList } from "./casts.ts";
 import { collationOperations } from "./collation-changes.ts";
 import { columnPropertyChanges } from "./column-properties.ts";
 import {
@@ -142,8 +181,10 @@ import {
   indexSlot,
   splitIndexComments,
 } from "./comments.ts";
+import type { CommentPhase } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
+import { conversionOperations } from "./conversions.ts";
 import { domainOperations, placeDomains } from "./domain-changes.ts";
 import {
   bodyNames,
@@ -158,6 +199,12 @@ import {
 import type { RebuiltEnum } from "./enum-changes.ts";
 import { eventTriggerOperations } from "./event-triggers.ts";
 import { planMembers } from "./extension-members.ts";
+import { foreignDataOperations } from "./foreign-data.ts";
+import {
+  columnOptionChanges,
+  tableOptionChanges,
+  withRecreatedForeignTables,
+} from "./foreign-tables.ts";
 import { alterActions, routineOwner } from "./function-changes.ts";
 import {
   indexAlterations,
@@ -167,6 +214,7 @@ import {
   withoutKeyIndexProperties,
 } from "./index-properties.ts";
 import { childrenFirst, planInheritance } from "./inheritance.ts";
+import { languageOperations } from "./languages.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -186,6 +234,8 @@ import {
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
+import { operatorFamilyOperations } from "./operator-families.ts";
+import { operatorName, operatorOperations } from "./operators.ts";
 import { attachOperation } from "./partition-indexes.ts";
 import type { AttachedCreate } from "./partition-indexes.ts";
 import {
@@ -208,11 +258,16 @@ import type {
   MigrationWarning,
 } from "./plan.ts";
 import { policyOperations } from "./policies.ts";
+import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
+import { securityLabelOperations } from "./security-labels.ts";
 import { statisticsOperations } from "./statistics.ts";
+import { subscriptionOperations } from "./subscriptions.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
+import { textSearchOperations } from "./text-search.ts";
+import { transformOperations } from "./transforms.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
@@ -658,12 +713,13 @@ export const extensionMoveDiagnostics = (
   procedure: Extract<MigrationProcedure, { readonly _tag: "MoveExtension" }>,
   lookup: (name: string) => ExtensionEntry | undefined = extensionByName,
 ): readonly MigrationDiagnostic[] => {
-  const { name, schema = defaultNamespace } = procedure.before;
+  const { name } = procedure.before;
+  const schema = extensionSchema(procedure.before);
   return lookup(name)?.relocatable === false
     ? [
         {
           code: "UnsupportedExtensionChange",
-          message: `Extension ${name} moves from schema ${schema} to ${procedure.after.schema ?? defaultNamespace}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
+          message: `Extension ${name} moves from schema ${schema} to ${extensionSchema(procedure.after)}: the extension is not relocatable, so PostgreSQL refuses ALTER EXTENSION … SET SCHEMA`,
           table: { name, schema },
         },
       ]
@@ -694,8 +750,11 @@ export const extensionOperations = (
             _tag: "CreateExtension",
             ifNotExists: false,
             name,
-            // `plpgsql` lives in `pg_catalog`, which `SCHEMA` cannot name here (Decision 13.4).
-            ...(name === defaultExtension.name ? {} : { schema: schema ?? defaultNamespace }),
+            // An extension with a fixed schema (`plpgsql`, the procedural languages) lives in
+            // `pg_catalog`, which `SCHEMA` cannot name here (ADR 0061 Decision 13.4, ADR 0073 15.3).
+            ...(schema === undefined && fixedExtensionSchema(name) !== undefined
+              ? {}
+              : { schema: schema ?? defaultNamespace }),
             ...(version === undefined ? {} : { version: { kind: "string", value: version } }),
           },
         },
@@ -714,7 +773,7 @@ export const extensionOperations = (
         {
           _tag: "SetExtensionSchema",
           name: procedure.after.name,
-          schema: procedure.after.schema ?? defaultNamespace,
+          schema: extensionSchema(procedure.after),
         },
       ]);
     } else if (procedure._tag === "DropExtension") {
@@ -1394,11 +1453,16 @@ const constraintColumns = (item: Constraint): readonly string[] =>
 const typeLabel = (type: DataType): string => dataTypeLabel(type);
 
 /** How a kept column changes its type, and whether PostgreSQL can convert it. */
-const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
+const conversionOf = (
+  before: DatabaseColumn,
+  after: DatabaseColumn,
+  declared: DeclaredCastList,
+) => {
   const beforeType = before.dataType as unknown as DataType;
   const afterType = after.dataType as unknown as DataType;
   const typeChanged = !schemaValueEqual(before.dataType, after.dataType);
   const involvesEnum = isEnumDataType(beforeType) || isEnumDataType(afterType);
+  const viaCast = declaredAssignment(beforeType, afterType, declared);
   const conversion = typeChanged && involvesEnum ? enumRetype(beforeType, afterType) : undefined;
   // PostgreSQL refuses `USING` on a generated column, and without it the generation keeps
   // casts to the old type.
@@ -1413,11 +1477,12 @@ const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
     unsupported:
       typeChanged &&
       (involvesEnum
-        ? conversion === undefined || generatedEnum
-        : !migrationCastable(beforeType, afterType) ||
+        ? (conversion === undefined && !viaCast) || generatedEnum
+        : !migrationCastable(beforeType, afterType, declared) ||
           // No guard checks a cast that may fail or alter the values of these types.
           ((outsideClosedList(beforeType) || outsideClosedList(afterType)) &&
-            !keepsEveryValue(beforeType, afterType))),
+            !keepsEveryValue(beforeType, afterType) &&
+            !viaCast)),
   };
 };
 
@@ -1545,7 +1610,9 @@ export const lowerMigration = (
       inheritance?.before ?? originalModel,
       inheritance?.after ?? afterModel,
     );
-    const migration = { ...logical, procedures: typed.procedures };
+    // ADR 0073 Decision 2.5: a table that changes server, or between a table and a foreign table, is
+    // dropped and created.
+    const migration = { ...logical, procedures: withRecreatedForeignTables(typed.procedures) };
     const original = typed.before;
     const after = typed.after;
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
@@ -1819,7 +1886,27 @@ export const lowerMigration = (
         )
         .map(([key]) => key),
     );
-    const dependents = functionDependents(before);
+    // ADR 0073 Decision 2.5: the operators dropped or recreated are "gone" like functions, with the
+    // stored expressions that use them as dependents, keyed by operator key.
+    const operators = operatorOperations({
+      after: after.operators ?? [],
+      before: before.operators ?? [],
+    });
+    const beforeOperators = before.operators ?? [];
+    // ADR 0073 Decisions 2.5 and 7: a text search object is dropped and created like an operator, and
+    // the configurations and dictionaries that go are "gone" for the expressions that name them.
+    const textSearch = textSearchOperations({
+      after: after.textSearch ?? [],
+      before: before.textSearch ?? [],
+    });
+    const beforeTextSearchScope = textSearchScopeOf(before);
+    // ADR 0073 Decision 2.5: a cast is dropped and created, never altered.
+    const casts = castOperations({ after: after.casts ?? [], before: before.casts ?? [] });
+    const dependents = new Map<string, readonly FunctionDependent[]>([
+      ...functionDependents(before),
+      ...operatorDependents(before),
+      ...textSearchDependents(before),
+    ]);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
         (dependent.kind === "function argument default" ||
@@ -1850,6 +1937,9 @@ export const lowerMigration = (
     const lateFunctionDrops = [...removedFunctions.keys()].filter(
       (key) => !earlyFunctionDrops.has(key),
     );
+    // Operators go before every function (phase 6a), once their dependents are released.
+    operators.gone.forEach((key) => earlyFunctionDrops.add(key));
+    textSearch.named.forEach((key) => earlyFunctionDrops.add(key));
     /**
      * Functions changed in place; `true` when the change can change results. Those in
      * `alteredFunctions` are written with `ALTER` (their actions, and whether the owner changes),
@@ -1892,7 +1982,13 @@ export const lowerMigration = (
     const callsTo = (node: unknown, keys: ReadonlySet<string>): readonly string[] =>
       keys.size === 0
         ? []
-        : [...calledFunctionKeys(node, beforeFunctions)].filter((key) => keys.has(key));
+        : [
+            ...calledFunctionKeys(node, beforeFunctions),
+            ...calledOperatorKeys(node, beforeOperators),
+            ...(textSearch.named.size === 0
+              ? []
+              : namedTextSearchKeys(node, beforeTextSearchScope, beforeFunctions)),
+          ].filter((key) => keys.has(key));
     /** Function key → the dependents rebuilt for it, named for `FunctionDependentsRebuilt`. */
     const rebuiltDependents = new Map<string, string[]>();
     /** Function keys whose rebuilt dependents include a recomputed generated column. */
@@ -2030,6 +2126,69 @@ export const lowerMigration = (
         answer,
       ]),
     );
+    // Access methods (ADR 0073 Decisions 2.5 and 6.8). A recreated table method moves the relations
+    // that use it to heap and back; a relation that takes the method in this migration waits for it.
+    const methods = accessMethodOperations({
+      after: after.accessMethods ?? [],
+      procedures,
+    });
+    const recreatedMethods: ReadonlySet<string> = new Set(methods.recreates.keys());
+    // Operator families and classes (ADR 0073 Decisions 2.5 and 6.8): the indexes and exclusion
+    // constraints that use a class dropped here are dropped before it and written again after.
+    const families = operatorFamilyOperations({
+      accessMethods: before.accessMethods ?? [],
+      after: after.operatorFamilies ?? [],
+      afterAccessMethods: after.accessMethods ?? [],
+      before: before.operatorFamilies ?? [],
+      recreatedMethods,
+    });
+    const classKeyOf = (item: ClassRef) =>
+      operatorClassKey(item.method, { identity: { name: item.name, schema: item.schema } });
+    const classHits = families.gone.length ? modelClassUses(before, families.gone) : undefined;
+    const classIndexes = new Map(
+      (classHits?.indexes ?? []).map((item) => [
+        resolvedTableKey({ name: item.name, schema: item.schema! }),
+        item.class,
+      ]),
+    );
+    const classConstraints = new Map(
+      (classHits?.constraints ?? []).map((item) => [
+        JSON.stringify([item.key, item.name]),
+        item.class,
+      ]),
+    );
+    // The indexes and exclusion constraints of dropped tables that use a class dropped here go first:
+    // PostgreSQL drops the tables once the class and the operators are gone.
+    const classTableDrops: MigrationOperation[] = before.tables.flatMap((table) => {
+      if (!droppedKeys.has(resolvedTableKey(table.identity))) {
+        return [];
+      }
+      return [
+        ...(table.indexes ?? []).flatMap((index): MigrationOperation[] =>
+          classIndexes.has(resolvedTableKey({ name: index.name, schema: table.identity.schema! }))
+            ? [{ _tag: "DropIndex", index: { name: index.name, schema: table.identity.schema! } }]
+            : [],
+        ),
+        ...(table.constraints ?? []).flatMap((item): MigrationOperation[] =>
+          item.kind === "Exclude" &&
+          classConstraints.has(
+            JSON.stringify([resolvedTableKey(table.identity), String(item.properties["name"])]),
+          )
+            ? [
+                {
+                  _tag: "AlterTable",
+                  action: { _tag: "DropConstraint", name: String(item.properties["name"]) },
+                  table: resolvedIdentity(table.identity),
+                },
+              ]
+            : [],
+        ),
+      ];
+    });
+    /** `SET ACCESS METHOD heap` of the relations that use a recreated method before and after. */
+    const methodReleases: MigrationOperation[] = [];
+    /** `SET ACCESS METHOD m` of the relations that use a recreated method after. */
+    const methodRestores: MigrationOperation[] = [];
     for (const { after: afterTable, before: beforeTable, changes, renamed } of surviving) {
       const oldId = resolvedIdentity(beforeTable.identity);
       const newId = resolvedIdentity(afterTable.identity);
@@ -2083,7 +2242,7 @@ export const lowerMigration = (
       // and added again.
       const split = keptPairs.filter((pair) => {
         const answer = typeChanges.get(JSON.stringify([oldKey, pair.before.key]));
-        const { typeChanged, unsupported } = conversionOf(pair.renamed, pair.after);
+        const { typeChanged, unsupported } = conversionOf(pair.renamed, pair.after, after.casts);
         return typeChanged
           ? answer?.migrate === true && !unsupported
           : rebuiltColumn(pair.renamed, pair.after, rebuiltAfter);
@@ -2127,7 +2286,7 @@ export const lowerMigration = (
         const change =
           findKind(pair.renamed, "Generated")?.properties["storage"] === "STORED"
             ? "stops being generated"
-            : conversionOf(pair.renamed, pair.after).typeChanged
+            : conversionOf(pair.renamed, pair.after, after.casts).typeChanged
               ? "changes type"
               : undefined;
         if (change !== undefined) {
@@ -2500,7 +2659,7 @@ export const lowerMigration = (
           involvesEnum,
           typeChanged,
           unsupported: unsupportedType,
-        } = conversionOf(pair.renamed, pair.after);
+        } = conversionOf(pair.renamed, pair.after, after.casts);
         const guardedConversion = typeChanged
           ? typeConversion({
               after: { column: pair.after, schema: after, table: afterTable },
@@ -2534,14 +2693,16 @@ export const lowerMigration = (
                   ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because an enum converts only to or from another enum, text, character varying or character; add a new column, copy the data outside uncutsql, then remove the old column`
                   : involvesExtensionType(beforeType, afterType)
                     ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                    : castable(beforeType, afterType)
+                    : castable(beforeType, afterType, after.casts)
                       ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because PostgreSQL may fail on or alter a value in this conversion and no guard checks it for these types; add a new column, copy the data outside uncutsql, then remove the old column`
                       : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (
           // A migrated column has no loss or failure answer: the author carries the data (ADR 0047).
+          // A foreign table holds none (ADR 0073 Decision 9.5), and `USING` is refused on it.
           !answer?.migrate &&
+          !isForeignTable(afterTable) &&
           (((classification === "may_fail" || classification === "both") &&
             answer?.failure === undefined) ||
             ((classification === "may_lose" || classification === "both") &&
@@ -2574,14 +2735,15 @@ export const lowerMigration = (
             collation?.collation ?? (collationChanged && !typeChanged ? "default" : undefined);
           const identity = afterTable.identity;
           const typeChange =
-            guardedConversion &&
-            typeChangeAction(
-              guardedConversion,
-              [identity.catalog, identity.schema, identity.name, name]
-                .filter((part) => part !== undefined)
-                .join("."),
-              answer,
-            );
+            guardedConversion === undefined || isForeignTable(afterTable)
+              ? undefined
+              : typeChangeAction(
+                  guardedConversion,
+                  [identity.catalog, identity.schema, identity.name, name]
+                    .filter((part) => part !== undefined)
+                    .join("."),
+                  answer,
+                );
           let using: Expression | undefined;
           if (conversion === "using") {
             // `c::text::e`, or `c::text[]::e[]`: no cast leads to an enum from another type.
@@ -2651,6 +2813,7 @@ export const lowerMigration = (
           ...columnPropertyChanges(pair.renamed, pair.after, retypedColumn).map((action) =>
             on(newId, action),
           ),
+          ...columnOptionChanges(pair.renamed, pair.after).map((action) => on(newId, action)),
         );
         // Identity: added after SET NOT NULL, removed before DROP NOT NULL, or changed in place.
         const beforeIdentity = findKind(pair.renamed, "Identity");
@@ -2907,8 +3070,20 @@ export const lowerMigration = (
           item.kind === "Check" &&
           readsRetyped(item.properties["expression"]),
       );
+      // ADR 0073 Decision 4.3: an exclusion constraint that uses a class dropped here is dropped
+      // and added again.
+      const rebuiltExcludes = beforeSet.filter(
+        (item) =>
+          !uses(item) &&
+          item.kind === "Exclude" &&
+          classConstraints.has(JSON.stringify([oldKey, String(item.properties["name"])])),
+      );
       const kept = beforeSet.filter(
-        (item) => !uses(item) && !rebuiltChecks.includes(item) && !retypedChecks.includes(item),
+        (item) =>
+          !uses(item) &&
+          !rebuiltChecks.includes(item) &&
+          !retypedChecks.includes(item) &&
+          !rebuiltExcludes.includes(item),
       );
       const desired = afterSet.filter((item) => !inline.some((entry) => same(entry, item)));
       const nameOf = (item: Constraint): string => String(item.properties["name"]);
@@ -2959,6 +3134,7 @@ export const lowerMigration = (
       const droppedConstraints = [
         ...beforeSet.filter(uses),
         ...rebuiltChecks,
+        ...rebuiltExcludes,
         ...retypedChecks,
         ...unmatched,
       ];
@@ -3022,6 +3198,16 @@ export const lowerMigration = (
         noteRebuilt(
           callsTo(item.properties["expression"], rebuildingFunctions),
           `CHECK constraint ${originalName(item)} of ${label(oldId)}`,
+        );
+      }
+      for (const item of rebuiltExcludes) {
+        noteRebuilt(
+          [
+            classKeyOf(
+              classConstraints.get(JSON.stringify([oldKey, String(item.properties["name"])]))!,
+            ),
+          ],
+          `exclusion constraint ${originalName(item)} of ${label(oldId)}`,
         );
       }
       const droppedNames = new Set(
@@ -3257,7 +3443,13 @@ export const lowerMigration = (
       for (const index of renamed.indexes ?? []) {
         const calls = callsTo([index.terms, index.where], rebuildingFunctions);
         const reads = readsRetypedColumn(index);
-        if ((!calls.length && !reads) || droppedIndexes.has(index.name)) {
+        const usedClass = classIndexes.get(
+          resolvedTableKey({ name: index.name, schema: oldId.schema }),
+        );
+        if (
+          (!calls.length && !reads && usedClass === undefined) ||
+          droppedIndexes.has(index.name)
+        ) {
           continue;
         }
         dropIndex(index.name);
@@ -3272,6 +3464,9 @@ export const lowerMigration = (
           yield* createIndex(target);
         }
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
+        if (usedClass !== undefined) {
+          noteRebuilt([classKeyOf(usedClass)], `index ${oldId.schema}.${index.name}`);
+        }
       }
 
       // A retype rebuilds the indexes that use the column, without statistics targets or extension
@@ -3333,8 +3528,22 @@ export const lowerMigration = (
           storageProperties.push(on(newId, { _tag: "Of", type: will }));
         }
       }
+      const methodBefore = accessMethodOf(beforeTable.options);
+      if (
+        recreatedMethods.has(methodBefore) &&
+        methodBefore === accessMethodOf(afterTable.options)
+      ) {
+        methodReleases.push(on(newId, { _tag: "SetAccessMethod", method: "heap" }));
+        methodRestores.push(on(newId, { _tag: "SetAccessMethod", method: methodBefore }));
+      }
       releasedProperties.push(...found.released.map((action) => on(oldId, action)));
       storageProperties.push(...found.storage.map((action) => on(newId, action)));
+      // The `OPTIONS` of a foreign table (ADR 0073 Decision 9.2); its server never changes here.
+      storageProperties.push(
+        ...tableOptionChanges(beforeTable.options, afterTable.options).map((action) =>
+          on(newId, action),
+        ),
+      );
       indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
       if (found.persistence !== undefined) {
         persistenceChanges.push({ persistence: found.persistence, table: newId });
@@ -3357,7 +3566,7 @@ export const lowerMigration = (
             on(newId, { _tag: "DropColumn", column: name }),
           );
         }
-        if (copied.has(name)) {
+        if (copied.has(name) || isForeignTable(afterTable)) {
           continue;
         }
         warnings.push({
@@ -4131,6 +4340,31 @@ export const lowerMigration = (
       }
     }
 
+    // A materialized view that stays and uses a recreated method before and after.
+    for (const [key, view] of afterViews) {
+      const old = beforeViews.get(key);
+      const method = view.options?.[accessMethodOption];
+      if (
+        old !== undefined &&
+        isMaterialized(view) &&
+        typeof method === "string" &&
+        recreatedMethods.has(method) &&
+        old.options?.[accessMethodOption] === method &&
+        !viewDrops.includes(key) &&
+        !viewCreates.has(key)
+      ) {
+        const identity = resolvedIdentity(view.identity);
+        const statement = (name: string): MaterializedStatement => ({
+          _tag: "AlterMaterializedView",
+          actions: [{ _tag: "SetAccessMethod", method: name }],
+          name: identity.name,
+          ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+        });
+        methodReleases.push(alterOf(statement("heap")));
+        methodRestores.push(alterOf(statement(method)));
+      }
+    }
+
     // Triggers (ADR 0027 Decision 4): what phase 2c drops, in model order, and what phase 12a
     // creates. A kept trigger that something later in the plan blocks or would drop is in both.
     const triggerDrops: MigrationOperation[] = [];
@@ -4275,6 +4509,34 @@ export const lowerMigration = (
       retypedColumns: retyped,
     });
 
+    // Publications (ADR 0073 Decision 2.5): dropped with the policies, written after the tables.
+    const publications = publicationOperations({
+      after: after.publications ?? [],
+      afterMembers: after.publicationMembers ?? [],
+      // The declared tables: `after` is lowered without the inheritance that `ONLY` depends on.
+      afterTables: afterModel.tables,
+      before: before.publications ?? [],
+      beforeMembers: before.publicationMembers ?? [],
+      beforeTables: originalModel.tables,
+      columnRenames,
+      columnsRemoved: removedColumns,
+      droppedTables: droppedKeys,
+      rewrittenColumns: new Map(
+        [...retyped, ...readded].map(([key, names]) => [
+          key,
+          new Set([...names, ...(retyped.get(key) ?? []), ...(readded.get(key) ?? [])]),
+        ]),
+      ),
+      tableRenames,
+    });
+
+    // Subscriptions (ADR 0073 Decision 12.4): the last objects of the structure.
+    const subscriptions = subscriptionOperations({
+      after: after.subscriptions ?? [],
+      before: before.subscriptions ?? [],
+    });
+    warnings.push(...subscriptions.warnings);
+
     // Event triggers (ADR 0061 Decision 10.3): dropped first, written after the triggers.
     const eventTriggers = eventTriggerOperations({
       blocked: new Set(
@@ -4290,6 +4552,347 @@ export const lowerMigration = (
       statements: afterStatements,
     });
 
+    {
+      // ADR 0073 Decision 2.5: what this migration cannot place around an operator it changes.
+      const refused: MigrationDiagnostic[] = [];
+      const operatorId = (item: DatabaseOperator) => resolvedIdentity(item.identity);
+      for (const item of operators.standaloneShells) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator ${operatorName(item)} is a shell no operator written in this migration creates: PostgreSQL has no statement that creates a shell alone, only the COMMUTATOR or NEGATOR clause of a full operator`,
+          table: operatorId(item),
+        });
+      }
+      for (const item of operators.kept) {
+        const named = operatorFunctions(item)
+          .flatMap(({ ref, types }) =>
+            beforeFunctions.filter((fn) => isOperatorFunction(fn, ref, types)),
+          )
+          .find((fn) => earlyFunctionDrops.has(functionKey(fn)));
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Operator ${operatorName(item)} runs function ${functionText(named)}, which this migration recreates before it can change the operator; change them in separate migrations`,
+            table: operatorId(item),
+          });
+        }
+      }
+      const beforeByKey = new Map(beforeOperators.map((item) => [operatorKey(item), item]));
+      for (const key of operators.gone) {
+        for (const dependent of dependents.get(key) ?? []) {
+          if (
+            dependent.kind === "domain constraint" ||
+            dependent.kind === "domain default" ||
+            dependent.kind === "function argument default" ||
+            dependent.kind === "function body" ||
+            dependent.kind === "partition key"
+          ) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Operator ${operatorName(beforeByKey.get(key)!)} is used by a ${dependent.kind} of ${label(dependent.identity)}, which this migration cannot rebuild around the operator; change them in separate migrations`,
+              table: resolvedIdentity(dependent.identity),
+            });
+          }
+        }
+      }
+      // ADR 0073 Decisions 2.5 and 7: what this migration cannot place around a text search object.
+      const beforeTextSearch = new Map(
+        (before.textSearch ?? []).map((item) => [textSearchKey(item), item]),
+      );
+      for (const key of goneFunctions) {
+        for (const dependent of dependents.get(key) ?? []) {
+          const held =
+            dependent.textSearch === undefined
+              ? undefined
+              : beforeTextSearch.get(dependent.textSearch);
+          if (held !== undefined && !textSearch.gone.has(textSearchKey(held))) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Text search ${held.kind} ${label(held.identity)} runs a function this migration recreates before it can change the ${held.kind}; change them in separate migrations`,
+              table: resolvedIdentity(held.identity),
+            });
+          }
+        }
+      }
+      for (const key of textSearch.named) {
+        for (const dependent of dependents.get(key) ?? []) {
+          if (
+            dependent.kind === "domain constraint" ||
+            dependent.kind === "domain default" ||
+            dependent.kind === "function argument default" ||
+            dependent.kind === "function body" ||
+            dependent.kind === "partition key"
+          ) {
+            const held = beforeTextSearch.get(key)!;
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Text search ${held.kind} ${label(held.identity)} is used by a ${dependent.kind} of ${label(dependent.identity)}, which this migration cannot rebuild around the ${held.kind}; change them in separate migrations`,
+              table: resolvedIdentity(dependent.identity),
+            });
+          }
+        }
+      }
+      // ADR 0073 Decisions 2.5 and 4.3: what this migration cannot place around a family or class.
+      const operatorGone = (member: Parameters<typeof isMemberOperator>[1]) =>
+        beforeOperators.some(
+          (item) => operators.gone.has(operatorKey(item)) && isMemberOperator(item, member),
+        );
+      const functionGone = (member: {
+        readonly function: Parameters<typeof isMemberFunction>[1];
+      }) =>
+        beforeFunctions.some(
+          (fn) => goneFunctions.has(functionKey(fn)) && isMemberFunction(fn, member.function),
+        );
+      for (const item of families.kept) {
+        const named =
+          item.operators.find(operatorGone)?.operator ??
+          item.functions.find(functionGone)?.function;
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `${item.label} has a member that runs ${named.schema}.${named.name}, which this migration recreates before it can change the member; change them in separate migrations`,
+            table: { name: item.label },
+          });
+        }
+      }
+      for (const message of families.undroppable) {
+        refused.push({ code: "UnsupportedFunction", message, table: { name: "operator family" } });
+      }
+      const readsRelations = lateFunctionKeys([...afterFunctions.values()]);
+      const lateOperators = new Set(
+        (after.operators ?? [])
+          .filter((item) =>
+            operatorFunctions(item).some(({ ref, types }) =>
+              [...afterFunctions.values()].some(
+                (fn) => readsRelations.has(functionKey(fn)) && isOperatorFunction(fn, ref, types),
+              ),
+            ),
+          )
+          .map(operatorKey),
+      );
+      for (const item of families.created) {
+        const late =
+          item.functions.some((member) =>
+            [...afterFunctions.values()].some(
+              (fn) => readsRelations.has(functionKey(fn)) && isMemberFunction(fn, member.function),
+            ),
+          ) ||
+          item.operators.some((member) =>
+            (after.operators ?? []).some(
+              (candidate) =>
+                lateOperators.has(operatorKey(candidate)) && isMemberOperator(candidate, member),
+            ),
+          );
+        if (late) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `${item.label} names a function that reads relations, which is created after the indexes that may use the class; change them in separate migrations`,
+            table: { name: item.label },
+          });
+        }
+      }
+      for (const found of classHits?.tables ?? []) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by the partition key of ${label(found)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+          table: resolvedIdentity(found),
+        });
+      }
+      for (const found of classHits?.types ?? []) {
+        refused.push({
+          code: "UnsupportedFunction",
+          message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by the range type ${label(found)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+          table: resolvedIdentity(found),
+        });
+      }
+      for (const found of classHits?.indexes ?? []) {
+        const owner = (before.views ?? []).find(
+          (view) =>
+            view.identity.schema === found.schema &&
+            !viewDrops.includes(resolvedTableKey(view.identity)) &&
+            viewIndexes(view).some((index) => index.name === found.name),
+        );
+        if (owner !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Operator class ${found.class.schema}.${found.class.name} USING ${found.class.method} is used by index ${found.schema}.${found.name} of materialized view ${label(owner.identity)}, which this migration cannot rebuild around the class; change them in separate migrations`,
+            table: resolvedIdentity(owner.identity),
+          });
+        }
+      }
+      if (families.createdClasses.length) {
+        for (const found of modelClassUses(after, families.createdClasses).types) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Range type ${label(found)} uses operator class ${found.class.schema}.${found.class.name} USING ${found.class.method}, which this migration creates after the type; change them in separate migrations`,
+            table: resolvedIdentity(found),
+          });
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    {
+      // A kept cast runs a function this migration recreates before the cast can change.
+      const refused: MigrationDiagnostic[] = [];
+      for (const item of casts.kept) {
+        const reference = castFunction(item);
+        const named =
+          reference === undefined
+            ? undefined
+            : beforeFunctions.find(
+                (fn) => isCastFunction(fn, reference) && earlyFunctionDrops.has(functionKey(fn)),
+              );
+        if (named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Cast ${castName(item)} runs function ${functionText(named)}, which this migration recreates before it can change the cast; change them in separate migrations`,
+            table: resolvedIdentity(named.identity),
+          });
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    // Languages (ADR 0073 Decision 2.5): written with the functions, dropped with them.
+    const languages = languageOperations({ procedures, statements: afterStatements });
+    {
+      const refused: MigrationDiagnostic[] = [];
+      // A language names functions of at most one argument (handler, inline handler, validator).
+      const goneNames = new Map(
+        beforeFunctions
+          .filter((fn) => earlyFunctionDrops.has(functionKey(fn)) && fn.signature.length <= 1)
+          .map((fn) => [JSON.stringify([fn.identity.schema ?? null, fn.name]), fn] as const),
+      );
+      for (const item of before.languages ?? []) {
+        const kept = (after.languages ?? []).some((next) => next.name === item.name);
+        const named = (languageFunctionNames(before.languages ?? []).get(item.name) ?? [])
+          .map((name) => goneNames.get(name))
+          .find((fn) => fn !== undefined);
+        if (kept && named !== undefined) {
+          refused.push({
+            code: "UnsupportedFunction",
+            message: `Language ${item.name} names function ${functionText(named)}, which this migration recreates before it can change the language; change them in separate migrations`,
+            table: resolvedIdentity(named.identity),
+          });
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    {
+      // The drop of a method runs after phase 7c, which drops the recreated handler functions.
+      const handlers = new Set(
+        (before.accessMethods ?? []).flatMap((item) => {
+          const handler = item.definition["postgresql:handler"] as
+            | { readonly name: string; readonly schema: string }
+            | undefined;
+          return handler === undefined ? [] : [JSON.stringify([handler.schema, handler.name])];
+        }),
+      );
+      const refused = beforeFunctions
+        .filter(
+          (fn) =>
+            earlyFunctionDrops.has(functionKey(fn)) &&
+            fn.signature.length <= 1 &&
+            handlers.has(JSON.stringify([fn.identity.schema ?? null, fn.name])),
+        )
+        .map((fn): MigrationDiagnostic => ({
+          code: "UnsupportedFunction",
+          message: `Function ${functionText(fn)} is the handler of an access method, and this migration recreates it before it can change the method; change them in separate migrations`,
+          table: resolvedIdentity(fn.identity),
+        }));
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    // Foreign data (ADR 0073 Decision 2.5): wrappers after the functions they name, servers after
+    // their wrapper, mappings after their server; dropped in reverse.
+    const foreignData = foreignDataOperations({
+      after: after.foreignData ?? [],
+      before: before.foreignData ?? [],
+    });
+    {
+      const refused: MigrationDiagnostic[] = [];
+      const readsRelations = lateFunctionKeys(beforeFunctions);
+      const kept = new Set(
+        (after.foreignData ?? []).flatMap((item) =>
+          item.kind === "foreignDataWrapper" ? [item.name] : [],
+        ),
+      );
+      for (const item of before.foreignData ?? []) {
+        if (item.kind !== "foreignDataWrapper" || !kept.has(item.name)) {
+          continue;
+        }
+        for (const role of ["handler", "validator"] as const) {
+          const reference = wrapperReference(item, role);
+          const named =
+            reference === undefined
+              ? undefined
+              : beforeFunctions.find(
+                  (fn) =>
+                    fn.name === reference.name &&
+                    (fn.identity.schema ?? defaultNamespace) === reference.schema &&
+                    fn.signature.length === (role === "handler" ? 0 : 2) &&
+                    (earlyFunctionDrops.has(functionKey(fn)) ||
+                      (goneFunctions.has(functionKey(fn)) && readsRelations.has(functionKey(fn)))),
+                );
+          if (named !== undefined) {
+            refused.push({
+              code: "UnsupportedFunction",
+              message: `Foreign data wrapper ${item.name} names function ${functionText(named)}, which this migration recreates before it can change the wrapper; change them in separate migrations`,
+              table: resolvedIdentity(named.identity),
+            });
+          }
+        }
+      }
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
+    // Conversions (ADR 0073 Decision 2.5): created after their function, dropped before it.
+    const conversions = conversionOperations({
+      after: after.conversions ?? [],
+      droppedFunctions: new Set(
+        beforeFunctions
+          .filter(
+            (fn) =>
+              fn.signature.length === 6 &&
+              (earlyFunctionDrops.has(functionKey(fn)) ||
+                lateFunctionDrops.includes(functionKey(fn))),
+          )
+          .map((fn) => JSON.stringify([fn.identity.schema ?? null, fn.name])),
+      ),
+      procedures,
+    });
+    // Transforms (ADR 0073 Decisions 2.5 and 6.9): written with the functions, dropped with them.
+    const transforms = transformOperations({ after, procedures });
+    {
+      // A transform that stays names functions this migration cannot recreate before it can change it.
+      const refused = (before.transforms ?? []).flatMap((item): MigrationDiagnostic[] => {
+        if (transforms.drops.has(transformId(item.type, item.language))) {
+          return [];
+        }
+        const named = functionsOf(item, beforeFunctions).find((fn) =>
+          earlyFunctionDrops.has(functionKey(fn)),
+        );
+        return named === undefined
+          ? []
+          : [
+              {
+                code: "UnsupportedFunction",
+                message: `Function ${functionText(named)} is run by ${transformText(item)}, and this migration recreates it before it can change the transform; change them in separate migrations`,
+                table: resolvedIdentity(named.identity),
+              },
+            ];
+      });
+      if (refused.length) {
+        return yield* fail(refused);
+      }
+    }
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
     const createdTables = parentsFirst(
       after.tables.filter((table) => created.has(resolvedTableKey(table.identity))),
@@ -4413,13 +5016,20 @@ export const lowerMigration = (
     const createTableOps: MigrationOperation[] = [];
     for (const table of createdTables) {
       const named = namedTable(table);
-      createTableOps.push({
-        _tag: "CreateTable",
-        definition: yield* tableSyntax(
-          phased ? { ...named, columns: named.columns.map(relaxedColumn), constraints: [] } : named,
-          declared,
-        ),
-      });
+      // A foreign table has no rows to fill: it is written whole, after its server.
+      createTableOps.push(
+        isForeignTable(table)
+          ? { _tag: "CreateForeignTable", definition: yield* foreignTableSyntax(named, declared) }
+          : {
+              _tag: "CreateTable",
+              definition: yield* tableSyntax(
+                phased
+                  ? { ...named, columns: named.columns.map(relaxedColumn), constraints: [] }
+                  : named,
+                declared,
+              ),
+            },
+      );
       // A constraint that is not valid follows its table: `CREATE TABLE` would make it valid.
       for (const constraint of phased ? [] : yield* tableAdditionConstraints(named)) {
         createTableOps.push({
@@ -4460,7 +5070,7 @@ export const lowerMigration = (
     const expandViews = new Set<string>();
     if (temporary !== undefined) {
       diagnostics.push(...temporary.diagnostics);
-      for (const table of createdTables) {
+      for (const table of createdTables.filter((item) => !isForeignTable(item))) {
         const identity = resolvedIdentity(table.identity);
         for (const column of namedTable(table).columns) {
           const notNull = findKind(column, "NotNull");
@@ -4664,16 +5274,31 @@ export const lowerMigration = (
 
     // Phase 1: drop guards on the before state, every lock before the first check (Decision 4).
     const beforeKeys = new Set(before.tables.map((table) => resolvedTableKey(table.identity)));
-    const guards = (migration.dropGuards ?? []).map((guard) => {
-      const key = resolvedTableKey(guard.table);
-      // A column guard of a renamed table may name it after the rename.
-      const procedure =
-        guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
-      return {
-        ...(guard.column === undefined ? {} : { column: guard.column }),
-        table: resolvedIdentity(procedure === undefined ? guard.table : procedure.before.identity),
-      };
-    });
+    // A foreign table holds no local data (ADR 0073 Decision 9.5): nothing to guard, and PostgreSQL
+    // cannot lock it.
+    const foreignBefore = new Set(
+      before.tables.filter(isForeignTable).map((table) => resolvedTableKey(table.identity)),
+    );
+    const guards = (migration.dropGuards ?? [])
+      .filter((guard) => {
+        const key = resolvedTableKey(guard.table);
+        const renamed = procedureByAfter.get(key);
+        return !foreignBefore.has(
+          renamed === undefined ? key : resolvedTableKey(renamed.before.identity),
+        );
+      })
+      .map((guard) => {
+        const key = resolvedTableKey(guard.table);
+        // A column guard of a renamed table may name it after the rename.
+        const procedure =
+          guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
+        return {
+          ...(guard.column === undefined ? {} : { column: guard.column }),
+          table: resolvedIdentity(
+            procedure === undefined ? guard.table : procedure.before.identity,
+          ),
+        };
+      });
     const locked = new Set<string>();
     for (const guard of guards) {
       const key = resolvedTableKey(guard.table);
@@ -4719,6 +5344,8 @@ export const lowerMigration = (
     drop(rules.drops);
     drop(policies.drops);
     drop(statistics.drops);
+    drop(publications.detaches);
+    drop(publications.drops);
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
@@ -4744,7 +5371,13 @@ export const lowerMigration = (
     // Decision 6.7: the old parents go before any change would recurse to them or drop them.
     drop(inheritance?.detach ?? []);
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
-    drop([...releasedProperties, ...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
+    drop([
+      ...releasedProperties,
+      ...steps.drops,
+      ...foreignKeyDrops,
+      ...constraintDrops,
+      ...classTableDrops,
+    ]);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
@@ -4765,29 +5398,141 @@ export const lowerMigration = (
       }
     }
     drop([...identityDrops, ...earlyColumnDrops]);
+    // A conversion goes before its function and its schema.
+    operations.push(...conversions.drops);
+    // A foreign table goes before its server (ADR 0073 Decision 9.5: it holds no local data).
+    const beforeTable = (identity: TableIdentity) =>
+      before.tables.find(
+        (table) => resolvedTableKey(table.identity) === resolvedTableKey(identity),
+      );
+    const droppedForeign = dropped.filter((identity) => isForeignTable(beforeTable(identity)));
+    // A local child of a dropped foreign table is detached from it first: PostgreSQL refuses to drop
+    // the parent while the child inherits from it (2BP01).
+    const droppedForeignKeys = new Set(droppedForeign.map(resolvedTableKey));
+    const detachedChildren = dropped.flatMap((child) => {
+      const table = beforeTable(child);
+      return droppedForeignKeys.has(resolvedTableKey(child)) || table === undefined
+        ? []
+        : parentsOf(table)
+            .filter((parent) => droppedForeignKeys.has(resolvedTableKey(parent)))
+            .map((parent) => ({ child, parent }));
+    });
+    drop(
+      detachedChildren.map(({ child, parent }) => ({
+        _tag: "AlterTable",
+        action: { _tag: "NoInherit", parent: resolvedIdentity(parent) },
+        table: resolvedIdentity(child),
+      })),
+    );
+    if (droppedForeign.length) {
+      drop([{ _tag: "DropTables", foreign: true, tables: droppedForeign }]);
+    }
+    // A user mapping goes before its server, a server before its wrapper, a wrapper before its functions.
+    operations.push(...foreignData.drops);
+    // A family or class goes after its dependents and before its operators and functions.
+    operations.push(...families.drops);
+    // An operator goes after its dependents and before its functions and types.
+    operations.push(...operators.drops);
+    // A cast goes before its function and types, once its dependents are released.
+    operations.push(...casts.drops);
     // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
     // created after phase 12 creates them (`lateFunctionKeys`).
     const lateFunctions = lateFunctionKeys(beforeFunctions);
     const droppedFunctions = new Set<string>();
+    // A dropped language goes after the routines written in it and before the functions it names.
+    const pendingLanguageDrops = new Map(languages.drops);
+    const beforeLanguageFunctions = languageFunctionNames(before.languages ?? []);
+    const dropLanguages = (listed: readonly DatabaseFunction[]) => {
+      for (const [name, operation] of pendingLanguageDrops) {
+        const names = beforeLanguageFunctions.get(name) ?? [];
+        if (
+          listed.some((fn) => names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])))
+        ) {
+          operations.push(operation);
+          pendingLanguageDrops.delete(name);
+        }
+      }
+    };
+    // A dropped transform goes after the routines that name it and before the functions it runs; one
+    // whose functions all stay is dropped at the end of phase 9b (ADR 0073 Decisions 2.5 and 6.9).
+    const pendingTransformDrops = new Map(transforms.drops);
+    const beforeCycle = cycleFunctions(beforeFunctions, before.transforms ?? []);
     const dropFunctions = (keys: ReadonlySet<string>) =>
       Effect.gen(function* () {
         const listed = beforeFunctions.filter(
           (fn) => keys.has(functionKey(fn)) && !droppedFunctions.has(functionKey(fn)),
         );
         if (listed.length) {
+          const goneBefore = new Set(droppedFunctions);
           listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
-          const ordered = (orderFunctions(listed) ?? listed).toReversed();
+          // The transforms that run a function dropped now: their users are dropped first, and a
+          // function on a cycle through them is replaced without its clause (Decision 6.9).
+          const relevant = [...pendingTransformDrops].filter(
+            ([, { transform }]) => functionsOf(transform, listed).length > 0,
+          );
+          const staging = new Map<string, DatabaseFunction>();
+          const usersNow = new Set<string>();
+          const blocked: MigrationDiagnostic[] = [];
+          for (const [, { transform }] of relevant) {
+            for (const user of transformUsers(beforeFunctions, transform)) {
+              const key = functionKey(user);
+              if (goneBefore.has(key)) {
+                continue;
+              }
+              if (beforeCycle.has(key)) {
+                staging.set(key, user);
+              } else if (droppedFunctions.has(key)) {
+                usersNow.add(key);
+              } else {
+                blocked.push({
+                  code: "UnsupportedFunction",
+                  message: `Function ${functionText(user)} names ${transformText(transform)}, which this migration drops before it can change the function; change them in separate migrations`,
+                  table: resolvedIdentity(user.identity),
+                });
+              }
+            }
+          }
+          if (blocked.length) {
+            return yield* fail(blocked);
+          }
+          for (const user of staging.values()) {
+            operations.push({
+              _tag: "CreateFunction",
+              definition: {
+                ...(yield* routineSyntax(withoutClause(user), declared)),
+                orReplace: true,
+              },
+            });
+          }
+          const ordered = (orderFunctions(listed, beforeLanguageFunctions) ?? listed).toReversed();
+          const inDropped = (fn: DatabaseFunction) =>
+            typeof fn.definition["language"] === "string" &&
+            pendingLanguageDrops.has(fn.definition["language"]);
+          const isUser = (fn: DatabaseFunction) => usersNow.has(functionKey(fn));
+          const routines = ordered.filter(
+            (fn) => !isAggregate(fn) && (inDropped(fn) || isUser(fn)),
+          );
+          const rest = ordered.filter((fn) => !isAggregate(fn) && !inDropped(fn) && !isUser(fn));
           // An aggregate is dropped before the functions it names, with `DROP AGGREGATE`.
-          for (const group of [
-            ordered.filter(isAggregate),
-            ordered.filter((fn) => !isAggregate(fn)),
-          ]) {
+          const groups = [ordered.filter(isAggregate), routines];
+          for (const group of groups) {
             if (group.length) {
               operations.push({
                 _tag: "DropFunctions",
                 functions: yield* Effect.forEach(group, functionSignature),
               });
             }
+          }
+          for (const [id, { operation }] of relevant) {
+            operations.push(operation);
+            pendingTransformDrops.delete(id);
+          }
+          dropLanguages(listed);
+          if (rest.length) {
+            operations.push({
+              _tag: "DropFunctions",
+              functions: yield* Effect.forEach(rest, functionSignature),
+            });
           }
         }
       });
@@ -4797,9 +5542,10 @@ export const lowerMigration = (
       ),
     );
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
-    if (dropped.length) {
-      drop([{ _tag: "DropTables", tables: dropped }]);
-      for (const table of dropped) {
+    const droppedPlain = dropped.filter((identity) => !droppedForeign.includes(identity));
+    if (droppedPlain.length) {
+      drop([{ _tag: "DropTables", tables: droppedPlain }]);
+      for (const table of droppedPlain) {
         warnings.push({
           code: "TableDataLoss",
           message: `Dropping table ${label(table)} removes all its data.`,
@@ -4807,6 +5553,9 @@ export const lowerMigration = (
         });
       }
     }
+    // A text search object goes after the tables phase 7 drops, whose expressions may name it, and
+    // before its functions (phase 7c).
+    operations.push(...textSearch.drops);
     // Phase 7b: drop the removed sequences that no dropped table or column takes with it (P8).
     const explicitDrops = droppedSequences.filter((sequence) => {
       const owner = sequence.owner;
@@ -4901,6 +5650,8 @@ export const lowerMigration = (
     // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
     // attribute it does not state, so the definition is always complete.
     const writtenFunctions = new Set<string>();
+    const pendingLanguages = new Map(languages.writes);
+    const afterLanguageFunctions = languageFunctionNames(after.languages ?? []);
     // Created after the views, in the order of `orderFunctions`.
     const lateCreates: MigrationOperation[] = [];
     const lateAfter = lateFunctionKeys([...afterFunctions.values()]);
@@ -4914,7 +5665,77 @@ export const lowerMigration = (
           recreatedFunctions.has(key) || replacedInPlace.has(key) ? [fn] : [],
         ),
       ];
-      for (const fn of orderFunctions(written) ?? written) {
+      const orderedWritten = orderFunctions(written, afterLanguageFunctions) ?? written;
+      // A function on a cycle through transforms is written without its clause until the transforms
+      // its clause names exist, unless those exist already (ADR 0073 Decision 6.9).
+      const beforeKeys = new Set(beforeFunctions.map(functionKey));
+      const beforeTransformIds = new Set(
+        (before.transforms ?? []).map((item) => transformId(item.type, item.language)),
+      );
+      const onCycle = cycleFunctions([...afterFunctions.values()], after.transforms ?? []);
+      const staged = new Set(
+        orderedWritten
+          .filter((fn) => {
+            const key = functionKey(fn);
+            return (
+              onCycle.has(key) &&
+              alteredFunctions.get(key) === undefined &&
+              (!beforeKeys.has(key) ||
+                recreatedFunctions.has(key) ||
+                clauseTransforms(fn).some((id) => !beforeTransformIds.has(id)))
+            );
+          })
+          .map(functionKey),
+      );
+      const transformLanguages = new Set(
+        [...transforms.writes.values()].map(({ transform }) => transform.language),
+      );
+      const standalone = new Map(
+        [...afterLanguageFunctions].filter(
+          ([name]) => pendingLanguages.has(name) && transformLanguages.has(name),
+        ),
+      );
+      const transformLists = new Map<string, MigrationOperation[]>();
+      const listFor = (keys: readonly (readonly MigrationOperation[] | undefined)[]) =>
+        [lateCreates, operations, early].find((item) => keys.includes(item)) ?? early;
+      for (const step of orderWithTransforms({
+        existing: transforms.replaced,
+        functions: orderedWritten,
+        languages: standalone,
+        staged,
+        transforms: [...transforms.writes.values()].map(({ transform }) => transform),
+      })) {
+        if (step._ === "language") {
+          const names = standalone.get(step.name) ?? [];
+          listFor(
+            orderedWritten
+              .filter((fn) => names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])))
+              .map((fn) => listOf.get(functionKey(fn))),
+          ).push(...pendingLanguages.get(step.name)!);
+          pendingLanguages.delete(step.name);
+          continue;
+        }
+        if (step._ === "transform") {
+          const id = transformId(step.transform.type, step.transform.language);
+          const list = listFor(
+            functionsOf(step.transform, orderedWritten).map((fn) => listOf.get(functionKey(fn))),
+          );
+          list.push(transforms.writes.get(id)!.operation);
+          transformLists.set(id, list);
+          continue;
+        }
+        if (step._ === "complete") {
+          const list = listFor([
+            listOf.get(functionKey(step.fn)),
+            ...clauseTransforms(step.fn).map((id) => transformLists.get(id)),
+          ]);
+          list.push({
+            _tag: "CreateFunction",
+            definition: { ...(yield* routineSyntax(step.fn, declared)), orReplace: true },
+          });
+          continue;
+        }
+        const { fn } = step;
         const key = functionKey(fn);
         writtenFunctions.add(key);
         const list = lateAfter.has(key)
@@ -4922,12 +5743,22 @@ export const lowerMigration = (
           : recreatedFunctions.has(key)
             ? operations
             : early;
+        // A language precedes the first routine written in it, and follows the functions it names.
+        const language = fn.definition["language"];
+        if (
+          typeof language === "string" &&
+          pendingLanguages.has(language) &&
+          !standalone.has(language)
+        ) {
+          list.push(...pendingLanguages.get(language)!);
+          pendingLanguages.delete(language);
+        }
         const actions = alteredFunctions.get(key);
         if (actions === undefined) {
           list.push({
             _tag: "CreateFunction",
             definition: {
-              ...(yield* routineSyntax(fn, declared)),
+              ...(yield* routineSyntax(step.staged ? withoutClause(fn) : fn, declared)),
               orReplace: replacedInPlace.has(key),
             },
           });
@@ -4969,14 +5800,139 @@ export const lowerMigration = (
         }
       }
     }
+    // A language no written routine uses follows the last function it names that is written.
+    for (const [name, written] of pendingLanguages) {
+      const names = afterLanguageFunctions.get(name) ?? [];
+      const lists = [...afterFunctions.values()]
+        .filter(
+          (fn) =>
+            writtenFunctions.has(functionKey(fn)) &&
+            names.includes(JSON.stringify([fn.identity.schema ?? null, fn.name])),
+        )
+        .map((fn) => listOf.get(functionKey(fn))!);
+      const target = [lateCreates, operations, early].find((item) => lists.includes(item)) ?? early;
+      target.push(...written);
+    }
+    pendingLanguages.clear();
+    // An added access method follows its handler function and precedes the work that uses it.
+    early.push(...methods.creates);
+    // A conversion is created after the conversion drops and any recreated function, so a
+    // conversion the planner recreates under the same name is not created before its drop.
+    operations.push(...conversions.creates);
+    // A text search object follows the functions it names, and precedes what names it.
+    operations.push(...textSearch.creates);
+    // A wrapper follows its functions, a server its wrapper, a mapping its server; one whose
+    // function reads a relation is written with the late creates.
+    {
+      const lateNames = new Set(
+        [...afterFunctions]
+          .filter(([key]) => lateAfter.has(key))
+          .map(([, fn]) => JSON.stringify([fn.identity.schema ?? defaultNamespace, fn.name])),
+      );
+      const lateWrappers = new Set(
+        (after.foreignData ?? []).flatMap((item) =>
+          item.kind === "foreignDataWrapper" &&
+          (["handler", "validator"] as const).some((role) => {
+            const reference = wrapperReference(item, role);
+            return (
+              reference !== undefined &&
+              lateNames.has(JSON.stringify([reference.schema, reference.name]))
+            );
+          })
+            ? [item.name]
+            : [],
+        ),
+      );
+      for (const { operation, wrapper } of foreignData.creates) {
+        (wrapper !== undefined && lateWrappers.has(wrapper) ? lateCreates : operations).push(
+          operation,
+        );
+      }
+    }
+    // An operator follows the functions and types it names (a function that reads relations
+    // is created last, so its operator is).
+    {
+      const runsLate = [...afterFunctions.values()].some(
+        (fn) =>
+          lateAfter.has(functionKey(fn)) &&
+          [...operators.created].some((key) => {
+            const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
+            return (
+              item !== undefined &&
+              operatorFunctions(item).some(({ ref, types }) => isOperatorFunction(fn, ref, types))
+            );
+          }),
+      );
+      (runsLate ? lateCreates : operations).push(...operators.creates);
+      operations.push(...families.creates);
+      const castRunsLate = casts.created.some((item) => {
+        const reference = castFunction(item);
+        return (
+          reference !== undefined &&
+          [...afterFunctions.values()].some(
+            (fn) => lateAfter.has(functionKey(fn)) && isCastFunction(fn, reference),
+          )
+        );
+      });
+      (castRunsLate ? lateCreates : operations).push(...casts.creates);
+      for (const key of textSearch.named) {
+        const item = (after.textSearch ?? []).find((next) => textSearchKey(next) === key);
+        const rebuilt = rebuiltDependents.get(key);
+        if (item !== undefined && rebuilt !== undefined) {
+          warnings.push({
+            code: "FunctionDependentsRebuilt",
+            message: `Text search ${item.kind} ${label(item.identity)} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
+            table: resolvedIdentity(item.identity),
+          });
+        }
+      }
+      for (const key of operators.gone) {
+        const item = (after.operators ?? []).find((next) => operatorKey(next) === key);
+        const rebuilt = rebuiltDependents.get(key);
+        if (item !== undefined && rebuilt !== undefined) {
+          warnings.push({
+            code: "FunctionDependentsRebuilt",
+            message: `Operator ${operatorName(item)} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
+            table: resolvedIdentity(item.identity),
+          });
+        }
+      }
+    }
+    for (const item of families.createdClasses) {
+      const rebuilt = rebuiltDependents.get(classKeyOf(item));
+      if (rebuilt !== undefined) {
+        warnings.push({
+          code: "FunctionDependentsRebuilt",
+          message: `Operator class ${item.schema}.${item.name} USING ${item.method} is dropped and created, so its dependents are rebuilt: ${rebuilt.join(", ")}`,
+          table: { name: item.name, schema: item.schema },
+        });
+      }
+    }
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
     // Phase 9d: table properties, persistence first (ordered by the foreign keys above).
-    operations.push(...persistenceOps, ...sequencePersistenceOps, ...storageProperties);
+    const methodSettings = splitMethodSettings(storageProperties, recreatedMethods);
+    operations.push(...persistenceOps, ...sequencePersistenceOps, ...methodSettings.kept);
+    // Decision 6.8: a recreated table method is dropped once its relations are on heap, created
+    // again, and taken back; a removed method is dropped once its relations changed or went.
+    operations.push(
+      ...methodReleases,
+      ...[...methods.recreates.values()].flatMap((item) => [item.drop, item.create]),
+      ...methodSettings.moved,
+      ...methodRestores,
+      ...methods.drops,
+      ...families.afterMethods,
+    );
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
+    // A dropped transform whose functions all stay is dropped once its routines are gone.
+    operations.push(...[...pendingTransformDrops.values()].map(({ operation }) => operation));
+    pendingTransformDrops.clear();
+    // A dropped language whose functions all stay is dropped once its routines are gone.
+    operations.push(...pendingLanguageDrops.values());
+    pendingLanguageDrops.clear();
     // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
     // dependents. The old columns of a tail are among them, so these drops follow theirs.
     // Decision 7.4: domains are dropped after the tables, in the order the types they read allow.
@@ -5264,46 +6220,63 @@ export const lowerMigration = (
     operations.push(...policies.writes);
     // Phase 12a, continued: statistics, once their table, columns and functions are final.
     operations.push(...statistics.writes);
+    // Phase 12a, continued: publications, once their tables and columns are final.
+    operations.push(...publications.writes);
     // Phase 12a, continued: event triggers last of the structure, with their state and owner.
     operations.push(...eventTriggers.writes);
+    // Phase 12a, continued: subscriptions last of the structure, a removed one dropped first.
+    operations.push(...subscriptions.drops, ...subscriptions.writes);
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.
     if (!tailDrops.length) {
       operations.push(...extensions.drop);
     }
     // Phase 12c: comments, once every object is in its after state.
-    const comments = splitIndexComments(
-      [
-        ...commentOperations({
-          after,
-          before,
-          changedConstraints,
-          createdColumns,
-          createdConstraints,
-          createdIndexes,
-          procedures,
-          recreatedFunctions,
-          written: [
-            ...collations.create,
-            ...domains.create.flatMap((group) => group.items),
-            ...domains.kept.flatMap((item) =>
-              item.statements.map((statement): MigrationOperation => ({
-                _tag: "AlterDomain",
-                statement,
-              })),
-            ),
-            ...rules.writes,
-            ...policies.writes,
-            ...statistics.writes,
-            ...eventTriggers.writes,
-          ],
-          writtenTriggers: triggerCreates,
-          writtenViews: viewCreates,
-        }),
-        ...viewIndexComments,
+    const commentPhase: CommentPhase = {
+      after,
+      before,
+      changedConstraints,
+      createdColumns,
+      createdConstraints,
+      createdIndexes,
+      procedures,
+      recreatedFunctions,
+      written: [
+        ...collations.create,
+        ...domains.create.flatMap((group) => group.items),
+        ...domains.kept.flatMap((item) =>
+          item.statements.map((statement): MigrationOperation => ({
+            _tag: "AlterDomain",
+            statement,
+          })),
+        ),
+        ...rules.writes,
+        ...policies.writes,
+        ...statistics.writes,
+        ...publications.writes,
+        ...subscriptions.writes,
+        ...eventTriggers.writes,
+        ...[...languages.writes.values()].flat(),
+        ...[...transforms.writes.values()].map(({ operation }) => operation),
+        ...methods.creates,
+        ...conversions.creates,
+        ...textSearch.creates,
+        ...foreignData.creates.map(({ operation }) => operation),
+        ...operators.creates,
+        ...families.creates,
+        ...families.afterMethods,
+        ...casts.creates,
+        ...[...methods.recreates.values()].map((item) => item.create),
       ],
+      writtenTriggers: triggerCreates,
+      writtenViews: viewCreates,
+    };
+    const comments = splitIndexComments(
+      [...commentOperations(commentPhase), ...viewIndexComments],
       steps.laterCreates,
     );
     operations.push(...comments.transaction);
+    // Phase 12d: security labels, after the comments (Decision 2.5).
+    operations.push(...securityLabelOperations(commentPhase));
     // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
     operations.push(...tailRestrictions, ...tailDrops);
     // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.
@@ -5349,7 +6322,22 @@ export const lowerMigration = (
     const written = phased ? [...early, ...operations] : operations;
     const rowsMark = (phased ? early.length : 0) + beforeForeignKeys;
     const finished = members.finish(written, [early.length, rowsMark]);
-    const transaction = finished.operations;
+    // ADR 0073 Decision 9.2: the changes of a foreign table are `ALTER FOREIGN TABLE`. A table that
+    // the migration drops, or that is not foreign after it, keeps `ALTER TABLE`.
+    const foreignKeys = new Set(
+      [
+        ...after.tables.filter(isForeignTable),
+        ...before.tables.filter(
+          (table) => isForeignTable(table) && !droppedKeys.has(resolvedTableKey(table.identity)),
+        ),
+        ...renamedBefore.tables.filter(isForeignTable),
+      ].map((table) => resolvedTableKey(table.identity)),
+    );
+    const transaction = finished.operations.map((operation): MigrationOperation =>
+      operation._tag === "AlterTable" && foreignKeys.has(resolvedTableKey(operation.table))
+        ? { ...operation, foreign: true }
+        : operation,
+    );
     const unusable = yield* newValueDiagnostics(after, transaction, writtenFunctions);
     if (unusable.length) {
       return yield* fail(unusable);

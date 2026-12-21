@@ -5,7 +5,9 @@ import type {
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
+  DatabasePublication,
   DatabaseTable,
   ExternalUse,
   TableIdentity,
@@ -23,10 +25,14 @@ export interface ExternalUseState {
   readonly declaredTables: readonly DatabaseTable[];
   /** The external extensions declared so far. */
   readonly extensions: readonly DatabaseExtension[];
+  /** The external foreign data wrappers and servers declared so far. */
+  readonly foreignData: readonly DatabaseForeignData[];
   /** The external functions declared so far. */
   readonly functions: readonly DatabaseFunction[];
   /** Whether the structure manages a relation of that key. */
   readonly managed: (key: string) => boolean;
+  /** The external publications declared so far. */
+  readonly publications: readonly DatabasePublication[];
   /** The external tables that references resolve to, declared anywhere. */
   readonly tables: () => readonly DatabaseTable[];
 }
@@ -37,10 +43,14 @@ export interface ExternalUses {
   readonly enum: (item: DatabaseEnum) => void;
   /** Records the extension when it is external. */
   readonly extension: (item: DatabaseExtension) => void;
+  /** Records the external foreign data wrapper or server of that name. */
+  readonly foreignData: (kind: "foreignDataWrapper" | "server", name: string) => void;
   /** Records the external targets of the table's foreign keys, with the referenced columns. */
   readonly foreignKeys: (table: DatabaseTable) => void;
   /** Records the function when it is external. */
   readonly function: (item: DatabaseFunction) => void;
+  /** Records the external publication of that name. */
+  readonly publication: (name: string) => void;
   /** Records the relation, with the named columns, when it is an external table. */
   readonly relation: (identity: TableIdentity, columns?: readonly string[]) => void;
   /** Calls the callback with the uses in the order they were found. */
@@ -130,6 +140,14 @@ export const externalUses = (
         add(() => ({ extensions: [item] }));
       }
     },
+    foreignData: (kind, name) => {
+      const item = state.foreignData.find((one) => one.kind === kind && one.name === name);
+      if (item !== undefined) {
+        add(() => ({
+          foreignData: [item as Extract<DatabaseForeignData, { readonly name: string }>],
+        }));
+      }
+    },
     foreignKeys: (referencing) => {
       for (const { referenced, target } of foreignKeyReferences(referencing)) {
         const item = externalTable(target);
@@ -141,6 +159,12 @@ export const externalUses = (
     function: (item) => {
       if (state.functions.includes(item)) {
         add(() => ({ functions: [item] }));
+      }
+    },
+    publication: (name) => {
+      const item = state.publications.find((one) => one.name === name);
+      if (item !== undefined) {
+        add(() => ({ publications: [{ definition: {}, name: item.name }] }));
       }
     },
     relation: (identity, columns = []) => {

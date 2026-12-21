@@ -16,8 +16,8 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 import { catalogFingerprint } from "../src/catalog.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { extract as extractOperation, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
 import { baseTypeSql } from "./base-type.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -83,7 +83,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await Effect.runPromise(inspectDatabase(client, scope));
   await client.query("COMMIT");
   return read;
@@ -177,7 +177,7 @@ native("the fingerprint of a database without these types is unchanged by the ty
   server.withDatabase(async (client) => {
     await client.query("CREATE TABLE t (a integer); CREATE TYPE m AS ENUM ('a')");
     await client.query("BEGIN; SET LOCAL search_path = public");
-    const scope = await Effect.runPromise(listUserNamespaces(client));
+    const scope = await wholeScope(client);
     const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
     await client.query("COMMIT");
     assert.deepEqual(

@@ -1,7 +1,10 @@
+import type { DatabaseCast } from "@uncutsql/core";
+
 import { closedTypeNames, intervalFullPrecision, modelTypeName } from "../codecs/type-name.ts";
 import { builtinCasts } from "../model/builtin-catalog.ts";
 import { isEnumDataType } from "../model/data-type.ts";
 import type { DataType, DataTypeName } from "../model/data-type.ts";
+import { resolutionType } from "../model/type-resolution.ts";
 
 /*
  * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast`, between the types
@@ -42,12 +45,40 @@ const contextOf = (source: string, target: string): CastContext | undefined =>
 const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
   contextOf(source, target) !== undefined;
 
+/** The declared casts of the model, which the retypes read besides the built-in table. */
+export type DeclaredCastList = readonly DatabaseCast[] | undefined;
+
+const withoutShape = (type: unknown): DataType => {
+  const { dimensions: _dimensions, modifiers: _modifiers, ...rest } = type as DataType;
+  return rest as DataType;
+};
+
+/**
+ * Whether a declared assignment or implicit cast converts `before` to `after` (ADR 0073 Decision
+ * 5.2): the same array dimension count, and the base types the cast names (arrays apply it per
+ * element). An explicit-only cast is not applied without `USING`; `explicit` counts it.
+ */
+export const declaredAssignment = (
+  before: DataType,
+  after: DataType,
+  declared: DeclaredCastList,
+  explicit = false,
+): boolean =>
+  declared !== undefined &&
+  (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
+  declared.some(
+    (cast) =>
+      (explicit || cast.definition["postgresql:context"] !== undefined) &&
+      resolutionType(withoutShape(cast.source)) === resolutionType(withoutShape(before)) &&
+      resolutionType(withoutShape(cast.target)) === resolutionType(withoutShape(after)),
+  );
+
 /**
  * Whether `ALTER COLUMN TYPE` without `USING` can retype `before` to `after`: the same array
  * dimension count, and either the same base name (only modifiers change) or an implicit or
  * assignment cast between the base types, which arrays apply per element.
  */
-export const castable = (before: DataType, after: DataType): boolean =>
+export const castable = (before: DataType, after: DataType, declared?: DeclaredCastList): boolean =>
   (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
   // Interval fields drop the smaller units silently: a change of fields is not a cast the model
   // retypes.
@@ -58,7 +89,8 @@ export const castable = (before: DataType, after: DataType): boolean =>
   (sameBase(before, after) ||
     (before.schema === undefined &&
       after.schema === undefined &&
-      hasAssignmentCast(before.name as DataTypeName, after.name as DataTypeName)));
+      hasAssignmentCast(before.name as DataTypeName, after.name as DataTypeName)) ||
+    declaredAssignment(before, after, declared));
 
 /**
  * Whether an assignment changes the length of a built-in bit string in a way PostgreSQL rejects on
@@ -87,8 +119,11 @@ const bitLengthChange = (before: DataType, after: DataType): boolean => {
  * 22001. The generator refuses them until the cast table of PGE-05 states them; replay accepts
  * them, as PostgreSQL does.
  */
-export const migrationCastable = (before: DataType, after: DataType): boolean =>
-  castable(before, after) && !bitLengthChange(before, after);
+export const migrationCastable = (
+  before: DataType,
+  after: DataType,
+  declared?: DeclaredCastList,
+): boolean => castable(before, after, declared) && !bitLengthChange(before, after);
 
 /**
  * Whether both types have one base type, so only modifiers differ. An extension type is the same
@@ -162,8 +197,11 @@ export const enumRetype = (
 };
 
 /** Whether PostgreSQL retypes `before` to `after` without `USING`. */
-export const retypableWithoutUsing = (before: DataType, after: DataType): boolean =>
-  castable(before, after) || enumRetype(before, after) === "automatic";
+export const retypableWithoutUsing = (
+  before: DataType,
+  after: DataType,
+  declared?: DeclaredCastList,
+): boolean => castable(before, after, declared) || enumRetype(before, after) === "automatic";
 
 /**
  * Whether `ALTER COLUMN TYPE` keeps the stored values as they are, so PostgreSQL rewrites nothing:
@@ -304,8 +342,12 @@ const temporals: readonly string[] = [
  * Whether an assignment converts `source` to `target`: through the casts above, or through the
  * output and input functions, which assignment allows into a text type.
  */
-export const assignable = (source: DataType, target: DataType): boolean =>
-  (textLike(target) && target.dimensions === undefined) || castable(source, target);
+export const assignable = (
+  source: DataType,
+  target: DataType,
+  declared?: DeclaredCastList,
+): boolean =>
+  (textLike(target) && target.dimensions === undefined) || castable(source, target, declared);
 
 /**
  * Whether the conversion may truncate, round or drop part of a value without an error (ADR 0048

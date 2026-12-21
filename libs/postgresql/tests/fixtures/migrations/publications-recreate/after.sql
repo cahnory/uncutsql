@@ -1,0 +1,4 @@
+CREATE TABLE t (id integer PRIMARY KEY, b text, c text);
+CREATE TABLE kept (id integer PRIMARY KEY);
+CREATE PUBLICATION p FOR TABLE t (id, c), kept;
+CREATE PUBLICATION q FOR TABLE t WHERE (b IS NOT NULL);

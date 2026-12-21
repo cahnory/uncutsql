@@ -68,7 +68,7 @@ const lookup = (specs: Readonly<Record<string, Spec>>, name: string): Spec | und
 const space = "[ \\t\\n\\v\\f\\r]*";
 
 /** `parse_bool`: a unique prefix of true, false, yes, no, on or off, or 1 or 0. */
-const parseBool = (text: string): boolean | undefined => {
+export const parseBool = (text: string): boolean | undefined => {
   const lower = text.toLowerCase();
   const prefix = (word: string, least: number) => lower.length >= least && word.startsWith(lower);
   if (prefix("true", 1) || prefix("yes", 1) || lower === "on" || lower === "1") {
@@ -365,20 +365,21 @@ export const viewParameters = (
 export const indexStorageParameters = (
   method: string,
   parameters: readonly StorageParameter[],
+  like: string = method,
 ): TableParameters => {
   for (const item of parameters) {
     if (item.namespace !== undefined) {
       return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
     }
   }
-  if (!isIndexMethod(method)) {
+  if (!isIndexMethod(like)) {
     return {
       parameters: parameters
         .map((item) => `${item.name}=${valueText(item.value)}`)
         .toSorted(compareCodePoints),
     };
   }
-  const checked = checkedItems(parameters, indexSpecs[method], "");
+  const checked = checkedItems(parameters, indexSpecs[like], "");
   return "refusal" in checked
     ? checked
     : { parameters: checked.parameters.toSorted(compareCodePoints) };

@@ -2,36 +2,64 @@ import { Data, Effect } from "effect";
 
 import type { TypeChangeClassification } from "./dialect.ts";
 import {
+  castKey,
   commentObjects,
+  conversionKey,
+  foreignDataKey,
   functionKey,
   functionLabel,
+  languageKey,
   namespaceKey,
   namespaceOf,
+  operatorClassKey,
+  operatorFamilyKey,
+  operatorKey,
+  operatorLabel,
   policyKey,
+  publicationMemberKey,
+  publicationMemberLabel,
   ruleKey,
   schemaValueEqual,
+  securityLabelKey,
   statisticsKey,
   tableKey,
+  textSearchKey,
+  textSearchTargetKind,
+  transformKey,
   triggerKey,
 } from "./model.ts";
 import type {
   CommentTarget,
   Constraint,
+  DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
+  DatabasePublicationMember,
   DatabaseRule,
   DatabaseSchema,
+  DatabaseSecurityLabel,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
+  DatabaseTextSearchObject,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -437,6 +465,157 @@ export type EventTriggerChange =
       readonly before: DatabaseEventTrigger;
     };
 
+export type LanguageChange =
+  | { readonly _tag: "LanguageAdded" | "LanguageRemoved"; readonly language: DatabaseLanguage }
+  | {
+      readonly _tag: "LanguageChanged";
+      readonly after: DatabaseLanguage;
+      readonly before: DatabaseLanguage;
+    };
+
+export type TransformChange =
+  | { readonly _tag: "TransformAdded" | "TransformRemoved"; readonly transform: DatabaseTransform }
+  | {
+      readonly _tag: "TransformChanged";
+      readonly after: DatabaseTransform;
+      readonly before: DatabaseTransform;
+    };
+
+/** An access method whose kind changes is removed and added under the same name. */
+export type AccessMethodChange =
+  | {
+      readonly _tag: "AccessMethodAdded" | "AccessMethodRemoved";
+      readonly accessMethod: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "AccessMethodChanged";
+      readonly after: DatabaseAccessMethod;
+      readonly before: DatabaseAccessMethod;
+    };
+
+export type ConversionChange =
+  | {
+      readonly _tag: "ConversionAdded" | "ConversionRemoved";
+      readonly conversion: DatabaseConversion;
+    }
+  | {
+      readonly _tag: "ConversionChanged";
+      readonly after: DatabaseConversion;
+      readonly before: DatabaseConversion;
+    };
+
+export type PublicationChange =
+  | {
+      readonly _tag: "PublicationAdded" | "PublicationRemoved";
+      readonly publication: DatabasePublication;
+    }
+  | {
+      readonly _tag: "PublicationChanged";
+      readonly after: DatabasePublication;
+      readonly before: DatabasePublication;
+    };
+
+/** A member of an external publication is paired by publication and table. */
+export type PublicationMemberChange =
+  | {
+      readonly _tag: "PublicationMemberAdded" | "PublicationMemberRemoved";
+      readonly member: DatabasePublicationMember;
+    }
+  | {
+      readonly _tag: "PublicationMemberChanged";
+      readonly after: DatabasePublicationMember;
+      readonly before: DatabasePublicationMember;
+    };
+
+export type SubscriptionChange =
+  | {
+      readonly _tag: "SubscriptionAdded" | "SubscriptionRemoved";
+      readonly subscription: DatabaseSubscription;
+    }
+  | {
+      readonly _tag: "SubscriptionChanged";
+      readonly after: DatabaseSubscription;
+      readonly before: DatabaseSubscription;
+    };
+
+/** A security label is paired by target and provider: a change of provider is a removal and an addition. */
+export type SecurityLabelChange =
+  | {
+      readonly _tag: "SecurityLabelAdded" | "SecurityLabelRemoved";
+      readonly securityLabel: DatabaseSecurityLabel;
+    }
+  | {
+      readonly _tag: "SecurityLabelChanged";
+      readonly after: DatabaseSecurityLabel;
+      readonly before: DatabaseSecurityLabel;
+    };
+
+export type OperatorChange =
+  | { readonly _tag: "OperatorAdded" | "OperatorRemoved"; readonly operator: DatabaseOperator }
+  | {
+      readonly _tag: "OperatorChanged";
+      readonly after: DatabaseOperator;
+      readonly before: DatabaseOperator;
+    };
+
+export type CastChange =
+  | { readonly _tag: "CastAdded" | "CastRemoved"; readonly cast: DatabaseCast }
+  | {
+      readonly _tag: "CastChanged";
+      readonly after: DatabaseCast;
+      readonly before: DatabaseCast;
+    };
+
+/** A family's own changes; its classes are listed by `OperatorClassChange`. */
+export type OperatorFamilyChange =
+  | {
+      readonly _tag: "OperatorFamilyAdded" | "OperatorFamilyRemoved";
+      readonly family: DatabaseOperatorFamily;
+    }
+  | {
+      readonly _tag: "OperatorFamilyChanged";
+      readonly after: DatabaseOperatorFamily;
+      readonly before: DatabaseOperatorFamily;
+    };
+
+/** A class change names the family the class is in, by its identity and access method. */
+export type OperatorClassChange =
+  | {
+      readonly _tag: "OperatorClassAdded" | "OperatorClassRemoved";
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+      readonly operatorClass: DatabaseOperatorClass;
+    }
+  | {
+      readonly _tag: "OperatorClassChanged";
+      readonly after: DatabaseOperatorClass;
+      readonly before: DatabaseOperatorClass;
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+    };
+
+/** Foreign data is compared by its key, then by definition and options. */
+export type ForeignDataChange =
+  | {
+      readonly _tag: "ForeignDataAdded" | "ForeignDataRemoved";
+      readonly foreignData: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "ForeignDataChanged";
+      readonly after: DatabaseForeignData;
+      readonly before: DatabaseForeignData;
+    };
+
+/** A text search object is compared by kind and identity, then by definition. */
+export type TextSearchObjectChange =
+  | {
+      readonly _tag: "TextSearchObjectAdded" | "TextSearchObjectRemoved";
+      readonly textSearch: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "TextSearchObjectChanged";
+      readonly after: DatabaseTextSearchObject;
+      readonly before: DatabaseTextSearchObject;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -499,6 +678,20 @@ export interface DatabaseDiff {
     | CollationChange
     | ExtensionChange
     | EventTriggerChange
+    | LanguageChange
+    | TransformChange
+    | AccessMethodChange
+    | PublicationChange
+    | PublicationMemberChange
+    | SubscriptionChange
+    | SecurityLabelChange
+    | ConversionChange
+    | OperatorChange
+    | CastChange
+    | OperatorFamilyChange
+    | OperatorClassChange
+    | TextSearchObjectChange
+    | ForeignDataChange
     | TableChange
     | ViewChange
     | RuleChange
@@ -515,44 +708,164 @@ export interface DatabaseDiff {
   readonly typeChanges?: readonly TypeChangeAnswer[];
 }
 
+/** A security label's target and provider, for messages. */
+const securityLabelDescription = (item: DatabaseSecurityLabel) => ({
+  provider: item.provider ?? null,
+  target: item.target,
+});
+
 /** One change of a diff as `Tag {identity}`, for messages. */
+const operatorDescription = (operator: DatabaseOperator) => ({
+  identity: operator.identity,
+  left: operator.left,
+  right: operator.right,
+});
+
+const castDescription = (cast: DatabaseCast) => ({ source: cast.source, target: cast.target });
+
+const textSearchDescription = (item: DatabaseTextSearchObject) => ({
+  identity: item.identity,
+  kind: item.kind,
+});
+
+const foreignDataDescription = (item: DatabaseForeignData) =>
+  item.kind === "userMapping"
+    ? { kind: item.kind, role: item.role, server: item.server }
+    : { kind: item.kind, name: item.name };
+
+const operatorFamilyDescription = (
+  family: Pick<DatabaseOperatorFamily, "identity" | "method">,
+) => ({
+  identity: family.identity,
+  method: family.method,
+});
+
+const operatorClassDescription = (
+  family: { readonly method: string },
+  operatorClass: Pick<DatabaseOperatorClass, "identity">,
+) => ({ identity: operatorClass.identity, method: family.method });
+
+const publicationMemberDescription = (item: DatabasePublicationMember) => ({
+  publication: item.publication,
+  table: item.table,
+});
+
 export const describeChange = (change: DatabaseDiff["changes"][number]): string => {
+  if ("member" in change) {
+    return `${change._tag} ${JSON.stringify(publicationMemberDescription(change.member))}`;
+  }
+  if (change._tag === "PublicationMemberChanged") {
+    return `${change._tag} ${JSON.stringify(publicationMemberDescription(change.after))}`;
+  }
   const identity =
-    "table" in change
-      ? change.table
-      : "target" in change
-        ? change.target
-        : "view" in change
-          ? change.view.identity
-          : "trigger" in change
-            ? change.trigger.identity
-            : "rule" in change
-              ? change.rule.identity
-              : "policy" in change
-                ? change.policy.identity
-                : "statistics" in change
-                  ? change.statistics.identity
-                  : "namespace" in change
-                    ? change.namespace.identity
-                    : "sequence" in change
-                      ? change.sequence.identity
-                      : "function" in change
-                        ? change.function.identity
-                        : "enum" in change
-                          ? change.enum.identity
-                          : "type" in change
-                            ? change.type.identity
-                            : "domain" in change
-                              ? change.domain.identity
-                              : "collation" in change
-                                ? change.collation.identity
-                                : "extension" in change
-                                  ? { name: change.extension.name }
-                                  : "eventTrigger" in change
-                                    ? { name: change.eventTrigger.name }
-                                    : "identity" in change.after
-                                      ? change.after.identity
-                                      : { name: change.after.name };
+    "securityLabel" in change
+      ? securityLabelDescription(change.securityLabel)
+      : change._tag === "SecurityLabelChanged"
+        ? securityLabelDescription(change.after)
+        : "foreignData" in change
+          ? foreignDataDescription(change.foreignData)
+          : change._tag === "ForeignDataChanged"
+            ? foreignDataDescription(change.after)
+            : "table" in change
+              ? change.table
+              : "target" in change
+                ? change.target
+                : "view" in change
+                  ? change.view.identity
+                  : "trigger" in change
+                    ? change.trigger.identity
+                    : "rule" in change
+                      ? change.rule.identity
+                      : "policy" in change
+                        ? change.policy.identity
+                        : "statistics" in change
+                          ? change.statistics.identity
+                          : "namespace" in change
+                            ? change.namespace.identity
+                            : "sequence" in change
+                              ? change.sequence.identity
+                              : "function" in change
+                                ? change.function.identity
+                                : "enum" in change
+                                  ? change.enum.identity
+                                  : "type" in change
+                                    ? change.type.identity
+                                    : "domain" in change
+                                      ? change.domain.identity
+                                      : "collation" in change
+                                        ? change.collation.identity
+                                        : "extension" in change
+                                          ? { name: change.extension.name }
+                                          : "eventTrigger" in change
+                                            ? { name: change.eventTrigger.name }
+                                            : "language" in change
+                                              ? { name: change.language.name }
+                                              : "transform" in change
+                                                ? {
+                                                    language: change.transform.language,
+                                                    type: change.transform.type,
+                                                  }
+                                                : "accessMethod" in change
+                                                  ? { name: change.accessMethod.name }
+                                                  : "publication" in change
+                                                    ? { name: change.publication.name }
+                                                    : "subscription" in change
+                                                      ? { name: change.subscription.name }
+                                                      : "conversion" in change
+                                                        ? change.conversion.identity
+                                                        : "textSearch" in change
+                                                          ? textSearchDescription(change.textSearch)
+                                                          : change._tag ===
+                                                              "TextSearchObjectChanged"
+                                                            ? textSearchDescription(change.after)
+                                                            : "operator" in change
+                                                              ? operatorDescription(change.operator)
+                                                              : "cast" in change
+                                                                ? castDescription(change.cast)
+                                                                : "operatorClass" in change
+                                                                  ? operatorClassDescription(
+                                                                      change.family,
+                                                                      change.operatorClass,
+                                                                    )
+                                                                  : "before" in change &&
+                                                                      "family" in change
+                                                                    ? operatorClassDescription(
+                                                                        change.family,
+                                                                        change.after,
+                                                                      )
+                                                                    : "family" in change
+                                                                      ? operatorFamilyDescription(
+                                                                          change.family,
+                                                                        )
+                                                                      : "right" in change.after
+                                                                        ? operatorDescription(
+                                                                            change.after,
+                                                                          )
+                                                                        : "source" in change.after
+                                                                          ? castDescription(
+                                                                              change.after,
+                                                                            )
+                                                                          : "method" in change.after
+                                                                            ? operatorFamilyDescription(
+                                                                                change.after,
+                                                                              )
+                                                                            : "language" in
+                                                                                change.after
+                                                                              ? {
+                                                                                  language:
+                                                                                    change.after
+                                                                                      .language,
+                                                                                  type: change.after
+                                                                                    .type,
+                                                                                }
+                                                                              : "identity" in
+                                                                                  change.after
+                                                                                ? change.after
+                                                                                    .identity
+                                                                                : {
+                                                                                    name: change
+                                                                                      .after.name,
+                                                                                  };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -852,6 +1165,231 @@ export const validateDatabase = (
       });
     }
     eventTriggers.add(name);
+  }
+  const languages = new Set<string>();
+  for (const { name } of database.languages ?? []) {
+    if (languages.has(name)) {
+      diagnostics.push({
+        code: "DuplicateLanguage",
+        message: `language "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    languages.add(name);
+  }
+  const transforms = new Set<string>();
+  for (const item of database.transforms ?? []) {
+    const id = transformKey(item);
+    if (transforms.has(id)) {
+      diagnostics.push({
+        code: "DuplicateTransform",
+        message: `transform for type ${JSON.stringify(item.type)} language "${item.language}" already exists`,
+        side,
+        table: { name: item.language },
+      });
+    }
+    transforms.add(id);
+  }
+  const accessMethods = new Set<string>();
+  for (const { name } of database.accessMethods ?? []) {
+    if (accessMethods.has(name)) {
+      diagnostics.push({
+        code: "DuplicateAccessMethod",
+        message: `access method "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    accessMethods.add(name);
+  }
+  const conversions = new Set<string>();
+  for (const { identity } of database.conversions ?? []) {
+    const id = tableKey(identity);
+    if (conversions.has(id)) {
+      diagnostics.push({
+        code: "DuplicateConversion",
+        message: `conversion "${[identity.catalog, identity.schema, identity.name].filter((part) => part !== undefined).join(".")}" already exists`,
+        side,
+        table: identity,
+      });
+    }
+    conversions.add(id);
+  }
+  const operators = new Set<string>();
+  for (const item of database.operators ?? []) {
+    const id = operatorKey(item);
+    if (operators.has(id)) {
+      diagnostics.push({
+        code: "DuplicateOperator",
+        message: `operator ${operatorLabel(item)} already exists`,
+        side,
+        table: item.identity,
+      });
+    }
+    operators.add(id);
+  }
+  const casts = new Set<string>();
+  for (const item of database.casts ?? []) {
+    const id = castKey(item);
+    if (casts.has(id)) {
+      diagnostics.push({
+        code: "DuplicateCast",
+        message: `cast from type ${JSON.stringify(item.source)} to type ${JSON.stringify(item.target)} already exists`,
+        side,
+        table: { name: JSON.stringify(item.source) },
+      });
+    }
+    casts.add(id);
+  }
+  const publications = new Set<string>();
+  for (const { name } of database.publications ?? []) {
+    if (publications.has(name)) {
+      diagnostics.push({
+        code: "DuplicatePublication",
+        message: `publication "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    publications.add(name);
+  }
+  const members = new Set<string>();
+  for (const item of database.publicationMembers ?? []) {
+    const id = publicationMemberKey(item);
+    if (members.has(id)) {
+      diagnostics.push({
+        code: "DuplicatePublication",
+        message: `Duplicate member ${publicationMemberLabel(item)} of publication ${item.publication}`,
+        side,
+        table: item.table,
+      });
+    }
+    members.add(id);
+  }
+  const externalPublications = new Set<string>();
+  for (const { name } of database.externals?.publications ?? []) {
+    if (externalPublications.has(name)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate publication ${name}`,
+        side,
+        table: { name },
+      });
+    } else if (publications.has(name)) {
+      diagnostics.push({
+        code: "DuplicatePublication",
+        message: `Publication ${name} is both managed and external`,
+        side,
+        table: { name },
+      });
+    }
+    externalPublications.add(name);
+  }
+  const externalForeignData = new Set<string>();
+  for (const { kind, name } of database.externals?.foreignData ?? []) {
+    const id = `${kind} ${name}`;
+    const noun = kind === "server" ? "Server" : "Foreign data wrapper";
+    if (externalForeignData.has(id)) {
+      diagnostics.push({
+        code: "DuplicateExternal",
+        message: `Duplicate ${noun.toLowerCase()} ${name}`,
+        side,
+        table: { name },
+      });
+    } else if (
+      (database.foreignData ?? []).some(
+        (item) => item.kind === kind && "name" in item && item.name === name,
+      )
+    ) {
+      diagnostics.push({
+        code: kind === "server" ? "DuplicateServer" : "DuplicateForeignDataWrapper",
+        message: `${noun} ${name} is both managed and external`,
+        side,
+        table: { name },
+      });
+    }
+    externalForeignData.add(id);
+  }
+  const subscriptions = new Set<string>();
+  for (const { name } of database.subscriptions ?? []) {
+    if (subscriptions.has(name)) {
+      diagnostics.push({
+        code: "DuplicateSubscription",
+        message: `subscription "${name}" already exists`,
+        side,
+        table: { name },
+      });
+    }
+    subscriptions.add(name);
+  }
+  const families = new Set<string>();
+  const classes = new Set<string>();
+  for (const family of database.operatorFamilies ?? []) {
+    const id = operatorFamilyKey(family);
+    if (families.has(id)) {
+      diagnostics.push({
+        code: "DuplicateOperatorFamily",
+        message: `operator family "${family.identity.name}" for access method "${family.method}" already exists in schema "${family.identity.schema ?? ""}"`,
+        side,
+        table: family.identity,
+      });
+    }
+    families.add(id);
+    for (const operatorClass of family.classes ?? []) {
+      const classId = operatorClassKey(family.method, operatorClass);
+      if (classes.has(classId)) {
+        diagnostics.push({
+          code: "DuplicateOperatorClass",
+          message: `operator class "${operatorClass.identity.name}" for access method "${family.method}" already exists in schema "${operatorClass.identity.schema ?? ""}"`,
+          side,
+          table: operatorClass.identity,
+        });
+      }
+      classes.add(classId);
+    }
+  }
+  const textSearch = new Set<string>();
+  for (const item of database.textSearch ?? []) {
+    const id = textSearchKey(item);
+    if (textSearch.has(id)) {
+      diagnostics.push({
+        code: duplicateTextSearchCode[item.kind],
+        message: `text search ${item.kind} "${item.identity.name}" already exists in schema "${item.identity.schema ?? ""}"`,
+        side,
+        table: item.identity,
+      });
+    }
+    textSearch.add(id);
+  }
+  const foreignData = new Set<string>();
+  for (const item of database.foreignData ?? []) {
+    const id = foreignDataKey(item);
+    if (foreignData.has(id)) {
+      diagnostics.push(
+        item.kind === "userMapping"
+          ? {
+              code: "DuplicateUserMapping",
+              message: `user mapping for "${item.role}" already exists for server "${item.server}"`,
+              side,
+              table: { name: item.server },
+            }
+          : item.kind === "server"
+            ? {
+                code: "DuplicateServer",
+                message: `server "${item.name}" already exists`,
+                side,
+                table: { name: item.name },
+              }
+            : {
+                code: "DuplicateForeignDataWrapper",
+                message: `foreign-data wrapper "${item.name}" already exists`,
+                side,
+                table: { name: item.name },
+              },
+      );
+    }
+    foreignData.add(id);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1524,6 +2062,486 @@ const diffExtensions = (
   return changes;
 };
 
+/** Items are paired by key; a pair is changed when its definitions differ. */
+const diffDefinitions = <T extends { readonly definition: SchemaValue }>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  key: (item: T) => string,
+) => {
+  const old = new Map((before ?? []).map((item) => [key(item), item]));
+  const next = new Map((after ?? []).map((item) => [key(item), item]));
+  const removed: T[] = [];
+  const added: T[] = [];
+  const changed: (readonly [T, T])[] = [];
+  for (const [id, item] of old) {
+    if (!next.has(id)) {
+      removed.push(item);
+    }
+  }
+  for (const [id, item] of next) {
+    const was = old.get(id);
+    if (!was) {
+      added.push(item);
+    } else if (!schemaValueEqual(was.definition, item.definition)) {
+      changed.push([was, item]);
+    }
+  }
+  return { added, changed, removed };
+};
+
+/** Languages are compared by name, then by definition. */
+const diffLanguages = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly LanguageChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.languages,
+    after.languages,
+    languageKey,
+  );
+  return [
+    ...removed.map((language): LanguageChange => ({ _tag: "LanguageRemoved", language })),
+    ...added.map((language): LanguageChange => ({ _tag: "LanguageAdded", language })),
+    ...changed.map(([old, item]): LanguageChange => ({
+      _tag: "LanguageChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Transforms are compared by type and language, then by definition. */
+const diffTransforms = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly TransformChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.transforms,
+    after.transforms,
+    transformKey,
+  );
+  return [
+    ...removed.map((transform): TransformChange => ({ _tag: "TransformRemoved", transform })),
+    ...added.map((transform): TransformChange => ({ _tag: "TransformAdded", transform })),
+    ...changed.map(([old, item]): TransformChange => ({
+      _tag: "TransformChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Access methods are compared by name; a changed kind is a removal and an addition. */
+const diffAccessMethods = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly AccessMethodChange[] => {
+  const changes: AccessMethodChange[] = [];
+  const old = new Map((before.accessMethods ?? []).map((item) => [item.name, item]));
+  const next = new Map((after.accessMethods ?? []).map((item) => [item.name, item]));
+  for (const [name, accessMethod] of old) {
+    if (!next.has(name)) {
+      changes.push({ _tag: "AccessMethodRemoved", accessMethod });
+    }
+  }
+  for (const [name, accessMethod] of next) {
+    const was = old.get(name);
+    if (!was) {
+      changes.push({ _tag: "AccessMethodAdded", accessMethod });
+    } else if (was.kind !== accessMethod.kind) {
+      changes.push({ _tag: "AccessMethodRemoved", accessMethod: was });
+      changes.push({ _tag: "AccessMethodAdded", accessMethod });
+    } else if (!schemaValueEqual(was.definition, accessMethod.definition)) {
+      changes.push({ _tag: "AccessMethodChanged", after: accessMethod, before: was });
+    }
+  }
+  return changes;
+};
+
+/** Conversions are compared by schema and name, then by definition. */
+const diffConversions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly ConversionChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.conversions,
+    after.conversions,
+    conversionKey,
+  );
+  return [
+    ...removed.map((conversion): ConversionChange => ({ _tag: "ConversionRemoved", conversion })),
+    ...added.map((conversion): ConversionChange => ({ _tag: "ConversionAdded", conversion })),
+    ...changed.map(([old, item]): ConversionChange => ({
+      _tag: "ConversionChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Publications are compared by name, then by definition. */
+const diffPublications = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly PublicationChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.publications,
+    after.publications,
+    (item) => item.name,
+  );
+  return [
+    ...removed.map((publication): PublicationChange => ({
+      _tag: "PublicationRemoved",
+      publication,
+    })),
+    ...added.map((publication): PublicationChange => ({ _tag: "PublicationAdded", publication })),
+    ...changed.map(([old, item]): PublicationChange => ({
+      _tag: "PublicationChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Subscriptions are compared by name, then by definition. */
+const diffSubscriptions = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly SubscriptionChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.subscriptions,
+    after.subscriptions,
+    (item) => item.name,
+  );
+  return [
+    ...removed.map((subscription): SubscriptionChange => ({
+      _tag: "SubscriptionRemoved",
+      subscription,
+    })),
+    ...added.map((subscription): SubscriptionChange => ({
+      _tag: "SubscriptionAdded",
+      subscription,
+    })),
+    ...changed.map(([old, item]): SubscriptionChange => ({
+      _tag: "SubscriptionChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/**
+ * Members of external publications are paired by publication and table, and compared by
+ * definition. A member follows the rename of its table, as a security label does, so a renamed
+ * table keeps its member. Removals come first, then additions, then changes.
+ */
+export const diffPublicationMembers = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  changes: DatabaseDiff["changes"] = [],
+): readonly PublicationMemberChange[] => {
+  const renamed = new Map<string, TableIdentity>();
+  for (const change of changes) {
+    if (change._tag === "TableRenamed") {
+      renamed.set(tableKey(change.before.identity), change.after.identity);
+    }
+  }
+  const { added, changed, removed } = diffDefinitions(
+    (before.publicationMembers ?? []).map((item) => ({
+      ...item,
+      table: renamed.get(tableKey(item.table)) ?? item.table,
+    })),
+    after.publicationMembers,
+    publicationMemberKey,
+  );
+  return [
+    ...removed.map((member): PublicationMemberChange => ({
+      _tag: "PublicationMemberRemoved",
+      member,
+    })),
+    ...added.map((member): PublicationMemberChange => ({ _tag: "PublicationMemberAdded", member })),
+    ...changed.map(([old, item]): PublicationMemberChange => ({
+      _tag: "PublicationMemberChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/**
+ * Security labels are paired by `securityLabelKey` (target and provider) and compared by text.
+ * Removals come first, then additions, then changes, as for publications.
+ */
+export const diffSecurityLabels = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  changes: DatabaseDiff["changes"] = [],
+): readonly SecurityLabelChange[] => {
+  const renamed = new Map<string, Map<string, TableIdentity>>();
+  const columns = new Map<string, Map<string, string>>();
+  const rename = (kind: string, from: TableIdentity, to: TableIdentity) => {
+    const kindMap = renamed.get(kind) ?? new Map<string, TableIdentity>();
+    kindMap.set(tableKey(from), to);
+    renamed.set(kind, kindMap);
+  };
+  for (const change of changes) {
+    if (change._tag === "TableChanged" || change._tag === "TableRenamed") {
+      if (change._tag === "TableRenamed") {
+        rename("table", change.before.identity, change.after.identity);
+      }
+      for (const item of change.changes) {
+        if (item._tag === "ColumnRenamed") {
+          const key = tableKey(change.before.identity);
+          const map = columns.get(key) ?? new Map<string, string>();
+          map.set(item.before.key, item.after.key);
+          columns.set(key, map);
+        }
+      }
+    } else if (change._tag === "SequenceRenamed") {
+      rename("sequence", change.before.identity, change.after.identity);
+    } else if (change._tag === "EnumRenamed") {
+      rename("enum", change.before.identity, change.after.identity);
+    } else if (change._tag === "TypeRenamed") {
+      rename("type", change.before.identity, change.after.identity);
+    } else if (change._tag === "DomainRenamed") {
+      rename("domain", change.before.identity, change.after.identity);
+    }
+  }
+  const moved = (kind: string, identity: TableIdentity) =>
+    renamed.get(kind)?.get(tableKey(identity)) ?? identity;
+  const retarget = (item: DatabaseSecurityLabel): DatabaseSecurityLabel => {
+    const { target } = item;
+    switch (target.kind) {
+      case "table":
+      case "sequence":
+      case "enum":
+      case "type":
+      case "domain":
+        return { ...item, target: { ...target, identity: moved(target.kind, target.identity) } };
+      case "column": {
+        const column = columns.get(tableKey(target.table))?.get(target.column) ?? target.column;
+        return {
+          ...item,
+          target: { ...target, column, table: moved("table", target.table) },
+        };
+      }
+      default:
+        return item;
+    }
+  };
+  const old = new Map(
+    (before.securityLabels ?? []).map((item) => {
+      const target = retarget(item);
+      return [securityLabelKey(target), target] as const;
+    }),
+  );
+  const next = new Map((after.securityLabels ?? []).map((item) => [securityLabelKey(item), item]));
+  const removed = [...old].filter(([id]) => !next.has(id));
+  const added = [...next].filter(([id]) => !old.has(id));
+  const changed = [...next].flatMap(([id, item]) => {
+    const was = old.get(id);
+    return was && was.label !== item.label ? [{ after: item, before: was }] : [];
+  });
+  return [
+    ...removed.map(([, securityLabel]): SecurityLabelChange => ({
+      _tag: "SecurityLabelRemoved",
+      securityLabel,
+    })),
+    ...added.map(([, securityLabel]): SecurityLabelChange => ({
+      _tag: "SecurityLabelAdded",
+      securityLabel,
+    })),
+    ...changed.map(({ after, before }): SecurityLabelChange => ({
+      _tag: "SecurityLabelChanged",
+      after,
+      before,
+    })),
+  ];
+};
+
+/** Operators are compared by identity and operand types, then by definition. */
+const diffOperators = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly OperatorChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.operators,
+    after.operators,
+    operatorKey,
+  );
+  return [
+    ...removed.map((operator): OperatorChange => ({ _tag: "OperatorRemoved", operator })),
+    ...added.map((operator): OperatorChange => ({ _tag: "OperatorAdded", operator })),
+    ...changed.map(([old, item]): OperatorChange => ({
+      _tag: "OperatorChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** `validateDatabase` code of a duplicate text search object, by kind. */
+const duplicateTextSearchCode = {
+  configuration: "DuplicateTextSearchConfiguration",
+  dictionary: "DuplicateTextSearchDictionary",
+  parser: "DuplicateTextSearchParser",
+  template: "DuplicateTextSearchTemplate",
+} as const;
+
+/** Text search objects are compared by kind and identity, then by definition. */
+const diffTextSearch = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly TextSearchObjectChange[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.textSearch,
+    after.textSearch,
+    textSearchKey,
+  );
+  return [
+    ...removed.map((textSearch): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectRemoved",
+      textSearch,
+    })),
+    ...added.map((textSearch): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectAdded",
+      textSearch,
+    })),
+    ...changed.map(([old, item]): TextSearchObjectChange => ({
+      _tag: "TextSearchObjectChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Options are compared by name and value; their written order is not semantic. */
+const foreignDataOptionsEqual = (
+  before: readonly { readonly name: string; readonly value: string }[] = [],
+  after: readonly { readonly name: string; readonly value: string }[] = [],
+): boolean => {
+  const sorted = (options: typeof before) =>
+    [...options].sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+  const left = sorted(before);
+  const right = sorted(after);
+  return (
+    left.length === right.length &&
+    left.every((option, index) => {
+      const other = right[index]!;
+      return option.name === other.name && option.value === other.value;
+    })
+  );
+};
+
+/** Foreign data is compared by its key, then by definition and options. */
+const diffForeignData = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly ForeignDataChange[] => {
+  const old = new Map((before.foreignData ?? []).map((item) => [foreignDataKey(item), item]));
+  const next = new Map((after.foreignData ?? []).map((item) => [foreignDataKey(item), item]));
+  const changes: ForeignDataChange[] = [];
+  for (const [id, item] of old) {
+    if (!next.has(id)) {
+      changes.push({ _tag: "ForeignDataRemoved", foreignData: item });
+    }
+  }
+  for (const [id, item] of next) {
+    const was = old.get(id);
+    if (was === undefined) {
+      changes.push({ _tag: "ForeignDataAdded", foreignData: item });
+    } else if (
+      !schemaValueEqual(was.definition, item.definition) ||
+      !foreignDataOptionsEqual(was.options, item.options)
+    ) {
+      changes.push({ _tag: "ForeignDataChanged", after: item, before: was });
+    }
+  }
+  return changes;
+};
+
+/** Casts are compared by source and target types, then by definition. */
+const diffCasts = (before: DatabaseSchema, after: DatabaseSchema): readonly CastChange[] => {
+  const { added, changed, removed } = diffDefinitions(before.casts, after.casts, castKey);
+  return [
+    ...removed.map((cast): CastChange => ({ _tag: "CastRemoved", cast })),
+    ...added.map((cast): CastChange => ({ _tag: "CastAdded", cast })),
+    ...changed.map(([old, item]): CastChange => ({
+      _tag: "CastChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/**
+ * Families are compared by identity and access method, then by definition. Classes are compared
+ * inside each family that both models hold, by access method and identity: a class that moves to
+ * another family is removed from the old one and added to the new one. Removals come first, so a
+ * class leaves before its family is dropped.
+ */
+const diffOperatorFamilies = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly (OperatorFamilyChange | OperatorClassChange)[] => {
+  const { added, changed, removed } = diffDefinitions(
+    before.operatorFamilies,
+    after.operatorFamilies,
+    operatorFamilyKey,
+  );
+  const previous = new Map(
+    (before.operatorFamilies ?? []).map((family) => [operatorFamilyKey(family), family]),
+  );
+  const classes = (after.operatorFamilies ?? []).flatMap(
+    (family): readonly OperatorClassChange[] => {
+      const was = previous.get(operatorFamilyKey(family));
+      return was === undefined ? [] : diffOperatorClasses(was, family);
+    },
+  );
+  return [
+    ...classes.filter((change) => change._tag === "OperatorClassRemoved"),
+    ...removed.map((family): OperatorFamilyChange => ({ _tag: "OperatorFamilyRemoved", family })),
+    ...added.map((family): OperatorFamilyChange => ({ _tag: "OperatorFamilyAdded", family })),
+    ...changed.map(([old, item]): OperatorFamilyChange => ({
+      _tag: "OperatorFamilyChanged",
+      after: item,
+      before: old,
+    })),
+    ...classes.filter((change) => change._tag !== "OperatorClassRemoved"),
+  ];
+};
+
+/** The classes of one family that both models hold, by access method and identity. */
+const diffOperatorClasses = (
+  before: DatabaseOperatorFamily,
+  after: DatabaseOperatorFamily,
+): readonly OperatorClassChange[] => {
+  const family = { identity: after.identity, method: after.method };
+  const { added, changed, removed } = diffDefinitions(before.classes, after.classes, (item) =>
+    operatorClassKey(after.method, item),
+  );
+  return [
+    ...removed.map((operatorClass): OperatorClassChange => ({
+      _tag: "OperatorClassRemoved",
+      family,
+      operatorClass,
+    })),
+    ...added.map((operatorClass): OperatorClassChange => ({
+      _tag: "OperatorClassAdded",
+      family,
+      operatorClass,
+    })),
+    ...changed.map(([old, item]): OperatorClassChange => ({
+      _tag: "OperatorClassChanged",
+      after: item,
+      before: old,
+      family,
+    })),
+  ];
+};
+
 /** Event triggers are compared by name, then by definition. */
 const diffEventTriggers = (
   before: DatabaseSchema,
@@ -1717,6 +2735,80 @@ export const diffComments = (
   for (const [old, item] of pairs(before.eventTriggers, after.eventTriggers, (item) => item.name)) {
     compare(old.comment, item.comment, { kind: "eventTrigger", name: item.name });
   }
+  for (const [old, item] of pairs(before.languages, after.languages, languageKey)) {
+    compare(old.comment, item.comment, { kind: "language", name: item.name });
+  }
+  for (const [old, item] of pairs(before.transforms, after.transforms, transformKey)) {
+    compare(old.comment, item.comment, {
+      kind: "transform",
+      language: item.language,
+      type: item.type,
+    });
+  }
+  for (const [old, item] of pairs(before.accessMethods, after.accessMethods, (item) => item.name)) {
+    // A changed kind is a removal and an addition: its comment is not compared.
+    if (old.kind === item.kind) {
+      compare(old.comment, item.comment, { kind: "accessMethod", name: item.name });
+    }
+  }
+  for (const [old, item] of pairs(before.conversions, after.conversions, conversionKey)) {
+    compare(old.comment, item.comment, { identity: item.identity, kind: "conversion" });
+  }
+  for (const [old, item] of pairs(before.publications, after.publications, (item) => item.name)) {
+    compare(old.comment, item.comment, { kind: "publication", name: item.name });
+  }
+  for (const [old, item] of pairs(before.subscriptions, after.subscriptions, (item) => item.name)) {
+    compare(old.comment, item.comment, { kind: "subscription", name: item.name });
+  }
+  for (const [old, item] of pairs(before.operators, after.operators, operatorKey)) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: "operator",
+      ...(item.left === undefined ? {} : { left: item.left }),
+      right: item.right,
+    });
+  }
+  for (const [old, item] of pairs(before.casts, after.casts, castKey)) {
+    compare(old.comment, item.comment, { kind: "cast", source: item.source, target: item.target });
+  }
+  for (const [old, item] of pairs(before.foreignData, after.foreignData, foreignDataKey)) {
+    // A user mapping has no comment.
+    if (old.kind !== "userMapping" && item.kind !== "userMapping") {
+      compare(old.comment, item.comment, { kind: item.kind, name: item.name });
+    }
+  }
+  for (const [old, item] of pairs(before.textSearch, after.textSearch, textSearchKey)) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: textSearchTargetKind[item.kind],
+    });
+  }
+  for (const [old, item] of pairs(
+    before.operatorFamilies,
+    after.operatorFamilies,
+    operatorFamilyKey,
+  )) {
+    compare(old.comment, item.comment, {
+      identity: item.identity,
+      kind: "operatorFamily",
+      method: item.method,
+    });
+  }
+  const classesOf = (database: DatabaseSchema) =>
+    (database.operatorFamilies ?? []).flatMap((family) =>
+      (family.classes ?? []).map((operatorClass) => ({ method: family.method, operatorClass })),
+    );
+  for (const [old, item] of pairs(
+    classesOf(before),
+    classesOf(after),
+    ({ method, operatorClass }) => operatorClassKey(method, operatorClass),
+  )) {
+    compare(old.operatorClass.comment, item.operatorClass.comment, {
+      identity: item.operatorClass.identity,
+      kind: "operatorClass",
+      method: item.method,
+    });
+  }
   for (const kind of ["rule", "policy"] as const) {
     const key = kind === "rule" ? ruleKey : policyKey;
     const { old } = followTargets(kind === "rule" ? before.rules : before.policies, renames, key);
@@ -1782,6 +2874,17 @@ export const diffDatabases = (
     }
     changes.push(...diffExtensions(before, after));
     changes.push(...diffEventTriggers(before, after));
+    changes.push(...diffLanguages(before, after));
+    changes.push(...diffTransforms(before, after));
+    changes.push(...diffAccessMethods(before, after));
+    changes.push(...diffConversions(before, after));
+    changes.push(...diffPublications(before, after));
+    changes.push(...diffSubscriptions(before, after));
+    changes.push(...diffOperators(before, after));
+    changes.push(...diffCasts(before, after));
+    changes.push(...diffOperatorFamilies(before, after));
+    changes.push(...diffTextSearch(before, after));
+    changes.push(...diffForeignData(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));
@@ -1836,5 +2939,7 @@ export const diffDatabases = (
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));
     changes.push(...diffComments(before, after, changes));
+    changes.push(...diffSecurityLabels(before, after, changes));
+    changes.push(...diffPublicationMembers(before, after, changes));
     return { changes };
   });

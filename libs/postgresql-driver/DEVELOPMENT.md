@@ -470,6 +470,44 @@ namespaces named in `scope` (`managedNamespace` in `src/inspect.ts`; `pg_*`,
 Created schemas are found by listing every user namespace before and after the script, in its
 transaction.
 
+### Database-wide objects (ADR 0073 Decision 17.1 and 17.4)
+
+The scope is a `Scope` (`src/scope.ts`): the `namespaces` above and `objects`, the database-wide
+objects the model holds, or the explicit value `everyObject`, which only `extract` passes. `objects`
+has one list per kind: publication, subscription, wrapper, server, language and access method names;
+user mappings as `[role, server]` with the role as `inspect` gives it (`PUBLIC`, `CURRENT_USER` or
+the name); casts and transforms as `stableJson` of the model's types (and language). `scopeOf`
+(`execution.ts`) derives them from a snapshot's lists, so the rows above apply to them too. `executeUp`
+lists the objects that no extension owns and that are not built in (`listDatabaseWide`, by the same
+keys, never reading `subconninfo`) before and after the script, and keeps the tip's objects that
+remain plus the ones that appeared. Replay starts from the empty scope and grows through `executeUp`;
+stand-ins are created before the first script and never enter it.
+
+Filtered queries: `inspect.ts` adds `heldNames` (names), `heldMappings` and a post-read key filter for
+casts and transforms (`readRows`; their key is the model's type, which no query compares) to the
+queries of these kinds and to `securityLabelQuery`; objects outside the scope are not read, so they are
+not refused by `inspectRefusals`, and their comments and labels are ignored. `catalog.ts` filters the
+fingerprint entries of these kinds, and the comment rows, by the same keys (`heldTypeTexts` turns the
+held casts and transforms into `format_type` texts for SQL). Subscriptions: `readRows` checks
+`has_column_privilege` on `subconninfo`, and reads it, only when the scope holds a subscription, and
+the query keeps only those. A non-superuser role can therefore apply to a database with unmanaged
+subscriptions. `extract` and its omissions keep reading every object. Tests: `tests/database-wide-scope.native.test.ts`
+(`tests/whole-scope.ts` gives the others the whole-database scope).
+
+External publications, wrappers and servers (ADR 0073 Decision 17.2 and 17.3, PGC-11-7;
+`tests/external-publications.native.test.ts`): `externals.ts` checks that they exist by name
+(`foreign data wrapper w is missing`, `server s is missing`, `publication p is missing`), after the
+extensions in `inOrder`, so they flow through `externalMismatches`, the preflight attribution and the
+down check. `createStandIns` (`replay.ts`) creates `CREATE FOREIGN DATA WRAPPER w`, `CREATE PUBLICATION p`,
+and for servers one `__uncutsql_stand_in` wrapper that each `CREATE SERVER s` uses. `HeldObjects.externalPublications`
+holds the names that the run's externals declare (`scopeOf(state, externals)`: `desired.externals` for apply
+and rollback, the replay and adopt externals) and those that the snapshot's `publicationMembers` name;
+`grownObjects` keeps them as given. Only the `publicationMembers` query of `inspect.ts` and `catalog.ts` reads
+them: the `pg_publication_rel` rows whose table is in a managed namespace and not extension-owned (column list
+sorted, row filter as presence), never the publication's own row. The fingerprint entry is
+`publicationMembers` (publication, schema, table, columns, `hasWhere`), described as
+`member s.t of publication p`; `extract` reads none.
+
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of
@@ -477,9 +515,38 @@ an extension's composite type. Managed objects can use them (see Extensions). An
 enum is refused instead (see Enums).
 
 In managed schemas, objects the model does not cover and no extension owns are refused as
-`Unsupported live schema object <kind> <schema.name>`, with the kinds `operator`,
-`operator class`, `operator family`, `text search configuration`, `text search dictionary`,
-`text search parser`, `text search template` and `conversion`. Extended statistics are modelled (see "Statistics").
+`Unsupported live schema object <kind> <schema.name>`. No namespaced catalog is left outside the model:
+`unmodeledCatalogs` is gone. Extended statistics are modelled (see "Statistics"), and so are text search
+objects: the `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`, `pg_ts_config` and `pg_ts_config_map`
+rows of managed schemas that no extension owns are read into the model's `textSearch` (a dictionary's
+`dictinitoption` is parsed into ordered options, all text: PostgreSQL stores a number as text, so a
+numeric option replays as a number and reads back as a string, a known limit), the fingerprint has a
+`textSearch` entry (`laterEntries`), and the script allowlist takes `CREATE`, `ALTER` and `DROP TEXT
+SEARCH PARSER | TEMPLATE | DICTIONARY | CONFIGURATION` (ADR 0073 Decisions 2.1 and 7, PGC-05-6;
+`tests/text-search.native.test.ts`). The four catalogs are own units for `pg_depend` (omissions).
+
+Publications are modelled too (ADR 0073 Decisions 2.1 and 11, PGC-08-6; `tests/publications.native.test.ts`): the
+`pg_publication` rows with their `pg_publication_rel` members (column list sorted, row filter as presence, as for an
+index predicate) and `pg_publication_namespace` schemas are read into `publications` (owners are not state), the
+fingerprint has a `publications` entry (`laterEntries`) with the actions, parameters, members, filters, schemas and
+owner, the script allowlist takes `CREATE`, `ALTER` and `DROP PUBLICATION` and `COMMENT ON PUBLICATION`, and
+`extract` reads the row filters back from `pg_get_expr` (`definitions.publications`). `pg_publication` is an own
+unit for `pg_depend`.
+
+Subscriptions are modelled too (ADR 0073 Decisions 2.1, 12.4 and 12.5, PGC-08-7; `tests/subscriptions.native.test.ts`, `tests/script.test.ts`): `pg_subscription` rows of this database are read into `subscriptions` (owners are not state; the comment is in `pg_description`). `subconninfo` is readable by superusers only, so `inspect` reads it when `has_column_privilege` allows and otherwise refuses the subscription (`Unsupported live schema object subscription s (its connection string is readable by superusers only)`; an `extract` omits it). The fingerprint has a `subscriptions` entry (`laterEntries`) with the stored parameters, the slot, the publications and the owner, and no connection string (it may hold a password, and a non-superuser could not read it). `pg_subscription` is an own unit for `pg_depend`, limited to this database. The allowlist takes `CREATE`, `ALTER` and `DROP SUBSCRIPTION` and `COMMENT ON SUBSCRIPTION`, and `checkSubscription` then refuses, from the parsed statement and naming it, the forms PostgreSQL refuses in a transaction block (Decision 12.5): `CREATE` unless `connect = false` or `create_slot = false`, `REFRESH PUBLICATION`, `SET | ADD | DROP PUBLICATION` unless `refresh = false`, `SET (failover)`, `SET (two_phase = false)` and every `DROP SUBSCRIPTION`. A statement that does not parse is left to the parse that runs it. Engine fact (18.7): `DROP SUBSCRIPTION` leaves its `COMMENT` row in `pg_description`; the native test harness drops the subscriptions of a database before the database (`dropSubscriptions` in `tests/native/server.ts`).
+
+Foreign data is modelled too (ADR 0073 Decisions 2.1 and 8, PGC-06-4; `tests/foreign-data.native.test.ts`): the
+`pg_foreign_data_wrapper`, `pg_foreign_server` and `pg_user_mappings` rows that no extension owns are read into
+`foreignData` (the wrapper of `file_fdw` is the extension's, not the model's; owners are not state), the
+fingerprint has a `foreignData` entry (`laterEntries`) with the sorted options, and the script allowlist takes
+`CREATE`, `ALTER` and `DROP FOREIGN DATA WRAPPER | SERVER | USER MAPPING`; `IMPORT FOREIGN SCHEMA` stays out. A mapping's role is `PUBLIC`, `CURRENT_USER` when it is the connected role (replay holds one
+identity, so a mapping written for a named role that is the migration role reads back as `CURRENT_USER`, a known
+limit) or the name. `pg_user_mappings` hides `umoptions` from a role that is neither a superuser, the owner of the
+server, nor the mapping's own role with `USAGE`: such a mapping is refused (`Unsupported live schema object user
+mapping <role>.<server> whose options the connected role cannot read`) instead of read as having no options. The
+three catalogs are own units for `pg_depend` (`pg_user_mapping` through its view, which any role can read).
+
+Foreign tables are modelled too (ADR 0073 Decisions 2.1 and 9, PGC-07-4; `tests/foreign-tables.native.test.ts`): relkind `f` is read into `tables` with `postgresql:server` (`pg_foreign_table.ftserver`), `postgresql:options` (`ftoptions`) and a column entry `FdwOptions` (`attfdwoptions`), the options sorted by name as the canonical model has them (PostgreSQL keeps written order, which is not state). A foreign table may be a partition or an inheritance child; the columns, `CHECK`, `NOT NULL` and triggers are read as for a table, and a child does not take the `OPTIONS` of its parent's columns (PostgreSQL does not copy them). The fingerprint has a `foreignTables` entry (`laterEntries`): one `table` row per foreign table with its server and sorted options, one `column` row per column with options. The script allowlist takes `CREATE`, `ALTER` and `DROP FOREIGN TABLE`, not `IMPORT FOREIGN SCHEMA`. A foreign table holds no rows to compare, so `compact` and the data baseline leave it out (they read relkind `r`).
 
 History rows recorded earlier verify unchanged: their snapshots name every user namespace of
 their time, and the fingerprint entries are the same.
@@ -501,7 +568,11 @@ Introspection (`src/inspect.ts`) checks live objects against the catalog of `@un
 - `DatabaseSchema.extensions` lists the `pg_extension` rows whose namespace is managed, as
   `{ name, schema, version }` sorted by name, including those outside the catalog. `plpgsql`, in
   `pg_catalog`, is read as the default entry `{ name }` (no schema, no version, a comment only when
-  it is not the default one); a database where it was dropped has no entry. The fingerprint holds
+  it is not the default one); a database where it was dropped has no entry. The extensions whose
+  control file fixes `pg_catalog` (`catalogExtensionNames` in `src/inspect.ts`: `plpgsql` and the
+  catalog entries with a `schema`, ADR 0073 Decision 15.3) are read from `pg_catalog` too, as
+  `{ name, version }` without schema (`extensionOfRow`), and `checkExtension` and the references
+  compare them against `fixedExtensionSchema`. The fingerprint holds
   it, `isNonempty` and the empty-replay check ignore it, and `emptySchema` holds it.
 - A column, function argument or result of a type that a catalog extension owns, in any
   namespace, is `{ name, schema, modifiers?, dimensions? }`: name and schema from `pg_type` (the
@@ -668,11 +739,11 @@ the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omit
 defaults are `true` (presence only) and the body is `prosrc` verbatim.
 
 - Refused, each as `Unsupported live schema object …`: `aggregate s.f`,
-  `event_trigger function s.f`, and `function s.f` followed by `with TRANSFORM`,
+  `event_trigger function s.f`, and `function s.f` followed by
   `with polymorphic type anyarray`, `with argument type t` or `with result type t` (outside the
   column type list; `record` needs two `OUT` or `TABLE` columns), `with an empty or unreadable
   search_path` or `with an argument default reading a sequence`. See Routines (PGO-06-8) for what
-  is read.
+  is read. A routine's `TRANSFORM FOR TYPE` is read from `protrftypes` into `postgresql:transforms`, and the `pg_transform` rows that no extension owns into the model's `transforms`; the fingerprint has a `transforms` entry and a `transforms` attribute on functions (ADR 0073 Decisions 2.1 and 6.7, PGC-02-9). The `pg_conversion` rows of managed schemas that no extension owns are read into the model's `conversions`, with a `conversions` fingerprint entry (ADR 0073 Decision 2.1, PGC-02-9-c). The `pg_operator` rows of managed schemas that no extension owns, shells (`oprcode = 0`) included, are read into the model's `operators`, with an `operators` fingerprint entry; the script allowlist takes `CREATE`, `ALTER` and `DROP OPERATOR` (ADR 0073 Decision 2.1, PGC-03-7). The `pg_opfamily`, `pg_opclass`, `pg_amop` and `pg_amproc` rows of managed schemas that no extension owns are read into the model's `operatorFamilies` (members of a class by their `INTERNAL` dependency, the others loose in the family), index terms and partition keys may name declared classes and methods, the fingerprint has an `operatorFamilies` entry, and the allowlist takes `CREATE`, `ALTER` and `DROP OPERATOR CLASS | FAMILY` (ADR 0073 Decisions 2.1 and 4, PGC-04-6). Exclusion constraints are still not read.
 - Extension-owned functions are excluded (see Managed scope).
 - `proconfig` is the model's `set` object, each parameter's text as stored (PGO-06-1); a `search_path` is checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
@@ -768,12 +839,19 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - `public`'s `standard public schema`, and an extension comment equal to
   `pg_available_extension_versions.comment` of the installed version, read as no comment
   (`namespaceComment` and `extensionComment` in `src/inspect.ts`).
+- The allowlist takes `COMMENT ON` of every kind `generate` writes (PGC-09-3): the one-word kinds
+  (`commentKinds` in `src/script.ts`, now with `CAST`, `CONVERSION`, `LANGUAGE`, `OPERATOR`, `SERVER` and
+  `TRANSFORM`) and the multi-word ones (`commentWords`: `ACCESS METHOD`, `EVENT TRIGGER`,
+  `FOREIGN DATA WRAPPER`, `FOREIGN TABLE`, `MATERIALIZED VIEW`, `OPERATOR CLASS | FAMILY`,
+  `PROCEDURAL LANGUAGE`, `TEXT SEARCH …`). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused.
+  `inspect` reads the comment of every kind it models, access methods included (`pg_am`); foreign
+  tables are read with the tables.
 - Comments the model cannot hold are refused as `comment on <kind> <name> cannot be represented:
   …`: on `NOT NULL` constraints, constraint triggers' `pg_constraint` rows, indexes of primary key
   and unique constraints and identity sequences.
 - The catalog fingerprint has a `comments` entry, one row per managed comment: `kind` (`schema`,
   `extension`, `table`, `view`, `materialized view`, `sequence`, `index`, `column`, `constraint`,
-  `trigger`, `function` or `type`), `schema`, `name`, `sub` (column, constraint, trigger or
+  `trigger`, `function`, `type`, or, since PGC-09-3, `foreign table`, `access method`, `cast`, `foreign data wrapper`, `server`, `transform`, `operator family` and `operator class`), `schema`, `name`, `sub` (column, constraint, trigger or
   function identity arguments, otherwise null) and `comment`. Default comments have no row, and
   there are no OIDs. A history row without the entry decodes it as empty.
 - Comments do not make a database without history nonempty. A non-default comment on `public`
@@ -785,6 +863,25 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
 - `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
 
+## Security labels (ADR 0073 Decision 13, PGC-09-7)
+
+- The allowlist takes `SECURITY LABEL [FOR provider] ON kind …` for the kinds replay models (`labelKinds` and
+  `labelWords` in `src/script.ts`: aggregate, column, domain, function, language, procedure, publication,
+  routine, schema, sequence, subscription, table, type, view, event trigger, foreign table, materialized
+  view, `PROCEDURAL LANGUAGE` since PGC-10-4). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused: replay answers `NotModelledYet`.
+- `inspect`, the fingerprint and `extract` read `pg_seclabel` (`securityLabelQuery` in `src/inspect.ts`), never
+  `pg_shseclabel`, into `securityLabels`, `objsubid` giving the column. Objects of managed schemas, languages,
+  publications and subscriptions are read, and so are the type, function and language objects of an
+  extension the model declares (`plpgsql` always). A provided function is matched to its catalog entry by its
+  argument types; a label on an object of an undeclared extension is refused. Event triggers are not read by
+  `inspect` (it refuses them), so their labels are not either. A label on an object `inspect` does not hold is skipped.
+- The fingerprint has a `securityLabels` entry (`laterEntries`: absent from older history rows): provider, label, kind,
+  schema, name, column, extension and argument types, no OIDs.
+- `canonicalDatabaseSchema` keeps `securityLabels`, so `verify` compares them.
+- Tests: `tests/security-labels.native.test.ts`. The stock server has no label provider, so the test inserts
+  `pg_seclabel` rows directly as superuser (the embedded server accepts the DML); `SECURITY LABEL` itself is
+  never run natively (Decision 13.3). Generated label statements are checked by reparsing in `libs/postgresql`.
+
 ## Inheritance (ADR 0056 Decision 4.6, PGT-07-6)
 
 `inspectDatabase` reads ordinary-table inheritance into the model replay builds (see `libs/postgresql/DEVELOPMENT.md`, "Inheritance"):
@@ -793,7 +890,7 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - `Inherited` column entry: `count` is `attinhcount`, `local: true` when `attislocal`; none when `attinhcount` is 0.
 - `inherited` / `local` on `CHECK` constraints and `NotNull` entries: `coninhcount` and `conislocal`. A `NOT NULL` taken from a parent whose name is not `<table>_<column>_not_null` carries that `name`, as replay's does.
 - Tables come parents first (name order otherwise), as a script creates them; `sameModel` in the write-back compares order.
-- Still refused: any inheritance link to a relation that is not a table or an index (foreign tables), as before. Partitions are read since PGT-08-9 (see "Partitions").
+- Still refused: any inheritance link to a relation that is not a table, a foreign table or an index. Partitions are read since PGT-08-9 (see "Partitions"), foreign tables since PGC-07-4 (see "Foreign data").
 
 Rows: `readData` and the `INSERT` writer read `FROM ONLY`, so a parent never reads its children's rows. Native tests: `tests/inheritance.native.test.ts` (inspect equals replay for multiple and multi-level inheritance, merged columns, inherited `CHECK` and `NOT NULL`, after `INHERIT` and `NO INHERIT`; partitions refused; `ONLY` row counts).
 
@@ -807,7 +904,7 @@ Layout: `extract` writes each table that inherits in its own part, after its par
 - **Marks.** Columns, `CHECK`, `NOT NULL`, and now `PRIMARY KEY`, `UNIQUE` and foreign key constraints carry `inherited` / `local` from `attinhcount`, `coninhcount` and `conislocal`. A clone keeps the name PostgreSQL gave it; the canonical model of the replay derives the same name. A foreign key per referenced partition is a foreign key of the referencing table.
 - **Indexes.** Relkind `I` is an index; `pg_get_indexdef` writes `ON ONLY` for it. An index attached to another holds `postgresql:attachedTo` `{ name, schema }`. The completeness of a partitioned index is derived, so it is never read.
 - **Triggers.** A clone (`tgparentid`) has `inherited: true` in its `definition`. A trigger state other than enabled (`tgenabled` `D`, `R`, `A`) is refused on a clone as on any trigger, and the states of internal foreign-key triggers are not read (as for any table).
-- **Still refused:** unlogged and temporary partitioned tables and partitions, foreign tables, a bound or key the reader cannot parse (`partition bound`, `partition key`), a key `EXCLUDE` (as everywhere), an operator class that is not built in.
+- **Still refused:** unlogged and temporary partitioned tables and partitions, a bound or key the reader cannot parse (`partition bound`, `partition key`), a key `EXCLUDE` (as everywhere), an operator class that is not built in.
 - **Rows** are read `FROM ONLY` as before: a partitioned table has none, each partition its own.
 - **Fingerprint.** `catalogFingerprint` does not read bounds, keys or `pg_inherits`; a change of bound or parent made by hand is not drift (known limit, as for inheritance). `pg_get_indexdef` is read, so `ON ONLY` changes are.
 - **Omissions.** `extract` omits a table whose parent is omitted: the dependency between a child (partition or inheritance child) and its parent, and between an attached index and its parent index, is read from `pg_inherits` (`src/omissions.ts`).
@@ -945,9 +1042,15 @@ equals replay for unlogged sequences; the fingerprint covers the owners) and `te
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
 
-`COMMENT ON` keeps the kinds of `commentKinds` (`src/script.ts`): the kinds that replay leaves
-`NotModelledYet` (catalog objects, roles, databases, tablespaces, large objects; ADR 0061 Decision 15)
-stay refused, so the allowlist does not grow ahead of the model (PGO-13-3). `inspect` still refuses
+The allowlist takes every catalog-object form replay models (ADR 0046 Decision 2.1, ADR 0073, PGC-10-4):
+`CREATE`, `ALTER` and `DROP` of operators, classes, families, casts, conversions, languages, transforms,
+access methods, text search objects, wrappers, servers, user mappings, foreign tables, publications and
+subscriptions, `CREATE FUNCTION | PROCEDURE … TRANSFORM FOR TYPE`, `ALTER EXTENSION … ADD | DROP` of each
+kind, `COMMENT ON` and `SECURITY LABEL`. Exceptions: the subscription forms of ADR 0073 Decision 12.5
+(`subscriptionRefusal`), `IMPORT FOREIGN SCHEMA` (replay refuses it with `OpaqueStatement`), and `COMMENT ON`
+and `SECURITY LABEL` of `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT`, which replay leaves
+`NotModelledYet` (ADR 0061 Decision 15; PGO-13-3: the allowlist does not grow ahead of the model).
+`tests/script.test.ts` holds one statement per form family. `inspect` still refuses
 rules, policies, row-level security, aggregates and event-trigger functions (PGO-12-7-a), so a
 migration that leaves one behind fails at the inspection after its body, inside the transaction:
 rolled back, history untouched. A migration that creates and drops them applies. Tests:

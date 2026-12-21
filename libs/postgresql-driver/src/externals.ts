@@ -8,7 +8,9 @@ import type {
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
+  DatabaseForeignData,
   DatabaseFunction,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseTable,
   MigrationSource,
@@ -153,6 +155,21 @@ const extensionObject = ({ name }: DatabaseExtension): ExternalObject => ({
   label: `extension ${name}`,
 });
 
+const publicationObject = ({ name }: DatabasePublication): ExternalObject => ({
+  key: `publication ${name}`,
+  label: `publication ${name}`,
+});
+
+type ExternalForeignData = Extract<
+  DatabaseForeignData,
+  { readonly kind: "foreignDataWrapper" | "server" }
+>;
+
+const foreignObject = ({ kind, name }: ExternalForeignData): ExternalObject => {
+  const label = `${kind === "server" ? "server" : "foreign data wrapper"} ${name}`;
+  return { key: label, label };
+};
+
 /** A mismatch of `external`, where `text` follows its label. */
 const mismatchOf = (
   external: ExternalObject,
@@ -279,6 +296,34 @@ const checkExtension = (session: PostgresSession, extension: DatabaseExtension) 
     return mismatches;
   });
 
+/**
+ * An external publication, wrapper or server exists by name; nothing else of it is declared or
+ * compared (ADR 0073 Decision 17.2).
+ */
+const checkNamed = (
+  session: PostgresSession,
+  external: ExternalObject,
+  catalog: "pg_foreign_data_wrapper" | "pg_foreign_server" | "pg_publication",
+  column: "fdwname" | "pubname" | "srvname",
+  name: string,
+) =>
+  Effect.map(
+    catalogQuery(
+      session,
+      "external object",
+      `SELECT 1 FROM ${catalog} WHERE ${column} = ${literal(name)}`,
+    ),
+    ([row]) => (row === undefined ? [mismatchOf(external, "is missing")] : []),
+  );
+
+const checkPublication = (session: PostgresSession, item: DatabasePublication) =>
+  checkNamed(session, publicationObject(item), "pg_publication", "pubname", item.name);
+
+const checkForeignData = (session: PostgresSession, item: ExternalForeignData) =>
+  item.kind === "server"
+    ? checkNamed(session, foreignObject(item), "pg_foreign_server", "srvname", item.name)
+    : checkNamed(session, foreignObject(item), "pg_foreign_data_wrapper", "fdwname", item.name);
+
 const labelList = (labels: readonly string[]): string =>
   `(${labels.map((label) => `'${label.replaceAll("'", "''")}'`).join(", ")})`;
 
@@ -319,11 +364,18 @@ const byKey =
   (left: T, right: T): number =>
     key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
 
-/** The externals in the order of the reports: enums, tables, functions, extensions. */
+/**
+ * The externals in the order of the reports: enums, tables, functions, extensions, wrappers,
+ * servers, publications.
+ */
 const inOrder = (externals: DatabaseExternals = {}) => ({
   enums: (externals.enums ?? []).toSorted(byKey((item) => tableKey(item.identity))),
   extensions: byName(externals.extensions),
+  foreignData: (externals.foreignData ?? []).toSorted(
+    byKey((item) => `${item.kind === "server" ? 1 : 0}${item.name}`),
+  ),
   functions: (externals.functions ?? []).toSorted(byKey(functionKey)),
+  publications: (externals.publications ?? []).toSorted(byKey((item) => item.name)),
   tables: (externals.tables ?? []).toSorted(byKey((table) => tableKey(table.identity))),
 });
 
@@ -337,12 +389,14 @@ export const externalMismatches = (
   externals: DatabaseExternals | undefined,
 ): Effect.Effect<readonly ExternalMismatch[], PostgresExecutionError> =>
   Effect.gen(function* () {
-    const { enums, extensions, functions, tables } = inOrder(externals);
+    const { enums, extensions, foreignData, functions, publications, tables } = inOrder(externals);
     return [
       ...(yield* Effect.forEach(enums, (item) => checkEnum(session, item))),
       ...(yield* Effect.forEach(tables, (table) => checkTable(session, table))),
       ...(yield* Effect.forEach(functions, (fn) => checkFunction(session, fn))),
       ...(yield* Effect.forEach(extensions, (extension) => checkExtension(session, extension))),
+      ...(yield* Effect.forEach(foreignData, (item) => checkForeignData(session, item))),
+      ...(yield* Effect.forEach(publications, (item) => checkPublication(session, item))),
     ].flat();
   });
 
@@ -370,12 +424,14 @@ export interface ExternalReliance {
 }
 
 const objectsOf = (externals: DatabaseExternals | undefined): readonly ExternalObject[] => {
-  const { enums, extensions, functions, tables } = inOrder(externals);
+  const { enums, extensions, foreignData, functions, publications, tables } = inOrder(externals);
   return [
     ...enums.map(enumObject),
     ...tables.map(tableObject),
     ...functions.map(functionObject),
     ...extensions.map(extensionObject),
+    ...foreignData.map(foreignObject),
+    ...publications.map(publicationObject),
   ];
 };
 

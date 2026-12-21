@@ -70,11 +70,11 @@ const relationComments: ReadonlySet<string> = new Set([
 
 const commentName = (row: Row): string => {
   const kind = String(row["kind"]);
-  if (kind === "schema" || kind === "extension") {
+  if (kind === "schema" || kind === "extension" || kind === "language") {
     return String(row["name"]);
   }
   const name = `${row["schema"]}.${row["name"]}`;
-  if (kind === "function") {
+  if (kind === "function" || kind === "operator") {
     return `${name}(${row["sub"] ?? ""})`;
   }
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
@@ -92,7 +92,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   enums: { ...columns("schema", "name"), attributes: sameNames("labels"), kind: () => "type" },
   relations: {
     ...columns("schema", "name"),
-    attributes: sameNames("persistence"),
+    attributes: sameNames("persistence", "method"),
     key: (row) => [row["kind"] ?? null, row["schema"] ?? null, row["name"] ?? null],
     kind: (row) => relationKinds[String(row["kind"])] ?? "relation",
   },
@@ -146,12 +146,101 @@ const shapes: Readonly<Record<Entry, Shape>> = {
       "security definer": "securityDefiner",
       ...sameNames("leakproof", "parallel", "cost", "rows"),
       "returns set": "returnsSet",
-      ...sameNames("configuration", "body", "support", "role"),
+      ...sameNames("configuration", "body", "support", "role", "transforms"),
       "object file": "objectFile",
       "SQL body": "sqlBody",
     },
     kind: () => "function",
     name: (row) => `${row["schema"]}.${row["name"]}(${row["identityArguments"]})`,
+  },
+  languages: {
+    ...columns("name"),
+    attributes: sameNames("handler", "inline", "validator", "trusted", "role"),
+    kind: () => "language",
+  },
+  accessMethods: {
+    ...columns("name"),
+    attributes: sameNames("kind", "handler"),
+    kind: () => "access method",
+  },
+  conversions: {
+    ...columns("schema", "name"),
+    attributes: { for: "source", to: "destination", ...sameNames("default", "function", "role") },
+    kind: () => "conversion",
+  },
+  operators: {
+    ...columns("schema", "name", "left", "right"),
+    attributes: sameNames(
+      "function",
+      "commutator",
+      "negator",
+      "restrict",
+      "join",
+      "hashes",
+      "merges",
+      "role",
+    ),
+    kind: () => "operator",
+    name: (row) => `${row["schema"]}.${row["name"]}(${row["left"]}, ${row["right"]})`,
+  },
+  foreignData: {
+    ...columns("kind", "name"),
+    attributes: sameNames("detail", "role"),
+    name: (row) => String(row["name"]),
+    kind: (row) => (row["kind"] === "mapping" ? "user mapping" : `foreign data ${row["kind"]}`),
+  },
+  foreignTables: {
+    ...columns("kind", "schema", "name", "sub"),
+    attributes: sameNames("detail"),
+    kind: (row) => (row["kind"] === "column" ? "foreign table column options" : "foreign table"),
+    name: (row) => `${row["schema"]}.${row["name"]}${row["sub"] === "" ? "" : `.${row["sub"]}`}`,
+  },
+  publications: {
+    ...columns("name"),
+    attributes: sameNames("detail", "role"),
+    kind: () => "publication",
+  },
+  publicationMembers: {
+    ...columns("publication", "schema", "table"),
+    attributes: { columns: "columns", "row filter": "hasWhere" },
+    kind: () => "member",
+    name: (row) => `${row["schema"]}.${row["table"]} of publication ${row["publication"]}`,
+    parent: parentOf("table"),
+  },
+  subscriptions: {
+    ...columns("name"),
+    attributes: sameNames("detail", "role"),
+    kind: () => "subscription",
+  },
+  textSearch: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) => `text search ${row["kind"]}`,
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+  },
+  operatorFamilies: {
+    ...columns("kind", "schema", "name", "method", "member"),
+    attributes: sameNames("detail", "role"),
+    kind: (row) =>
+      row["kind"] === "family"
+        ? "operator family"
+        : row["kind"] === "class"
+          ? "operator class"
+          : `${row["kind"]} member of operator family`,
+    name: (row) =>
+      `${row["schema"]}.${row["name"]} USING ${row["method"]}${row["member"] === "" ? "" : ` ${row["member"]}`}`,
+  },
+  casts: {
+    ...columns("source", "target"),
+    attributes: sameNames("function", "method", "context"),
+    kind: () => "cast",
+    name: (row) => `from ${row["source"]} to ${row["target"]}`,
+  },
+  transforms: {
+    ...columns("type", "language"),
+    attributes: { "FROM SQL": "fromSql", "TO SQL": "toSql" },
+    kind: () => "transform",
+    name: (row) => `for ${row["type"]} language ${row["language"]}`,
   },
   statistics: {
     ...columns("schema", "name"),
@@ -184,13 +273,23 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
-      row["kind"] === "extension"
+      row["kind"] === "extension" || row["kind"] === "language"
         ? [row["kind"], row["name"] ?? null]
         : ["kind", "schema", "name", "sub"].map((name) => row[name] ?? null),
     kind: (row) => `comment on ${row["kind"]}`,
     name: commentName,
     parent: (row) =>
       relationComments.has(String(row["kind"])) ? parentOf("name")(row) : undefined,
+  },
+  securityLabels: {
+    attributes: sameNames("label"),
+    key: (row) =>
+      ["provider", "kind", "schema", "name", "column", "argTypes"].map((name) => row[name] ?? null),
+    kind: (row) => `security label on ${row["kind"]}`,
+    name: (row) =>
+      [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join("."),
   },
 };
 /* oxlint-enable perfectionist/sort-objects */

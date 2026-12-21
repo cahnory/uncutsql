@@ -14,7 +14,12 @@ import type { DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { memberOfKey } from "../src/model/identity.ts";
 import { trivia } from "../src/tokens.ts";
-import { memberBase, memberCases } from "./fixtures/extension-member-cases.ts";
+import {
+  catalogBase,
+  catalogCases,
+  memberBase,
+  memberCases,
+} from "./fixtures/extension-member-cases.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -203,18 +208,6 @@ test("ADD and DROP check the extension, the object and the membership", () => {
     "NotModelledYet",
     /dropping a catalog member is a limit of the model .* not a PostgreSQL refusal/,
   );
-  // The kinds of the catalog objects roadmap parse and are not modelled yet.
-  for (const member of [
-    "CAST (int AS text)",
-    "OPERATOR === (int, int)",
-    "FOREIGN TABLE ft",
-    "TEXT SEARCH PARSER p",
-    "ACCESS METHOD am",
-    "LANGUAGE l",
-    "TRANSFORM FOR int LANGUAGE sql",
-  ]) {
-    fails(add(member), "NotModelledYet", /is not modelled yet/);
-  }
 });
 
 test("a member cannot be dropped but with its extension", () => {
@@ -460,4 +453,310 @@ test("a cascade that removes a member still drops its extension", () => {
     ["plpgsql"],
   );
   assert.deepEqual([db.tables, db.views ?? []], [[], []]);
+});
+
+// The catalog kinds (ADR 0073 Decision 2.7, PGC-09-5). The labels are PostgreSQL 18.7's
+// `getObjectDescription`, checked natively in `tests/native/extension-members.ts`.
+const catalog = catalogBase;
+const escaped = (text: string) => text.replaceAll(/[()]/g, (found) => `\\${found}`);
+const addCatalog = (member: string, tail = "") =>
+  `${catalog}ALTER EXTENSION citext ADD ${member};${tail}`;
+
+test("each catalog kind records and clears postgresql:memberOf", () => {
+  for (const { holder, member } of catalogCases) {
+    const added = model(addCatalog(member));
+    assert.equal(holder(added)?.[memberOfKey], "citext", member);
+    const dropped = model(addCatalog(member, ` ALTER EXTENSION citext DROP ${member};`));
+    assert.equal(holder(dropped)?.[memberOfKey], undefined, member);
+    assert.deepEqual(dropped, model(catalog), member);
+  }
+});
+
+test("the catalog members are written after their objects and read back as they were", () => {
+  const script = `${catalog}${catalogCases
+    .filter(({ member }) => !member.startsWith("PROCEDURAL"))
+    .map(({ member }, at) => `ALTER EXTENSION ${at % 2 === 0 ? "citext" : "hstore"} ADD ${member};`)
+    .join("\n")}`;
+  const original = model(script);
+  const written = Effect.runSync(
+    fromDatabaseSchema(JSON.parse(JSON.stringify(original))).pipe(
+      Effect.flatMap(documentCodec.encode),
+    ),
+  );
+  for (const member of [
+    "ACCESS METHOD obj_am",
+    "CAST \\(public.obj_enum AS INTEGER\\)",
+    "CONVERSION public.obj_conv",
+    "FOREIGN DATA WRAPPER obj_fdw",
+    "FOREIGN TABLE public.obj_ft",
+    "OPERATOR public.=== \\(INTEGER, INTEGER\\)",
+    "OPERATOR CLASS public.obj_opc USING btree",
+    "OPERATOR FAMILY public.obj_opf USING btree",
+    "LANGUAGE obj_lang",
+    "SERVER obj_srv",
+    "TEXT SEARCH CONFIGURATION public.obj_cfg",
+    "TEXT SEARCH DICTIONARY public.obj_dict",
+    "TEXT SEARCH PARSER public.obj_prs",
+    "TEXT SEARCH TEMPLATE public.obj_tmpl",
+    "TRANSFORM FOR INTEGER LANGUAGE plpgsql",
+  ]) {
+    assert.ok(new RegExp(`ALTER EXTENSION \\w+ ADD ${member};`, "i").test(written), member);
+  }
+  assert.ok(written.indexOf("ADD FOREIGN TABLE") > written.indexOf("CREATE FOREIGN TABLE"));
+  const again = Effect.runSync(
+    dialect.toDatabaseSchema(Effect.runSync(dialect.parse(written)), "after"),
+  );
+  assert.deepEqual(
+    again,
+    Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(dialect.parse(script)), "after")),
+  );
+});
+
+test("ADD and DROP of a catalog kind check the object and the membership", () => {
+  for (const [member, code] of [
+    ["ACCESS METHOD nope", "UndeclaredAccessMethod"],
+    ["CAST (obj_enum AS text)", "UndeclaredCast"],
+    ["CONVERSION nope", "UndeclaredConversion"],
+    ["FOREIGN DATA WRAPPER nope", "UndeclaredForeignDataWrapper"],
+    ["FOREIGN TABLE nope", "UndeclaredTable"],
+    ["OPERATOR ==== (int, int)", "UndeclaredOperator"],
+    ["OPERATOR CLASS nope USING btree", "UndeclaredOperatorClass"],
+    ["OPERATOR FAMILY nope USING btree", "UndeclaredOperatorFamily"],
+    ["LANGUAGE nope", "UndeclaredLanguage"],
+    ["SERVER nope", "UndeclaredServer"],
+    ["TEXT SEARCH CONFIGURATION nope", "UndeclaredTextSearchConfiguration"],
+    ["TEXT SEARCH DICTIONARY nope", "UndeclaredTextSearchDictionary"],
+    ["TEXT SEARCH PARSER nope", "UndeclaredTextSearchParser"],
+    ["TEXT SEARCH TEMPLATE nope", "UndeclaredTextSearchTemplate"],
+    ["TRANSFORM FOR text LANGUAGE plpgsql", "UndeclaredTransform"],
+  ] as const) {
+    fails(addCatalog(member).replace(/;$/, ""), code, /does not exist/);
+  }
+  // A built-in object is no object of a schema file (Decision 14.4).
+  fails(
+    addCatalog("ACCESS METHOD btree").replace(/;$/, ""),
+    "UndeclaredAccessMethod",
+    /is built in, which no schema file declares/,
+  );
+  fails(
+    addCatalog("TEXT SEARCH CONFIGURATION english").replace(/;$/, ""),
+    "UndeclaredTextSearchConfiguration",
+    /is built in, which no schema file declares/,
+  );
+  fails(
+    addCatalog("CONVERSION utf8_to_iso_8859_1").replace(/;$/, ""),
+    "UndeclaredConversion",
+    /is built in, which no schema file declares/,
+  );
+  // The relation kinds tell a foreign table from a table.
+  fails(
+    addCatalog("TABLE obj_ft").replace(/;$/, ""),
+    "WrongObjectKind",
+    /"obj_ft" is not a table$/,
+  );
+  fails(
+    `${catalog}CREATE TABLE t (a int); ALTER EXTENSION citext ADD FOREIGN TABLE t`,
+    "WrongObjectKind",
+    /"t" is not a foreign table$/,
+  );
+  // An object that a declared catalog extension provides is a member of it.
+  fails(
+    `${catalog}CREATE EXTENSION plperl; ALTER EXTENSION citext ADD LANGUAGE plperl`,
+    "IncompatibleChange",
+    /already a member of extension "plperl"/,
+  );
+  fails(
+    `${catalog}ALTER EXTENSION citext ADD LANGUAGE plpgsql`,
+    "IncompatibleChange",
+    /already a member of extension "plpgsql"/,
+  );
+  fails(
+    `${catalog}ALTER EXTENSION citext DROP LANGUAGE plpgsql`,
+    "NotModelledYet",
+    /dropping a catalog member is a limit of the model/,
+  );
+  // Membership: the labels are PostgreSQL's.
+  for (const { label, member } of catalogCases) {
+    fails(
+      `${catalog}ALTER EXTENSION citext ADD ${member}; ALTER EXTENSION hstore ADD ${member}`,
+      "IncompatibleChange",
+      new RegExp(`${escaped(label)} is already a member of extension "citext"$`),
+    );
+    fails(
+      `${catalog}ALTER EXTENSION citext DROP ${member}`,
+      "IncompatibleChange",
+      new RegExp(`${escaped(label)} is not a member of extension "citext"$`),
+    );
+  }
+});
+
+test("a catalog member cannot be dropped but with its extension", () => {
+  for (const { drop, label, member } of catalogCases) {
+    fails(
+      addCatalog(member, ` ${drop}`).replace(/;$/, ""),
+      "DependentObject",
+      new RegExp(`cannot drop ${escaped(label)} because extension citext requires it$`),
+    );
+  }
+  // A cascade that only reaches a member drops the extension.
+  const reached = model(
+    `${catalog}CREATE TEXT SEARCH TEMPLATE t2 (LEXIZE = dsimple_lexize);
+      CREATE TEXT SEARCH DICTIONARY d2 (TEMPLATE = t2);
+      ALTER EXTENSION citext ADD TEXT SEARCH DICTIONARY d2; DROP TEXT SEARCH TEMPLATE t2 CASCADE;`,
+  );
+  assert.deepEqual(
+    reached.extensions?.map((item) => item.name),
+    ["plpgsql", "hstore"],
+  );
+  assert.deepEqual(reached.textSearch?.map((item) => item.identity.name).toSorted(), [
+    "obj_cfg",
+    "obj_dict",
+    "obj_prs",
+    "obj_tmpl",
+  ]);
+});
+
+test("renames and replacements of catalog members keep the key", () => {
+  const renamed = model(
+    addCatalog("CONVERSION obj_conv", " ALTER CONVERSION obj_conv RENAME TO obj_conv2;"),
+  );
+  assert.equal(
+    renamed.conversions?.find((item) => item.name === "obj_conv2")?.definition[memberOfKey],
+    "citext",
+  );
+  const language = model(
+    addCatalog(
+      "LANGUAGE obj_lang",
+      " CREATE OR REPLACE LANGUAGE obj_lang HANDLER plpgsql_call_handler;",
+    ),
+  );
+  assert.equal(language.languages?.[0]?.definition[memberOfKey], "citext");
+  const transform = model(
+    addCatalog(
+      "TRANSFORM FOR int LANGUAGE plpgsql",
+      " CREATE OR REPLACE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal), TO SQL WITH FUNCTION obj_to_sql(internal));",
+    ),
+  );
+  assert.equal(transform.transforms?.[0]?.definition[memberOfKey], "citext");
+});
+
+test("DROP EXTENSION drops the catalog members, their comments and what depends on them", () => {
+  const every = catalogCases
+    .filter(({ member }) => !member.startsWith("PROCEDURAL"))
+    .map(({ member }) => `ALTER EXTENSION citext ADD ${member};`)
+    .join(" ");
+  const comments = [
+    "COMMENT ON ACCESS METHOD obj_am IS 'c';",
+    "COMMENT ON LANGUAGE obj_lang IS 'c';",
+    "COMMENT ON SERVER obj_srv IS 'c';",
+    "COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'c';",
+  ].join(" ");
+  const bare = model("CREATE SCHEMA s; CREATE EXTENSION hstore;");
+  const gone = model(`${catalog}${comments} ${every} DROP EXTENSION citext`);
+  // The functions of the transform are no members, and stay.
+  assert.deepEqual(
+    gone.functions?.map((item) => item.name),
+    ["obj_from_sql", "obj_to_sql"],
+  );
+  assert.deepEqual(
+    gone.enums?.map((item) => item.name),
+    ["obj_enum"],
+  );
+  for (const list of [
+    "accessMethods",
+    "casts",
+    "conversions",
+    "foreignData",
+    "languages",
+    "operators",
+    "operatorFamilies",
+    "textSearch",
+    "transforms",
+  ] as const) {
+    assert.deepEqual(gone[list] ?? [], [], list);
+  }
+  assert.deepEqual(gone.tables, []);
+  assert.deepEqual(bare.tables, []);
+  // A non-member that depends on a member refuses the drop, or goes with CASCADE.
+  const used = `${catalog}CREATE TABLE u (a int); CREATE INDEX ON u (a obj_opc);
+    ALTER EXTENSION citext ADD OPERATOR CLASS obj_opc USING btree;`;
+  fails(
+    `${used} DROP EXTENSION citext`,
+    "DependentObject",
+    /index u_a_idx depends on operator class obj_opc/,
+  );
+  const cascaded = model(`${used} DROP EXTENSION citext CASCADE`);
+  assert.equal(cascaded.operatorFamilies?.[0]?.classes?.length ?? 0, 0);
+  assert.deepEqual(
+    cascaded.tables.map((item) => item.name),
+    ["obj_ft", "u"],
+  );
+  fails(
+    `${catalog}CREATE SERVER other FOREIGN DATA WRAPPER obj_fdw; ALTER EXTENSION citext ADD FOREIGN DATA WRAPPER obj_fdw; DROP EXTENSION citext`,
+    "DependentObject",
+    /server \w+ depends on foreign-data wrapper obj_fdw/,
+  );
+  const cascadeServers = model(
+    `${catalog}CREATE SERVER other FOREIGN DATA WRAPPER obj_fdw; ALTER EXTENSION citext ADD FOREIGN DATA WRAPPER obj_fdw; DROP EXTENSION citext CASCADE`,
+  );
+  assert.deepEqual(
+    (cascadeServers.foreignData ?? []).map((item) => item.kind),
+    [],
+  );
+  // The foreign tables of a dropped member server go with it.
+  fails(
+    `${catalog}ALTER EXTENSION citext ADD SERVER obj_srv; DROP EXTENSION citext`,
+    "DependentObject",
+    /foreign table obj_ft depends on server obj_srv/,
+  );
+});
+
+test("the comments and labels of a dropped member do not come back with the object", () => {
+  const again =
+    model(`${catalog}COMMENT ON LANGUAGE obj_lang IS 'c'; COMMENT ON ACCESS METHOD obj_am IS 'c';
+    SECURITY LABEL ON LANGUAGE obj_lang IS 'l';
+    ALTER EXTENSION citext ADD LANGUAGE obj_lang; ALTER EXTENSION citext ADD ACCESS METHOD obj_am;
+    DROP EXTENSION citext; CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler;
+    CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler;`);
+  assert.equal(again.languages?.[0]?.comment, undefined);
+  assert.equal(again.accessMethods?.[0]?.comment, undefined);
+  assert.deepEqual(again.securityLabels ?? [], []);
+});
+
+test("SET SCHEMA moves the schema-qualified catalog members", () => {
+  const moved = model(
+    addCatalog(
+      "CONVERSION obj_conv",
+      ` ALTER EXTENSION citext ADD OPERATOR === (int, int);
+        ALTER EXTENSION citext ADD OPERATOR FAMILY obj_opf USING btree;
+        ALTER EXTENSION citext ADD OPERATOR CLASS obj_opc USING btree;
+        ALTER EXTENSION citext ADD TEXT SEARCH CONFIGURATION obj_cfg;
+        ALTER EXTENSION citext ADD TEXT SEARCH DICTIONARY obj_dict;
+        ALTER EXTENSION citext ADD TEXT SEARCH PARSER obj_prs;
+        ALTER EXTENSION citext ADD TEXT SEARCH TEMPLATE obj_tmpl;
+        ALTER EXTENSION citext ADD FOREIGN TABLE obj_ft;
+        ALTER EXTENSION citext ADD LANGUAGE obj_lang;
+        ALTER EXTENSION citext SET SCHEMA s`,
+    ),
+  );
+  assert.equal(moved.conversions?.[0]?.identity.schema, "s");
+  assert.equal(moved.operators?.[0]?.identity.schema, "s");
+  assert.equal(moved.operatorFamilies?.[0]?.identity.schema, "s");
+  assert.equal(moved.operatorFamilies?.[0]?.classes?.[0]?.identity.schema, "s");
+  assert.deepEqual(
+    moved.textSearch?.map((item) => item.identity.schema),
+    ["s", "s", "s", "s"],
+  );
+  assert.equal(moved.tables.find((item) => item.name === "obj_ft")?.identity.schema, "s");
+  // The dictionary still names its template, and the configuration its parser.
+  assert.equal(
+    moved.languages?.find((item) => item.name === "obj_lang")?.definition[memberOfKey],
+    "citext",
+  );
+  // A member in another schema refuses the move.
+  fails(
+    `${catalog}CREATE SCHEMA o; CREATE CONVERSION o.oc FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8; ALTER EXTENSION citext ADD CONVERSION o.oc; ALTER EXTENSION citext SET SCHEMA s`,
+    "IncompatibleChange",
+    /conversion o\.oc is not in the extension's schema "public"/,
+  );
 });

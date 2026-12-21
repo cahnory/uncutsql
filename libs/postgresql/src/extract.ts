@@ -12,6 +12,7 @@ import type {
   DatabaseDomain,
   DatabaseFunction,
   DatabaseIndex,
+  DatabasePublication,
   DatabaseSchema,
   DatabaseStatistics,
   DatabaseTable,
@@ -25,7 +26,10 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { withoutSubqueries } from "./codecs/expression/postgresql-members.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { punctuation } from "./codecs/lexical.ts";
+import type { ClassItem } from "./codecs/operator-class.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { isUserTypeName } from "./codecs/type-name.ts";
+import type { TypeName } from "./codecs/type-name.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
@@ -35,7 +39,7 @@ import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
-import { lateFunctionKeys } from "./model/functions.ts";
+import { lateFunctionKeys, typeValue } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
@@ -43,6 +47,7 @@ import type { IndexWriting } from "./model/partition-index-writing.ts";
 import { keyParents } from "./model/partition-indexes.ts";
 import { partitionKeyModel } from "./model/partitioning.ts";
 import { partitionLinkOf } from "./model/partitions.ts";
+import { transformId } from "./model/routine-transforms.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { withoutQualifiers } from "./model/statistics.ts";
@@ -107,6 +112,11 @@ export interface ExtractDefinitions {
   readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_partkeydef` of each partitioned table, such as `RANGE (a, (b + 1))`; `name` is the table. */
   readonly partitionKeys?: readonly (DeparsedDefinition & RelationName)[];
+  /**
+   * `pg_get_expr(prqual, prrelid)` of each published table with a row filter; `name` is the
+   * publication.
+   */
+  readonly publications?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_statisticsobjdef` of each statistics object, a whole statement; `name` is the object. */
   readonly statistics?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
@@ -266,6 +276,9 @@ export const restoreDefinitions = (
     const functionBodyTexts = byName(definitions.functionBodies, (item) => item.key);
     const statisticsTexts = byName(definitions.statistics, (item) =>
       relationKey(item.schema, item.name),
+    );
+    const publicationTexts = byName(definitions.publications, (item) =>
+      memberKey(item.schema, item.table, item.name),
     );
     const triggerTexts = byName(definitions.triggers, (item) =>
       memberKey(item.schema, item.table, item.name),
@@ -638,6 +651,37 @@ export const restoreDefinitions = (
           : { ...trigger, definition: { ...properties, when: value(statement.when) } };
       });
 
+    /** The publication with its row filters, which the model holds as presence only, or `undefined` once refused. */
+    const restorePublication = (
+      item: DatabasePublication,
+    ): Effect.Effect<DatabasePublication | undefined> =>
+      Effect.gen(function* () {
+        const tables = (item.definition as Properties)["postgresql:tables"];
+        if (!Array.isArray(tables)) {
+          return item;
+        }
+        const restored: SchemaValue[] = [];
+        for (const member of tables as readonly Properties[]) {
+          if (member["where"] === undefined) {
+            restored.push(member as SchemaValue);
+            continue;
+          }
+          const schemaName = String(member["schema"]);
+          const table = String(member["name"]);
+          const expression = yield* read(
+            "publication row filter",
+            [item.name, schemaName, table],
+            publicationTexts.get(memberKey(schemaName, table, item.name)),
+            defaultExpression,
+          );
+          if (expression === undefined) {
+            return undefined;
+          }
+          restored.push({ ...member, where: value(expression) } as SchemaValue);
+        }
+        return { ...item, definition: { ...item.definition, "postgresql:tables": restored } };
+      });
+
     /** The statistics with the expressions the model holds as presence only, or `undefined` once refused. */
     const restoreStatistics = (
       item: DatabaseStatistics,
@@ -755,10 +799,14 @@ export const restoreDefinitions = (
     const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
     const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
     const statistics = present(yield* Effect.forEach(model.statistics ?? [], restoreStatistics));
+    const publications = present(
+      yield* Effect.forEach(model.publications ?? [], restorePublication),
+    );
     const {
       collations: _collations,
       domains: _domains,
       functions: _functions,
+      publications: _publications,
       statistics: _statistics,
       triggers: _triggers,
       views: _views,
@@ -770,6 +818,7 @@ export const restoreDefinitions = (
         ...(collations.length ? { collations } : {}),
         ...(domains.length ? { domains } : {}),
         ...(functions.length ? { functions } : {}),
+        ...(publications.length ? { publications } : {}),
         ...(statistics.length ? { statistics } : {}),
         tables,
         ...(views.length ? { views } : {}),
@@ -816,7 +865,8 @@ export interface SchemaPart {
  * The category files; their prefixes give the load order, with `6-tables` between `5-functions` and
  * `7-partition-indexes` and `8-views`: the layout table of ADR 0031 Decision 5 as ADR 0062 amends it.
  * `9-late-functions` holds the functions whose `RETURN` body reads a relation (`lateFunctionKeys`),
- * after the tables and views they read.
+ * after the tables and views they read. `9-subscriptions` holds the subscriptions, last of all
+ * (ADR 0073 Decision 12.4).
  */
 type Category =
   | "0-schemas"
@@ -828,7 +878,8 @@ type Category =
   | "5-functions"
   | "7-partition-indexes"
   | "8-views"
-  | "9-late-functions";
+  | "9-late-functions"
+  | "9-subscriptions";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -945,6 +996,38 @@ const assignment = (
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
       : category("5-functions");
+  // A cast without a function is written with its source type when a type statement declares it and
+  // its target is no relation, after the types; otherwise after the functions.
+  const declaredTypes = new Set(
+    statements.flatMap((item) =>
+      item._tag === "CreateBaseType" ||
+      item._tag === "CreateCompositeType" ||
+      item._tag === "CreateEnumType" ||
+      item._tag === "CreateRangeType" ||
+      item._tag === "CreateShellType" ||
+      item._tag === "CreateDomain"
+        ? [key(item.name, item.schema)]
+        : [],
+    ),
+  );
+  const declaredType = (type: TypeName) =>
+    !isUserTypeName(type) || declaredTypes.has(key(type.name, type.schema));
+  const casts = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateCast" && item.function !== undefined
+        ? [
+            [
+              JSON.stringify([item.source, item.target]),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const castCategory = (source: TypeName, target: TypeName): readonly string[] =>
+    isUserTypeName(source) && declaredType(source) && declaredType(target)
+      ? category("2-types")
+      : category("5-functions");
   // An event trigger is written with the function it runs, after it (ADR 0061 Decision 10.3).
   const eventTriggers = new Map(
     statements.flatMap((item) =>
@@ -952,6 +1035,198 @@ const assignment = (
         ? [[item.name, functionCategory(item.function.name, item.function.schema)] as const]
         : [],
     ),
+  );
+  // A language is written with its handler, after it; without a handler it is an extension (Decision 6.1 of ADR 0073).
+  const languages = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateLanguage"
+        ? [
+            [
+              item.name,
+              item.handler === undefined
+                ? category("1-extensions")
+                : functionCategory(item.handler.name, item.handler.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  // A foreign data wrapper is written after its handler and validator, and a server with its
+  // wrapper (Decisions 8.1 and 8.2 of ADR 0073).
+  const wrappers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateForeignDataWrapper"
+        ? [
+            [
+              item.name,
+              [item.handler, item.validator].some(
+                (fn) => fn !== undefined && lateFunctions.has(key(fn.name, fn.schema)),
+              )
+                ? category("9-late-functions")
+                : category("5-functions"),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const servers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateServer"
+        ? [[item.name, wrappers.get(item.wrapper) ?? category("5-functions")] as const]
+        : [],
+    ),
+  );
+  // An access method is written with its handler, after it (Decision 6.3 of ADR 0073).
+  const accessMethods = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateAccessMethod"
+        ? [[item.name, functionCategory(item.handler.name, item.handler.schema)] as const]
+        : [],
+    ),
+  );
+  // A conversion is written with its function, after it (Decision 5.4 of ADR 0073). An `ALTER` or `DROP`
+  // finds it by the name it is written with, so a conversion that moved or was renamed falls back.
+  const conversions = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateConversion"
+        ? [
+            [
+              key(item.name, item.schema),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  // A text search parser or template is written after the functions it names, a dictionary after its
+  // template (Decisions 7.1 and 7.3 of ADR 0073). An `ALTER` or `DROP` finds the object by the name it
+  // is written with, so one that moved or was renamed falls back.
+  const textSearchWith = (fns: readonly ({ name: string; schema?: string } | undefined)[]) =>
+    fns.some((fn) => fn !== undefined && lateFunctions.has(key(fn.name, fn.schema)))
+      ? category("9-late-functions")
+      : category("5-functions");
+  const textSearch = new Map<string, readonly string[]>();
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchParser") {
+      textSearch.set(
+        `parser ${key(item.name, item.schema)}`,
+        textSearchWith([item.start, item.gettoken, item.end, item.lextypes, item.headline]),
+      );
+    } else if (item._tag === "CreateTextSearchTemplate") {
+      textSearch.set(
+        `template ${key(item.name, item.schema)}`,
+        textSearchWith([item.init, item.lexize]),
+      );
+    }
+  }
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchDictionary") {
+      textSearch.set(
+        `dictionary ${key(item.name, item.schema)}`,
+        (item.template === undefined
+          ? undefined
+          : textSearch.get(`template ${key(item.template.name, item.template.schema)}`)) ??
+          category("5-functions"),
+      );
+    }
+  }
+  // A configuration is written after its parser, and a mapping after the configuration and the
+  // dictionaries it names: late when any of them is.
+  const isLate = (found: readonly string[] | undefined) => found?.[0] === "9-late-functions";
+  for (const item of statements) {
+    if (item._tag === "CreateTextSearchConfiguration") {
+      textSearch.set(
+        `configuration ${key(item.name, item.schema)}`,
+        isLate(
+          item.parser === undefined
+            ? undefined
+            : textSearch.get(`parser ${key(item.parser.name, item.parser.schema)}`),
+        )
+          ? category("9-late-functions")
+          : category("5-functions"),
+      );
+    }
+  }
+  const mappingCategory = (
+    item: Extract<Statement, { readonly _tag: "AlterTextSearchMapping" }>,
+  ) => {
+    const used =
+      item.action === "replace"
+        ? [item.old, item.new]
+        : item.action === "drop"
+          ? []
+          : item.dictionaries;
+    return [
+      textSearch.get(`configuration ${key(item.name, item.schema)}`),
+      ...used.map((dictionary) =>
+        textSearch.get(`dictionary ${key(dictionary.name, dictionary.schema)}`),
+      ),
+    ].some(isLate)
+      ? category("9-late-functions")
+      : category("5-functions");
+  };
+  // An operator is written with the function it runs, after it (Decision 3 of ADR 0073); an `ALTER` or
+  // `DROP` finds it by the signature it is written with.
+  const operatorId = (
+    name: string,
+    schemaName: string | undefined,
+    left: { readonly type: unknown } | undefined,
+    right: { readonly type: unknown } | undefined,
+  ) => JSON.stringify([key(name, schemaName), left?.type ?? null, right?.type ?? null]);
+  const operators = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateOperator" && item.function !== undefined
+        ? [
+            [
+              operatorId(item.name, item.schema, item.left, item.right),
+              functionCategory(item.function.name, item.function.schema),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  // A class or family goes with the operators; one whose members name a late function is late
+  // too (ADR 0073 Decision 4). An `ALTER` or `DROP` finds a class by the name it is written with.
+  const membersCategory = (items: readonly ClassItem[]): readonly string[] =>
+    items.some(
+      (member) =>
+        member.kind === "function" &&
+        lateFunctions.has(key(member.function.name, member.function.schema)),
+    )
+      ? category("9-late-functions")
+      : category("5-functions");
+  const operatorClassId = (name: string, schemaName: string | undefined, method: string) =>
+    JSON.stringify([key(name, schemaName), method]);
+  const operatorClasses = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateOperatorClass"
+        ? [
+            [
+              operatorClassId(item.name, item.schema, item.method),
+              membersCategory(item.items),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  // A transform is written with the function it runs; the position keeps the last one a clause names.
+  const transforms = new Map(
+    statements.flatMap((item, at) => {
+      if (item._tag !== "CreateTransform") {
+        return [];
+      }
+      const run = item.fromSql ?? item.toSql;
+      return [
+        [
+          transformId(typeValue(item.type as never, []), item.language),
+          {
+            at,
+            category:
+              run === undefined ? category("5-functions") : functionCategory(run.name, run.schema),
+          },
+        ] as const,
+      ];
+    }),
   );
   // Statistics are written with their table (a comment names the statistics only).
   const statisticsTables = new Map(
@@ -969,6 +1244,7 @@ const assignment = (
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
+      case "ImportForeignSchema":
       case "AlterIndexMoveAll":
       case "AlterMaterializedViewMoveAll":
       // Written by no model yet: `fromDatabaseSchema` states the end state (PGO-06-7 adds its own).
@@ -1036,23 +1312,189 @@ const assignment = (
       case "DropDomain":
         return category("2-types");
       case "DeclareExternalExtension":
+      case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalPublication":
+      case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return category("3-externals");
       case "CreateSequence":
         return category("4-sequences");
       case "CreateAggregate":
-      case "CreateFunction":
         return functionCategory(statement.name, statement.schema);
+      case "CreateFunction": {
+        // A function replaced with its clause goes into the part of the last transform it names, right
+        // after that `CREATE TRANSFORM` (ADR 0073 Decision 6.9).
+        const clause = statement.options.find((option) => option._tag === "Transform");
+        const language = statement.options.find((option) => option._tag === "Language");
+        if (statement.orReplace && clause !== undefined && language !== undefined) {
+          const last = clause.types
+            .map((type) => transforms.get(transformId(typeValue(type as never, []), language.name)))
+            .filter((item) => item !== undefined)
+            .toSorted((left, right) => right.at - left.at)[0];
+          if (last !== undefined) {
+            return last.category;
+          }
+        }
+        return functionCategory(statement.name, statement.schema);
+      }
       case "AlterEventTriggerOwner":
       case "AlterEventTriggerRename":
       case "AlterEventTriggerState":
       case "CreateEventTrigger":
       case "DropEventTrigger":
         return eventTriggers.get(statement.name) ?? category("5-functions");
+      // A publication follows its tables, which the late functions follow too.
+      case "AlterPublicationObjects":
+      case "AlterPublicationOwner":
+      case "AlterPublicationParameters":
+      case "AlterPublicationRename":
+      case "CreatePublication":
+      case "DropPublication":
+        return category("9-late-functions");
+      // Subscriptions come last, after the publications they name on another server.
+      case "AlterSubscriptionConnection":
+      case "AlterSubscriptionOwner":
+      case "AlterSubscriptionParameters":
+      case "AlterSubscriptionPublications":
+      case "AlterSubscriptionRefresh":
+      case "AlterSubscriptionRename":
+      case "AlterSubscriptionSkip":
+      case "AlterSubscriptionState":
+      case "CreateSubscription":
+      case "DropSubscription":
+        return category("9-subscriptions");
+      case "CreateAccessMethod":
+      case "DropAccessMethod":
+        return accessMethods.get(statement.name) ?? category("5-functions");
+      case "AlterConversionOwner":
+      case "AlterConversionRename":
+      case "AlterConversionSetSchema":
+      case "CreateConversion":
+      case "DropConversion":
+        return conversions.get(key(statement.name, statement.schema)) ?? category("5-functions");
+      case "CreateTextSearchConfiguration":
+      case "CreateTextSearchDictionary":
+      case "CreateTextSearchParser":
+      case "CreateTextSearchTemplate":
+        return (
+          textSearch.get(
+            `${statement._tag.slice("CreateTextSearch".length).toLowerCase()} ${key(statement.name, statement.schema)}`,
+          ) ?? category("5-functions")
+        );
+      case "AlterTextSearchMapping":
+        return mappingCategory(statement);
+      case "AlterTextSearchDictionary":
+        return (
+          textSearch.get(`dictionary ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "AlterTextSearchOwner":
+        return (
+          textSearch.get(`${statement.kind} ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "AlterTextSearchRename":
+      case "AlterTextSearchSetSchema":
+        return (
+          textSearch.get(`${statement.kind} ${key(statement.name, statement.schema)}`) ??
+          category("5-functions")
+        );
+      case "DropTextSearch": {
+        const [first] = statement.names;
+        return (
+          (first === undefined
+            ? undefined
+            : textSearch.get(`${statement.kind} ${key(first.name, first.schema)}`)) ??
+          category("5-functions")
+        );
+      }
+      // A transform is written with the function it runs, after it (Decision 6.4 of ADR 0073).
+      case "CreateTransform":
+        return (
+          transforms.get(transformId(typeValue(statement.type as never, []), statement.language))
+            ?.category ?? category("5-functions")
+        );
+      case "DropTransform":
+        return category("5-functions");
+      // An operator follows the functions and types it names (Decision 3 of ADR 0073).
+      case "AlterOperatorOwner":
+      case "AlterOperatorSet":
+      case "AlterOperatorSetSchema":
+      case "CreateOperator":
+        return (
+          operators.get(
+            operatorId(statement.name, statement.schema, statement.left, statement.right),
+          ) ?? category("5-functions")
+        );
+      case "DropOperator": {
+        const [first] = statement.operators;
+        return (
+          (first === undefined
+            ? undefined
+            : operators.get(operatorId(first.name, first.schema, first.left, first.right))) ??
+          category("5-functions")
+        );
+      }
+      case "CreateOperatorFamily":
+      case "AlterOperatorFamilyDrop":
+      case "AlterOperatorFamilyOwner":
+      case "AlterOperatorFamilyRename":
+      case "AlterOperatorFamilySetSchema":
+      case "DropOperatorFamily":
+        return category("5-functions");
+      case "AlterOperatorFamilyAdd":
+        return membersCategory(statement.items);
+      case "CreateOperatorClass":
+      case "AlterOperatorClassOwner":
+      case "AlterOperatorClassRename":
+      case "AlterOperatorClassSetSchema":
+      case "DropOperatorClass":
+        return (
+          operatorClasses.get(
+            operatorClassId(statement.name, statement.schema, statement.method),
+          ) ?? category("5-functions")
+        );
+      // A cast goes with its function, or with its source type when it has none (ADR 0073 Decision
+      // 2.5): after the types, with a target that a table or an extension gives it written later.
+      case "CreateCast":
+        return statement.function === undefined
+          ? castCategory(statement.source, statement.target)
+          : functionCategory(statement.function.name, statement.function.schema);
+      case "DropCast":
+        return (
+          casts.get(JSON.stringify([statement.source, statement.target])) ??
+          castCategory(statement.source, statement.target)
+        );
+      case "AlterLanguageOwner":
+      case "AlterLanguageRename":
+      case "CreateLanguage":
+      case "DropLanguage":
+        return languages.get(statement.name) ?? category("5-functions");
+      case "AlterForeignDataWrapper":
+      case "AlterForeignDataWrapperOwner":
+      case "AlterForeignDataWrapperRename":
+      case "CreateForeignDataWrapper":
+        return wrappers.get(statement.name) ?? category("5-functions");
+      case "DropForeignDataWrapper":
+        return wrappers.get(statement.names[0]!) ?? category("5-functions");
+      case "AlterServer":
+      case "AlterServerOwner":
+      case "AlterServerRename":
+      case "CreateServer":
+        return servers.get(statement.name) ?? category("5-functions");
+      case "DropServer":
+        return servers.get(statement.names[0]!) ?? category("5-functions");
+      case "AlterUserMapping":
+      case "CreateUserMapping":
+      case "DropUserMapping":
+        return servers.get(statement.server) ?? category("5-functions");
+      case "CreateForeignTable":
       case "CreateTable":
         return table(statement.name, statement.schema);
+      case "DropForeignTable":
+        return table(statement.tables[0]!.name, statement.tables[0]!.schema);
       case "CreateIndex":
         return (
           (statement.name === undefined
@@ -1125,7 +1567,8 @@ const assignment = (
         return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
       case "DropStatistics":
         return category("0-schemas");
-      case "CommentOn": {
+      case "CommentOn":
+      case "SecurityLabel": {
         const target = statement.target;
         switch (target.kind) {
           case "SCHEMA":
@@ -1149,6 +1592,11 @@ const assignment = (
             return category("2-types");
           case "EVENT TRIGGER":
             return eventTriggers.get(target.name) ?? category("5-functions");
+          // A publication follows its tables, as its statements do.
+          case "PUBLICATION":
+            return category("9-late-functions");
+          case "SUBSCRIPTION":
+            return category("9-subscriptions");
           case "STATISTICS":
             return statisticsTables.get(key(target.name, target.schema)) ?? category("0-schemas");
           case "TABLE":

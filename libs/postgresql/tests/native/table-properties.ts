@@ -238,17 +238,16 @@ export const tablePropertiesTests = (native: Native, server: NativeServer): void
   );
 
   native(
-    "table properties: names of access methods and tablespaces are recorded, not checked",
+    "table properties: tablespace names are recorded, not checked; access methods are checked (ADR 0073 Decision 6.3)",
     () =>
       server.withDatabase(async (client) => {
-        for (const sql of [
-          "CREATE TABLE t (a integer) USING nope",
-          "CREATE TABLE t (a integer) TABLESPACE nope",
-        ]) {
-          await assert.rejects(client.query(sql), { code: "42704" });
-          const model = await Effect.runPromise(replay(sql));
-          assert.equal(Object.keys(model.tables[0]!.options ?? {}).length, 1);
-        }
+        const sql = "CREATE TABLE t (a integer) TABLESPACE nope";
+        await assert.rejects(client.query(sql), { code: "42704" });
+        const model = await Effect.runPromise(replay(sql));
+        assert.equal(Object.keys(model.tables[0]!.options ?? {}).length, 1);
+        const unknown = "CREATE TABLE t (a integer) USING nope";
+        await assert.rejects(client.query(unknown), { code: "42704" });
+        await assert.rejects(Effect.runPromise(replay(unknown)));
       }),
   );
 

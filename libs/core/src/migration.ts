@@ -11,25 +11,54 @@ import type {
 import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
+  DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
+  DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
+  DatabaseOperatorClass,
+  DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
+  DatabasePublicationMember,
   DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
+  DatabaseSubscription,
   DatabaseTable,
+  DatabaseTextSearchObject,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
   TableIdentity,
 } from "./model.ts";
+
+/** The members that publication member procedures name, for the refusals of a dialect. */
+export const procedureMembers = (
+  procedures: readonly MigrationProcedure[],
+): readonly DatabasePublicationMember[] =>
+  procedures.flatMap((procedure) => {
+    switch (procedure._tag) {
+      case "CreatePublicationMember":
+      case "DropPublicationMember":
+        return [procedure.member];
+      case "AlterPublicationMember":
+        return [procedure.before, procedure.after];
+      default:
+        return [];
+    }
+  });
 
 interface TableProcedure {
   readonly after: DatabaseTable;
@@ -80,6 +109,123 @@ export type MigrationProcedure =
       readonly _tag: "AlterEventTrigger";
       readonly after: DatabaseEventTrigger;
       readonly before: DatabaseEventTrigger;
+    }
+  | { readonly _tag: "CreateLanguage" | "DropLanguage"; readonly language: DatabaseLanguage }
+  | {
+      readonly _tag: "AlterLanguage";
+      readonly after: DatabaseLanguage;
+      readonly before: DatabaseLanguage;
+    }
+  | { readonly _tag: "CreateTransform" | "DropTransform"; readonly transform: DatabaseTransform }
+  | {
+      readonly _tag: "AlterTransform";
+      readonly after: DatabaseTransform;
+      readonly before: DatabaseTransform;
+    }
+  | {
+      readonly _tag: "CreateAccessMethod" | "DropAccessMethod";
+      readonly accessMethod: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "AlterAccessMethod";
+      readonly after: DatabaseAccessMethod;
+      readonly before: DatabaseAccessMethod;
+    }
+  | {
+      readonly _tag: "CreateConversion" | "DropConversion";
+      readonly conversion: DatabaseConversion;
+    }
+  | {
+      readonly _tag: "AlterConversion";
+      readonly after: DatabaseConversion;
+      readonly before: DatabaseConversion;
+    }
+  | { readonly _tag: "CreateOperator" | "DropOperator"; readonly operator: DatabaseOperator }
+  | {
+      readonly _tag: "AlterOperator";
+      readonly after: DatabaseOperator;
+      readonly before: DatabaseOperator;
+    }
+  | { readonly _tag: "CreateCast" | "DropCast"; readonly cast: DatabaseCast }
+  | {
+      readonly _tag: "AlterCast";
+      readonly after: DatabaseCast;
+      readonly before: DatabaseCast;
+    }
+  /** A family is created or dropped with the classes listed inside it. */
+  | {
+      readonly _tag: "CreateOperatorFamily" | "DropOperatorFamily";
+      readonly family: DatabaseOperatorFamily;
+    }
+  | {
+      readonly _tag: "AlterOperatorFamily";
+      readonly after: DatabaseOperatorFamily;
+      readonly before: DatabaseOperatorFamily;
+    }
+  /** `family` is the class's family, by identity and access method. */
+  | {
+      readonly _tag: "CreateOperatorClass" | "DropOperatorClass";
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+      readonly operatorClass: DatabaseOperatorClass;
+    }
+  | {
+      readonly _tag: "AlterOperatorClass";
+      readonly after: DatabaseOperatorClass;
+      readonly before: DatabaseOperatorClass;
+      readonly family: { readonly identity: TableIdentity; readonly method: string };
+    }
+  | {
+      readonly _tag: "CreateTextSearchObject" | "DropTextSearchObject";
+      readonly textSearch: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "AlterTextSearchObject";
+      readonly after: DatabaseTextSearchObject;
+      readonly before: DatabaseTextSearchObject;
+    }
+  | {
+      readonly _tag: "CreateForeignData" | "DropForeignData";
+      readonly foreignData: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "AlterForeignData";
+      readonly after: DatabaseForeignData;
+      readonly before: DatabaseForeignData;
+    }
+  | {
+      readonly _tag: "CreatePublication" | "DropPublication";
+      readonly publication: DatabasePublication;
+    }
+  | {
+      readonly _tag: "AlterPublication";
+      readonly after: DatabasePublication;
+      readonly before: DatabasePublication;
+    }
+  | {
+      readonly _tag: "CreatePublicationMember" | "DropPublicationMember";
+      readonly member: DatabasePublicationMember;
+    }
+  | {
+      readonly _tag: "AlterPublicationMember";
+      readonly after: DatabasePublicationMember;
+      readonly before: DatabasePublicationMember;
+    }
+  | {
+      /** Sets, changes or (without `after`) removes the label of an object for one provider. */
+      readonly _tag: "SetSecurityLabel";
+      readonly after?: string;
+      readonly before?: string;
+      readonly provider?: string;
+      readonly target: CommentTarget;
+    }
+  | {
+      readonly _tag: "CreateSubscription" | "DropSubscription";
+      readonly subscription: DatabaseSubscription;
+    }
+  | {
+      readonly _tag: "AlterSubscription";
+      readonly after: DatabaseSubscription;
+      readonly before: DatabaseSubscription;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -231,6 +377,142 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "EventTriggerChanged":
         return { _tag: "AlterEventTrigger", after: change.after, before: change.before };
+      case "LanguageAdded":
+      case "LanguageRemoved":
+        return {
+          _tag: change._tag === "LanguageAdded" ? "CreateLanguage" : "DropLanguage",
+          language: change.language,
+        };
+      case "LanguageChanged":
+        return { _tag: "AlterLanguage", after: change.after, before: change.before };
+      case "TransformAdded":
+      case "TransformRemoved":
+        return {
+          _tag: change._tag === "TransformAdded" ? "CreateTransform" : "DropTransform",
+          transform: change.transform,
+        };
+      case "TransformChanged":
+        return { _tag: "AlterTransform", after: change.after, before: change.before };
+      case "AccessMethodAdded":
+      case "AccessMethodRemoved":
+        return {
+          _tag: change._tag === "AccessMethodAdded" ? "CreateAccessMethod" : "DropAccessMethod",
+          accessMethod: change.accessMethod,
+        };
+      case "AccessMethodChanged":
+        return { _tag: "AlterAccessMethod", after: change.after, before: change.before };
+      case "ConversionAdded":
+      case "ConversionRemoved":
+        return {
+          _tag: change._tag === "ConversionAdded" ? "CreateConversion" : "DropConversion",
+          conversion: change.conversion,
+        };
+      case "ConversionChanged":
+        return { _tag: "AlterConversion", after: change.after, before: change.before };
+      case "OperatorAdded":
+      case "OperatorRemoved":
+        return {
+          _tag: change._tag === "OperatorAdded" ? "CreateOperator" : "DropOperator",
+          operator: change.operator,
+        };
+      case "OperatorChanged":
+        return { _tag: "AlterOperator", after: change.after, before: change.before };
+      case "CastAdded":
+      case "CastRemoved":
+        return {
+          _tag: change._tag === "CastAdded" ? "CreateCast" : "DropCast",
+          cast: change.cast,
+        };
+      case "CastChanged":
+        return { _tag: "AlterCast", after: change.after, before: change.before };
+      case "PublicationAdded":
+      case "PublicationRemoved":
+        return {
+          _tag: change._tag === "PublicationAdded" ? "CreatePublication" : "DropPublication",
+          publication: change.publication,
+        };
+      case "PublicationChanged":
+        return { _tag: "AlterPublication", after: change.after, before: change.before };
+      case "PublicationMemberAdded":
+      case "PublicationMemberRemoved":
+        return {
+          _tag:
+            change._tag === "PublicationMemberAdded"
+              ? "CreatePublicationMember"
+              : "DropPublicationMember",
+          member: change.member,
+        };
+      case "PublicationMemberChanged":
+        return { _tag: "AlterPublicationMember", after: change.after, before: change.before };
+      case "SubscriptionAdded":
+      case "SubscriptionRemoved":
+        return {
+          _tag: change._tag === "SubscriptionAdded" ? "CreateSubscription" : "DropSubscription",
+          subscription: change.subscription,
+        };
+      case "SubscriptionChanged":
+        return { _tag: "AlterSubscription", after: change.after, before: change.before };
+      case "SecurityLabelAdded":
+      case "SecurityLabelRemoved": {
+        const { label, provider, target } = change.securityLabel;
+        const added = change._tag === "SecurityLabelAdded";
+        return {
+          _tag: "SetSecurityLabel",
+          target,
+          ...(provider === undefined ? {} : { provider }),
+          ...(added ? { after: label } : { before: label }),
+        };
+      }
+      case "SecurityLabelChanged":
+        return {
+          _tag: "SetSecurityLabel",
+          after: change.after.label,
+          before: change.before.label,
+          target: change.after.target,
+          ...(change.after.provider === undefined ? {} : { provider: change.after.provider }),
+        };
+      case "OperatorFamilyAdded":
+      case "OperatorFamilyRemoved":
+        return {
+          _tag:
+            change._tag === "OperatorFamilyAdded" ? "CreateOperatorFamily" : "DropOperatorFamily",
+          family: change.family,
+        };
+      case "OperatorFamilyChanged":
+        return { _tag: "AlterOperatorFamily", after: change.after, before: change.before };
+      case "OperatorClassAdded":
+      case "OperatorClassRemoved":
+        return {
+          _tag: change._tag === "OperatorClassAdded" ? "CreateOperatorClass" : "DropOperatorClass",
+          family: change.family,
+          operatorClass: change.operatorClass,
+        };
+      case "OperatorClassChanged":
+        return {
+          _tag: "AlterOperatorClass",
+          after: change.after,
+          before: change.before,
+          family: change.family,
+        };
+      case "TextSearchObjectAdded":
+      case "TextSearchObjectRemoved":
+        return {
+          _tag:
+            change._tag === "TextSearchObjectAdded"
+              ? "CreateTextSearchObject"
+              : "DropTextSearchObject",
+          textSearch: change.textSearch,
+        };
+      case "TextSearchObjectChanged":
+        return { _tag: "AlterTextSearchObject", after: change.after, before: change.before };
+      case "ForeignDataAdded":
+      case "ForeignDataRemoved":
+        return {
+          _tag: change._tag === "ForeignDataAdded" ? "CreateForeignData" : "DropForeignData",
+          foreignData: change.foreignData,
+        };
+      case "ForeignDataChanged":
+        return { _tag: "AlterForeignData", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -448,12 +730,27 @@ export const planDownMigration = (
   const procedures: MigrationProcedure[] = [];
   const dropGuards: DropGuard[] = [];
   const downTarget = targetBeforeRenames(up);
+  const memberBeforeRenames = (member: DatabasePublicationMember): DatabasePublicationMember => {
+    const target = downTarget({ identity: member.table, kind: "table" });
+    return "identity" in target ? { ...member, table: target.identity } : member;
+  };
   for (const step of up.procedures) {
     switch (step._tag) {
       case "SetComment": {
         const { after, before, target } = step;
         procedures.push({
           _tag: "SetComment",
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
+          target: downTarget(target),
+        });
+        break;
+      }
+      case "SetSecurityLabel": {
+        const { after, before, provider, target } = step;
+        procedures.push({
+          _tag: "SetSecurityLabel",
+          ...(provider === undefined ? {} : { provider }),
           ...(before === undefined ? {} : { after: before }),
           ...(after === undefined ? {} : { before: after }),
           target: downTarget(target),
@@ -523,6 +820,147 @@ export const planDownMigration = (
         });
         break;
       case "AlterEventTrigger":
+        procedures.push(swap(step));
+        break;
+      case "CreateLanguage":
+      case "DropLanguage":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateLanguage" ? "DropLanguage" : "CreateLanguage",
+        });
+        break;
+      case "AlterLanguage":
+        procedures.push(swap(step));
+        break;
+      case "CreateTransform":
+      case "DropTransform":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateTransform" ? "DropTransform" : "CreateTransform",
+        });
+        break;
+      case "AlterTransform":
+        procedures.push(swap(step));
+        break;
+      case "CreateAccessMethod":
+      case "DropAccessMethod":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateAccessMethod" ? "DropAccessMethod" : "CreateAccessMethod",
+        });
+        break;
+      case "AlterAccessMethod":
+        procedures.push(swap(step));
+        break;
+      case "CreateConversion":
+      case "DropConversion":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateConversion" ? "DropConversion" : "CreateConversion",
+        });
+        break;
+      case "AlterConversion":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperator":
+      case "DropOperator":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateOperator" ? "DropOperator" : "CreateOperator",
+        });
+        break;
+      case "AlterOperator":
+        procedures.push(swap(step));
+        break;
+      case "CreateCast":
+      case "DropCast":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateCast" ? "DropCast" : "CreateCast",
+        });
+        break;
+      case "AlterCast":
+        procedures.push(swap(step));
+        break;
+      case "CreatePublication":
+      case "DropPublication":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreatePublication" ? "DropPublication" : "CreatePublication",
+        });
+        break;
+      case "AlterPublication":
+        procedures.push(swap(step));
+        break;
+      case "CreatePublicationMember":
+      case "DropPublicationMember":
+        procedures.push({
+          _tag:
+            step._tag === "CreatePublicationMember"
+              ? "DropPublicationMember"
+              : "CreatePublicationMember",
+          member: memberBeforeRenames(step.member),
+        });
+        break;
+      case "AlterPublicationMember":
+        procedures.push({
+          _tag: "AlterPublicationMember",
+          after: memberBeforeRenames(step.before),
+          before: memberBeforeRenames(step.after),
+        });
+        break;
+      case "CreateSubscription":
+      case "DropSubscription":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateSubscription" ? "DropSubscription" : "CreateSubscription",
+        });
+        break;
+      case "AlterSubscription":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperatorFamily":
+      case "DropOperatorFamily":
+        procedures.push({
+          ...step,
+          _tag:
+            step._tag === "CreateOperatorFamily" ? "DropOperatorFamily" : "CreateOperatorFamily",
+        });
+        break;
+      case "AlterOperatorFamily":
+        procedures.push(swap(step));
+        break;
+      case "CreateOperatorClass":
+      case "DropOperatorClass":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateOperatorClass" ? "DropOperatorClass" : "CreateOperatorClass",
+        });
+        break;
+      case "AlterOperatorClass":
+        procedures.push(swap(step));
+        break;
+      case "CreateTextSearchObject":
+      case "DropTextSearchObject":
+        procedures.push({
+          ...step,
+          _tag:
+            step._tag === "CreateTextSearchObject"
+              ? "DropTextSearchObject"
+              : "CreateTextSearchObject",
+        });
+        break;
+      case "CreateForeignData":
+      case "DropForeignData":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateForeignData" ? "DropForeignData" : "CreateForeignData",
+        });
+        break;
+      case "AlterForeignData":
+        procedures.push(swap(step));
+        break;
+      case "AlterTextSearchObject":
         procedures.push(swap(step));
         break;
       case "CreateExtension":
@@ -608,6 +1046,11 @@ export const planDownMigration = (
       case "AlterTable":
       case "RenameTable": {
         const changes: TableAlteration[] = [];
+        const holdsNoData = conversions?.typeChange.holdsNoData;
+        // Up made a local table from a foreign one: down turns it foreign again and drops its rows.
+        if (holdsNoData?.(step.before) === true && holdsNoData(step.after) !== true) {
+          dropGuards.push({ table: step.after.identity });
+        }
         for (const change of step.changes) {
           switch (change._tag) {
             case "ColumnRemoved":

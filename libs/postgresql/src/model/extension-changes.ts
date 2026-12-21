@@ -1,7 +1,14 @@
 // `ALTER EXTENSION … UPDATE`, `SET SCHEMA` and `DROP EXTENSION` (ADR 0036 slice S5-5, ADR 0061
 // Decision 13), and what uses an extension: its types, functions, index access methods and operator
 // classes (ADR 0026).
-import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+} from "@uncutsql/core";
 import type {
   DatabaseExtension,
   DatabaseFunction,
@@ -23,6 +30,8 @@ import {
   dropIndexes,
   dropViews,
   indexHolder,
+  removeServer,
+  removeTextSearch,
   removeViews,
   saved,
 } from "./alterations.ts";
@@ -36,19 +45,27 @@ import type { ExtensionStructure } from "./extension-structure.ts";
 import { accessMethodExtension, extensionByName } from "./extensions/catalog.ts";
 import {
   defaultExtension,
-  defaultExtensionSchema,
   extensionSchema,
+  fixedExtensionSchema,
   writtenName,
 } from "./extensions/declarations.ts";
 import type { ExtensionEntry } from "./extensions/entry.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { writtenClassExtension } from "./extensions/indexes.ts";
+import { extensionServers } from "./foreign-data.ts";
 import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
+import { forgetProvided, labelSlot, readLabelSlot } from "./label-slots.ts";
 import { viewExtensions } from "./materialized-views.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
+import { classesOwning, dropLooseMembers } from "./operator-family-members.ts";
+import type { OwnedUse } from "./operator-family-members.ts";
+import type { ModelFunctionMember, ModelOperatorMember } from "./operator-family-writing.ts";
 import { mapChildren } from "./query-nodes.ts";
+import { dictionaryTemplate } from "./text-search.ts";
 import { typeUsers } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -185,8 +202,9 @@ export const setExtensionSchema = (
   if (refusal !== undefined) {
     return refusal;
   }
-  // `plpgsql` is in `pg_catalog`, which exists although no document declares it.
-  if (name === defaultExtension.name && schema === defaultExtensionSchema) {
+  // A fixed schema such as `pg_catalog` exists although no document declares it.
+  const fixed = fixedExtensionSchema(name);
+  if (fixed !== undefined && schema === fixed) {
     return undefined;
   }
   if (!state.namespaces.has(schema)) {
@@ -202,8 +220,8 @@ export const setExtensionSchema = (
     return undefined;
   }
   const entry = lookup(name);
-  // `plpgsql` is not relocatable: its control file fixes `pg_catalog`.
-  if ((entry !== undefined && !entry.relocatable) || name === defaultExtension.name) {
+  // `plpgsql` and the procedural languages are not relocatable: their control files fix `pg_catalog`.
+  if ((entry !== undefined && !entry.relocatable) || fixed !== undefined) {
     return {
       code: "IncompatibleChange",
       reason: `extension "${name}" does not support SET SCHEMA`,
@@ -258,12 +276,33 @@ const moveProvision = (state: ExtensionStructure, provision: Provision, to: stri
     functions.set(was, at);
     return at;
   });
+  // The key of a provided object is `[catalog, schema, name, …]`; a function's signature is requalified too.
+  const keyOf = (key: string) => {
+    const at: unknown = JSON.parse(key);
+    return Array.isArray(at)
+      ? JSON.stringify([
+          at[0],
+          at[1] === provision.schema ? to : at[1],
+          at[2],
+          ...at.slice(3).map((signature) => move({ signature }).signature),
+        ])
+      : key;
+  };
   const moved = [...state.comments].map(([slot, text]) => {
-    const parts: unknown[] = JSON.parse(slot);
+    // A security label is read as the slot of its object, then written back with its provider.
+    const label = readLabelSlot(slot);
+    const parts: unknown[] = label?.slot.slice() ?? JSON.parse(slot);
     const owner =
       Array.isArray(parts) && parts[0] === "function" ? functions.get(String(parts[1])) : undefined;
+    const provided =
+      parts[0] === "provided" && parts[1] === provision.entry.name && typeof parts[3] === "string";
+    const next = provided
+      ? [...parts.slice(0, 3), keyOf(parts[3] as string)]
+      : owner === undefined
+        ? parts
+        : [parts[0], owner, ...parts.slice(2)];
     return [
-      owner === undefined ? slot : JSON.stringify([parts[0], owner, ...parts.slice(2)]),
+      label === undefined ? JSON.stringify(next) : labelSlot(label.provider, JSON.stringify(next)),
       text,
     ] as const;
   });
@@ -276,6 +315,7 @@ const indexUses = (
   { entry }: Provision,
   columns: DatabaseTable["columns"],
   index: DatabaseIndex,
+  declared: ClassScope,
 ): boolean => {
   const method = String(index.options?.[methodOption] ?? "btree");
   if (accessMethodExtension(method)?.name === entry.name) {
@@ -300,22 +340,81 @@ const indexUses = (
     return (
       type !== undefined &&
       !isEnumDataType(type) &&
-      extensionColumnDefault(method, type)?.extension.name === entry.name
+      extensionColumnDefault(method, type, declared)?.extension.name === entry.name
     );
   });
 };
 
 /**
- * The functions and procedures written in a language that `extension` provides. `plpgsql` is the
- * only one the model knows (ADR 0061 Decision 13.4); PostgreSQL's dependency is on the language.
+ * The functions and procedures written in a language that `extension` provides: `plpgsql` for its
+ * extension (ADR 0061 Decision 13.4), the languages of the catalog entry for the others (ADR 0073
+ * Decision 6.2). PostgreSQL's dependency is on the language.
  */
 const languageUsers = (
   state: ExtensionStructure,
   extension: DatabaseExtension,
-): readonly DatabaseFunction[] =>
-  extension.name === defaultExtension.name
-    ? [...state.functions.values()].filter((fn) => fn.definition["language"] === "plpgsql")
-    : [];
+): readonly DatabaseFunction[] => {
+  const names =
+    extension.name === defaultExtension.name
+      ? [defaultExtension.name]
+      : (extensionByName(extension.name)?.languages ?? []).map((language) => language.name);
+  return [...state.functions.values()].filter((fn) =>
+    names.includes(fn.definition["language"] as string),
+  );
+};
+
+/**
+ * The dictionaries (by `textSearchKey`, with their template) whose template `extension` provides:
+ * PostgreSQL's dependency of a dictionary is on its template.
+ */
+const dictionaryUsers = (
+  state: ExtensionStructure,
+  extension: DatabaseExtension,
+): readonly { readonly key: string; readonly label: string; readonly template: string }[] => {
+  const schema = extensionSchema(extension);
+  const provided = extensionByName(extension.name)?.textSearch ?? [];
+  return [...(state.textSearch ?? [])].flatMap(([key, item]) => {
+    const template = item.kind === "dictionary" ? dictionaryTemplate(item) : undefined;
+    return template !== undefined &&
+      template.schema === schema &&
+      provided.some((entry) => entry.kind === "template" && entry.name === template.name)
+      ? [
+          {
+            key,
+            label: `text search dictionary ${item.identity.schema}.${item.identity.name}`,
+            template: template.name,
+          },
+        ]
+      : [];
+  });
+};
+
+/**
+ * What the members of operator families and classes name of the extension: its functions, its
+ * operators, its families as sort families and its types.
+ */
+const memberTests = (state: ExtensionStructure, provision: Provision) => {
+  const { entry, schema } = provision;
+  const typed = (member: { readonly left?: unknown; readonly right?: unknown }) =>
+    isTypeOf(provision, member.left) || isTypeOf(provision, member.right);
+  return {
+    function: (member: ModelFunctionMember) =>
+      typed(member) ||
+      isCallOf(state, provision, {
+        arguments: member.function.arguments,
+        name: member.function.name,
+        schema: member.function.schema,
+      }),
+    operator: (member: ModelOperatorMember) =>
+      typed(member) ||
+      (member.operator.schema === schema &&
+        entry.operators.some((item) => item.name === member.operator.name)) ||
+      (member.orderFamily?.schema === schema &&
+        entry.operatorFamilies.some(
+          (item) => item.method === "btree" && item.name === member.orderFamily?.name,
+        )),
+  };
+};
 
 /** The first object that uses the extension, as messages write it. */
 const userOf = (
@@ -334,6 +433,14 @@ const userOf = (
   if (language !== undefined) {
     return functionLabel(language);
   }
+  const dictionary = dictionaryUsers(state, extension)[0];
+  if (dictionary !== undefined) {
+    return dictionary.label;
+  }
+  const server = extensionServers(state.foreignData?.values() ?? [], extension.name)[0];
+  if (server !== undefined) {
+    return `server ${server.server}`;
+  }
   const entry = extensionByName(extension.name);
   if (entry === undefined) {
     return undefined;
@@ -344,7 +451,9 @@ const userOf = (
     // view reads already holds (a view with such a column depends on that table's column).
     const table = state.relations.get(key);
     const holder = table ?? state.views.get(key)!;
-    const index = indexes.find((item) => indexUses(provision, table?.columns ?? [], item));
+    const index = indexes.find((item) =>
+      indexUses(provision, table?.columns ?? [], item, { families: state.operatorFamilies }),
+    );
     if (index !== undefined) {
       return `index ${holder.identity.schema}.${index.name}`;
     }
@@ -353,6 +462,14 @@ const userOf = (
     if (occurs(state, provision, value)) {
       return user;
     }
+  }
+  const [owning] = classesOwning(
+    state.operatorFamilies?.values(),
+    state.accessMethods ?? new Map(),
+    memberTests(state, provision),
+  );
+  if (owning !== undefined) {
+    return `operator class ${owning.class.identity.schema}.${owning.class.identity.name} for access method ${owning.family.method}`;
   }
   for (const [what, functions] of [
     ["function", [...state.functions.values()]],
@@ -368,11 +485,15 @@ const userOf = (
 
 /** What `DROP EXTENSION … CASCADE` drops besides the extension, found before anything changes. */
 interface Dependents {
+  readonly classes: readonly OwnedUse[];
   readonly columns: readonly { readonly column: string; readonly table: string }[];
+  readonly dictionaries: readonly string[];
   readonly functions: ReadonlyMap<string, string>;
   readonly indexes: readonly TableIdentity[];
   readonly policies: readonly DatabasePolicy[];
   readonly rules: readonly DatabaseRule[];
+  /** The servers on a wrapper of the extension. */
+  readonly servers: readonly string[];
   readonly statistics: readonly DatabaseStatistics[];
   readonly views: readonly string[];
 }
@@ -391,11 +512,16 @@ const dependentsOf = (
 ): Dependents | Refusal => {
   const entry = extensionByName(extension.name);
   const found = {
+    classes: [] as OwnedUse[],
     columns: [] as { column: string; table: string }[],
+    dictionaries: dictionaryUsers(state, extension).map((item) => item.key),
     functions: new Map<string, string>(),
     indexes: [...indexes],
     policies: [] as DatabasePolicy[],
     rules: [] as DatabaseRule[],
+    servers: extensionServers(state.foreignData?.values() ?? [], extension.name).map(
+      (item) => item.server,
+    ),
     statistics: [] as DatabaseStatistics[],
     views: [] as string[],
   };
@@ -411,13 +537,23 @@ const dependentsOf = (
     const table = state.relations.get(key);
     for (const index of list) {
       const identity = relationIdentity(indexHolder(state, key).identity.schema, index.name);
-      if (!named.has(tableKey(identity)) && indexUses(provision, table?.columns ?? [], index)) {
+      if (
+        !named.has(tableKey(identity)) &&
+        indexUses(provision, table?.columns ?? [], index, { families: state.operatorFamilies })
+      ) {
         found.indexes.push(identity);
         named.add(tableKey(identity));
       }
     }
   }
   const dropped = new Set(found.indexes.map((identity) => label(identity)));
+  for (const use of classesOwning(
+    state.operatorFamilies?.values(),
+    state.accessMethods ?? new Map(),
+    memberTests(state, provision),
+  )) {
+    found.classes.push(use);
+  }
   for (const [user, value, owner] of typeUsers(state)) {
     if (user.startsWith("index ") && dropped.has(user.slice("index ".length))) {
       continue;
@@ -433,6 +569,8 @@ const dependentsOf = (
       found.columns.push(owner);
     } else if (owner?.kind === "function") {
       found.functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
+    } else if (owner?.kind === "operatorClass") {
+      found.classes.push(owner);
     } else if (owner?.kind === "view") {
       found.views.push(owner.key);
     } else if (owner?.kind === "policy") {
@@ -494,11 +632,14 @@ const dropOne = (
   };
   const user = userOf(without, extension, dropping);
   let dependents: Dependents = {
+    classes: [],
     columns: [],
+    dictionaries: [],
     functions: new Map(),
     indexes: plain,
     policies: [],
     rules: [],
+    servers: [],
     statistics: [],
     views: [],
   };
@@ -514,12 +655,23 @@ const dropOne = (
           // PostgreSQL's dependency of a routine is on its language, not on the extension.
           reason: languageUsers(without, extension).some((fn) => user === functionLabel(fn))
             ? `${user} depends on language ${writtenName(name)}`
-            : `${user} depends on extension ${writtenName(name)}`,
+            : dictionaryUsers(without, extension).some((item) => user === item.label)
+              ? `${user} depends on text search template ${dictionaryUsers(without, extension).find((item) => user === item.label)!.template}`
+              : extensionServers(state.foreignData?.values() ?? [], name).some(
+                    (item) => user === `server ${item.server}`,
+                  )
+                ? `${user} depends on foreign-data wrapper ${extensionServers(state.foreignData?.values() ?? [], name).find((item) => user === `server ${item.server}`)!.wrapper}`
+                : `${user} depends on extension ${writtenName(name)}`,
         }
       );
     }
     dependents = found;
   }
+  for (const { class: item, family } of dependents.classes) {
+    removeClassWithUses(state, operatorFamilyKey(family), item.identity);
+  }
+  dependents.dictionaries.forEach((key) => removeTextSearch(state, key));
+  dependents.servers.forEach((server) => removeServer(state, server));
   dependents.rules.forEach((rule) => state.rules?.delete(ruleKey(rule)));
   dependents.policies.forEach((policy) => state.policies?.delete(policyKey(policy)));
   dependents.statistics.forEach((item) => state.statistics?.delete(statisticsKey(item)));
@@ -563,12 +715,22 @@ const dropOne = (
       return viewDrop;
     }
   }
+  // A member of a family alone goes with what it names of the extension (`AUTO`, checked natively).
+  const entry = extensionByName(name);
+  if (entry !== undefined) {
+    dropLooseMembers(
+      state.operatorFamilies,
+      state.accessMethods ?? new Map(),
+      memberTests(state, { entry, schema: extensionSchema(extension) }),
+    );
+  }
   for (let at = state.extensions.length - 1; at >= 0; at -= 1) {
     if (state.extensions[at]!.name === name) {
       state.extensions.splice(at, 1);
     }
   }
   state.comments.delete(JSON.stringify(["extension", name]));
+  forgetProvided(state.comments, name);
   return undefined;
 };
 

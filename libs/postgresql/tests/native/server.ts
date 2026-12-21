@@ -340,6 +340,22 @@ export interface NativeServer {
 
 let databases = 0;
 
+/** Drops the subscriptions of the database `client` is connected to, without touching a publisher. */
+const dropSubscriptions = async (client: pg.Client): Promise<void> => {
+  // A test may leave its transaction open.
+  await client.query("ROLLBACK");
+  const { rows } = await client.query(
+    `SELECT s.subname::text AS name FROM pg_subscription s
+     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())`,
+  );
+  for (const { name } of rows as readonly { readonly name: string }[]) {
+    const subscription = client.escapeIdentifier(name);
+    await client.query(`ALTER SUBSCRIPTION ${subscription} DISABLE`);
+    await client.query(`ALTER SUBSCRIPTION ${subscription} SET (slot_name = NONE)`);
+    await client.query(`DROP SUBSCRIPTION ${subscription}`);
+  }
+};
+
 const connect = async (config: pg.ClientConfig): Promise<pg.Client> => {
   const client = new pg.Client(config);
   await client.connect();
@@ -388,6 +404,8 @@ export const nativeServer = (env: Readonly<Record<string, string | undefined>> =
       try {
         return await body(client);
       } finally {
+        // A subscription is a shared object that blocks `DROP DATABASE`: detach and drop it.
+        await dropSubscriptions(client);
         await client.end();
       }
     } finally {

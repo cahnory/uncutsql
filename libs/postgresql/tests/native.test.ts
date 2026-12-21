@@ -43,6 +43,7 @@ import {
   builtinTriggerFunctions,
   internalTriggerFunctions,
 } from "../src/model/builtin-functions.ts";
+import { languageExtensions } from "../src/model/extensions/languages.ts";
 import { methodCapabilities } from "../src/model/indexes.ts";
 import {
   ambiguousDefaults,
@@ -55,6 +56,7 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { accessMethodTests } from "./native/access-methods.ts";
 import { aggregateChangeTests } from "./native/aggregate-changes.ts";
 import { aggregateWindowCallTests } from "./native/aggregate-window-calls.ts";
 import { aggregateTests } from "./native/aggregates.ts";
@@ -68,6 +70,7 @@ import { arbiterTests } from "./native/arbiters.ts";
 import { baseTypeAlterationsTests } from "./native/base-type-alterations.ts";
 import { baseTypesTests } from "./native/base-types.ts";
 import { builtinCatalogTests } from "./native/builtin-catalog.ts";
+import { castTests } from "./native/casts.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
@@ -75,6 +78,7 @@ import { columnTypesTests } from "./native/column-types.ts";
 import { commentKindTests } from "./native/comment-kinds.ts";
 import { constraintIndexParametersTests } from "./native/constraint-index-parameters.ts";
 import { constraintValidityTests } from "./native/constraint-validity.ts";
+import { conversionTests } from "./native/conversions.ts";
 import { createSchemaTests } from "./native/create-schema.ts";
 import { createTableLikeTests } from "./native/create-table-like.ts";
 import { domainTests } from "./native/domains.ts";
@@ -89,6 +93,8 @@ import { extensionTests } from "./native/extensions.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
+import { foreignDataTests } from "./native/foreign-data.ts";
+import { foreignTableTests } from "./native/foreign-tables.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
 import { functionBodiesTests } from "./native/function-bodies.ts";
 import { functionLanguageTests } from "./native/function-languages.ts";
@@ -104,6 +110,8 @@ import { materializedViewIndexTests } from "./native/materialized-view-indexes.t
 import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { operatorClassDependencyTests, operatorClassTests } from "./native/operator-classes.ts";
+import { operatorTests } from "./native/operators.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
 import { partitionWritesTests } from "./native/partition-writes.ts";
 import { partitionedIndexTests } from "./native/partitioned-indexes.ts";
@@ -111,6 +119,7 @@ import { partitionedTableTests } from "./native/partitioned-tables.ts";
 import { partitionTests } from "./native/partitions.ts";
 import { policyTests } from "./native/policies.ts";
 import { procedureTests } from "./native/procedures.ts";
+import { publicationTests } from "./native/publications.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { rangeTypesTests } from "./native/range-types.ts";
@@ -136,9 +145,12 @@ import { setSchemaTests } from "./native/set-schema.ts";
 import { specialSyntaxTests } from "./native/special-syntax.ts";
 import { sqlJsonTests } from "./native/sql-json.ts";
 import { statisticsTests } from "./native/statistics.ts";
+import { subscriptionTests } from "./native/subscriptions.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
+import { textSearchTests } from "./native/text-search.ts";
+import { transformTests } from "./native/transforms.ts";
 import { triggerStateTests } from "./native/trigger-state.ts";
 import { triggerTests } from "./native/triggers.ts";
 import { truncateTests } from "./native/truncate.ts";
@@ -1255,11 +1267,44 @@ const sortedEntry = (entry: ExtensionEntry): ExtensionEntry => {
   return {
     ...entry,
     accessMethods: sorted(entry.accessMethods),
+    casts: sorted(entry.casts),
+    foreignDataWrappers: sorted(entry.foreignDataWrappers),
     functions: sorted(entry.functions),
+    languages: sorted(entry.languages),
     operatorClasses: sorted(entry.operatorClasses),
+    operatorFamilies: sorted(entry.operatorFamilies),
+    operators: sorted(entry.operators),
     requires: sorted(entry.requires),
+    textSearch: sorted(entry.textSearch),
     types: sorted(entry.types),
   };
+};
+
+/**
+ * The control-file fields of `name`, from the generation query of DEVELOPMENT.md: they need no
+ * library, so the server gives them for an extension it cannot load. `schema` is NULL when
+ * `CREATE EXTENSION` chooses it.
+ */
+const controlFields = async (client: pg.Client, name: string) => {
+  const [fields] = (
+    await client.query<{
+      comment: string;
+      defaultVersion: string;
+      relocatable: boolean;
+      requires: string[] | null;
+      schema: string | null;
+      trusted: boolean;
+    }>(
+      `SELECT a.comment, a.default_version AS "defaultVersion", v.relocatable,
+        v.requires::text[] AS requires, v.schema, v.trusted
+      FROM pg_available_extensions a
+      JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
+      WHERE a.name = $1`,
+      [name],
+    )
+  ).rows;
+  assert.ok(fields !== undefined, `${name} is not in pg_available_extensions`);
+  return { ...fields, requires: fields.requires ?? [] };
 };
 
 /**
@@ -1278,23 +1323,12 @@ const liveExtension = async (
     JOIN pg_extension e ON e.oid = d.refobjid
     WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = '${catalog}'::regclass
       AND d.objid = x.oid AND d.deptype = 'e' AND e.extname = $1)`;
-  const [extension] = await rows<{
-    comment: string;
-    config: unknown;
-    defaultVersion: string;
-    relocatable: boolean;
-    requires: string[] | null;
-    trusted: boolean;
-  }>(
-    `SELECT a.comment, a.default_version AS "defaultVersion", v.relocatable,
-      v.requires::text[] AS requires, v.trusted, e.extconfig AS config
-    FROM pg_extension e
-    JOIN pg_available_extensions a ON a.name = e.extname
-    JOIN pg_available_extension_versions v ON v.name = a.name AND v.version = a.default_version
-    WHERE e.extname = $1`,
+  const extension = await controlFields(client, name);
+  const configurations = await rows<{ config: unknown }>(
+    "SELECT extconfig AS config FROM pg_extension WHERE extname = $1",
   );
   // ADR 0026 Decision 5 relies on this: no catalog extension has configuration tables.
-  assert.equal(extension!.config, null, `${name}: extconfig`);
+  assert.deepEqual(configurations, [{ config: null }], `${name}: extconfig`);
   const types = await rows<{
     arrays: boolean;
     modified: boolean;
@@ -1324,7 +1358,6 @@ const liveExtension = async (
         AS volatility,
       pronargdefaults AS defaults, provariadic <> 0 AS variadic, prokind AS kind
     FROM pg_proc x WHERE ${member("pg_proc")}
-      AND NOT 'internal'::regtype = ANY(proargtypes::oid[] || COALESCE(proallargtypes, '{}') || prorettype)
       AND NOT EXISTS (SELECT FROM pg_type t WHERE x.oid IN
         (t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin, t.typmodout))`,
   );
@@ -1338,13 +1371,54 @@ const liveExtension = async (
       x.opcdefault AS "default"
     FROM pg_opclass x JOIN pg_am am ON am.oid = x.opcmethod WHERE ${member("pg_opclass")}`,
   );
-  const methods = await rows<{ amname: string }>(
-    `SELECT amname FROM pg_am x WHERE ${member("pg_am")}`,
+  const methods = await rows<{ amname: string; amtype: string }>(
+    `SELECT amname, amtype FROM pg_am x WHERE ${member("pg_am")}`,
+  );
+  // The catalog lists index methods only: no extension provides a table access method.
+  assert.deepEqual(
+    methods.filter((row) => row.amtype !== "i"),
+    [],
+    `${name}: table access methods`,
+  );
+  const operators = await rows<ExtensionEntry["operators"][number]>(
+    `SELECT oprname AS name, CASE WHEN oprleft = 0 THEN NULL ELSE format_type(oprleft, NULL) END AS "left",
+      format_type(oprright, NULL) AS "right", format_type(oprresult, NULL) AS result
+    FROM pg_operator x WHERE ${member("pg_operator")}`,
+  );
+  const operatorFamilies = await rows<ExtensionEntry["operatorFamilies"][number]>(
+    `SELECT am.amname AS method, x.opfname AS name FROM pg_opfamily x
+    JOIN pg_am am ON am.oid = x.opfmethod WHERE ${member("pg_opfamily")}`,
+  );
+  const casts = await rows<ExtensionEntry["casts"][number]>(
+    `SELECT format_type(castsource, NULL) AS source, format_type(casttarget, NULL) AS target,
+      CASE castcontext WHEN 'i' THEN 'implicit' WHEN 'a' THEN 'assignment' ELSE 'explicit' END AS context,
+      CASE castmethod WHEN 'b' THEN 'binary' WHEN 'f' THEN 'function' ELSE 'inout' END AS method
+    FROM pg_cast x WHERE ${member("pg_cast")}`,
+  );
+  const languages = await rows<ExtensionEntry["languages"][number]>(
+    `SELECT lanname AS name, lanpltrusted AS trusted FROM pg_language x WHERE ${member("pg_language")}`,
+  );
+  const wrappers = await rows<{ handler: string | null; name: string; validator: string | null }>(
+    `SELECT fdwname AS name, NULLIF(fdwhandler::regproc::text, '-') AS handler,
+      NULLIF(fdwvalidator::regproc::text, '-') AS validator
+    FROM pg_foreign_data_wrapper x WHERE ${member("pg_foreign_data_wrapper")}`,
+  );
+  const textSearch = await rows<ExtensionEntry["textSearch"][number]>(
+    `SELECT 'configuration' AS kind, cfgname AS name FROM pg_ts_config x WHERE ${member("pg_ts_config")}
+    UNION ALL SELECT 'dictionary', dictname FROM pg_ts_dict x WHERE ${member("pg_ts_dict")}
+    UNION ALL SELECT 'parser', prsname FROM pg_ts_parser x WHERE ${member("pg_ts_parser")}
+    UNION ALL SELECT 'template', tmplname FROM pg_ts_template x WHERE ${member("pg_ts_template")}`,
   );
   return {
     accessMethods: methods.map((row) => row.amname),
-    comment: extension!.comment,
-    defaultVersion: extension!.defaultVersion,
+    casts,
+    comment: extension.comment,
+    defaultVersion: extension.defaultVersion,
+    foreignDataWrappers: wrappers.map((wrapper) => ({
+      name: wrapper.name,
+      ...(wrapper.handler === null ? {} : { handler: wrapper.handler }),
+      ...(wrapper.validator === null ? {} : { validator: wrapper.validator }),
+    })),
     functions: functions.map((fn) => {
       assert.ok(fn.kind === "f" || fn.kind === "a", `${name}.${fn.name}: prokind ${fn.kind}`);
       return {
@@ -1357,11 +1431,16 @@ const liveExtension = async (
         ...(fn.kind === "a" ? { aggregate: true as const } : {}),
       };
     }),
+    languages,
     name,
     operatorClasses,
-    relocatable: extension!.relocatable,
-    requires: extension!.requires ?? [],
-    trusted: extension!.trusted,
+    operatorFamilies,
+    operators,
+    relocatable: extension.relocatable,
+    requires: extension.requires,
+    ...(extension.schema === null ? {} : { schema: extension.schema }),
+    textSearch,
+    trusted: extension.trusted,
     types: types.map((type) => ({
       arrays: type.arrays,
       modifier: type.modified
@@ -1377,7 +1456,11 @@ const availableExtension = async (client: pg.Client, name: string): Promise<bool
   (await client.query("SELECT FROM pg_available_extensions WHERE name = $1", [name])).rowCount ===
   1;
 
-for (const entry of extensionCatalog.filter(({ name }) => name !== "vector")) {
+const languageNames = new Set(languageExtensions.map(({ name }) => name));
+
+for (const entry of extensionCatalog.filter(
+  ({ name }) => name !== "vector" && !languageNames.has(name),
+)) {
   native(`the extension catalog entry of ${entry.name} matches the server`, async () => {
     await server.withDatabase(async (client) => {
       // A missing contrib extension is a packaging regression, never a skip.
@@ -1389,6 +1472,44 @@ for (const entry of extensionCatalog.filter(({ name }) => name !== "vector")) {
         sortedEntry(await liveExtension(client, entry.name, entry)),
         sortedEntry(entry),
       );
+    });
+  });
+}
+
+// ADR 0073 Decision 15.4: the procedural languages are checked on a server that has them, and the
+// members only where the library loads.
+for (const entry of languageExtensions) {
+  native(`the extension catalog entry of ${entry.name} matches the server`, async (t) => {
+    await server.withDatabase(async (client) => {
+      if (!(await availableExtension(client, entry.name))) {
+        t.skip(`extension ${entry.name} is not available on this server`);
+        return;
+      }
+      assert.deepEqual(await controlFields(client, entry.name), {
+        comment: entry.comment,
+        defaultVersion: entry.defaultVersion,
+        relocatable: entry.relocatable,
+        requires: entry.requires,
+        schema: entry.schema ?? null,
+        trusted: entry.trusted,
+      });
+      await assert.rejects(
+        client.query(`CREATE EXTENSION ${entry.name} SCHEMA public`),
+        (error: pg.DatabaseError) =>
+          error.code === "0A000" &&
+          error.message === `extension "${entry.name}" must be installed in schema "pg_catalog"`,
+      );
+      let live: ExtensionEntry;
+      try {
+        live = await liveExtension(client, entry.name, entry);
+      } catch (error) {
+        if (error instanceof pg.DatabaseError && error.code === "58P01") {
+          t.skip(`the library of extension ${entry.name} cannot be loaded on this server`);
+          return;
+        }
+        throw error;
+      }
+      assert.deepEqual(sortedEntry(live), sortedEntry(entry));
     });
   });
 }
@@ -1414,9 +1535,21 @@ native("the extension catalog entry of vector matches the server", async (t) => 
     for (const fn of [...served].filter((fn) => !written.has(fn))) {
       t.diagnostic(`vector function not in the catalog: ${fn}`);
     }
+    // Operators, casts and families are hypotheses as well: each one written must exist.
+    for (const field of ["casts", "operatorFamilies", "operators"] as const) {
+      const served = new Set(sortedEntry(live)[field].map(canonical));
+      assert.deepEqual(
+        sortedEntry(entry)
+          [field].map(canonical)
+          .filter((item) => !served.has(item)),
+        [],
+        field,
+      );
+    }
+    const hypothesis = { casts: [], functions: [], operatorFamilies: [], operators: [] };
     assert.deepEqual(
-      sortedEntry({ ...live, functions: [] }),
-      sortedEntry({ ...entry, functions: [] }),
+      sortedEntry({ ...live, ...hypothesis }),
+      sortedEntry({ ...entry, ...hypothesis }),
     );
     for (const type of entry.types) {
       assert.ok(type.modifier !== "none", type.name);
@@ -2044,6 +2177,18 @@ builtinCatalogTests(native, server);
 functionOptionTests(native, server);
 alterFunctionTests(native, server);
 functionLanguageTests(native, server);
+foreignDataTests(native, server);
+foreignTableTests(native, server);
+publicationTests(native, server);
+subscriptionTests(native, server);
+accessMethodTests(native, server);
+castTests(native, server);
+transformTests(native, server);
+conversionTests(native, server);
+textSearchTests(native, server);
+operatorTests(native, server);
+operatorClassTests(native, server);
+operatorClassDependencyTests(native, server);
 procedureTests(native, server);
 aggregateTests(native, server);
 aggregateChangeTests(native, server);

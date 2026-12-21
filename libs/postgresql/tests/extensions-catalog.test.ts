@@ -9,6 +9,7 @@ import {
   extensionFunctions,
   extensionOperatorClass,
   extensionType,
+  fixedExtensionSchema,
 } from "../src/index.ts";
 
 test("the extension catalog holds the initial extensions of ADR 0026", () => {
@@ -18,16 +19,42 @@ test("the extension catalog holds the initial extensions of ADR 0026", () => {
       "btree_gin",
       "btree_gist",
       "citext",
+      "dblink",
+      "dict_int",
+      "dict_xsyn",
+      "file_fdw",
       "fuzzystrmatch",
       "hstore",
       "pg_stat_statements",
       "pg_trgm",
       "pgcrypto",
       "pgstattuple",
+      "plperl",
+      "plperlu",
+      "plpython3u",
+      "pltcl",
+      "pltclu",
+      "postgres_fdw",
+      "unaccent",
       "uuid-ossp",
       "vector",
     ],
   );
+});
+
+test("only the procedural language entries fix a schema (ADR 0073 Decision 15.3)", () => {
+  const fixed = extensionCatalog.filter((extension) => extension.schema !== undefined);
+  assert.deepEqual(
+    fixed.map((extension) => [extension.name, extension.schema, extension.relocatable]),
+    ["plperl", "plperlu", "plpython3u", "pltcl", "pltclu"].map((name) => [
+      name,
+      "pg_catalog",
+      false,
+    ]),
+  );
+  assert.equal(fixedExtensionSchema("plpgsql"), "pg_catalog");
+  assert.equal(fixedExtensionSchema("plperl"), "pg_catalog");
+  assert.equal(fixedExtensionSchema("citext"), undefined);
 });
 
 test("a type, a class and a default class each have one owner across the catalog", () => {
@@ -67,4 +94,20 @@ test("the extension lookups find each object with its extension", () => {
   assert.equal(extensionDefaultOperatorClass("gist", "integer")?.value.name, "gist_int4_ops");
   assert.equal(extensionDefaultOperatorClass("gin", "text")?.value.name, "text_ops");
   assert.equal(extensionDefaultOperatorClass("hnsw", "vector"), undefined);
+});
+
+test("the catalog lists functions with an internal argument (ADR 0073 Decision 15.5)", () => {
+  const [inline] = extensionFunctions("plperl_inline_handler");
+  assert.equal(inline?.extension.name, "plperl");
+  assert.deepEqual(inline?.value.arguments, ["internal"]);
+  assert.equal(inline?.value.result, "void");
+  assert.deepEqual(
+    ["plperlu_inline_handler", "plpython3_inline_handler"].map(
+      (name) => extensionFunctions(name)[0]?.extension.name,
+    ),
+    ["plperlu", "plpython3u"],
+  );
+  assert.deepEqual(extensionFunctions("pltcl_inline_handler"), []);
+  assert.equal(extensionFunctions("dintdict_init")[0]?.extension.name, "dict_int");
+  assert.deepEqual(extensionFunctions("dintdict_init")[0]?.value.arguments, ["internal"]);
 });

@@ -1,0 +1,13 @@
+CREATE FUNCTION eq(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2';
+CREATE FUNCTION ne(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <> $2';
+CREATE FUNCTION lt(integer, bigint) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2';
+CREATE FUNCTION gt(bigint, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 > $2';
+CREATE FUNCTION le(integer, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1 <= $2';
+CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq);
+CREATE OPERATOR !== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = ne);
+CREATE OPERATOR <<< (LEFTARG = integer, RIGHTARG = bigint, FUNCTION = lt, RESTRICT = scalarltsel);
+CREATE OPERATOR >>> (LEFTARG = bigint, RIGHTARG = integer, FUNCTION = gt);
+CREATE OPERATOR <=> (LEFTARG = integer, RIGHTARG = integer, FUNCTION = le, RESTRICT = scalarlesel, JOIN = scalarlejoinsel);
+CREATE OPERATOR ~~~ (LEFTARG = integer, RIGHTARG = integer, FUNCTION = ne);
+CREATE TABLE t (a integer, b integer, CONSTRAINT ordered CHECK (a ~~~ b));
+CREATE VIEW v AS SELECT a FROM t WHERE a ~~~ b;

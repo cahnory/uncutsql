@@ -169,9 +169,46 @@ const polymorphic = new Set([
   "anycompatiblemultirange",
 ]);
 
+/**
+ * The casts a database declares, besides the catalog's (ADR 0073 Decision 5.2): resolution types
+ * joined as `from>to`, by the contexts they work in. A cast works in the context it is declared for
+ * and in the stricter ones.
+ */
+export interface DeclaredCasts {
+  readonly assignment: ReadonlySet<string>;
+  /** Every declared cast, whatever its context. */
+  readonly explicit: ReadonlySet<string>;
+  /** The casts that run a function (`WITH FUNCTION`). */
+  readonly functions: ReadonlySet<string>;
+  readonly implicit: ReadonlySet<string>;
+}
+
+let declaredCasts: DeclaredCasts | undefined;
+
+/** The key a cast has in {@link DeclaredCasts}. */
+export const castPair = (from: string, to: string): string => `${from}>${to}`;
+
+/** The declared cast table the typing of `run` reads (the one typing helper; `run` is synchronous). */
+export const withDeclaredCasts = <Result>(
+  casts: DeclaredCasts | undefined,
+  run: () => Result,
+): Result => {
+  const outer = declaredCasts;
+  declaredCasts = casts;
+  try {
+    return run();
+  } finally {
+    declaredCasts = outer;
+  }
+};
+
 /** `from` converts to `to` in an implicit context (`pg_cast`, element by element for arrays). */
 const implicit = (from: Ty, to: Ty): boolean => {
-  if (from === to || implicitCasts().has(`${from}>${to}`)) {
+  if (
+    from === to ||
+    implicitCasts().has(`${from}>${to}`) ||
+    declaredCasts?.implicit.has(castPair(from, to)) === true
+  ) {
     return true;
   }
   if (to === "record" && isComposite(from)) {
@@ -183,7 +220,11 @@ const implicit = (from: Ty, to: Ty): boolean => {
 
 /** A refusal PostgreSQL makes when it resolves a call, an operator or a cast (ADR 0057 Decision 2.5). */
 export interface Refusal {
-  readonly code: "AmbiguousFunctionCall" | "IncompatibleChange" | "UndeclaredFunction";
+  readonly code:
+    | "AmbiguousFunctionCall"
+    | "IncompatibleChange"
+    | "UndeclaredFunction"
+    | "UndeclaredOperator";
   readonly message: string;
 }
 
@@ -221,7 +262,12 @@ const assignmentCasts = lazy(
  * (`find_coercion_pathway`).
  */
 const lacksCastTy = (from: Ty, to: Ty, explicit: boolean): boolean => {
-  if (from === to || (explicit ? anyCasts() : assignmentCasts()).has(`${from}>${to}`)) {
+  const declared = explicit ? declaredCasts?.explicit : declaredCasts?.assignment;
+  if (
+    from === to ||
+    (explicit ? anyCasts() : assignmentCasts()).has(`${from}>${to}`) ||
+    declared?.has(castPair(from, to)) === true
+  ) {
     return false;
   }
   if (isArray(from) && isArray(to)) {
@@ -285,8 +331,11 @@ export const castIsFunction = (from: DataType, to: DataType): boolean | undefine
   if (!certain(source) || !certain(target)) {
     return undefined;
   }
-  return builtinCasts().some(
-    (cast) => cast.source === source && cast.target === target && cast.method === "function",
+  return (
+    declaredCasts?.functions.has(castPair(source, target)) === true ||
+    builtinCasts().some(
+      (cast) => cast.source === source && cast.target === target && cast.method === "function",
+    )
   );
 };
 
@@ -621,6 +670,10 @@ const resultTy = (result: string, fixed: Fixed | undefined): Ty | undefined => {
 interface Resolved<Value> {
   readonly candidate: Candidate<Value>;
   readonly fixed: Fixed | undefined;
+  /** The parameter types the call resolves to: the candidate's, or where the viable ones agree. */
+  readonly parameters: readonly (string | undefined)[];
+  /** Whether the candidate is the one PostgreSQL picks, not one the viable ones agree on. */
+  readonly picked: boolean;
   readonly type: Ty | undefined;
 }
 
@@ -651,39 +704,90 @@ const resolve = <Value>(
     );
   if (chosen !== undefined) {
     const fixed = fixedOf(chosen);
-    return { candidate: chosen, fixed, type: resultTy(chosen.result, fixed) };
+    return {
+      candidate: chosen,
+      fixed,
+      parameters: chosen.params,
+      picked: true,
+      type: resultTy(chosen.result, fixed),
+    };
   }
   // Whichever candidate PostgreSQL picks, they agree on the type.
   const results = survivors.map((candidate) => resultTy(candidate.result, undefined));
   const [first] = results;
   return survivors.length > 0 && first !== undefined && results.every((result) => result === first)
-    ? { candidate: survivors[0]!, fixed: undefined, type: first }
+    ? {
+        candidate: survivors[0]!,
+        fixed: undefined,
+        parameters: survivors[0]!.params.map((param, at) =>
+          survivors.every((candidate) => candidate.params[at] === param) ? param : undefined,
+        ),
+        picked: false,
+        type: first,
+      }
     : undefined;
 };
 
 const argTys = (args: readonly Typed[]): (Ty | "?")[] =>
   args.map((arg) => (arg === undefined ? "?" : arg === literal ? unknown : tyOf(arg)));
 
+/**
+ * An operator the model holds (declared, or an extension's), as a candidate of a call: its operand
+ * resolution types (`resolutionType`; one for a prefix operator, `"any"` for one the model cannot
+ * give) and the result of its function, `undefined` when unknown. A shell has no function.
+ */
+export interface OperatorCandidate {
+  readonly params: readonly string[];
+  readonly result: string | undefined;
+  readonly shell?: true;
+}
+
+/** Where an operator call looks: `pg_catalog` or not, and the model's operators it can reach. */
+export interface OperatorExtras {
+  /** Whether `pg_catalog`'s operators are visible (no schema, or `pg_catalog`). */
+  readonly catalog: boolean;
+  readonly declared: readonly OperatorCandidate[];
+  /** The schema as written, for the message of a refusal. */
+  readonly schema?: string;
+}
+
 const operatorCall = (
   name: string,
   left: Typed | "none",
   right: Typed,
   refuse?: (refusal: Refusal) => void,
-): Resolved<undefined> | undefined => {
+  extras?: OperatorExtras,
+): Resolved<OperatorCandidate | undefined> | undefined => {
   const prefix = left === "none";
-  const candidates = builtinOperators()
-    .filter((operator) => operator.name === name && (operator.left === undefined) === prefix)
-    .flatMap((operator): Candidate<undefined>[] =>
-      operator.right === undefined
-        ? []
-        : [
-            {
-              params: prefix ? [operator.right] : [operator.left!, operator.right],
-              result: operator.result,
-              value: undefined,
-            },
-          ],
-    );
+  const builtin =
+    extras?.catalog === false
+      ? []
+      : builtinOperators()
+          .filter((operator) => operator.name === name && (operator.left === undefined) === prefix)
+          .flatMap((operator): Candidate<OperatorCandidate | undefined>[] =>
+            operator.right === undefined
+              ? []
+              : [
+                  {
+                    params: prefix ? [operator.right] : [operator.left!, operator.right],
+                    result: operator.result,
+                    value: undefined,
+                  },
+                ],
+          );
+  // An operator of the same signature in an earlier schema of the search path hides the later one.
+  const modelled = (extras?.declared ?? [])
+    .filter(
+      (operator) =>
+        operator.params.length === (prefix ? 1 : 2) &&
+        !builtin.some((item) => item.params.every((param, at) => param === operator.params[at])),
+    )
+    .map((operator): Candidate<OperatorCandidate | undefined> => ({
+      params: operator.params,
+      result: operator.result ?? "unknown",
+      value: operator,
+    }));
+  const candidates = [...builtin, ...modelled];
   const args = argTys(prefix ? [right] : [left, right]);
   // An unknown operand of a binary operator is first taken to be of the other operand's type.
   const exact = args.map((arg, at) => (arg === unknown && args.length === 2 ? args[1 - at]! : arg));
@@ -692,17 +796,33 @@ const operatorCall = (
     args,
     exact.filter((arg): arg is Ty => arg !== "?"),
   );
-  if (found === undefined && refuse !== undefined) {
+  const written = `${extras?.schema === undefined || extras.schema === "pg_catalog" ? "" : `${extras.schema}.`}${name}`;
+  // A declared parameter of a type the dialect does not know may accept more than it says.
+  const known = modelled.every((operator) =>
+    operator.params.every((param) => param === "any" || polymorphic.has(param) || certain(param)),
+  );
+  if (found === undefined && refuse !== undefined && known) {
     const shown = args.map((arg) => (arg === "?" ? arg : showTy(arg)));
     const refusal = refusalOf(
       candidates,
       args,
       "operator",
-      prefix ? `${name} ${shown[0]}` : `${shown[0]} ${name} ${shown[1]}`,
+      prefix ? `${written} ${shown[0]}` : `${shown[0]} ${written} ${shown[1]}`,
     );
     if (refusal !== undefined) {
       refuse(refusal);
     }
+  }
+  if (found?.candidate.value?.shell === true) {
+    // A shell is a candidate like another (`OpernameGetCandidates`); `make_op` refuses the one picked.
+    if (found.picked) {
+      const shown = found.candidate.params.map((param) => showTy(param));
+      refuse?.({
+        code: "UndeclaredOperator",
+        message: `operator is only a shell: ${prefix ? `${written} ${shown[0]}` : `${shown[0]} ${written} ${shown[1]}`}`,
+      });
+    }
+    return undefined;
   }
   return found;
 };
@@ -716,8 +836,9 @@ export const operatorResult = (
   left: Typed | "none",
   right: Typed,
   refuse?: (refusal: Refusal) => void,
+  extras?: OperatorExtras,
 ): Typed => {
-  const found = operatorCall(name, left, right, refuse);
+  const found = operatorCall(name, left, right, refuse, extras);
   return found?.type === undefined ? undefined : dataTypeOf(found.type);
 };
 
@@ -725,11 +846,11 @@ export const operatorResult = (
  * What `NULLIF(left, right)` is: the type `=` takes its left operand to, as PostgreSQL coerces the
  * first argument to the operator's. `undefined` where `=` does not resolve.
  */
-export const nullifResult = (left: Typed, right: Typed): Typed => {
+export const nullifResult = (left: Typed, right: Typed, extras?: OperatorExtras): Typed => {
   if (left === literal && right === literal) {
     return literal;
   }
-  const found = operatorCall("=", left, right);
+  const found = operatorCall("=", left, right, undefined, extras);
   const param = found?.candidate.params[0];
   if (found === undefined || param === undefined) {
     return undefined;
@@ -893,6 +1014,7 @@ export const functionResult = (
   args: readonly Typed[],
   refuse?: (refusal: Refusal) => void,
   labels?: readonly ArgumentLabel[],
+  resolvedParameters?: (parameters: readonly (string | undefined)[]) => void,
 ): Typed => {
   const count = args.length;
   // A call with names or `VARIADIC` takes no variadic expansion and binds by name.
@@ -951,6 +1073,9 @@ export const functionResult = (
     tys,
     tys.filter((arg): arg is Ty => arg !== "?"),
   );
+  if (found !== undefined) {
+    resolvedParameters?.(found.parameters);
+  }
   const named =
     (extras.catalog && builtinFunctions().some((fn) => fn.name === extras.name)) ||
     // The arity of an unlabeled call is checked before, with its own message.
@@ -1034,7 +1159,7 @@ export const isPolymorphicType = (ty: string): boolean => polymorphic.has(ty);
 export const convertsImplicitly = (from: string, to: string): boolean => implicit(from, to);
 
 /** Whether the catalog holds a binary-coercible cast from `from` to `to`. */
-export const binaryCoercible = (from: string, to: string): boolean =>
+export const catalogBinaryCoercible = (from: string, to: string): boolean =>
   from === to ||
   builtinCasts().some(
     (cast) => cast.source === from && cast.target === to && cast.method === "binary",

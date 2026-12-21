@@ -155,15 +155,16 @@ export type ConfirmExternals<E = never, R = never> = (
 /** `new table auth.users`, one external per line in messages. */
 export const describeExternalChange = (item: ExternalChange) => {
   let name: string;
-  if (item.kind === "extension") {
-    name = item.external.name;
-  } else if (item.kind === "function") {
+  if (item.kind === "function") {
     name = functionLabel(item.external);
-  } else {
+  } else if (item.kind === "table" || item.kind === "enum") {
     const { catalog, name: local, schema } = item.external.identity;
     name = [catalog, schema, local].filter((part) => part !== undefined).join(".");
+  } else {
+    name = item.external.name;
   }
-  return `${item.change} ${item.kind} ${name}`;
+  const kind = item.kind === "foreignDataWrapper" ? "foreign data wrapper" : item.kind;
+  return `${item.change} ${kind} ${name}`;
 };
 
 /**

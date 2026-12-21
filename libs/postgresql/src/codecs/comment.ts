@@ -26,6 +26,7 @@ import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import { anyOperator, keyword, numberValue, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import { decodeOperatorName as readOperatorName } from "./operator.ts";
 import type { TypeName } from "./type-name.ts";
 
 /** The kinds named by one name. */
@@ -74,7 +75,7 @@ type QualifiedKind =
 /**
  * The object a `COMMENT ON` names (PostgreSQL `CommentStmt`). `table` is the relation of a column,
  * constraint, policy, rule or trigger. `PROCEDURAL LANGUAGE` is `LANGUAGE`. A routine name has no
- * `arguments` when no list is written. In an `OPERATOR`, an absent `left` or `right` is `NONE`.
+ * `arguments` when no list is written. In an `OPERATOR`, an absent `left` is `NONE`; a `NONE` right operand is a syntax error.
  */
 export type CommentTarget =
   | { readonly kind: NamedKind; readonly name: string }
@@ -110,7 +111,7 @@ export type CommentTarget =
       readonly kind: "OPERATOR";
       readonly left?: TypeName;
       readonly name: string;
-      readonly right?: TypeName;
+      readonly right: TypeName;
       readonly schema?: string;
     }
   | {
@@ -229,8 +230,18 @@ const expectedKind = `${kinds
 const qualifiedName = (name: string, schema: string | undefined): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
-/** Builds `COMMENT ON`, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
-export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
+/** The codecs of a comment target: `SECURITY LABEL ON` reads the same names (ADR 0073 Decision 13). */
+export interface CommentTargetCodecs {
+  /** Reads `kind name`; with `allowed`, a kind outside it is rejected with `expected`. */
+  readonly decodeTarget: (
+    state: Reader,
+    allowed?: { readonly expected: string; readonly kinds: ReadonlySet<string> },
+  ) => Effect.Effect<CommentTarget, ParseError>;
+  readonly encodeTarget: (target: CommentTarget) => Effect.Effect<string, EncodeError>;
+}
+
+/** Builds the codecs of a comment target, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
+export const commentTargetCodecs = ({ names, typeName }: CommentOnRules): CommentTargetCodecs => {
   const reference = routineReferenceCodec(names, typeName);
 
   /** `relation.column` or `schema.relation.column`. */
@@ -257,19 +268,10 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       };
     });
 
-  /** `any_operator`: an operator, optionally after `schema.`. */
   const decodeOperatorName = (
     state: Reader,
   ): Effect.Effect<{ readonly name: string; readonly schema?: string }, ParseError> =>
-    Effect.gen(function* () {
-      const bare = yield* take(state, anyOperator);
-      if (bare !== undefined) {
-        return { name: bare.value };
-      }
-      const schema = yield* need(state, names.columnId);
-      yield* need(state, dot);
-      return { name: yield* need(state, anyOperator), schema };
-    });
+    readOperatorName(names, state);
 
   const decodeOperatorType = (state: Reader): Effect.Effect<TypeName | undefined, ParseError> =>
     Effect.gen(function* () {
@@ -368,13 +370,20 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
               "supported syntax (missing argument: use NONE to denote the missing argument of a unary operator)",
             );
           }
+          const rightAt = yield* tokenStart(state.cursor);
           const right = yield* decodeOperatorType(state);
+          if (right === undefined) {
+            return yield* rejectAt(
+              rightAt,
+              "supported syntax (postfix operators are not supported)",
+            );
+          }
           yield* need(state, closeParen);
           return {
             kind: "OPERATOR" as const,
             ...(left === undefined ? {} : { left }),
             name,
-            ...(right === undefined ? {} : { right }),
+            right,
             ...(schema === undefined ? {} : { schema }),
           };
         }
@@ -397,15 +406,18 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       }
     });
 
-  const decodeTarget = (state: Reader): Effect.Effect<CommentTarget, ParseError> =>
+  const decodeTarget: CommentTargetCodecs["decodeTarget"] = (state, allowed) =>
     Effect.gen(function* () {
       const at = yield* tokenStart(state.cursor);
       for (const [kind, shape, codec] of kindWords) {
+        if (allowed !== undefined && !allowed.kinds.has(kind)) {
+          continue;
+        }
         if ((yield* take(state, codec)) !== undefined) {
           return yield* decodeShape(kind, shape, state);
         }
       }
-      return yield* rejectAt(at, expectedKind);
+      return yield* rejectAt(at, allowed?.expected ?? expectedKind);
     });
 
   const encodeTarget = (target: CommentTarget): Effect.Effect<string, EncodeError> =>
@@ -478,9 +490,8 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
             item.schema === undefined
               ? text
               : `${yield* names.columnId.encode(item.schema)}.${text}`;
-          const side = (type: TypeName | undefined) =>
-            type === undefined ? Effect.succeed("NONE") : typeName.encode(type);
-          return `OPERATOR ${written}(${yield* side(item.left)}, ${yield* side(item.right)})`;
+          const left = item.left === undefined ? "NONE" : yield* typeName.encode(item.left);
+          return `OPERATOR ${written}(${left}, ${yield* typeName.encode(item.right)})`;
         }
         case "operatorClass": {
           const item = target as Extract<
@@ -498,6 +509,12 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
       }
     });
 
+  return { decodeTarget, encodeTarget };
+};
+
+/** Builds `COMMENT ON`, every kind PostgreSQL comments on (ADR 0061 Decisions 14.1 and 15). */
+export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
+  const { decodeTarget, encodeTarget } = commentTargetCodecs({ names, typeName });
   return located(
     "CommentOn",
     make<CommentOn>({

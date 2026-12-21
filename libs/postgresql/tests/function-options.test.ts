@@ -273,13 +273,13 @@ test("SUPPORT resolves to a function of the signature PostgreSQL requires", () =
   );
 });
 
-test("TRANSFORM FOR TYPE is NotModelledYet and creates nothing", () => {
+test("TRANSFORM FOR TYPE needs a transform and creates nothing without it", () => {
   const found = problems(`${head} TRANSFORM FOR TYPE integer ${body}`);
   assert.deepEqual(
     found.map((item) => item.code),
-    ["NotModelledYet"],
+    ["UndeclaredTransform"],
   );
-  assert.match(found[0]!.message, /TRANSFORM FOR TYPE/);
+  assert.match(found[0]!.message, /transform for type integer language "sql" does not exist/);
 });
 
 test("%TYPE of a view column is the type of that column at the statement", () => {

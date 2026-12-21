@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { Effect } from "effect";
 import pg from "pg";
 
+import { catalog, catalogComments } from "../fixtures/catalog-comments.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 import { replay, throughModel } from "./table-properties.ts";
@@ -23,7 +24,7 @@ CREATE POLICY pol ON t USING (true);
 CREATE STATISTICS st ON a, b FROM t;
 CREATE DOMAIN d AS int CONSTRAINT d_c CHECK (VALUE > 0) NOT NULL;
 CREATE COLLATION c FROM "C";
-`;
+${catalog}`;
 
 /** Scripts whose `pg_description` rows the written-back replay must reproduce. */
 const scripts: readonly (readonly [name: string, sql: string])[] = [
@@ -82,6 +83,34 @@ const scripts: readonly (readonly [name: string, sql: string])[] = [
     `COMMENT ON RULE r ON t IS 'rule'; COMMENT ON FUNCTION f IS 'function';
      CREATE OR REPLACE RULE r AS ON INSERT TO t DO ALSO NOTHING;
      CREATE OR REPLACE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT 2';`,
+  ],
+  ["the catalog kinds", catalogComments.slice(catalog.length)],
+  [
+    "the catalog kinds, removed",
+    `${catalogComments.slice(catalog.length)}
+     COMMENT ON ACCESS METHOD obj_am IS NULL; COMMENT ON CAST (obj_enum AS int) IS NULL;
+     COMMENT ON FOREIGN TABLE obj_ft IS NULL; COMMENT ON OPERATOR FAMILY obj_opf USING btree IS NULL;
+     COMMENT ON OPERATOR CLASS obj_opc USING btree IS NULL; COMMENT ON SERVER obj_srv IS NULL;
+     COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS NULL;`,
+  ],
+  [
+    "the catalog kinds, renamed and moved",
+    `${catalogComments.slice(catalog.length)}
+     CREATE SCHEMA s;
+     ALTER FOREIGN DATA WRAPPER obj_fdw RENAME TO obj_fdw2; ALTER SERVER obj_srv RENAME TO obj_srv2;
+     ALTER LANGUAGE obj_lang RENAME TO obj_lang2; ALTER CONVERSION obj_conv SET SCHEMA s;
+     ALTER OPERATOR FAMILY obj_opf USING btree RENAME TO obj_opf2;
+     ALTER OPERATOR CLASS obj_opc USING btree SET SCHEMA s;
+     ALTER TEXT SEARCH DICTIONARY obj_dict RENAME TO obj_dict2; ALTER FOREIGN TABLE obj_ft RENAME TO obj_ft2;`,
+  ],
+  [
+    "the catalog kinds, dropped and created again",
+    `${catalogComments.slice(catalog.length)}
+     DROP CAST (obj_enum AS int); DROP OPERATOR ===(int, int); DROP FOREIGN TABLE obj_ft;
+     DROP TEXT SEARCH CONFIGURATION obj_cfg; DROP OPERATOR CLASS obj_opc USING btree;
+     CREATE CAST (obj_enum AS int) WITH INOUT; CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int);
+     CREATE FOREIGN TABLE obj_ft (a int) SERVER obj_srv; CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default);
+     CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <;`,
   ],
   [
     "an ordered-set aggregate",
@@ -206,6 +235,149 @@ const refusals: readonly (readonly [
     'constraint "nope" for domain d does not exist',
   ],
   [
+    "a missing access method",
+    "COMMENT ON ACCESS METHOD nope IS 'x';",
+    "UndeclaredAccessMethod",
+    "42704",
+    'access method "nope" does not exist',
+  ],
+  [
+    "a missing cast",
+    "COMMENT ON CAST (obj_enum AS text) IS 'x';",
+    "UndeclaredCast",
+    "42704",
+    "cast from type obj_enum to type text does not exist",
+  ],
+  [
+    "a missing conversion",
+    "COMMENT ON CONVERSION nope IS 'x';",
+    "UndeclaredConversion",
+    "42704",
+    'conversion "nope" does not exist',
+  ],
+  [
+    "a missing foreign data wrapper",
+    "COMMENT ON FOREIGN DATA WRAPPER nope IS 'x';",
+    "UndeclaredForeignDataWrapper",
+    "42704",
+    'foreign-data wrapper "nope" does not exist',
+  ],
+  [
+    "a missing foreign table",
+    "COMMENT ON FOREIGN TABLE nope IS 'x';",
+    "UndeclaredTable",
+    "42P01",
+    'relation "nope" does not exist',
+    "no earlier CREATE FOREIGN TABLE declares public.nope",
+  ],
+  [
+    "a table as a foreign table",
+    "COMMENT ON FOREIGN TABLE t IS 'x';",
+    "InvalidCommentTarget",
+    "42809",
+    '"t" is not a foreign table',
+    "public.t is a table, not a foreign table",
+  ],
+  [
+    "a foreign table as a table",
+    "COMMENT ON TABLE obj_ft IS 'x';",
+    "InvalidCommentTarget",
+    "42809",
+    '"obj_ft" is not a table',
+    "public.obj_ft is a foreign table, not a table",
+  ],
+  [
+    "a missing language",
+    "COMMENT ON LANGUAGE nope IS 'x';",
+    "UndeclaredLanguage",
+    "42704",
+    'language "nope" does not exist',
+  ],
+  [
+    "a missing operator",
+    "COMMENT ON OPERATOR ===(int, text) IS 'x';",
+    "UndeclaredOperator",
+    "42883",
+    "operator does not exist: integer === text",
+  ],
+  [
+    "a missing operator class",
+    "COMMENT ON OPERATOR CLASS nope USING btree IS 'x';",
+    "UndeclaredOperatorClass",
+    "42704",
+    'operator class "nope" does not exist for access method "btree"',
+  ],
+  [
+    "an operator class of another method",
+    "COMMENT ON OPERATOR CLASS obj_opc USING hash IS 'x';",
+    "UndeclaredOperatorClass",
+    "42704",
+    'operator class "obj_opc" does not exist for access method "hash"',
+  ],
+  [
+    "a missing operator family",
+    "COMMENT ON OPERATOR FAMILY nope USING btree IS 'x';",
+    "UndeclaredOperatorFamily",
+    "42704",
+    'operator family "nope" does not exist for access method "btree"',
+  ],
+  [
+    "an operator family of a missing method",
+    "COMMENT ON OPERATOR FAMILY obj_opf USING nope IS 'x';",
+    "UndeclaredAccessMethod",
+    "42704",
+    'access method "nope" does not exist',
+  ],
+  [
+    "a missing server",
+    "COMMENT ON SERVER nope IS 'x';",
+    "UndeclaredServer",
+    "42704",
+    'server "nope" does not exist',
+  ],
+  [
+    "a missing text search configuration",
+    "COMMENT ON TEXT SEARCH CONFIGURATION nope IS 'x';",
+    "UndeclaredTextSearchConfiguration",
+    "42704",
+    'text search configuration "nope" does not exist',
+  ],
+  [
+    "a missing text search dictionary",
+    "COMMENT ON TEXT SEARCH DICTIONARY nope IS 'x';",
+    "UndeclaredTextSearchDictionary",
+    "42704",
+    'text search dictionary "nope" does not exist',
+  ],
+  [
+    "a missing text search parser",
+    "COMMENT ON TEXT SEARCH PARSER nope IS 'x';",
+    "UndeclaredTextSearchParser",
+    "42704",
+    'text search parser "nope" does not exist',
+  ],
+  [
+    "a missing text search template",
+    "COMMENT ON TEXT SEARCH TEMPLATE nope IS 'x';",
+    "UndeclaredTextSearchTemplate",
+    "42704",
+    'text search template "nope" does not exist',
+  ],
+  [
+    "a missing transform",
+    "COMMENT ON TRANSFORM FOR text LANGUAGE plpgsql IS 'x';",
+    "UndeclaredTransform",
+    "42704",
+    'transform for type text language "plpgsql" does not exist',
+  ],
+  [
+    "a transform of a missing language",
+    "COMMENT ON TRANSFORM FOR int LANGUAGE nope IS 'x';",
+    "UndeclaredLanguage",
+    "42704",
+    'language "nope" does not exist',
+  ],
+  [
     "a rule on a missing table",
     "COMMENT ON RULE r ON nope IS 'x';",
     "UndeclaredTable",
@@ -215,7 +387,84 @@ const refusals: readonly (readonly [
   ],
 ];
 
+/**
+ * Targets the engine accepts and replay refuses, as ADR 0073 Decision 2.7 settles: a built-in object
+ * or a member of a declared extension is no object of a schema file.
+ */
+const notSchemaObjects: readonly (readonly [target: string, code: string, message: string])[] = [
+  ["LANGUAGE sql", "InvalidCommentTarget", "sql is built in, which no schema file declares"],
+  [
+    "LANGUAGE internal",
+    "InvalidCommentTarget",
+    "internal is built in, which no schema file declares",
+  ],
+  ["PROCEDURAL LANGUAGE c", "InvalidCommentTarget", "c is built in, which no schema file declares"],
+  ["LANGUAGE plpgsql", "ExtensionObjectComment", "belongs to extension plpgsql"],
+  [
+    "ACCESS METHOD btree",
+    "InvalidCommentTarget",
+    "btree is built in, which no schema file declares",
+  ],
+  ["ACCESS METHOD heap", "InvalidCommentTarget", "heap is built in, which no schema file declares"],
+  ["CAST (int AS bigint)", "InvalidCommentTarget", "is built in, which no schema file declares"],
+  [
+    "CONVERSION utf8_to_iso_8859_1",
+    "InvalidCommentTarget",
+    "is built in, which no schema file declares",
+  ],
+  ["OPERATOR +(int, int)", "InvalidCommentTarget", "is built in, which no schema file declares"],
+  [
+    "OPERATOR CLASS int4_ops USING btree",
+    "InvalidCommentTarget",
+    "is built in, which no schema file declares",
+  ],
+  [
+    "OPERATOR FAMILY integer_ops USING btree",
+    "InvalidCommentTarget",
+    "is built in, which no schema file declares",
+  ],
+  [
+    "TEXT SEARCH CONFIGURATION english",
+    "InvalidCommentTarget",
+    "english is built in, which no schema file declares",
+  ],
+  [
+    "TEXT SEARCH DICTIONARY simple",
+    "InvalidCommentTarget",
+    "simple is built in, which no schema file declares",
+  ],
+  [
+    'TEXT SEARCH PARSER pg_catalog."default"',
+    "InvalidCommentTarget",
+    "is built in, which no schema file declares",
+  ],
+  [
+    "TEXT SEARCH TEMPLATE snowball",
+    "InvalidCommentTarget",
+    "snowball is built in, which no schema file declares",
+  ],
+];
+
 export const commentKindTests = (native: Native, server: NativeServer): void => {
+  for (const [target, code, message] of notSchemaObjects) {
+    native(
+      `comment kinds: ${target} is accepted by the engine and refused as no schema object`,
+      () =>
+        server.withDatabase(async (client) => {
+          await client.query(`${base}COMMENT ON ${target} IS 'x';`);
+          const diagnostics = (
+            (await Effect.runPromise(
+              Effect.flip(replay(`${base}COMMENT ON ${target} IS 'x';`)),
+            )) as unknown as { diagnostics: readonly { code: string; message: string }[] }
+          ).diagnostics;
+          assert.ok(
+            diagnostics.some((item) => item.code === code && item.message.includes(message)),
+            JSON.stringify(diagnostics),
+          );
+        }),
+    );
+  }
+
   for (const [name, sql] of scripts) {
     native(`comment kinds: ${name}, replayed and written back, match pg_description`, () =>
       server.withDatabase(async (client) => {

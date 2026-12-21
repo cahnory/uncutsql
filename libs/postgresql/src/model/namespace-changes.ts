@@ -1,21 +1,34 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
-import { functionKey, policyKey, ruleKey, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  operatorFamilyKey,
+  operatorKey,
+  policyKey,
+  ruleKey,
+  statisticsKey,
+  tableKey,
+  textSearchKey,
+} from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
   DatabaseNamespace,
+  DatabaseOperatorFamily,
   TableIdentity,
 } from "@uncutsql/core";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import {
   bodyReadersOf,
+  describedOperator,
   dropFunctions,
+  dropOperators,
   dropTables,
   moveComments,
   moveTable,
   releaseSequence,
   relocateSequence,
+  removeTextSearch,
   removeViews,
   saved,
   slot,
@@ -27,6 +40,10 @@ import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { forgetSlot } from "./label-slots.ts";
+import { classRefs, dropClassUses, renameClassUses } from "./operator-class-uses.ts";
+import { withoutClass, withoutSortFamily } from "./operator-family-members.ts";
+import { dropPublicationMembers, renamePublicationSchema } from "./publications.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -67,6 +84,30 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.statistics?.values() ?? []) {
     yield named("statistics object", item.identity);
+  }
+  for (const item of state.conversions?.values() ?? []) {
+    yield named("conversion", item.identity);
+  }
+  for (const item of state.textSearch?.values() ?? []) {
+    yield named(`text search ${item.kind}`, item.identity);
+  }
+  for (const item of state.operators?.values() ?? []) {
+    yield named("operator", item.identity);
+  }
+  for (const family of state.operatorFamilies?.values() ?? []) {
+    yield [
+      `operator family ${family.identity.schema}.${family.identity.name} for access method ${family.method}`,
+      family.identity.schema,
+    ];
+    // A class in the schema of its family depends on the family, which PostgreSQL reports.
+    for (const item of family.classes ?? []) {
+      if (item.identity.schema !== family.identity.schema) {
+        yield [
+          `operator class ${item.identity.schema}.${item.identity.name} for access method ${family.method}`,
+          item.identity.schema,
+        ];
+      }
+    }
   }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];
@@ -111,6 +152,58 @@ const dropHeld = (
       };
     }
     state.collations.delete(key);
+  }
+  if (state.conversions !== undefined) {
+    keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
+  }
+  if (state.textSearch !== undefined) {
+    // A template takes the dictionaries that name it, in whatever schema.
+    keysIn(state.textSearch, schemas).forEach((key) => removeTextSearch(state, key));
+  }
+  // The families and classes of the schemas go with the members that name them as a sort family.
+  const methods = state.accessMethods ?? new Map();
+  // What uses a class that goes (an index, an exclusion constraint, a partition key, a range type) goes too.
+  dropClassUses(
+    state,
+    classRefs(
+      [...(state.operatorFamilies?.values() ?? [])].map((family) =>
+        schemas.has(family.identity.schema!)
+          ? family
+          : {
+              ...family,
+              classes: (family.classes ?? []).filter((item) => schemas.has(item.identity.schema!)),
+            },
+      ),
+    ),
+    "",
+    true,
+  );
+  for (const [key, family] of state.operatorFamilies ?? []) {
+    if (schemas.has(family.identity.schema!)) {
+      state.operatorFamilies!.delete(key);
+      withoutSortFamily(state.operatorFamilies!, methods, family);
+      continue;
+    }
+    const kept = (family.classes ?? []).reduce<DatabaseOperatorFamily>(
+      (current, item) =>
+        schemas.has(item.identity.schema!) ? withoutClass(current, item, methods) : current,
+      family,
+    );
+    state.operatorFamilies!.set(key, kept);
+  }
+  if (state.operators !== undefined) {
+    const gone = keysIn(state.operators, schemas);
+    const refused =
+      gone.length === 0
+        ? undefined
+        : dropOperators(
+            state,
+            new Map(gone.map((key) => [key, describedOperator(state.operators!.get(key))])),
+            true,
+          );
+    if (refused !== undefined) {
+      return refused;
+    }
   }
   for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
     const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
@@ -173,7 +266,7 @@ const cascadeResidents = (
   }
   for (const key of domains) {
     state.domains.delete(key);
-    state.comments.delete(JSON.stringify(["domain", key]));
+    forgetSlot(state.comments, JSON.stringify(["domain", key]));
   }
   return dropHeld(state, schemas, collationUsers);
 };
@@ -216,9 +309,19 @@ export const dropNamespaces = (
     restore();
     return refusal;
   }
+  dropPublicationMembers(
+    state.publications,
+    () => false,
+    (schema) => schemas.has(schema),
+  );
+  dropPublicationMembers(
+    state.externalPublicationMembers,
+    () => false,
+    (schema) => schemas.has(schema),
+  );
   for (const name of schemas) {
     state.namespaces.delete(name);
-    state.comments.delete(JSON.stringify(["namespace", name]));
+    forgetSlot(state.comments, JSON.stringify(["namespace", name]));
   }
   return undefined;
 };
@@ -227,6 +330,15 @@ export const dropNamespaces = (
  * The key an object of `from` has once the schema is `to`: keys that name an object by
  * `[catalog, schema, …]` (`tableKey`, `functionKey`, whose signature is requalified too).
  */
+/** The slot kinds whose key is a name, not `[catalog, schema, name]`. */
+const plainNames: ReadonlySet<string> = new Set([
+  "eventTrigger",
+  "extension",
+  "language",
+  "publication",
+  "subscription",
+]);
+
 export const qualifiedKeyMover =
   (from: string, to: string) =>
   (key: string): string => {
@@ -271,6 +383,12 @@ const moveResidents = (
   to: string,
 ): Refusal | undefined => {
   const schemas = new Set([from]);
+  // The terms that write a class of the schema write its new name.
+  for (const ref of classRefs(state.operatorFamilies?.values() ?? [])) {
+    if (ref.schema === from) {
+      renameClassUses(state, ref, { ...ref, schema: to });
+    }
+  }
   for (const key of keysIn(state.relations, schemas)) {
     const refusal = moveTable(state, key, to);
     if (refusal !== undefined) {
@@ -318,6 +436,8 @@ const moveResidents = (
       const next = value(item);
       return [tableKey(next.identity), next];
     };
+  renamePublicationSchema(state.publications, from, to);
+  renamePublicationSchema(state.externalPublicationMembers, from, to);
   rekey(state.relations, identified());
   rekey(state.views, identified());
   rekey(state.sequences, identified());
@@ -325,6 +445,27 @@ const moveResidents = (
   rekey(state.types, identified());
   rekey(state.domains, identified());
   rekey(state.collations, identified());
+  if (state.conversions !== undefined) {
+    rekey(state.conversions, identified());
+  }
+  if (state.textSearch !== undefined) {
+    rekey(state.textSearch, (_key, item) => {
+      const next = value(item);
+      return [textSearchKey(next), next];
+    });
+  }
+  if (state.operators !== undefined) {
+    rekey(state.operators, (_key, item) => {
+      const next = value(item);
+      return [operatorKey(next), next];
+    });
+  }
+  if (state.operatorFamilies !== undefined) {
+    rekey(state.operatorFamilies, (_key, item) => {
+      const next = value(item);
+      return [operatorFamilyKey(next), next];
+    });
+  }
   rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
   // Event trigger names are not schema-qualified: the key stays, the executed function follows.
   if (state.eventTriggers !== undefined) {
@@ -358,12 +499,16 @@ const moveResidents = (
     { index: value(entry.index), table: key(entry.table) },
   ]);
   state.extensions.splice(0, Infinity, ...state.extensions.map(value));
-  moveComments(state, (kind, owner, name) => {
-    if (kind === "namespace") {
-      return slot(kind, owner === from ? to : owner, name);
-    }
-    return slot(kind, kind === "extension" ? owner : key(owner), name);
-  });
+  moveComments(
+    state,
+    (kind, owner, name) => {
+      if (kind === "namespace") {
+        return slot(kind, owner === from ? to : owner, name);
+      }
+      return slot(kind, plainNames.has(kind) ? owner : key(owner), name);
+    },
+    key,
+  );
   return undefined;
 };
 

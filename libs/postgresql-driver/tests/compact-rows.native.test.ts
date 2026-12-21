@@ -19,6 +19,7 @@ import { applyMigrations, executor } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
 import { checkPrefix } from "../src/replay.ts";
 import { parseScript, splitScript } from "../src/script.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -111,8 +112,8 @@ const stateOf = (client: pg.Client) =>
     inTransaction(client, () =>
       Effect.all({
         data: readData(client, scope),
-        fingerprint: catalogFingerprint(client, scope),
-        model: inspectDatabase(client, scope),
+        fingerprint: catalogFingerprint(client, wholeObjects(scope)),
+        model: inspectDatabase(client, wholeObjects(scope)),
       }),
     ),
   );

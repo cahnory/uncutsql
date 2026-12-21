@@ -862,8 +862,12 @@ export const migrationTests = (
     native(
       `migrations/${name}: up gives the after catalog, keeps data, and down restores`,
       async () => {
-        const beforeSql = read("before.sql")!;
-        const afterSql = read("after.sql")!;
+        // The unmanaged side (ADR 0024): `setup.sql` runs first, and `DECLARE` statements are not run.
+        const setupSql = read("setup.sql") ?? "";
+        const runs = (text: string) =>
+          `${setupSql}\n${text.replace(/^DECLARE EXTERNAL\b[^;]*;/gim, "")}`;
+        const beforeSql = runs(read("before.sql")!);
+        const afterSql = runs(read("after.sql")!);
         const fresh = await snapshotOf(afterSql);
         const original = await snapshotOf(beforeSql);
         const down = downMigration(up);

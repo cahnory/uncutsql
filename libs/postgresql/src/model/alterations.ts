@@ -1,19 +1,37 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { policyKey, ruleKey, schemaValueEqual, statisticsKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  functionLabel,
+  policyKey,
+  ruleKey,
+  schemaValueEqual,
+  statisticsKey,
+  tableKey,
+  textSearchKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseColumn,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseOperator,
+  DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePublication,
   DatabaseRule,
   DatabaseSequence,
   DatabaseStatistics,
   DatabaseTable,
+  DatabaseTextSearchObject,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -72,7 +90,22 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { calledFunctionKeys, functionDependents, functionResultColumns } from "./function-calls.ts";
+import {
+  serverId,
+  serverMappings,
+  userMappingId,
+  wrapperId,
+  wrapperServers,
+} from "./foreign-data.ts";
+import { isForeignTable, serverOf, tableWord } from "./foreign-tables.ts";
+import {
+  calledFunctionKeys,
+  calledOperatorKeys,
+  functionDependents,
+  functionResultColumns,
+  operatorDependents,
+  textSearchDependents,
+} from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { sqlBody, withSqlBody } from "./functions.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
@@ -83,8 +116,13 @@ import {
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
+import { labelSlot, readLabelSlot } from "./label-slots.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
+import { removeClassWithUses } from "./operator-class-uses.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
+import type { ClassScope } from "./operator-classes.ts";
+import { dropLooseMembers, isMemberFunction, isMemberOperator } from "./operator-family-members.ts";
+import { operatorDescription, operatorOperands, removeOperator } from "./operators.ts";
 import {
   cloneFamily,
   foreignKeySides,
@@ -118,6 +156,13 @@ import {
   retargetPolicies,
   rewritePolicy,
 } from "./policies.ts";
+import {
+  carryPublications,
+  dropMemberFrom,
+  dropPublicationMembers,
+  publicationsUsingColumn,
+} from "./publications.ts";
+import { transformUsers } from "./routine-transforms.ts";
 import { dropRulesOn, retargetRules, rewriteRule, ruleRelations } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
@@ -129,6 +174,8 @@ import {
   unloggedOption,
 } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
+import { namedTextSearchKeys, textSearchScopeOf } from "./text-search-uses.ts";
+import { textSearchUsers } from "./text-search.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -146,8 +193,14 @@ import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
 export interface Structure {
+  /** The declared access methods, by name, for what the members of a class belong to. */
+  readonly accessMethods?: Map<string, DatabaseAccessMethod>;
+  /** The casts, by `castKey` (ADR 0073 Decision 5.1). */
+  readonly casts?: Map<string, DatabaseCast>;
   /** By slot, as `resolveComment` writes them. */
   readonly comments: Map<string, string>;
+  /** The conversions, by `tableKey` of their identity (ADR 0073 Decision 5.4). */
+  readonly conversions?: Map<string, DatabaseConversion>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
   /** The domains, where the statement reads them (`TypeStructure`). */
@@ -155,12 +208,22 @@ export interface Structure {
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** The event triggers, by name (ADR 0061 Decision 10.3). */
   readonly eventTriggers?: Map<string, DatabaseEventTrigger>;
+  /** The managed members of the external publications, by name (ADR 0073 Decision 17.3). */
+  readonly externalPublicationMembers?: Map<string, DatabasePublication>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
+  /** The foreign data wrappers and servers, by `foreignDataKey` (ADR 0073 Decision 8). */
+  readonly foreignData?: Map<string, DatabaseForeignData>;
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  /** The operator families with their classes, by `operatorFamilyKey` (ADR 0073 Decision 4). */
+  readonly operatorFamilies?: Map<string, DatabaseOperatorFamily>;
+  /** The operators, by `operatorKey` (ADR 0073 Decision 3). */
+  readonly operators?: Map<string, DatabaseOperator>;
   /** The policies, by `policyKey` (ADR 0061 Decision 12). */
   readonly policies?: Map<string, DatabasePolicy>;
+  /** The publications, by name (ADR 0073 Decision 11). */
+  readonly publications?: Map<string, DatabasePublication>;
   readonly relations: Map<string, DatabaseTable>;
   /** The rules, by `ruleKey` (ADR 0061 Decision 11). */
   readonly rules?: Map<string, DatabaseRule>;
@@ -168,6 +231,10 @@ export interface Structure {
   /** The extended statistics, by `statisticsKey` (ADR 0061 Decision 14.2). */
   readonly statistics?: Map<string, DatabaseStatistics>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
+  /** The text search parsers, templates and dictionaries, by `textSearchKey` (ADR 0073 Decision 7). */
+  readonly textSearch?: Map<string, DatabaseTextSearchObject>;
+  /** The transforms, by `transformId` (ADR 0073 Decision 6.4). */
+  readonly transforms?: Map<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
   /** The composite and shell types, where the statement reads them (`TypeStructure`). */
@@ -663,14 +730,29 @@ export const releaseSequence = (state: Structure, key: string) => {
 export const moveComments = (
   state: Structure,
   move: (kind: string, owner: string, name: string | undefined) => readonly string[] | undefined,
+  /** Where a schema rename moves the key of an object that an extension provides. */
+  provided?: (key: string) => string,
 ) => {
   const entries = [...state.comments];
   state.comments.clear();
   for (const [slot, text] of entries) {
-    const [kind, owner, name] = JSON.parse(slot) as [string, string, string?];
-    const next = move(kind, owner, name);
+    // A security label follows its object and keeps its provider.
+    const label = readLabelSlot(slot);
+    const parts = label?.slot ?? (JSON.parse(slot) as readonly string[]);
+    const [kind, owner, name] = parts as [string, string, string?];
+    const next =
+      kind === "provided"
+        ? provided === undefined
+          ? parts
+          : [...parts.slice(0, 3), provided(parts[3]!)]
+        : move(kind, owner, name);
     if (next !== undefined) {
-      state.comments.set(JSON.stringify(next), text);
+      state.comments.set(
+        label === undefined
+          ? JSON.stringify(next)
+          : labelSlot(label.provider, JSON.stringify(next)),
+        text,
+      );
     }
   }
 };
@@ -741,7 +823,12 @@ interface KeyTerm {
  * and the term has the collation and operator class the element writes. The collation of an
  * expression term without `COLLATE` is not inferred, so any written one is accepted.
  */
-const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): boolean => {
+const inferred = (
+  table: DatabaseTable,
+  element: IndexTerm,
+  term: KeyTerm,
+  declared: ClassScope,
+): boolean => {
   const name = termColumn(term.expression);
   if (
     name !== termColumn(element.expression) ||
@@ -773,7 +860,13 @@ const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): bool
   }
   const written = operatorClass(element.opclass.name);
   return term.opclass === undefined
-    ? isDefaultOperatorClass("btree", written, column?.dataType as unknown as DataType | undefined)
+    ? isDefaultOperatorClass(
+        "btree",
+        written,
+        column?.dataType as unknown as DataType | undefined,
+        declared,
+        element.opclass.schema,
+      )
     : written === operatorClass(term.opclass);
 };
 
@@ -827,15 +920,16 @@ export const arbiterRefusal = (
     ...element,
     expression: compared(element.expression) as Expression,
   }));
+  const declared: ClassScope = { families: state.operatorFamilies };
   const found = candidates.some(
     ({ partial, terms }) =>
       (!partial || target.where !== undefined) &&
       sameSet(columnsIn(terms), columnsIn(elements)) &&
-      elements.every((element) => terms.some((term) => inferred(table, element, term))) &&
+      elements.every((element) => terms.some((term) => inferred(table, element, term, declared))) &&
       terms.every(
         (term) =>
           termColumn(term.expression) !== undefined ||
-          elements.some(({ expression }) => inferred(table, { expression }, term)),
+          elements.some(({ expression }) => inferred(table, { expression }, term, declared)),
       ),
   );
   return found
@@ -975,7 +1069,7 @@ export const dropTables = (
     if (child !== undefined && !cascade) {
       return refusal(
         "DependentObject",
-        `table ${label(state.relations.get(child)!.identity)} depends on table ${label(state.relations.get(key)!.identity)}`,
+        `${tableWord(state.relations.get(child))} ${label(state.relations.get(child)!.identity)} depends on ${tableWord(state.relations.get(key))} ${label(state.relations.get(key)!.identity)}`,
       );
     }
   }
@@ -993,7 +1087,7 @@ export const dropTables = (
   for (const key of keys) {
     const table = state.relations.get(key)!;
     const depends = (what: string) =>
-      refusal("DependentObject", `${what} depends on table ${label(table.identity)}`);
+      refusal("DependentObject", `${what} depends on ${tableWord(table)} ${label(table.identity)}`);
     const views = readersOf(state, key);
     if (views.length && !cascade) {
       return depends(`view ${label(views[0]!.identity)}`);
@@ -1080,6 +1174,10 @@ export const dropTables = (
   dropRulesOn(state.rules, new Set(dropped));
   dropPoliciesOn(state.policies, new Set(dropped));
   dropStatisticsOn(state.statistics, new Set(dropped));
+  dropPublicationMembers(state.publications, (identity) => dropped.has(tableKey(identity)));
+  dropPublicationMembers(state.externalPublicationMembers, (identity) =>
+    dropped.has(tableKey(identity)),
+  );
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -1104,6 +1202,13 @@ const notDroppable = (
   code: string,
 ): Refusal => {
   const holder = holderOfName(state, identity);
+  if (isForeignTable(state.relations.get(tableKey(identity)))) {
+    // `DropErrorMsgWrongType`: the hint names the command that drops a foreign table.
+    return refusal(
+      "WrongObjectKind",
+      `"${identity.name}" is not ${wanted === "index" ? "an" : "a"} ${wanted}. Use DROP FOREIGN TABLE to remove a foreign table.`,
+    );
+  }
   return holder === undefined
     ? refusal(code, `${wanted} ${label(identity)} is not declared by an earlier statement`, {
         missing: tableKey(identity),
@@ -1517,6 +1622,23 @@ const dependentLabel = (dependent: FunctionDependent): string => {
   switch (dependent.kind) {
     case "event trigger":
       return `event trigger ${dependent.eventTrigger}`;
+    case "cast":
+      return dependent.identity.name;
+    case "foreign-data wrapper":
+      return `foreign-data wrapper ${dependent.foreignData}`;
+    case "conversion":
+      return `conversion ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
+    case "text search parser":
+    case "text search template":
+      return `${dependent.kind} ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name}`;
+    case "operator":
+      return `operator ${dependent.identity.name}`;
+    case "operator class":
+      return `operator class ${dependent.identity.schema === "public" ? "" : `${dependent.identity.schema}.`}${dependent.identity.name} for access method ${dependent.method}`;
+    case "partition key":
+      return `the partition key of table ${of}`;
+    case "transform":
+      return dependent.identity.name;
     case "policy":
       return `policy ${dependent.policy} on table ${of}`;
     case "rule":
@@ -1558,17 +1680,15 @@ const removeCalling = (
   key: string,
   kind: "Check" | "Default",
   targets: ReadonlySet<string>,
+  reaches: Reaches,
 ) => {
   const table = state.relations.get(key);
   if (table === undefined) {
     return;
   }
-  const functions = [...state.functions.values()];
   const calls = (item: Constraint) =>
     item.kind === kind &&
-    [...calledFunctionKeys(properties(item)["expression"], functions)].some((one) =>
-      targets.has(one),
-    );
+    [...reaches(properties(item)["expression"])].some((one) => targets.has(one));
   const names = new Set(
     table.constraints
       .filter(calls)
@@ -1589,11 +1709,162 @@ const removeCalling = (
   );
 };
 
-/** What `DROP FUNCTION … CASCADE` drops of one caller outside the dropped functions. */
+/**
+ * Drops the text search object `key` and what depends on it, as `CASCADE` does: a template takes its
+ * dictionaries, a parser or a dictionary the configurations that name it.
+ */
+export const removeTextSearch = (state: Structure, key: string): Refusal | undefined => {
+  const found = state.textSearch?.get(key);
+  if (found === undefined) {
+    return undefined;
+  }
+  state.textSearch!.delete(key);
+  for (const item of textSearchUsers(state.textSearch!.values(), found)) {
+    removeTextSearch(state, textSearchKey(item));
+  }
+  return undefined;
+};
+
+/**
+ * Drops the foreign data wrapper `name` and what depends on it, as `CASCADE` does: its servers. The
+ * user mappings of a server and the foreign tables on it (PGC-07) go through `removeServer`.
+ */
+export const removeWrapper = (state: Structure, name: string): Refusal | undefined => {
+  const foreignData = state.foreignData;
+  if (foreignData === undefined) {
+    return undefined;
+  }
+  foreignData.delete(wrapperId(name));
+  for (const server of wrapperServers(foreignData.values(), name)) {
+    removeServer(state, server.name);
+  }
+  return undefined;
+};
+
+/** The foreign tables on the server `name`, by key. */
+export const serverTableKeys = (state: Structure, name: string): readonly string[] =>
+  [...state.relations].filter(([, table]) => serverOf(table) === name).map(([key]) => key);
+
+/** Drops the server `name`, its user mappings and its foreign tables, with what depends on them. */
+export const removeServer = (state: Structure, name: string): Refusal | undefined => {
+  const foreignData = state.foreignData;
+  if (foreignData === undefined) {
+    return undefined;
+  }
+  const tables = serverTableKeys(state, name);
+  const dropped = tables.length === 0 ? undefined : dropTables(state, tables, true);
+  if (dropped !== undefined) {
+    return dropped;
+  }
+  for (const mapping of serverMappings(foreignData.values(), name)) {
+    foreignData.delete(userMappingId(mapping.role, name));
+  }
+  foreignData.delete(serverId(name));
+  return undefined;
+};
+
+/** Whether the table `key` has a unique index or a key, which a foreign partition cannot have. */
+const hasUniqueIndex = (state: Structure, key: string): boolean =>
+  (state.tableIndexes.get(key) ?? []).some((item) => item.unique) ||
+  namedConstraints(state.relations.get(key)!).some(
+    (item) => item.constraint !== undefined && hasOwnIndex(item.kind),
+  );
+
+/** What PostgreSQL refuses of a parent with foreign keys when a foreign table is its partition. */
+const foreignKeyPartitionRefusal = (parent: DatabaseTable): Refusal | undefined =>
+  foreignKeyReferences(parent).length > 0
+    ? refusal("WrongObjectKind", "foreign key constraints are not supported on foreign tables")
+    : undefined;
+
+/**
+ * What PostgreSQL refuses when a foreign table becomes a partition of `parentKey` by
+ * `CREATE FOREIGN TABLE … PARTITION OF` (`DefineRelation`, `CloneForeignKeyConstraints`, 18.7):
+ * unique indexes and foreign keys of the parent.
+ */
+export const foreignPartitionRefusal = (
+  state: Structure,
+  parentKey: string,
+): Refusal | undefined => {
+  const parent = state.relations.get(parentKey)!;
+  const name = JSON.stringify(parent.name);
+  if (hasUniqueIndex(state, parentKey)) {
+    return refusal(
+      "WrongObjectKind",
+      `cannot create foreign partition of partitioned table ${name}. Table ${name} contains indexes that are unique.`,
+    );
+  }
+  return foreignKeyPartitionRefusal(parent);
+};
+
+/**
+ * What PostgreSQL refuses when `ALTER TABLE … ATTACH PARTITION` takes a foreign table
+ * (`AttachPartitionEnsureIndexes`, 18.7): unique indexes and keys of the parent, which the
+ * foreign partition cannot have. Checked after the bound, before the triggers are cloned.
+ */
+export const foreignAttachIndexRefusal = (
+  state: Structure,
+  parentKey: string,
+  partitionName: string,
+): Refusal | undefined => {
+  if (!hasUniqueIndex(state, parentKey)) {
+    return undefined;
+  }
+  const parent = JSON.stringify(state.relations.get(parentKey)!.name);
+  return refusal(
+    "WrongObjectKind",
+    `cannot attach foreign table ${JSON.stringify(partitionName)} as partition of partitioned table ${parent}. Partitioned table ${parent} contains unique indexes.`,
+  );
+};
+
+/**
+ * What PostgreSQL refuses when `ALTER TABLE … ATTACH PARTITION` takes a foreign table and the
+ * parent has foreign keys (`CloneForeignKeyConstraints`, 18.7). Checked before the indexes of the
+ * parent are inherited.
+ */
+export const foreignAttachKeyRefusal = (state: Structure, parentKey: string): Refusal | undefined =>
+  foreignKeyPartitionRefusal(state.relations.get(parentKey)!);
+
+/**
+ * What PostgreSQL refuses of a unique index or key on the partitioned table `ownerKey` when a
+ * partition below it is foreign (`DefineIndex`, 18.7).
+ */
+export const uniqueOnForeignPartitionRefusal = (
+  state: Structure,
+  ownerKey: string,
+): Refusal | undefined => {
+  for (const key of [ownerKey, ...partitionKeys(state.relations, ownerKey)]) {
+    const holder = state.relations.get(key);
+    if (
+      holder !== undefined &&
+      partitionKeys(state.relations, key).some((item) =>
+        isForeignTable(state.relations.get(item)),
+      ) &&
+      partitionChildren(state.relations, key).some((item) =>
+        isForeignTable(state.relations.get(item)),
+      )
+    ) {
+      const name = JSON.stringify(holder.name);
+      return refusal(
+        "WrongObjectKind",
+        `cannot create unique index on partitioned table ${name}. Table ${name} contains partitions that are foreign tables.`,
+      );
+    }
+  }
+  return undefined;
+};
+
+/** The keys of the dropped objects (functions or operators) that an expression reaches. */
+type Reaches = (node: unknown) => ReadonlySet<string>;
+
+/**
+ * What `DROP FUNCTION | OPERATOR … CASCADE` drops of one dependent outside the dropped objects:
+ * `targets` are the keys dropped and `reaches` finds them in an expression.
+ */
 const removeCaller = (
   state: Structure,
   caller: FunctionDependent,
   targets: ReadonlySet<string>,
+  reaches: Reaches,
 ): Refusal | undefined => {
   const key = tableKey(caller.identity);
   switch (caller.kind) {
@@ -1604,6 +1875,43 @@ const removeCaller = (
     case "event trigger":
       state.eventTriggers?.delete(caller.eventTrigger!);
       return undefined;
+    case "cast":
+      state.casts?.delete(caller.cast!);
+      return undefined;
+    case "conversion":
+      state.conversions?.delete(caller.conversion!);
+      return undefined;
+    case "foreign-data wrapper":
+      return removeWrapper(state, caller.foreignData!);
+    case "text search parser":
+    case "text search template":
+      return removeTextSearch(state, caller.textSearch!);
+    case "operator":
+      // The operator goes, and what uses it.
+      return state.operators === undefined
+        ? undefined
+        : dropOperators(
+            state,
+            new Map([[caller.operator!, describedOperator(state.operators.get(caller.operator!))]]),
+            true,
+          );
+    case "operator class": {
+      // The class goes with its members; the members of the family alone stay.
+      return removeClassWithUses(state, caller.family!, caller.identity);
+    }
+    case "transform": {
+      // The routines that use the transform go with it.
+      const found = state.transforms?.get(caller.transform!);
+      state.transforms?.delete(caller.transform!);
+      const users = found === undefined ? [] : transformUsers(state.functions.values(), found);
+      return users.length === 0
+        ? undefined
+        : dropFunctions(
+            state,
+            new Map(users.map((fn) => [functionKey(fn), functionLabel(fn)])),
+            true,
+          );
+    }
     case "policy":
       state.policies?.delete(policyKey({ name: caller.policy!, target: caller.identity }));
       return undefined;
@@ -1622,10 +1930,10 @@ const removeCaller = (
       );
       return undefined;
     case "column default":
-      removeCalling(state, key, "Default", targets);
+      removeCalling(state, key, "Default", targets, reaches);
       return undefined;
     case "check constraint":
-      removeCalling(state, key, "Check", targets);
+      removeCalling(state, key, "Check", targets, reaches);
       return undefined;
     case "generated column":
       return state.relations.has(key)
@@ -1639,8 +1947,151 @@ const removeCaller = (
         true,
       );
     default:
-      return refusal("DependentObject", `${dependentLabel(caller)} depends on a dropped function`);
+      return refusal("DependentObject", `${dependentLabel(caller)} depends on a dropped object`);
   }
+};
+
+/** The structure as the model the dependents are found in. */
+const modelOf = (state: Structure & { readonly functions: Map<string, DatabaseFunction> }) => ({
+  accessMethods: [...(state.accessMethods?.values() ?? [])],
+  casts: [...(state.casts?.values() ?? [])],
+  conversions: [...(state.conversions?.values() ?? [])],
+  domains: [...(state.domains?.values() ?? [])],
+  eventTriggers: [...(state.eventTriggers?.values() ?? [])],
+  foreignData: [...(state.foreignData?.values() ?? [])],
+  functions: [...state.functions.values()],
+  namespaces: [],
+  operatorFamilies: [...(state.operatorFamilies?.values() ?? [])],
+  operators: [...(state.operators?.values() ?? [])],
+  policies: [...(state.policies?.values() ?? [])],
+  rules: [...(state.rules?.values() ?? [])],
+  statistics: [...(state.statistics?.values() ?? [])],
+  tables: [...state.relations].map(([key, table]) => ({
+    ...table,
+    indexes: state.tableIndexes.get(key) ?? [],
+  })),
+  textSearch: [...(state.textSearch?.values() ?? [])],
+  transforms: [...(state.transforms?.values() ?? [])],
+  triggers: [...state.triggers.values()],
+  views: [...state.views.values()],
+});
+
+/** The operator as PostgreSQL's messages write it: `name(left,right)`. */
+export const describedOperator = (operator: DatabaseOperator | undefined): string =>
+  operator === undefined
+    ? ""
+    : operatorDescription(
+        `${operator.identity.schema === "public" ? "" : `${operator.identity.schema}.`}${operator.identity.name}`,
+        operatorOperands(operator),
+      );
+
+/**
+ * `DROP OPERATOR` of the operators `wanted`, by key and description: all or none. Without
+ * `cascade` any use refuses it (PostgreSQL's `cannot drop operator … because other objects depend
+ * on it`). With it, the views, defaults, constraints, indexes and the like that use the operator go
+ * too, and the routines whose body does. A domain's constraint or default, and the partition key
+ * of a table, stay unmodelled and refuse.
+ */
+export const dropOperators = (
+  state: Structure & { readonly functions: Map<string, DatabaseFunction> },
+  wanted: ReadonlyMap<string, string>,
+  cascade: boolean,
+): Refusal | undefined => {
+  const operators = state.operators;
+  if (operators === undefined) {
+    return undefined;
+  }
+  const dependents = operatorDependents(modelOf(state));
+  const found = (key: string) => dependents.get(key) ?? [];
+  for (const [key, written] of wanted) {
+    const first = found(key).find(
+      (item) =>
+        !cascade ||
+        item.kind === "domain constraint" ||
+        item.kind === "domain default" ||
+        item.kind === "partition key",
+    );
+    if (first !== undefined) {
+      return refusal(
+        "DependentObject",
+        `cannot drop operator ${written} because other objects depend on it (${dependentLabel(first)} depends on operator ${written}${cascade ? ", and CASCADE does not drop it in this model" : ""})`,
+      );
+    }
+  }
+  const keys = new Set(wanted.keys());
+  const reaches: Reaches = (node) =>
+    new Set([...calledOperatorKeys(node, [...operators.values()])].filter((key) => keys.has(key)));
+  const routines = new Map<string, string>();
+  for (const key of keys) {
+    for (const item of found(key)) {
+      if (item.function === undefined) {
+        const refused = removeCaller(state, item, keys, reaches);
+        if (refused !== undefined) {
+          return refused;
+        }
+      } else {
+        routines.set(item.function, label(state.functions.get(item.function)!.identity));
+      }
+    }
+  }
+  // A member of a family alone goes with its operator, with or without `cascade`.
+  const gone = [...keys].flatMap((key) => operators.get(key) ?? []);
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    operator: (member) => gone.some((item) => isMemberOperator(item, member)),
+  });
+  keys.forEach((key) => removeOperator(operators, key));
+  return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
+};
+
+/**
+ * `DROP TEXT SEARCH CONFIGURATION | DICTIONARY` of the objects `wanted` (by `textSearchKey`, with
+ * the description PostgreSQL's messages use): all or none. Without `cascade` a stored expression
+ * that names one in a `regconfig` or `regdictionary` constant refuses it (`cannot drop … because
+ * other objects depend on it`). With it, the views, defaults, constraints, indexes and the like go
+ * too, and the routines whose body names it. A domain's constraint or default, and the partition
+ * key of a table, stay unmodelled and refuse.
+ */
+export const dropTextSearchUses = (
+  state: Structure & { readonly functions: Map<string, DatabaseFunction> },
+  wanted: ReadonlyMap<string, string>,
+  cascade: boolean,
+): Refusal | undefined => {
+  const model = modelOf(state);
+  const dependents = textSearchDependents(model);
+  for (const [key, written] of wanted) {
+    const first = (dependents.get(key) ?? []).find(
+      (item) =>
+        !cascade ||
+        item.kind === "domain constraint" ||
+        item.kind === "domain default" ||
+        item.kind === "partition key",
+    );
+    if (first !== undefined) {
+      return refusal(
+        "DependentObject",
+        `cannot drop ${written} because other objects depend on it (${dependentLabel(first)} depends on ${written}${cascade ? ", and CASCADE does not drop it in this model" : ""})`,
+      );
+    }
+  }
+  const keys = new Set(wanted.keys());
+  const scope = textSearchScopeOf(model);
+  const functions = model.functions;
+  const reaches: Reaches = (node) =>
+    new Set([...namedTextSearchKeys(node, scope, functions)].filter((key) => keys.has(key)));
+  const routines = new Map<string, string>();
+  for (const key of keys) {
+    for (const item of dependents.get(key) ?? []) {
+      if (item.function === undefined) {
+        const refused = removeCaller(state, item, keys, reaches);
+        if (refused !== undefined) {
+          return refused;
+        }
+      } else {
+        routines.set(item.function, label(state.functions.get(item.function)!.identity));
+      }
+    }
+  }
+  return routines.size === 0 ? undefined : dropFunctions(state, routines, true);
 };
 
 /**
@@ -1662,21 +2113,7 @@ export const dropFunctions = (
       );
     }
   }
-  const dependents = functionDependents({
-    domains: [...(state.domains?.values() ?? [])],
-    eventTriggers: [...(state.eventTriggers?.values() ?? [])],
-    functions: [...state.functions.values()],
-    namespaces: [],
-    policies: [...(state.policies?.values() ?? [])],
-    rules: [...(state.rules?.values() ?? [])],
-    statistics: [...(state.statistics?.values() ?? [])],
-    tables: [...state.relations].map(([key, table]) => ({
-      ...table,
-      indexes: state.tableIndexes.get(key) ?? [],
-    })),
-    triggers: [...state.triggers.values()],
-    views: [...state.views.values()],
-  });
+  const dependents = functionDependents(modelOf(state));
   // With `cascade`, the functions that call a target go too, and those that call them.
   const targets = new Map(wanted);
   if (cascade) {
@@ -1707,15 +2144,22 @@ export const dropFunctions = (
   }
   if (cascade) {
     const keys = new Set(targets.keys());
+    const reaches: Reaches = (node) => calledFunctionKeys(node, [...state.functions.values()]);
     for (const key of keys) {
       for (const item of dependents.get(key) ?? []) {
-        const refused = item.function === undefined ? removeCaller(state, item, keys) : undefined;
+        const refused =
+          item.function === undefined ? removeCaller(state, item, keys, reaches) : undefined;
         if (refused !== undefined) {
           return refused;
         }
       }
     }
   }
+  // A member of a family alone goes with its function, with or without `cascade`.
+  const gone = [...targets.keys()].flatMap((key) => state.functions.get(key) ?? []);
+  dropLooseMembers(state.operatorFamilies, state.accessMethods ?? new Map(), {
+    function: (member) => gone.some((fn) => isMemberFunction(fn, member.function)),
+  });
   targets.forEach((_, key) => state.functions.delete(key));
   moveComments(state, (kind, owner, name) =>
     kind === "function" && targets.has(owner) ? undefined : slot(kind, owner, name),
@@ -2735,6 +3179,25 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   if (rules.refusal !== undefined) {
     return rules.refusal;
   }
+  const carriedIdentity = {
+    ...table.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  };
+  const publications = carryPublications(state.publications, change, read, carriedIdentity);
+  const externalMembers = carryPublications(
+    state.externalPublicationMembers,
+    change,
+    read,
+    carriedIdentity,
+  );
+  const unsupported = publications.unsupported ?? externalMembers.unsupported;
+  if (unsupported !== undefined) {
+    return refusal(
+      "IncompatibleChange",
+      `a publication has ${unsupported}, which a rename cannot rewrite yet`,
+    );
+  }
   const next = tableKey({
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
@@ -2827,6 +3290,8 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     ...(change.schema === undefined ? {} : { schema: change.schema }),
   };
   retargetFrom(state, key, carried);
+  publications.commit();
+  externalMembers.commit();
   rules.commit();
   retargetRules(state.rules, key, carried);
   retargetPolicies(state.policies, key, carried);
@@ -3015,6 +3480,16 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
       .map(([, fn]) => [fn, rewriteRelation(sqlBody(fn), change, read)] as const)
       .filter(([, { mergeWritten, used }]) => mergeWritten && !used)
       .map(([fn]) => label(fn.identity)),
+    /** The publications whose column list or row filter uses the column (ADR 0073 Decision 11.3). */
+    publications: [
+      ...publicationsUsingColumn(state.publications, key, (where) => uses(where), name),
+      ...publicationsUsingColumn(
+        state.externalPublicationMembers,
+        key,
+        (where) => uses(where),
+        name,
+      ),
+    ],
     read,
     /** The rules that read the column, those on its table through `OLD` and `NEW` included. */
     rules: [
@@ -3094,6 +3569,9 @@ export const dropColumn = (
       found.views.map((view) => tableKey(view.identity)),
     );
     removeRules(state, found.rules);
+    const publishing = new Set(found.publications.map((item) => item.name));
+    dropMemberFrom(state.publications, publishing, key);
+    dropMemberFrom(state.externalPublicationMembers, publishing, key);
     removeForeignKeys(state, found.foreign);
     if (found.functions.size) {
       const refused = dropFunctions(state, found.functions, true);
@@ -3144,6 +3622,10 @@ export const dropColumn = (
   const trigger = found.triggers[0]?.[1];
   if (trigger !== undefined) {
     return depends(`trigger ${trigger.name}`);
+  }
+  const published = found.publications[0];
+  if (published !== undefined) {
+    return depends(`publication of table ${table.name} in publication ${published.name}`);
   }
   const reading = [...found.functions.values()][0];
   if (reading !== undefined) {
@@ -3627,7 +4109,10 @@ const alteredColumn = (
         if (generated !== undefined) {
           return incompatible("is a generated column, whose type changes without USING");
         }
-      } else if (before !== null && !retypableWithoutUsing(before, after)) {
+      } else if (
+        before !== null &&
+        !retypableWithoutUsing(before, after, [...(state.casts?.values() ?? [])])
+      ) {
         return incompatible(
           `has type ${dataTypeLabel(before)}, which PostgreSQL does not cast to ${dataTypeLabel(after)} without USING`,
         );
@@ -3647,6 +4132,16 @@ const alteredColumn = (
         return refusal(
           "IncompatibleChange",
           `cannot alter type of a column used ${isPolicy(ruled) ? "in a policy definition" : "by a view or rule"}: ${ruleLabel(state, ruled)} depends on column ${name}`,
+          { column: name },
+        );
+      }
+      // PostgreSQL 18.7 refuses a column of a column list too (`ATExecAlterColumnType`, tablecmds.c).
+      const published = columnDependents(state, tableKey(table.identity), table, name)
+        .publications[0];
+      if (published !== undefined) {
+        return refusal(
+          "IncompatibleChange",
+          `cannot alter type of a column used by a publication WHERE clause: publication of table ${table.name} in publication ${published.name} depends on column "${name}"`,
           { column: name },
         );
       }

@@ -1,0 +1,6 @@
+{
+  "sql": "CREATE TABLE t (a INTEGER);",
+  "merge": {
+    "publications": [{ "definition": {}, "name": "pub" }]
+  }
+}

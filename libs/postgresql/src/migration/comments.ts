@@ -1,5 +1,5 @@
 // Phase 12c of ADR 0029 Decision 3: the `COMMENT ON` statements of a migration.
-import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, textSearchTargetKind, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseDomain,
@@ -13,8 +13,11 @@ import type {
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { CommentTarget } from "../codecs/comment.ts";
-import { defaultComment, functionComments } from "../model/comments.ts";
+import type { TypeName } from "../codecs/type-name.ts";
+import { defaultComment, functionComments, textSearchCommentKind } from "../model/comments.ts";
 import { domainChecks, notNullOf } from "../model/domains.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
+import { typeSyntax, typeValue } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { viewColumns } from "../model/triggers.ts";
 import { isMaterialized } from "../model/views.ts";
@@ -72,7 +75,7 @@ const domainConstraints = (domain: DatabaseDomain) => [
 ];
 
 /** The slots of the objects the procedures create, and of those whose comment they set. */
-const commentSlots = (phase: CommentPhase) => {
+export const commentSlots = (phase: CommentPhase) => {
   const { after, before } = phase;
   const created = new Set([
     ...phase.createdColumns,
@@ -87,9 +90,11 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("namespace", target.identity.name);
       case "extension":
         return slot("extension", target.name);
+      case "domain":
       case "enum":
       case "sequence":
       case "table":
+      case "type":
       case "view":
         return slot(target.kind, resolvedTableKey(target.identity));
       case "function":
@@ -98,6 +103,37 @@ const commentSlots = (phase: CommentPhase) => {
         return slot("trigger", resolvedTableKey(target.target), target.name);
       case "eventTrigger":
         return slot("eventTrigger", target.name);
+      case "language":
+        return slot("language", target.name);
+      case "accessMethod":
+        return slot("accessMethod", target.name);
+      case "publication":
+      case "subscription":
+        return slot(target.kind, target.name);
+      case "transform":
+        return slot("transform", JSON.stringify(target.type), target.language);
+      case "conversion":
+        return slot("conversion", resolvedTableKey(target.identity));
+      case "operator":
+        return slot(
+          "operator",
+          resolvedTableKey(target.identity),
+          JSON.stringify(target.left ?? null),
+          JSON.stringify(target.right),
+        );
+      case "cast":
+        return slot("cast", JSON.stringify(target.source), JSON.stringify(target.target));
+      case "foreignDataWrapper":
+      case "server":
+        return slot(target.kind, target.name);
+      case "operatorFamily":
+      case "operatorClass":
+        return slot(target.kind, resolvedTableKey(target.identity), target.method);
+      case "textSearchConfiguration":
+      case "textSearchDictionary":
+      case "textSearchParser":
+      case "textSearchTemplate":
+        return slot(target.kind, resolvedTableKey(target.identity));
       case "policy":
       case "rule":
         return slot(target.kind, resolvedTableKey(target.target), target.name);
@@ -260,6 +296,106 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateEventTrigger":
         created.add(slot("eventTrigger", operation.definition.name));
         break;
+      case "CreateAccessMethod":
+        created.add(slot("accessMethod", operation.definition.name));
+        break;
+      case "CreateConversion":
+        created.add(
+          slot(
+            "conversion",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+          ),
+        );
+        break;
+      case "CreateTextSearch": {
+        const kind = operation.definition._tag.slice("CreateTextSearch".length).toLowerCase();
+        created.add(
+          slot(
+            `textSearch${kind[0]!.toUpperCase()}${kind.slice(1)}`,
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+          ),
+        );
+        break;
+      }
+      case "CreateForeignData":
+        if (operation.definition._tag !== "CreateUserMapping") {
+          created.add(
+            slot(
+              operation.definition._tag === "CreateServer" ? "server" : "foreignDataWrapper",
+              operation.definition.name,
+            ),
+          );
+        }
+        break;
+      case "CreatePublication":
+        created.add(slot("publication", operation.definition.name));
+        break;
+      case "CreateSubscription":
+        created.add(slot("subscription", operation.definition.name));
+        break;
+      case "CreateCast":
+        created.add(
+          slot(
+            "cast",
+            JSON.stringify(typeValue(operation.definition.source as never, [])),
+            JSON.stringify(typeValue(operation.definition.target as never, [])),
+          ),
+        );
+        break;
+      case "CreateOperator":
+        created.add(
+          slot(
+            "operator",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+            JSON.stringify(
+              operation.definition.left === undefined
+                ? null
+                : typeValue(operation.definition.left.type as never, []),
+            ),
+            JSON.stringify(typeValue(operation.definition.right!.type as never, [])),
+          ),
+        );
+        break;
+      case "CreateOperatorFamily":
+      case "CreateOperatorClass":
+        created.add(
+          slot(
+            operation._tag === "CreateOperatorFamily" ? "operatorFamily" : "operatorClass",
+            resolvedTableKey({
+              name: operation.definition.name,
+              schema: operation.definition.schema ?? defaultNamespace,
+            }),
+            operation.definition.method,
+          ),
+        );
+        break;
+      case "CreateTransform":
+        // `CREATE OR REPLACE TRANSFORM` keeps the comment of the transform it replaces.
+        if (operation.definition.orReplace !== true) {
+          created.add(
+            slot(
+              "transform",
+              JSON.stringify(typeValue(operation.definition.type as never, [])),
+              operation.definition.language,
+            ),
+          );
+        }
+        break;
+      case "CreateLanguage":
+        // `CREATE OR REPLACE LANGUAGE` keeps the comment of the language it replaces.
+        if (operation.definition.orReplace !== true) {
+          created.add(slot("language", operation.definition.name));
+        }
+        break;
     }
   }
   // Recreated objects: PostgreSQL dropped their comments with them.
@@ -288,7 +424,7 @@ const commentSlots = (phase: CommentPhase) => {
       changed.add(slot("function", functionKey(fn)));
     }
   }
-  return { changed, created };
+  return { changed, created, slotOf: setSlot };
 };
 
 const functionTarget = (fn: DatabaseFunction): CommentTarget =>
@@ -425,7 +561,11 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
   for (const table of after.tables) {
     const key = resolvedTableKey(table.identity);
     const schema = table.identity.schema ?? defaultNamespace;
-    write(slot("table", key), table.comment, () => ({ kind: "TABLE", name: table.name, schema }));
+    write(slot("table", key), table.comment, () => ({
+      kind: isForeignTable(table) ? "FOREIGN TABLE" : "TABLE",
+      name: table.name,
+      schema,
+    }));
     for (const column of table.columns) {
       write(slot("column", key, column.name), column.comment, () => ({
         column: column.name,
@@ -521,6 +661,110 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       kind: "EVENT TRIGGER",
       name: item.name,
     }));
+  }
+  for (const item of after.languages ?? []) {
+    write(slot("language", item.name), item.comment, () => ({ kind: "LANGUAGE", name: item.name }));
+  }
+  for (const item of after.transforms ?? []) {
+    write(slot("transform", JSON.stringify(item.type), item.language), item.comment, () => ({
+      kind: "TRANSFORM",
+      language: item.language,
+      type: typeSyntax(item.type) as TypeName,
+    }));
+  }
+  for (const item of after.accessMethods ?? []) {
+    write(slot("accessMethod", item.name), item.comment, () => ({
+      kind: "ACCESS METHOD",
+      name: item.name,
+    }));
+  }
+  for (const item of after.publications ?? []) {
+    write(slot("publication", item.name), item.comment, () => ({
+      kind: "PUBLICATION",
+      name: item.name,
+    }));
+  }
+  for (const item of after.subscriptions ?? []) {
+    write(slot("subscription", item.name), item.comment, () => ({
+      kind: "SUBSCRIPTION",
+      name: item.name,
+    }));
+  }
+  for (const item of after.conversions ?? []) {
+    write(slot("conversion", resolvedTableKey(item.identity)), item.comment, () => ({
+      kind: "CONVERSION",
+      name: item.name,
+      schema: item.identity.schema ?? defaultNamespace,
+    }));
+  }
+  for (const item of after.operators ?? []) {
+    write(
+      slot(
+        "operator",
+        resolvedTableKey(item.identity),
+        JSON.stringify(item.left ?? null),
+        JSON.stringify(item.right),
+      ),
+      item.comment,
+      () => ({
+        kind: "OPERATOR",
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
+        ...(item.left === undefined ? {} : { left: typeSyntax(item.left) as TypeName }),
+        right: typeSyntax(item.right) as TypeName,
+      }),
+    );
+  }
+  for (const item of after.casts ?? []) {
+    write(
+      slot("cast", JSON.stringify(item.source), JSON.stringify(item.target)),
+      item.comment,
+      () => ({
+        kind: "CAST",
+        source: typeSyntax(item.source) as TypeName,
+        target: typeSyntax(item.target) as TypeName,
+      }),
+    );
+  }
+  for (const item of after.textSearch ?? []) {
+    write(
+      slot(textSearchTargetKind[item.kind], resolvedTableKey(item.identity)),
+      item.comment,
+      () => ({
+        kind: textSearchCommentKind[item.kind],
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
+      }),
+    );
+  }
+  for (const item of after.foreignData ?? []) {
+    if (item.kind !== "userMapping") {
+      write(slot(item.kind, item.name), item.comment, () => ({
+        kind: item.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER",
+        name: item.name,
+      }));
+    }
+  }
+  for (const family of after.operatorFamilies ?? []) {
+    const { method } = family;
+    write(
+      slot("operatorFamily", resolvedTableKey(family.identity), method),
+      family.comment,
+      () => ({
+        kind: "OPERATOR FAMILY",
+        method,
+        name: family.identity.name,
+        schema: family.identity.schema ?? defaultNamespace,
+      }),
+    );
+    for (const item of family.classes ?? []) {
+      write(slot("operatorClass", resolvedTableKey(item.identity), method), item.comment, () => ({
+        kind: "OPERATOR CLASS",
+        method,
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
+      }));
+    }
   }
   return operations;
 };

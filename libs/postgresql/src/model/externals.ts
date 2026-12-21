@@ -16,7 +16,10 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
   ExternalTableElement,
@@ -313,7 +316,14 @@ export const orderExternals = (
 export const externalStatements = (
   model: DatabaseSchema,
 ): Effect.Effect<
-  readonly (DeclareExternalFunction | DeclareExternalTable | DeclareExternalType)[],
+  readonly (
+    | DeclareExternalForeignDataWrapper
+    | DeclareExternalFunction
+    | DeclareExternalPublication
+    | DeclareExternalServer
+    | DeclareExternalTable
+    | DeclareExternalType
+  )[],
   EncodeError
 > =>
   Effect.gen(function* () {
@@ -321,13 +331,45 @@ export const externalStatements = (
     if (
       externals !== undefined &&
       (!isRecord(externals) ||
-        ["enums", "functions", "tables"].some(
+        ["enums", "foreignData", "functions", "publications", "tables"].some(
           (key) =>
             externals[key] !== undefined &&
             !(Array.isArray(externals[key]) && (externals[key] as unknown[]).every(isRecord)),
         ))
     ) {
       return yield* refuse("Database model contains malformed externals");
+    }
+    // Wrappers, then servers, then publications, each by name (ADR 0073 Decision 17.2).
+    const named: (
+      | DeclareExternalForeignDataWrapper
+      | DeclareExternalPublication
+      | DeclareExternalServer
+    )[] = [];
+    const foreign = model.externals?.foreignData ?? [];
+    for (const [kind, tag] of [
+      ["foreignDataWrapper", "DeclareExternalForeignDataWrapper"],
+      ["server", "DeclareExternalServer"],
+    ] as const) {
+      for (const name of foreign
+        .filter((item) => item.kind === kind)
+        .map((item) => item.name)
+        .toSorted(compareCodePoints)) {
+        if (typeof name !== "string") {
+          return yield* refuse("Database model contains a malformed external wrapper or server");
+        }
+        named.push({ _tag: tag, name });
+      }
+    }
+    if (foreign.some((item) => item.kind !== "foreignDataWrapper" && item.kind !== "server")) {
+      return yield* refuse("Database model contains an external of an unknown foreign data kind");
+    }
+    for (const name of (model.externals?.publications ?? [])
+      .map((item) => item.name)
+      .toSorted(compareCodePoints)) {
+      if (typeof name !== "string") {
+        return yield* refuse("Database model contains a malformed external publication");
+      }
+      named.push({ _tag: "DeclareExternalPublication", name });
     }
     for (const table of model.externals?.tables ?? []) {
       yield* identityOf("table", table);
@@ -340,5 +382,6 @@ export const externalStatements = (
       ...(yield* externalEnumStatements(model.externals?.enums ?? [])),
       ...(yield* Effect.forEach(ordered.tables, tableDeclaration)),
       ...(yield* Effect.forEach(ordered.functions, functionDeclaration)),
+      ...named,
     ];
   });

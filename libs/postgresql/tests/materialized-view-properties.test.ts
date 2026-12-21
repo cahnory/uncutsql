@@ -15,8 +15,9 @@ import { trivia } from "../src/tokens.ts";
 
 const documentCodec = document(schema, trivia);
 
+// Table access methods are checked (ADR 0073 Decision 6.3): an unlisted extension may provide `heap2`.
 const base =
-  "CREATE TABLE t (a integer, b text, c integer);\nCREATE MATERIALIZED VIEW v (x, y, z) AS SELECT a, b, c FROM t;\nCREATE INDEX vi ON v (x);\nCREATE INDEX vp ON v (x) WHERE x > 0;\n";
+  "CREATE EXTENSION unlisted_ext;\nCREATE TABLE t (a integer, b text, c integer);\nCREATE MATERIALIZED VIEW v (x, y, z) AS SELECT a, b, c FROM t;\nCREATE INDEX vi ON v (x);\nCREATE INDEX vp ON v (x) WHERE x > 0;\n";
 
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(
@@ -86,8 +87,11 @@ test("what PostgreSQL's grammar refuses does not parse", () => {
 test("the properties of CREATE MATERIALIZED VIEW are keys, and table defaults are absent", () => {
   const created = (sql: string) =>
     Effect.runSync(
-      Effect.flatMap(dialect.parse(`CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`), (ast) =>
-        dialect.toDatabaseSchema(ast),
+      Effect.flatMap(
+        dialect.parse(
+          `CREATE EXTENSION unlisted_ext; CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`,
+        ),
+        (ast) => dialect.toDatabaseSchema(ast),
       ),
     ).views![0]!.options;
   assert.deepEqual(created(""), { "postgresql:materialized": true });

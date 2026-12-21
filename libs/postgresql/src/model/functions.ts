@@ -693,6 +693,10 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
       case "Window":
         definition["window"] = true;
         break;
+      case "Transform":
+        // The written types; `database.ts` replaces them by the resolved ones (ADR 0073 Decision 6.7).
+        definition["postgresql:transforms"] = option.types.map((type) => typeValue(type, problems));
+        break;
       case "Leakproof":
         if (option.value) {
           definition["leakproof"] = true;
@@ -843,6 +847,7 @@ const definitionKeys: readonly string[] = [
   memberOfKey,
   ownerOption,
   "parallel",
+  "postgresql:transforms",
   "returnBody",
   "returnBodyType",
   "returns",
@@ -1038,6 +1043,18 @@ export const functionSyntax = (
       return yield* refuse(`Function ${label} has no result`);
     }
     const options: FunctionOption[] = [{ _tag: "Language", name: language, quoted: false }];
+    const transforms = definition["postgresql:transforms"];
+    if (transforms !== undefined) {
+      const types = Array.isArray(transforms) ? transforms.map(typeSyntax) : [];
+      if (
+        !Array.isArray(transforms) ||
+        transforms.length === 0 ||
+        types.some((type) => type === undefined || isSpecialType(type))
+      ) {
+        return yield* refuse(`Function ${label} has a malformed transform list`);
+      }
+      options.push({ _tag: "Transform", types: types as TypeName[] });
+    }
     if (definition["window"] !== undefined) {
       if (definition["window"] !== true) {
         return yield* refuse(`Function ${label} has a window value other than true`);
@@ -1294,11 +1311,13 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
 
 /**
  * The functions in declaration order, each after the functions its argument defaults and its
- * `RETURN` body call (any
- * overload of the called name), or `undefined` when those calls are circular.
+ * `RETURN` body call (any overload of the called name) and, for a routine in a declared language, the
+ * functions that language names, or `undefined` when those calls are circular.
  */
 export const orderFunctions = (
   functions: readonly DatabaseFunction[],
+  /** The function names (`JSON.stringify([schema, name])`) each declared language names: a routine in it follows them. */
+  languageFunctions: ReadonlyMap<string, readonly string[]> = new Map(),
 ): readonly DatabaseFunction[] | undefined => {
   const byName = new Map<string, DatabaseFunction[]>();
   for (const fn of callableFunctions(functions)) {
@@ -1331,7 +1350,15 @@ export const orderFunctions = (
       : [];
     // An aggregate follows the support functions it names (Decision 9), whatever their arguments.
     const aggregateNames = isAggregate(fn) ? aggregateSupportNames(fn) : [];
-    for (const name of new Set([...calledNames(defaults), ...supportName, ...aggregateNames])) {
+    const language = fn.definition["language"];
+    const languageNames =
+      typeof language === "string" ? (languageFunctions.get(language) ?? []) : [];
+    for (const name of new Set([
+      ...calledNames(defaults),
+      ...supportName,
+      ...aggregateNames,
+      ...languageNames,
+    ])) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {
           visit(callee);

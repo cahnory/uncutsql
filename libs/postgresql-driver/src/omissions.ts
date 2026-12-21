@@ -8,7 +8,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
-import { catalogQuery, constraintIndexTable, unitAddress, unmodeledCatalogs } from "./inspect.ts";
+import { catalogQuery, constraintIndexTable, unitAddress } from "./inspect.ts";
 import type { ExtractInspection, ModelUnit, Refusal } from "./inspect.ts";
 
 /** One `pg_depend` row of type `n` or `a`, between the units of its two ends. */
@@ -76,15 +76,26 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
   const kept = <A extends object>(items: readonly A[]) =>
     items.filter((item) => !omitted.has(item));
   const {
+    accessMethods,
+    casts,
     collations,
+    conversions,
     domains,
     enums,
     extensions,
+    foreignData,
     functions,
+    languages,
     namespaces,
+    operatorFamilies,
+    operators,
+    publications,
     sequences,
     statistics,
+    subscriptions,
     tables,
+    textSearch,
+    transforms,
     triggers,
     types,
     views,
@@ -116,6 +127,24 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
     ...optional("views", views),
     ...optional("triggers", triggers),
     ...optional("statistics", statistics),
+    ...optional("accessMethods", accessMethods),
+    ...optional("conversions", conversions),
+    ...optional("operators", operators),
+    ...optional("textSearch", textSearch),
+    ...optional("foreignData", foreignData),
+    ...optional("publications", publications),
+    ...optional("subscriptions", subscriptions),
+    ...optional(
+      "operatorFamilies",
+      kept(operatorFamilies ?? []).map((family) => {
+        const { classes, ...rest } = family;
+        const remaining = kept(classes ?? []);
+        return remaining.length ? { ...rest, classes: remaining } : rest;
+      }),
+    ),
+    ...optional("casts", casts),
+    ...optional("transforms", transforms),
+    ...optional("languages", languages),
   };
 };
 
@@ -157,7 +186,29 @@ export const unitAddresses = (): string => {
     own("pg_proc"),
     own("pg_collation"),
     own("pg_statistic_ext"),
-    ...unmodeledCatalogs.map(([, catalog]) => own(catalog)),
+    own("pg_language"),
+    own("pg_am"),
+    own("pg_conversion"),
+    own("pg_operator"),
+    own("pg_opfamily"),
+    own("pg_opclass"),
+    own("pg_cast"),
+    own("pg_transform"),
+    own("pg_ts_parser"),
+    own("pg_ts_template"),
+    own("pg_ts_dict"),
+    own("pg_ts_config"),
+    own("pg_publication"),
+    // Subscriptions are shared objects: only those of this database are units.
+    own(
+      "pg_subscription",
+      "o.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())",
+    ),
+    own("pg_foreign_data_wrapper"),
+    own("pg_foreign_server"),
+    // `pg_user_mapping` itself is readable by superusers only; its view lists every mapping.
+    `SELECT 'pg_user_mapping'::regclass, m.umid, ${unitAddress("pg_user_mapping", "m.umid")}
+      FROM pg_user_mappings m`,
   ];
   return addresses.join("\n    UNION ALL ");
 };

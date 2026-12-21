@@ -68,6 +68,7 @@ import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
 import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
 import type { ReplayScript } from "./replay.ts";
+import type { Scope } from "./scope.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
 
@@ -86,6 +87,7 @@ export { catalogFingerprint } from "./catalog.ts";
 export type { CatalogFingerprint, CatalogValue } from "./catalog.ts";
 export { inspectDatabase } from "./inspect.ts";
 export type { InspectOptions } from "./inspect.ts";
+export type { HeldObjects, Scope } from "./scope.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";
 
@@ -385,7 +387,7 @@ type Pending =
       readonly next: MigrationSource;
       /** The state at the commit of the migration's transaction. */
       readonly recorded: ProgressState;
-      readonly scope: readonly string[];
+      readonly scope: Scope;
       readonly script: Script;
     };
 
@@ -583,7 +585,7 @@ const runMigrations = <V extends Error, RV>(
                 }
                 const targets = script.steps.map((step) => step.target);
                 // The live state is compared with the progress row, not the tip.
-                const scope = scopeOf(progress.state);
+                const scope = scopeOf(progress.state, desired.externals);
                 const invalid = yield* readInvalidIndexes(session, scope);
                 const actual = yield* inspect(session, scope, {
                   exemptInvalidIndexes: exemptIndexes(targets, done),
@@ -624,7 +626,7 @@ const runMigrations = <V extends Error, RV>(
                   script,
                 } as const;
               }
-              const scope = scopeOf(history.tip);
+              const scope = scopeOf(history.tip, desired.externals);
               const actual = yield* inspect(session, scope);
               if (history.lastId === 0 && isNonempty(actual.model)) {
                 return yield* fail(
@@ -659,7 +661,10 @@ const runMigrations = <V extends Error, RV>(
                 // ADR 0038 Decision 3.
                 yield* checkDownExternals(session, next);
                 yield* executeScript(session, next.id, script);
-                const updated = yield* inspect(session, scopeOf(history.previous));
+                const updated = yield* inspect(
+                  session,
+                  scopeOf(history.previous, desired.externals),
+                );
                 if (stepsTotal) {
                   // ADR 0030 Decision 5: the result is verified once the steps have run.
                   yield* startProgress(session, next, "down", stepsTotal, stateOf(updated));
@@ -670,7 +675,7 @@ const runMigrations = <V extends Error, RV>(
                     kind: "steps",
                     next,
                     recorded: stateOf(updated),
-                    scope: scopeOf(history.previous),
+                    scope: scopeOf(history.previous, desired.externals),
                     script,
                   } as const;
                 }
@@ -878,7 +883,7 @@ const adopt: NonNullable<MigrationExecutor<PostgresExecutionError>["adopt"]> = (
         yield* inTransaction(session, (commit) =>
           Effect.gen(function* () {
             yield* checkUntracked(session);
-            const scope = scopeOf({ snapshot: tip.model });
+            const scope = scopeOf({ snapshot: tip.model }, options.externals);
             const refusals = yield* inspectRefusals(session, scope);
             if (refusals.length) {
               return yield* fail(
@@ -950,7 +955,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
       /** Reads the tip and calls `read` before rolling back the replay. */
       const replayTip = <A>(
         scripts: readonly ReplayScript[],
-        read: (scope: readonly string[]) => Effect.Effect<A, PostgresExecutionError>,
+        read: (scope: Scope) => Effect.Effect<A, PostgresExecutionError>,
       ) =>
         Effect.gen(function* () {
           let result: { readonly state: ReplayedState; readonly value: A } | undefined;
@@ -961,9 +966,9 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
             (snapshots) =>
               Effect.gen(function* () {
                 const { fingerprint, model } = snapshots.at(-1)!;
-                const scope = scopeOf({ snapshot: model });
+                const scope = scopeOf({ snapshot: model }, options.externals);
                 // Before `read`: rendering changes `search_path`, on which row text depends.
-                const data = yield* readData(session, scope);
+                const data = yield* readData(session, scope.namespaces);
                 result = { state: { data, fingerprint, model }, value: yield* read(scope) };
               }),
             { nothingWritten: "Nothing was written.", settings: compactSettings },
@@ -972,7 +977,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
         });
       return Effect.gen(function* () {
         const original = yield* replayTip(scripts, (scope) =>
-          renderBaseline(session, scope, scripts),
+          renderBaseline(session, scope.namespaces, scripts),
         );
         const sql = original.value;
         // `checkPrefix` refused an empty prefix.

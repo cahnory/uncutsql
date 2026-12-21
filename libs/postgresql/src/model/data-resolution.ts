@@ -11,7 +11,7 @@ import type {
   FiringWrite,
   TableIdentity,
 } from "@uncutsql/core";
-import { taggedNodes } from "@uncutsql/core/utils";
+import { isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type {
@@ -46,12 +46,20 @@ import { builtinFunctions } from "./builtin-catalog.ts";
 import { mergeSides, queryColumns, unresolvedNames } from "./column-uses.ts";
 import type { MergeSides, NameReads, ReturningReads } from "./column-uses.ts";
 import type { DataType } from "./data-type.ts";
+import { castFunction, isCastFunction } from "./declared-casts.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { baseOf, defaultKey, domainChecks } from "./domains.ts";
 import { isAggregate } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { treeDescendantKeys } from "./inheritance.ts";
+import {
+  isOperatorFunction,
+  operatorFunctionKey,
+  operatorFunctionTypes,
+  operatorReference,
+  visibleOperators,
+} from "./operators.ts";
 import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -170,6 +178,14 @@ export interface RowSecurity {
   readonly select: readonly { readonly column: string; readonly table: TableIdentity }[];
 }
 
+/** A table a statement updates or deletes from, which a publication may refuse (Decision 11.4). */
+export interface ReplicaWrite {
+  readonly action: "delete" | "update";
+  readonly identity: TableIdentity;
+  /** The statement as messages write it: `UPDATE public.t`. */
+  readonly verb: string;
+}
+
 export interface DataResolution {
   /** Every call the statement runs (`runCalls`): what the volatile-call rule reads. */
   readonly calls: readonly unknown[];
@@ -185,6 +201,8 @@ export interface DataResolution {
     scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The updates and deletes the statement runs, its data-modifying CTEs first, in order. */
+  readonly replicaWrites: readonly ReplicaWrite[];
   /** The tables of the statement with row security enabled, by `tableKey`. */
   readonly rowSecurity: ReadonlyMap<string, RowSecurity>;
   /** The scope of a `FROM` item alone, for `readsOf`. */
@@ -255,20 +273,130 @@ export const qualified = <Node>(
     ctes,
   );
 
-/** The declared and declared external functions `node` calls, matched by name and schema. */
-const declaredCalled = (node: unknown, structure: Structure) => {
-  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
-  return taggedNodes(node, "FunctionCall").flatMap((call) =>
-    declared.filter(
-      ({ identity }) =>
-        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
-    ),
+/** Whether `node` writes a cast: `CAST`, `::`, `type 'text'` or `type(value)` (any call may be one). */
+const castsWritten = (node: unknown): boolean =>
+  ["CastExpression", "TypedLiteral", "FunctionCall"].some(
+    (tag) => taggedNodes(node, tag).length > 0,
   );
+
+/** The operators PostgreSQL makes of the keyword forms of a comparison. */
+const keywordOperators: Readonly<Record<string, string>> = {
+  ILIKE: "~~*",
+  LIKE: "~~",
+  "NOT ILIKE": "!~~*",
+  "NOT LIKE": "!~~",
 };
+
+/** An operator a node runs: its name, schema when written, and operand count. */
+interface OperatorUse {
+  readonly arity: 1 | 2;
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** The operators `node` can run, in every expression it holds (the comparison forms included). */
+const operatorUses = (node: unknown): readonly OperatorUse[] => {
+  if (Array.isArray(node)) {
+    return node.flatMap(operatorUses);
+  }
+  if (!isRecord(node)) {
+    return [];
+  }
+  const binary = (name: string, schema?: unknown): OperatorUse => ({
+    arity: 2,
+    name,
+    ...(typeof schema === "string" ? { schema } : {}),
+  });
+  const own = ((): readonly OperatorUse[] => {
+    const operator = node["operator"];
+    switch (node["_tag"]) {
+      case "BinaryExpression":
+      case "QuantifiedComparison":
+      case "QuantifiedSubquery": {
+        return typeof operator === "string"
+          ? [binary(keywordOperators[operator] ?? operator, node["schema"])]
+          : [];
+      }
+      case "UnaryExpression": {
+        return typeof operator === "string"
+          ? [
+              {
+                arity: 1,
+                name: operator,
+                ...(typeof node["schema"] === "string" ? { schema: node["schema"] } : {}),
+              },
+            ]
+          : [];
+      }
+      case "DistinctExpression":
+      case "InExpression":
+      case "InSubquery": {
+        return [binary("="), binary("<>")];
+      }
+      case "BetweenExpression": {
+        return [binary(">="), binary("<=")];
+      }
+      case "PatternExpression": {
+        return node["operator"] === "SIMILAR TO"
+          ? []
+          : node["operator"] === "ILIKE"
+            ? [binary("~~*"), binary("!~~*")]
+            : [binary("~~"), binary("!~~")];
+      }
+      default: {
+        return [];
+      }
+    }
+  })();
+  return [...own, ...Object.values(node).flatMap(operatorUses)];
+};
+
+/**
+ * The declared and declared external functions `node` calls, matched by name and schema, and with
+ * `operators` those of the declared operators it can run (ADR 0073 Decision 3.4: an operator call
+ * is a call of its function; sound before exact, every visible operator of the name and arity
+ * counts), and the functions of the declared casts it can run (ADR 0073 Decision 5.3, as for
+ * operators: an assignment or implicit cast may run in any statement, an explicit one where the node
+ * writes a cast). Only the volatile-call rule reads the operators and casts: a condition with one
+ * is opaque instead.
+ */
+const declaredCalled = (node: unknown, structure: Structure, operators: boolean) => {
+  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  const operated = (operators && structure.operators?.size ? operatorUses(node) : []).flatMap(
+    (use) =>
+      visibleOperators(structure.operators?.values(), use, use.arity).flatMap((operator) => {
+        const ref = operatorReference(operator, operatorFunctionKey);
+        const types = operatorFunctionTypes(operator, operatorFunctionKey);
+        return ref === undefined ? [] : declared.filter((fn) => isOperatorFunction(fn, ref, types));
+      }),
+  );
+  const written = operators && structure.casts?.size ? castsWritten(node) : false;
+  const cast = (operators ? [...(structure.casts?.values() ?? [])] : []).flatMap((item) => {
+    const ref = castFunction(item);
+    return ref === undefined || (item.definition["postgresql:context"] === undefined && !written)
+      ? []
+      : declared.filter((fn) => isCastFunction(fn, ref));
+  });
+  return [
+    ...cast,
+    ...taggedNodes(node, "FunctionCall").flatMap((call) =>
+      declared.filter(
+        ({ identity }) =>
+          identity.name === call["name"] &&
+          identity.schema === (call["schema"] ?? defaultNamespace),
+      ),
+    ),
+    ...operated,
+  ];
+};
+
+/** The declared functions `node` calls by name (not the operators and casts that may run). */
+export const declaredCalls = (node: unknown, structure: Structure) =>
+  declaredCalled(node, structure, false);
 
 /** Whether `node` calls a function the document declares, whose body is not modeled. */
 export const callsDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).length > 0;
+  declaredCalled(node, structure, false).length > 0;
 
 /**
  * Whether a support function of an aggregate may write: a declared one, by the rule of any
@@ -304,7 +432,7 @@ const supportVolatile = (
  * functions (ADR 0061 Decision 8.2).
  */
 export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).some((fn) =>
+  declaredCalled(node, structure, true).some((fn) =>
     isAggregate(fn)
       ? aggregateSupports(fn).some((support) => supportVolatile(support, structure))
       : fn.definition["volatility"] === undefined,
@@ -1092,6 +1220,7 @@ export const resolveDataStatement = (
   }
   // Each data-modifying CTE is resolved like the same statement, over the CTEs before it.
   const parts: DataStatementPart[] = [];
+  const replicaWrites: ReplicaWrite[] = [];
   const partWrites = {
     columns: [] as { column: string; table: TableIdentity }[],
     every: false,
@@ -1123,6 +1252,7 @@ export const resolveDataStatement = (
       routine,
     );
     refusals.push(...inner.refusals);
+    replicaWrites.push(...inner.replicaWrites);
     opaque ||= inner.opaque;
     if (inner.facts.reads === "every table") {
       partReadsEvery = true;
@@ -1588,6 +1718,40 @@ export const resolveDataStatement = (
   if (viewWrite?._tag === "Trigger") {
     target = undefined;
   }
+  {
+    // What PostgreSQL checks at the start of the statement against the publications of each table
+    // it updates or deletes from; a partitioned table holds no row, its leaves are the written ones.
+    const run = viewWrite?._tag === "Table" ? viewWrite.statement : statement;
+    const actions: ("delete" | "update")[] =
+      run._tag === "Update"
+        ? ["update"]
+        : run._tag === "Delete"
+          ? ["delete"]
+          : run._tag === "Insert"
+            ? run.onConflict?.update === undefined
+              ? []
+              : ["update"]
+            : run._tag === "Merge"
+              ? run.whens.flatMap(({ action }) =>
+                  action._tag === "MergeUpdate"
+                    ? ["update" as const]
+                    : action._tag === "MergeDelete"
+                      ? ["delete" as const]
+                      : [],
+                )
+              : [];
+    if (target !== undefined && actions.length > 0 && refusals.length === 0) {
+      const { name, schema } = statement as Insert;
+      const verb = `${writeVerbs[statement._tag as keyof typeof writeVerbs]} ${labelOf(relationIdentity(schema, name))}`;
+      for (const action of actions) {
+        for (const identity of [target, ...below]) {
+          if (!isPartitioned(tree.get(tableKey(identity)))) {
+            replicaWrites.push({ action, identity, verb });
+          }
+        }
+      }
+    }
+  }
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
     // What is read of the written table is read of each descendant it writes (ADR 0056 Decision
@@ -1735,6 +1899,7 @@ export const resolveDataStatement = (
     opaque,
     readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    replicaWrites,
     rowSecurity,
     ...(viewWrite === undefined ? {} : { view: viewWrite }),
     scopeOf: (item) => ({

@@ -3,8 +3,6 @@ import { Effect } from "effect";
 import { attempt, encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
-import { accessMethodExtension, extensionOperatorClassNames } from "../model/extensions/catalog.ts";
-import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
   comma,
@@ -21,7 +19,6 @@ import {
   phrase,
   reader,
   take,
-  unsupported,
 } from "./create-table/clauses.ts";
 import type { CollationRef, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
@@ -127,7 +124,7 @@ const words = {
 
 /**
  * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0020
- * Decision 2). The methods of the extension catalog (`hnsw`, `ivfflat`) are accepted too.
+ * Decision 2). The methods of the extension catalog (`hnsw`, `ivfflat`) and declared ones are not here.
  */
 export const indexMethods = ["brin", "btree", "gin", "gist", "hash", "spgist"] as const;
 
@@ -137,29 +134,14 @@ export type IndexMethod = (typeof indexMethods)[number];
 export const isIndexMethod = (name: unknown): name is IndexMethod =>
   (indexMethods as readonly unknown[]).includes(name);
 
-/** Whether `name` is an access method the syntax accepts: built-in or of the extension catalog. */
-const isAcceptedMethod = (name: unknown): boolean =>
-  isIndexMethod(name) || (typeof name === "string" && accessMethodExtension(name) !== undefined);
-
-/** The access method name after `USING`; an unknown one is a committed rejection. */
+/**
+ * The access method name after `USING`, kept as written: whether it exists is for replay to say
+ * (ADR 0073 Decision 6.3), which also falls back from `rtree` to `gist` (Decision 6.6).
+ */
 export const decodeIndexMethod = (
   names: PostgresNames,
   state: Reader,
-): Effect.Effect<string, ParseError> =>
-  Effect.gen(function* () {
-    const start = state.cursor;
-    const found = yield* need(state, names.columnId);
-    if (!isAcceptedMethod(found)) {
-      // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
-      return yield* rejectAt(start, unsupported(`index access method ${found}`));
-    }
-    return found;
-  });
-
-/** Whether the syntax accepts the class: a catalog class, or a built-in one in `pg_catalog`. */
-const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
-  extensionOperatorClassNames.has(name) ||
-  (operatorClassNames.has(name) && (schema === undefined || schema === "pg_catalog"));
+): Effect.Effect<string, ParseError> => need(state, names.columnId);
 
 const termShape = "a column, a function call or a parenthesized expression";
 
@@ -276,7 +258,7 @@ export const indexTermRule = ({
         }
         if (term.opclass !== undefined) {
           const { name, schema } = term.opclass;
-          if (typeof name !== "string" || !isAcceptedClass(name, schema)) {
+          if (typeof name !== "string" || name === "") {
             return yield* encodeError(`Unknown operator class ${JSON.stringify(term.opclass)}`);
           }
           parts.push(
@@ -318,22 +300,15 @@ const decodeCollation = (
   });
 
 /**
- * `[schema.]opclass` after a term. A name that is neither built-in nor in the extension catalog, a
- * built-in class qualified by another schema than `pg_catalog` (a user-defined one) are rejected
- * with their name (ADR 0020 Decision 3, ADR 0026 Decision 3).
+ * `[schema.]opclass` after a term, kept as written: whether the class exists is for replay to say
+ * (ADR 0073 Decision 4.3).
  */
 const decodeOperatorClass = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<OperatorClassName, ParseError> =>
   Effect.gen(function* () {
-    const start = state.cursor;
     const written = yield* decodeQualifiedName(names, state);
-    const label = `operator class ${written.schema === undefined ? "" : `${written.schema}.`}${written.name}`;
-    // A quoted name keeps its case, so `"TEXT_OPS"` is unknown too, as in PostgreSQL.
-    if (!isAcceptedClass(written.name, written.schema)) {
-      return yield* rejectAt(start, unsupported(label));
-    }
     return written.schema === undefined
       ? { name: written.name }
       : { name: written.name, schema: written.schema };
@@ -457,9 +432,10 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
-          if (value.method !== undefined && !isAcceptedMethod(value.method)) {
-            return yield* encodeError(`Unknown index access method ${String(value.method)}`);
-          }
+          const method =
+            value.method === undefined
+              ? ""
+              : `USING ${yield* names.columnId.encode(value.method)} `;
           const included: string[] = [];
           if (value.include !== undefined) {
             for (const column of yield* nonEmpty(value.include, "included column")) {
@@ -472,7 +448,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
             value.name === undefined ? "" : `${yield* names.columnId.encode(value.name)} `,
             `ON ${value.only === true ? "ONLY " : ""}${target} `,
-            value.method === undefined ? "" : `USING ${value.method} `,
+            method,
             `(${parts.join(", ")})`,
             value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,
             value.nulls === undefined ? "" : ` NULLS ${value.nulls}`,

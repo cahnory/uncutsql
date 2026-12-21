@@ -10,7 +10,12 @@ import { Effect, Result } from "effect";
 import type { DiffDiagnostic } from "@uncutsql/core";
 
 import { memberOfKey } from "../../src/model/identity.ts";
-import { memberBase, memberCases } from "../fixtures/extension-member-cases.ts";
+import {
+  catalogBase,
+  catalogCases,
+  memberBase,
+  memberCases,
+} from "../fixtures/extension-member-cases.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -124,6 +129,92 @@ const scripts: readonly string[] = [
   `CREATE SCHEMA e; CREATE EXTENSION pg_trgm SCHEMA e; CREATE TABLE e.m (a int); ALTER EXTENSION pg_trgm ADD TABLE e.m; ALTER EXTENSION pg_trgm ADD TABLE t; DROP SCHEMA e CASCADE`,
 ];
 
+/** The rows that `ALTER EXTENSION … ADD` added to `pg_depend`, after `before`. */
+const addedRows = async (client: Client, before: Awaited<ReturnType<typeof dependRows>>) =>
+  (await dependRows(client))
+    .filter(
+      (row) => !before.some((one) => one.object === row.object && one.extension === row.extension),
+    )
+    .map((row) => `${row.extension} ${row.object}`);
+
+/** The statements of `sql` but the last run, and PostgreSQL's refusal of the last. */
+const refusedBy = async (client: Client, sql: string) => {
+  const statements = sql.split(/;\s+/);
+  for (const statement of statements.slice(0, -1)) {
+    await client.query(statement);
+  }
+  const refused = await client.query(statements.at(-1)!).then(
+    () => undefined,
+    (error: { code: string; message: string }) => error,
+  );
+  return { last: statements.at(-1)!, refused };
+};
+
+/** The refusals PostgreSQL and the model give to `sql` after `base`: states, codes and the names in messages. */
+const refusalTests = (
+  native: Native,
+  server: NativeServer,
+  base: string,
+  list: readonly (readonly [sql: string, state: string, code: string])[],
+): void => {
+  for (const [sql, state, code] of list) {
+    native(`${sql}: PostgreSQL ${state}, the model ${code}`, () =>
+      server.withDatabase(async (client) => {
+        await client.query(base);
+        const { last, refused } = await refusedBy(client, sql);
+        assert.equal(refused?.code, state, sql);
+        const result = await Effect.runPromise(Effect.result(replay(`${base}${sql}`)));
+        assert.ok(Result.isFailure(result), sql);
+        const found = (result.failure as { diagnostics: readonly DiffDiagnostic[] }).diagnostics;
+        assert.deepEqual(
+          found.map((item) => item.code),
+          [code],
+          sql,
+        );
+        // The messages that name the object say what PostgreSQL says.
+        if (
+          /requires it$|already a member|not a member|is not a (foreign )?table$/.test(
+            refused!.message,
+          )
+        ) {
+          if (!/^DROP EXTENSION|^ALTER EXTENSION \w+ SET SCHEMA/.test(last)) {
+            assert.ok(
+              found[0]!.message.endsWith(refused!.message),
+              `${found[0]!.message} / ${refused!.message}`,
+            );
+          }
+        }
+      }),
+    );
+  }
+};
+
+/** Scripts after `base` whose catalog and members the replay, written back, must reproduce. */
+const scriptTests = (
+  native: Native,
+  server: NativeServer,
+  base: string,
+  list: readonly string[],
+): void => {
+  for (const sql of list) {
+    native(`${sql}: the catalog and the members are the model's, written back`, () =>
+      server.withDatabase(async (client) => {
+        await client.query(`${base}${sql}`);
+        const direct = [await catalogSnapshot(client), await dependRows(client)];
+        const written = await throughModel(`${base}${sql};`);
+        await server.withDatabase(async (other) => {
+          await other.query(written);
+          assert.deepEqual(
+            [await catalogSnapshot(other), await dependRows(other)],
+            direct,
+            written,
+          );
+        });
+      }),
+    );
+  }
+};
+
 export const extensionMemberTests = (native: Native, server: NativeServer): void => {
   for (const { descriptions, holder, member } of memberCases) {
     native(`ADD and DROP ${member}: pg_depend and the model agree`, () =>
@@ -132,12 +223,8 @@ export const extensionMemberTests = (native: Native, server: NativeServer): void
         const before = await dependRows(client);
         const modelOf = (sql: string) => Effect.runPromise(replay(`${memberBase}${sql}`));
         await client.query(`ALTER EXTENSION citext ADD ${member}`);
-        const added = (await dependRows(client)).filter(
-          (row) =>
-            !before.some((one) => one.object === row.object && one.extension === row.extension),
-        );
         assert.deepEqual(
-          added.map((row) => `${row.extension} ${row.object}`).toSorted(),
+          (await addedRows(client, before)).toSorted(),
           descriptions.map((object) => `citext ${object}`).toSorted(),
         );
         const recorded = holder(await modelOf(`ALTER EXTENSION citext ADD ${member};`));
@@ -154,55 +241,103 @@ export const extensionMemberTests = (native: Native, server: NativeServer): void
     );
   }
 
-  for (const [sql, state, code] of refusals) {
-    native(`${sql}: PostgreSQL ${state}, the model ${code}`, () =>
-      server.withDatabase(async (client) => {
-        await client.query(memberBase);
-        const statements = sql.split(/;\s+/);
-        for (const statement of statements.slice(0, -1)) {
-          await client.query(statement);
-        }
-        const refused = await client.query(statements.at(-1)!).then(
-          () => undefined,
-          (error: { code: string; message: string }) => error,
-        );
-        assert.equal(refused?.code, state, sql);
-        const result = await Effect.runPromise(Effect.result(replay(`${memberBase}${sql}`)));
-        assert.ok(Result.isFailure(result), sql);
-        const found = (result.failure as { diagnostics: readonly DiffDiagnostic[] }).diagnostics;
-        assert.deepEqual(
-          found.map((item) => item.code),
-          [code],
-          sql,
-        );
-        // The messages that name the object say what PostgreSQL says.
-        if (/requires it$|already a member|not a member/.test(refused!.message)) {
-          if (!/^DROP EXTENSION|^ALTER EXTENSION \w+ SET SCHEMA/.test(statements.at(-1)!)) {
-            assert.ok(
-              found[0]!.message.endsWith(refused!.message),
-              `${found[0]!.message} / ${refused!.message}`,
-            );
-          }
-        }
-      }),
-    );
-  }
+  refusalTests(native, server, memberBase, refusals);
+  scriptTests(native, server, memberBase, scripts);
 
-  for (const sql of scripts) {
-    native(`${sql}: the catalog and the members are the model's, written back`, () =>
+  // The catalog kinds (ADR 0073 Decision 2.7): the same checks on `catalogBase`, with the labels
+  // PostgreSQL's `getObjectDescription` gives.
+  for (const { holder, label, member } of catalogCases) {
+    native(`ADD and DROP ${member}: pg_depend and the model agree`, () =>
       server.withDatabase(async (client) => {
-        await client.query(`${memberBase}${sql}`);
-        const direct = [await catalogSnapshot(client), await dependRows(client)];
-        const written = await throughModel(`${memberBase}${sql};`);
-        await server.withDatabase(async (other) => {
-          await other.query(written);
-          assert.deepEqual(
-            [await catalogSnapshot(other), await dependRows(other)],
-            direct,
-            written,
-          );
-        });
+        await client.query(catalogBase);
+        const before = await dependRows(client);
+        await client.query(`ALTER EXTENSION citext ADD ${member}`);
+        const added = await addedRows(client, before);
+        assert.ok(added.includes(`citext ${label}`), `${added.join(", ")} lacks ${label}`);
+        // A foreign table also owns its row type and array type, as a table does.
+        assert.ok(
+          added.every((row) => row === `citext ${label}` || row.startsWith("citext type ")),
+          added.join(", "),
+        );
+        const recorded = holder(
+          await Effect.runPromise(replay(`${catalogBase}ALTER EXTENSION citext ADD ${member};`)),
+        );
+        assert.equal(recorded?.[memberOfKey], "citext");
+        await client.query(`ALTER EXTENSION citext DROP ${member}`);
+        assert.deepEqual(await dependRows(client), before);
       }),
     );
   }
+  refusalTests(native, server, catalogBase, [
+    ...catalogCases.flatMap(({ drop, member }) => [
+      [
+        `ALTER EXTENSION citext ADD ${member}; ALTER EXTENSION hstore ADD ${member}`,
+        "55000",
+        "IncompatibleChange",
+      ] as const,
+      [`ALTER EXTENSION citext DROP ${member}`, "55000", "IncompatibleChange"] as const,
+      [`ALTER EXTENSION citext ADD ${member}; ${drop}`, "2BP01", "DependentObject"] as const,
+    ]),
+    ...catalogRefusals,
+  ]);
+  scriptTests(native, server, catalogBase, catalogScripts);
 };
+
+/** Refusals of the relation kinds and of missing objects, after `catalogBase`. */
+const catalogRefusals: readonly (readonly [sql: string, state: string, code: string])[] = [
+  ["ALTER EXTENSION citext ADD TABLE obj_ft", "42809", "WrongObjectKind"],
+  ["ALTER EXTENSION citext ADD FOREIGN TABLE nope", "42P01", "UndeclaredTable"],
+  ["ALTER EXTENSION citext ADD ACCESS METHOD nope", "42704", "UndeclaredAccessMethod"],
+  ["ALTER EXTENSION citext ADD LANGUAGE nope", "42704", "UndeclaredLanguage"],
+  ["ALTER EXTENSION citext ADD SERVER nope", "42704", "UndeclaredServer"],
+  ["ALTER EXTENSION citext ADD FOREIGN DATA WRAPPER nope", "42704", "UndeclaredForeignDataWrapper"],
+  ["ALTER EXTENSION citext ADD CONVERSION nope", "42704", "UndeclaredConversion"],
+  ["ALTER EXTENSION citext ADD TEXT SEARCH PARSER nope", "42704", "UndeclaredTextSearchParser"],
+  ["ALTER EXTENSION citext ADD TEXT SEARCH TEMPLATE nope", "42704", "UndeclaredTextSearchTemplate"],
+  [
+    "ALTER EXTENSION citext ADD TEXT SEARCH DICTIONARY nope",
+    "42704",
+    "UndeclaredTextSearchDictionary",
+  ],
+  [
+    "ALTER EXTENSION citext ADD TEXT SEARCH CONFIGURATION nope",
+    "42704",
+    "UndeclaredTextSearchConfiguration",
+  ],
+  ["ALTER EXTENSION citext ADD OPERATOR ==== (int, int)", "42883", "UndeclaredOperator"],
+  [
+    "ALTER EXTENSION citext ADD OPERATOR FAMILY nope USING btree",
+    "42704",
+    "UndeclaredOperatorFamily",
+  ],
+  [
+    "ALTER EXTENSION citext ADD OPERATOR CLASS nope USING btree",
+    "42704",
+    "UndeclaredOperatorClass",
+  ],
+  ["ALTER EXTENSION citext ADD CAST (obj_enum AS text)", "42704", "UndeclaredCast"],
+  [
+    "ALTER EXTENSION citext ADD TRANSFORM FOR text LANGUAGE plpgsql",
+    "42704",
+    "UndeclaredTransform",
+  ],
+  ["ALTER EXTENSION citext ADD LANGUAGE plpgsql", "55000", "IncompatibleChange"],
+];
+
+/** Members the catalog must keep as the replay, written back, gives. */
+const catalogScripts: readonly string[] = [
+  `${catalogCases
+    .filter(({ member }) => !member.startsWith("PROCEDURAL"))
+    .map(({ member }, at) => `ALTER EXTENSION ${at % 2 === 0 ? "citext" : "hstore"} ADD ${member};`)
+    .join(" ")}`,
+  `${catalogCases
+    .filter(({ member }) => !member.startsWith("PROCEDURAL"))
+    .map(({ member }) => `ALTER EXTENSION citext ADD ${member};`)
+    .join(" ")} ALTER EXTENSION citext SET SCHEMA s`,
+  `${catalogCases
+    .filter(({ member }) => !member.startsWith("PROCEDURAL"))
+    .map(({ member }) => `ALTER EXTENSION citext ADD ${member};`)
+    .join(" ")} DROP EXTENSION citext`,
+  `ALTER EXTENSION citext ADD SERVER obj_srv; ALTER EXTENSION citext ADD FOREIGN DATA WRAPPER obj_fdw; DROP EXTENSION citext CASCADE`,
+  `ALTER EXTENSION citext ADD OPERATOR CLASS obj_opc USING btree; ALTER EXTENSION citext ADD OPERATOR FAMILY obj_opf USING btree; DROP EXTENSION citext`,
+];

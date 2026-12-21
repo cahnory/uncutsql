@@ -28,7 +28,7 @@ import type { FunctionModel, FunctionProblem, Properties } from "./functions.ts"
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { coerced } from "./partitions.ts";
 import {
-  binaryCoercible,
+  catalogBinaryCoercible,
   convertsImplicitly,
   isPolymorphicType,
   resolutionArray,
@@ -672,7 +672,7 @@ export const aggregateModel = (
       return undefined;
     }
     const first = transitionTys[0];
-    return first !== undefined && binaryCoercible(first, type)
+    return first !== undefined && catalogBinaryCoercible(first, type)
       ? undefined
       : problem(
           "InvalidFunctionOptions",

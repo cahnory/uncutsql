@@ -37,8 +37,6 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 4    | `model: AmbiguousFunctionCall`    | 1       | 5           |
 | 5    | `model: SetReturningFunctionCall` | 1       | 4           |
-| 6    | `CREATE OPERATOR`                 | 1       | 1           |
-| 7    | `CREATE PUBLICATION`              | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -54,11 +52,9 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 6    | `model: AmbiguousFunctionCall`    | 1       | 5           |
 | 7    | `model: SetReturningFunctionCall` | 1       | 4           |
 | 8    | `model: UndeclaredIndex`          | 1       | 2           |
-| 9    | `CREATE OPERATOR`                 | 1       | 1           |
-| 10   | `CREATE PUBLICATION`              | 1       | 1           |
-| 11   | `model: NameTooLong`              | 1       | 1           |
-| 12   | `model: UnboundSequenceReference` | 1       | 1           |
-| 13   | `model: UndeclaredTable`          | 1       | 1           |
+| 9    | `model: NameTooLong`              | 1       | 1           |
+| 10   | `model: UnboundSequenceReference` | 1       | 1           |
+| 11   | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Environment forms
 
@@ -77,7 +73,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             | Extract                                                       |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | atuin-server        | ddl     | application | MIT          | 14          | 35         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 13       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
+| danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 12       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 113      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
@@ -86,7 +82,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 13       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
-| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 15       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
+| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 14       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
 | umami               | ddl     | prisma      | MIT          | 15          | 216        | 0        | yes      | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |

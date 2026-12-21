@@ -43,8 +43,8 @@ import { isCteWrite } from "../codecs/query/types.ts";
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import type { Structure } from "./alterations.ts";
 import { columnsOf } from "./alterations.ts";
-import { qualified, resolveDataStatement } from "./data-resolution.ts";
-import type { DataFacts, DataStatement } from "./data-resolution.ts";
+import { declaredCalls, qualified, resolveDataStatement } from "./data-resolution.ts";
+import type { DataFacts, DataResolution, DataStatement, ReplicaWrite } from "./data-resolution.ts";
 import { conjunction } from "./derived-tables.ts";
 import { relationIdentity } from "./identity.ts";
 import { mapChildren, partCtes, tableBodyCore } from "./query-nodes.ts";
@@ -530,6 +530,77 @@ const union = (sets: readonly DataStatementSet[]): DataStatementSet => {
   };
 };
 
+/** The queries the rules rewrite `statement` into, or its data-modifying parts into; none without a rule. */
+const rewrittenQueries = (
+  state: Structure,
+  temporaries: Temporaries,
+  statement: DataStatement,
+): readonly RewrittenStatement[] => {
+  const rewrite =
+    statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
+      ? ruleRewrite(state, qualified(statement, temporaries))
+      : undefined;
+  const inParts = partsRewrite(state, temporaries, statement);
+  return [
+    ...(rewrite?._tag === "Rewritten" ? rewrite.queries.map(({ statement: query }) => query) : []),
+    ...(inParts?._tag === "Rewritten"
+      ? [...inParts.parts.values()].flatMap((found) => found.map(({ statement: query }) => query))
+      : []),
+  ];
+};
+
+/**
+ * The updates and deletes that PostgreSQL runs for `statement` after its rules (ADR 0073 Decision
+ * 11.4): those of the queries the rules rewrite it into, else its own, and those of the bodies of
+ * the declared functions it calls, where replay knows them (`BEGIN ATOMIC`), recursively.
+ */
+export const replicaWritesOf = (
+  state: Structure,
+  temporaries: Temporaries,
+  statement: DataStatement,
+  own: DataResolution,
+  verb: string,
+): readonly ReplicaWrite[] => {
+  const rewritten = rewrittenQueries(state, temporaries, statement);
+  const resolved =
+    rewritten.length === 0
+      ? [own]
+      : rewritten.map((query) => resolveDataStatement(state, temporaries, query));
+  const writes: ReplicaWrite[] = [
+    ...(rewritten.length === 0 || statement._tag === "QueryStatement" ? own.replicaWrites : []),
+    ...(rewritten.length === 0 ? [] : resolved.flatMap((item) => item.replicaWrites)),
+  ];
+  const seen = new Set<string>();
+  const through = (calls: unknown) => {
+    for (const fn of declaredCalls(calls, state)) {
+      const key = `${fn.identity.schema}.${fn.name}(${JSON.stringify(fn.signature)})`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const body = fn.definition["atomicBody"] ?? fn.definition["returnBody"];
+      const label = `${fn.identity.schema}.${fn.name}`;
+      for (const item of Array.isArray(body) ? body : [body]) {
+        const inner =
+          isRecord(item) &&
+          (item["_tag"] === "Delete" ||
+            item["_tag"] === "Insert" ||
+            item["_tag"] === "Merge" ||
+            item["_tag"] === "Update" ||
+            item["_tag"] === "QueryStatement")
+            ? resolveDataStatement(state, temporaries, item as unknown as DataStatement)
+            : undefined;
+        for (const found of inner?.replicaWrites ?? []) {
+          writes.push({ ...found, verb: `${verb}: function ${label} runs ${found.verb}` });
+        }
+        through(inner?.calls ?? item);
+      }
+    }
+  };
+  through(resolved.map((item) => item.calls));
+  return writes;
+};
+
 /**
  * What a statement its rules rewrite reads and writes (ADR 0061 Decision 11.4): what every query of
  * the rewrite reads and writes, those of its data-modifying `WITH` parts included; the writes
@@ -548,17 +619,7 @@ export const rewrittenFacts = (
     query._tag === statement._tag &&
     facts.target !== undefined &&
     tableKey(relationIdentity(query.schema, query.name)) === tableKey(facts.target);
-  const rewrite =
-    statement._tag === "Delete" || statement._tag === "Insert" || statement._tag === "Update"
-      ? ruleRewrite(state, qualified(statement, temporaries))
-      : undefined;
-  const inParts = partsRewrite(state, temporaries, statement);
-  const queries = [
-    ...(rewrite?._tag === "Rewritten" ? rewrite.queries.map(({ statement: query }) => query) : []),
-    ...(inParts?._tag === "Rewritten"
-      ? [...inParts.parts.values()].flatMap((found) => found.map(({ statement: query }) => query))
-      : []),
-  ];
+  const queries = rewrittenQueries(state, temporaries, statement);
   if (queries.length === 0) {
     return facts;
   }

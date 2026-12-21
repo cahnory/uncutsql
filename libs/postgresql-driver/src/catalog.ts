@@ -7,10 +7,15 @@ import { Effect } from "effect";
 import type { PostgresSession } from "./connection.ts";
 import { PostgresExecutionError } from "./error.ts";
 import {
+  catalogExtension,
   catalogQuery,
   description,
   driverTables,
   extensionComment,
+  heldMappings,
+  heldNames,
+  heldPairs,
+  heldTypeTexts,
   historySchema,
   identityOwned,
   literal,
@@ -19,9 +24,36 @@ import {
   notExtensionOwned,
   notExtensionRelation,
   notHistory,
+  securityLabelQuery,
 } from "./inspect.ts";
+import type { HeldTypeTexts } from "./inspect.ts";
+import type { Scope } from "./scope.ts";
 
-const queries = (scope: readonly string[]) => ({
+const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects } = full) => ({
+  // ADR 0073 Decision 2.1: user access methods (neither built in nor owned by an extension) with
+  // their kind and handler as `schema.name`.
+  accessMethods: `
+    SELECT am.amname AS name, am.amtype AS kind,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = am.amhandler::oid) AS handler
+    FROM pg_am am
+    WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+      AND ${heldNames(objects, "accessMethods", "am.amname")}
+    ORDER BY 1`,
+  // ADR 0073 Decision 2.1: user casts (OID 16384 and above, not extension members): the types, the
+  // function as `schema.name` (NULL without), the method and the context.
+  casts: `
+    SELECT format_type(c.castsource, NULL) AS source, format_type(c.casttarget, NULL) AS target,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = c.castfunc) AS function,
+      c.castmethod::text AS method, c.castcontext::text AS context
+    FROM pg_cast c
+    WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+      AND ${heldPairs(texts.casts, "format_type(c.castsource, NULL)", "format_type(c.casttarget, NULL)")}
+      -- The cast of a range type to its multirange type belongs to the range (internal dependency).
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_cast'::regclass AND d.objid = c.oid AND d.deptype = 'i')
+    ORDER BY format_type(c.castsource, NULL) COLLATE "C", format_type(c.casttarget, NULL) COLLATE "C"`,
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
@@ -48,6 +80,7 @@ const queries = (scope: readonly string[]) => ({
     SELECT * FROM (
       SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view'
           WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' WHEN 'i' THEN 'index'
+          WHEN 'f' THEN 'foreign table'
           ELSE 'relation' END AS kind,
         n.nspname::text AS schema, c.relname::text AS name, NULL::text AS sub,
         ${description("pg_class", "c.oid")} AS comment
@@ -94,6 +127,87 @@ const queries = (scope: readonly string[]) => ({
       JOIN pg_namespace n ON n.oid = s.stxnamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
       UNION ALL
+      SELECT 'conversion', n.nspname, co.conname, NULL, ${description("pg_conversion", "co.oid")}
+      FROM pg_conversion co
+      JOIN pg_namespace n ON n.oid = co.connamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
+      UNION ALL
+      SELECT 'operator', n.nspname, o.oprname,
+        concat_ws(',', COALESCE(format_type(NULLIF(o.oprleft, 0), NULL), 'NONE'),
+          format_type(o.oprright, NULL)),
+        ${description("pg_operator", "o.oid")}
+      FROM pg_operator o
+      JOIN pg_namespace n ON n.oid = o.oprnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
+      UNION ALL
+      SELECT 'text search parser', n.nspname, o.prsname, NULL, ${description("pg_ts_parser", "o.oid")}
+      FROM pg_ts_parser o
+      JOIN pg_namespace n ON n.oid = o.prsnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_parser", "o.oid")}
+      UNION ALL
+      SELECT 'text search template', n.nspname, o.tmplname, NULL, ${description("pg_ts_template", "o.oid")}
+      FROM pg_ts_template o
+      JOIN pg_namespace n ON n.oid = o.tmplnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_template", "o.oid")}
+      UNION ALL
+      SELECT 'text search dictionary', n.nspname, o.dictname, NULL, ${description("pg_ts_dict", "o.oid")}
+      FROM pg_ts_dict o
+      JOIN pg_namespace n ON n.oid = o.dictnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
+      UNION ALL
+      SELECT 'text search configuration', n.nspname, o.cfgname, NULL, ${description("pg_ts_config", "o.oid")}
+      FROM pg_ts_config o
+      JOIN pg_namespace n ON n.oid = o.cfgnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+      UNION ALL
+      SELECT 'access method', NULL::text, am.amname, NULL, ${description("pg_am", "am.oid")}
+      FROM pg_am am
+      WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+        AND ${heldNames(objects, "accessMethods", "am.amname")}
+      UNION ALL
+      SELECT 'cast', NULL::text, format_type(c.castsource, NULL), format_type(c.casttarget, NULL),
+        ${description("pg_cast", "c.oid")}
+      FROM pg_cast c
+      WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+        AND ${heldPairs(texts.casts, "format_type(c.castsource, NULL)", "format_type(c.casttarget, NULL)")}
+      UNION ALL
+      SELECT 'foreign data wrapper', NULL::text, w.fdwname, NULL,
+        ${description("pg_foreign_data_wrapper", "w.oid")}
+      FROM pg_foreign_data_wrapper w
+      WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+        AND ${heldNames(objects, "wrappers", "w.fdwname")}
+      UNION ALL
+      SELECT 'server', NULL::text, s.srvname, NULL, ${description("pg_foreign_server", "s.oid")}
+      FROM pg_foreign_server s
+      WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+        AND ${heldNames(objects, "servers", "s.srvname")}
+      UNION ALL
+      SELECT 'transform', NULL::text, format_type(tr.trftype, NULL),
+        (SELECT l.lanname FROM pg_language l WHERE l.oid = tr.trflang),
+        ${description("pg_transform", "tr.oid")}
+      FROM pg_transform tr
+      WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+        AND ${heldPairs(texts.transforms, "format_type(tr.trftype, NULL)", "(SELECT l.lanname FROM pg_language l WHERE l.oid = tr.trflang)")}
+      UNION ALL
+      SELECT 'operator family', n.nspname, f.opfname,
+        (SELECT am.amname FROM pg_am am WHERE am.oid = f.opfmethod),
+        ${description("pg_opfamily", "f.oid")}
+      FROM pg_opfamily f
+      JOIN pg_namespace n ON n.oid = f.opfnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+      UNION ALL
+      SELECT 'operator class', n.nspname, c.opcname,
+        (SELECT am.amname FROM pg_am am WHERE am.oid = c.opcmethod),
+        ${description("pg_opclass", "c.oid")}
+      FROM pg_opclass c
+      JOIN pg_namespace n ON n.oid = c.opcnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opclass", "c.oid")}
+      UNION ALL
+      SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
+      FROM pg_language l
+      WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+        AND ${heldNames(objects, "languages", "l.lanname")}
+      UNION ALL
       SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
       FROM pg_type t
       JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -107,7 +221,7 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'extension', n.nspname, e.extname, NULL, ${extensionComment("e")}
       FROM pg_extension e
       JOIN pg_namespace n ON n.oid = e.extnamespace
-      WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
+      WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ) found
     WHERE comment IS NOT NULL
     ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
@@ -147,6 +261,20 @@ const queries = (scope: readonly string[]) => ({
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ) found
     ORDER BY 1, 2, 3, 4`,
+  // ADR 0073 Decision 2.1: user conversions (managed schemas, not extension members) with the
+  // canonical encoding names, the default flag, the function as `schema.name` and the owner unless
+  // it is the running role.
+  conversions: `
+    SELECT n.nspname AS schema, co.conname AS name,
+      pg_encoding_to_char(co.conforencoding) AS source,
+      pg_encoding_to_char(co.contoencoding) AS destination, co.condefault AS "default",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = co.conproc) AS function,
+      NULLIF(pg_get_userbyid(co.conowner), current_user) AS role
+    FROM pg_conversion co
+    JOIN pg_namespace n ON n.oid = co.connamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
+    ORDER BY 1, 2`,
   // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
   // labels are one JSON array in sort order, empty for an empty enum.
   enums: `
@@ -166,8 +294,66 @@ const queries = (scope: readonly string[]) => ({
     SELECT e.extname AS name, n.nspname AS schema, e.extversion AS version
     FROM pg_extension e
     JOIN pg_namespace n ON n.oid = e.extnamespace
-    WHERE ${managedNamespace("n", scope)} OR e.extname = 'plpgsql'
+    WHERE ${managedNamespace("n", scope)} OR ${catalogExtension("e")}
     ORDER BY e.extname`,
+  // ADR 0073 Decisions 2.1 and 8: the wrappers, servers and user mappings that no extension owns,
+  // as rows of a kind. A wrapper's detail is its handler, validator and options (sorted), a server's
+  // its wrapper, type, version and options, a mapping's its options, `name` the server and role;
+  // `pg_user_mappings` hides the options of a mapping from a role that is neither a superuser nor
+  // the server's owner nor the mapping's own role.
+  foreignData: `
+    SELECT 'wrapper' AS kind, w.fdwname AS name,
+      concat_ws(' ',
+        (SELECT 'handler=' || n.nspname || '.' || p.proname FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwhandler),
+        (SELECT 'validator=' || n.nspname || '.' || p.proname FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwvalidator),
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(w.fdwoptions) o)
+      ) AS detail,
+      NULLIF(pg_get_userbyid(w.fdwowner), current_user) AS role
+    FROM pg_foreign_data_wrapper w
+    WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+      AND ${heldNames(objects, "wrappers", "w.fdwname")}
+    UNION ALL
+    SELECT 'server', s.srvname,
+      concat_ws(' ', 'wrapper=' || w.fdwname, 'type=' || s.srvtype, 'version=' || s.srvversion,
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(s.srvoptions) o)),
+      NULLIF(pg_get_userbyid(s.srvowner), current_user)
+    FROM pg_foreign_server s
+    JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+      AND ${heldNames(objects, "servers", "s.srvname")}
+    UNION ALL
+    SELECT 'mapping', m.srvname || ' ' || CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE m.usename::text END,
+      'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(m.umoptions) o),
+      NULL
+    FROM pg_user_mappings m
+    JOIN pg_foreign_server s ON s.oid = m.srvid
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")} AND ${heldMappings(objects, "m")}
+    ORDER BY 1, 2`,
+  // ADR 0073 Decision 9: the server and options of a foreign table (`pg_foreign_table`) and the
+  // options of its columns (`attfdwoptions`), the options sorted. `sub` is the column, empty for the table.
+  foreignTables: `
+    SELECT 'table' AS kind, n.nspname AS schema, c.relname AS name, '' AS sub,
+      concat_ws(' ', 'server=' || s.srvname,
+        'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(ft.ftoptions) o)
+      ) AS detail
+    FROM pg_foreign_table ft
+    JOIN pg_class c ON c.oid = ft.ftrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_foreign_server s ON s.oid = ft.ftserver
+    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    UNION ALL
+    SELECT 'column', n.nspname, c.relname, a.attname,
+      'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(a.attfdwoptions) o)
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'f' AND a.attnum > 0 AND NOT a.attisdropped AND a.attfdwoptions IS NOT NULL
+      AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+      AND ${notExtensionRelation("c")}
+    ORDER BY 1, 2, 3, 4`,
   // ADR 0023 Decision 7: no OIDs. The deparsed arguments hold the default expressions that the
   // canonical model drops.
   functions: `
@@ -179,6 +365,9 @@ const queries = (scope: readonly string[]) => ({
       p.proparallel::text AS parallel, p.procost::text AS cost, p.prorows::text AS rows,
       p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body,
       p.probin AS "objectFile", pg_get_function_sqlbody(p.oid) AS "sqlBody",
+      -- ADR 0073 Decision 6.7: the types of TRANSFORM FOR TYPE, in stored order, repeats kept.
+      (SELECT string_agg(format_type(u.type, NULL), ',' ORDER BY u.i)
+        FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS transforms,
       (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.proname)
         FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
         WHERE s.oid = p.prosupport) AS support,
@@ -215,10 +404,152 @@ const queries = (scope: readonly string[]) => ({
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "t")}
       AND ${notExtensionRelation("t")} AND ${notExtensionRelation("i")}
     ORDER BY 1, 2, 3`,
+  // ADR 0073 Decision 2.1: user languages (neither built in nor owned by an extension) with their
+  // functions as `schema.name` (NULL when absent), the trusted flag and the owner unless it is the
+  // running role.
+  languages: `
+    SELECT l.lanname AS name, l.lanpltrusted AS trusted,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanplcallfoid) AS handler,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.laninline) AS inline,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanvalidator) AS validator,
+      NULLIF(pg_get_userbyid(l.lanowner), current_user) AS role
+    FROM pg_language l
+    WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+      AND ${heldNames(objects, "languages", "l.lanname")}
+    ORDER BY 1`,
+  // ADR 0073 Decision 4: user operator families and classes (managed schemas, not extension
+  // members), as rows of a kind: the object with its method and owner unless it is the running
+  // role, the class properties, and every member with the class that owns it (an `INTERNAL`
+  // dependency) or else the family.
+  operatorFamilies: `
+    SELECT 'family' AS kind, n.nspname AS schema, f.opfname AS name, am.amname AS method,
+      '' AS member, '' AS detail, NULLIF(pg_get_userbyid(f.opfowner), current_user) AS role
+    FROM pg_opfamily f
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    UNION ALL
+    SELECT 'class', n.nspname, c.opcname, am.amname,
+      (SELECT fn.nspname || '.' || f.opfname FROM pg_opfamily f
+        JOIN pg_namespace fn ON fn.oid = f.opfnamespace WHERE f.oid = c.opcfamily),
+      concat_ws(' ', 'for', format_type(c.opcintype, NULL),
+        CASE WHEN c.opcdefault THEN 'default' END,
+        CASE WHEN c.opckeytype <> 0 THEN 'storage ' || format_type(c.opckeytype, NULL) END),
+      NULLIF(pg_get_userbyid(c.opcowner), current_user)
+    FROM pg_opclass c
+    JOIN pg_namespace n ON n.oid = c.opcnamespace
+    JOIN pg_am am ON am.oid = c.opcmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opclass", "c.oid")}
+    UNION ALL
+    SELECT 'operator', n.nspname, f.opfname, am.amname,
+      format('%s (%s, %s)', a.amopstrategy, format_type(a.amoplefttype, NULL),
+        format_type(a.amoprighttype, NULL)),
+      concat_ws(' ', (SELECT on_.nspname || '.' || o.oprname FROM pg_operator o
+          JOIN pg_namespace on_ ON on_.oid = o.oprnamespace WHERE o.oid = a.amopopr),
+        CASE WHEN a.amoppurpose = 'o' THEN 'order by ' || (SELECT sn.nspname || '.' || sf.opfname
+          FROM pg_opfamily sf JOIN pg_namespace sn ON sn.oid = sf.opfnamespace
+          WHERE sf.oid = a.amopsortfamily) END,
+        (SELECT 'of class ' || cn.nspname || '.' || oc.opcname FROM pg_depend d
+          JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+          WHERE d.classid = 'pg_amop'::regclass AND d.objid = a.oid
+            AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')),
+      NULL
+    FROM pg_amop a
+    JOIN pg_opfamily f ON f.oid = a.amopfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    UNION ALL
+    SELECT 'function', n.nspname, f.opfname, am.amname,
+      format('%s (%s, %s)', a.amprocnum, format_type(a.amproclefttype, NULL),
+        format_type(a.amprocrighttype, NULL)),
+      concat_ws(' ', (SELECT fn.nspname || '.' || p.proname || '('
+          || pg_get_function_identity_arguments(p.oid) || ')'
+          FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = a.amproc),
+        (SELECT 'of class ' || cn.nspname || '.' || oc.opcname FROM pg_depend d
+          JOIN pg_opclass oc ON oc.oid = d.refobjid JOIN pg_namespace cn ON cn.oid = oc.opcnamespace
+          WHERE d.classid = 'pg_amproc'::regclass AND d.objid = a.oid
+            AND d.refclassid = 'pg_opclass'::regclass AND d.deptype = 'i')),
+      NULL
+    FROM pg_amproc a
+    JOIN pg_opfamily f ON f.oid = a.amprocfamily
+    JOIN pg_namespace n ON n.oid = f.opfnamespace
+    JOIN pg_am am ON am.oid = f.opfmethod
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+    ORDER BY 1, 2, 3, 4, 5`,
+  // ADR 0073 Decision 2.1: user operators (managed schemas, not extension members), shells included
+  // (`oprcode = 0`): the operand types, the function, the links and estimators as `schema.name`, the
+  // flags and the owner unless it is the running role.
+  operators: `
+    SELECT n.nspname AS schema, o.oprname AS name,
+      COALESCE(format_type(NULLIF(o.oprleft, 0), NULL), 'NONE') AS "left",
+      format_type(o.oprright, NULL) AS "right",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprcode::oid) AS function,
+      (SELECT cn.nspname || '.' || c.oprname FROM pg_operator c
+        JOIN pg_namespace cn ON cn.oid = c.oprnamespace WHERE c.oid = o.oprcom) AS commutator,
+      (SELECT cn.nspname || '.' || c.oprname FROM pg_operator c
+        JOIN pg_namespace cn ON cn.oid = c.oprnamespace WHERE c.oid = o.oprnegate) AS negator,
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprrest::oid) AS "restrict",
+      (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprjoin::oid) AS "join",
+      o.oprcanhash AS hashes, o.oprcanmerge AS merges,
+      NULLIF(pg_get_userbyid(o.oprowner), current_user) AS role
+    FROM pg_operator o
+    JOIN pg_namespace n ON n.oid = o.oprnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
+    ORDER BY 1, 2, 3, 4`,
+  // ADR 0073 Decision 17.3: the members of the external publications that are managed tables.
+  publicationMembers: `
+    SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS "table",
+      (SELECT string_agg(a.attname, ',' ORDER BY a.attname COLLATE "C")
+        FROM unnest(r.prattrs) k JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k)
+        AS columns,
+      r.prqual IS NOT NULL AS "hasWhere"
+    FROM pg_publication_rel r
+    JOIN pg_publication p ON p.oid = r.prpubid
+    JOIN pg_class c ON c.oid = r.prrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${heldNames(objects, "externalPublications", "p.pubname")}
+      AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
+    ORDER BY p.pubname COLLATE "C", n.nspname COLLATE "C", c.relname COLLATE "C"`,
+  // ADR 0073 Decisions 2.1 and 11: the publications, with their actions, parameters, members (column
+  // lists by name, row filters as the catalog deparses them) and schemas, as one detail.
+  publications: `
+    SELECT p.pubname AS name,
+      concat_ws(' ',
+        CASE WHEN p.puballtables THEN 'all' END,
+        'publish=' || concat_ws(',', CASE WHEN p.pubinsert THEN 'insert' END,
+          CASE WHEN p.pubupdate THEN 'update' END, CASE WHEN p.pubdelete THEN 'delete' END,
+          CASE WHEN p.pubtruncate THEN 'truncate' END),
+        CASE WHEN p.pubviaroot THEN 'viaroot' END,
+        'generated=' || p.pubgencols::text,
+        'tables=' || (SELECT string_agg(n.nspname || '.' || c.relname
+            || COALESCE('(' || (SELECT string_agg(a.attname, ',' ORDER BY a.attname COLLATE "C")
+              FROM unnest(r.prattrs) k JOIN pg_attribute a ON a.attrelid = r.prrelid AND a.attnum = k) || ')', '')
+            || COALESCE(' WHERE ' || pg_get_expr(r.prqual, r.prrelid), ''),
+            ';' ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C")
+          FROM pg_publication_rel r JOIN pg_class c ON c.oid = r.prrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace WHERE r.prpubid = p.oid),
+        'schemas=' || (SELECT string_agg(n.nspname, ',' ORDER BY n.nspname COLLATE "C")
+          FROM pg_publication_namespace pn JOIN pg_namespace n ON n.oid = pn.pnnspid
+          WHERE pn.pnpubid = p.oid)
+      ) AS detail,
+      NULLIF(pg_get_userbyid(p.pubowner), current_user) AS role
+    FROM pg_publication p
+    WHERE ${heldNames(objects, "publications", "p.pubname")}
+    ORDER BY p.pubname COLLATE "C"`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
-      c.relpersistence AS persistence
+      c.relpersistence AS persistence,
+      -- ADR 0073 Decision 6.3: the access method of a table, absent for heap.
+      CASE WHEN c.relkind IN ('r', 'p') THEN (SELECT am.amname FROM pg_am am
+        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
@@ -237,6 +568,11 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_namespace n
     WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
+  // ADR 0073 Decision 13.5: one row per label of `pg_seclabel`, without OIDs (`argTypes` joined).
+  securityLabels: `
+    SELECT provider, label, kind, schema, name, "column", extension,
+      array_to_string("argTypes", ',') AS "argTypes"
+    FROM (${securityLabelQuery(full)}) found`,
   // Sequences without an identity dependency: type, parameters and owner by name (never the
   // current value, which is data).
   sequences: `
@@ -275,6 +611,86 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace tn ON tn.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_statistic_ext", "s.oid")}
     ORDER BY 1, 2`,
+  // ADR 0073 Decisions 2.1 and 12: the subscriptions of this database, from the columns every role
+  // can read (`subconninfo` is readable by superusers only, and may hold a password, so it is not
+  // in the fingerprint), as one detail.
+  subscriptions: `
+    SELECT s.subname::text AS name,
+      concat_ws(' ',
+        'enabled=' || s.subenabled::text,
+        'slot=' || COALESCE(s.subslotname::text, '-'),
+        'binary=' || s.subbinary::text,
+        'streaming=' || s.substream::text,
+        'twophase=' || s.subtwophasestate::text,
+        'disableonerror=' || s.subdisableonerr::text,
+        'passwordrequired=' || s.subpasswordrequired::text,
+        'runasowner=' || s.subrunasowner::text,
+        'failover=' || s.subfailover::text,
+        'synchronouscommit=' || s.subsynccommit,
+        'origin=' || s.suborigin,
+        'publications=' || array_to_string(s.subpublications, ',')
+      ) AS detail,
+      NULLIF(pg_get_userbyid(s.subowner), current_user) AS role
+    FROM pg_subscription s
+    WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+      AND ${heldNames(objects, "subscriptions", "s.subname")}
+    ORDER BY s.subname::text COLLATE "C"`,
+  // ADR 0073 Decisions 2.1 and 7: user text search objects (managed schemas, not extension members),
+  // as rows of a kind: the functions of a parser or template, the template and options of a
+  // dictionary, the parser of a configuration and each mapping with its dictionaries in order, and
+  // the owner of a dictionary or configuration unless it is the running role.
+  textSearch: `
+    SELECT 'parser' AS kind, n.nspname AS schema, o.prsname AS name,
+      concat_ws(' ', o.prsstart::regproc::text, o.prstoken::regproc::text, o.prsend::regproc::text,
+        o.prslextype::regproc::text, NULLIF(o.prsheadline::regproc::text, '-')) AS detail,
+      NULL AS role
+    FROM pg_ts_parser o
+    JOIN pg_namespace n ON n.oid = o.prsnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_parser", "o.oid")}
+    UNION ALL
+    SELECT 'template', n.nspname, o.tmplname,
+      concat_ws(' ', NULLIF(o.tmplinit::regproc::text, '-'), o.tmpllexize::regproc::text), NULL
+    FROM pg_ts_template o
+    JOIN pg_namespace n ON n.oid = o.tmplnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_template", "o.oid")}
+    UNION ALL
+    SELECT 'dictionary', n.nspname, o.dictname,
+      concat_ws(' ', (SELECT tn.nspname || '.' || t.tmplname FROM pg_ts_template t
+        JOIN pg_namespace tn ON tn.oid = t.tmplnamespace WHERE t.oid = o.dicttemplate),
+        o.dictinitoption),
+      NULLIF(pg_get_userbyid(o.dictowner), current_user)
+    FROM pg_ts_dict o
+    JOIN pg_namespace n ON n.oid = o.dictnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
+    UNION ALL
+    SELECT 'configuration', n.nspname, o.cfgname,
+      concat_ws(' ', (SELECT pn.nspname || '.' || p.prsname FROM pg_ts_parser p
+        JOIN pg_namespace pn ON pn.oid = p.prsnamespace WHERE p.oid = o.cfgparser),
+        (SELECT string_agg(m.tokid || '=' || m.dicts, ' ' ORDER BY m.tokid) FROM (
+          SELECT cm.maptokentype AS tokid,
+            string_agg(dn.nspname || '.' || d.dictname, ',' ORDER BY cm.mapseqno) AS dicts
+          FROM pg_ts_config_map cm
+          JOIN pg_ts_dict d ON d.oid = cm.mapdict
+          JOIN pg_namespace dn ON dn.oid = d.dictnamespace
+          WHERE cm.mapcfg = o.oid GROUP BY cm.maptokentype) m)),
+      NULLIF(pg_get_userbyid(o.cfgowner), current_user)
+    FROM pg_ts_config o
+    JOIN pg_namespace n ON n.oid = o.cfgnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+    ORDER BY 1, 2, 3`,
+  // ADR 0073 Decision 2.1: user transforms (not extension members) by type and language, with their
+  // functions as `schema.name` (NULL when absent).
+  transforms: `
+    SELECT format_type(tr.trftype, NULL) AS type, l.lanname AS language,
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trffromsql) AS "fromSql",
+      (SELECT n.nspname || '.' || p.proname FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = tr.trftosql) AS "toSql"
+    FROM pg_transform tr
+    JOIN pg_language l ON l.oid = tr.trflang
+    WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+      AND ${heldPairs(texts.transforms, "format_type(tr.trftype, NULL)", "l.lanname::text")}
+    ORDER BY format_type(tr.trftype, NULL) COLLATE "C", l.lanname COLLATE "C"`,
   // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
   // table and the deferral options; `extensions` are those the trigger depends on (type x).
   triggers: `
@@ -353,7 +769,7 @@ const setting = (session: PostgresSession, sql: string) =>
  */
 export const catalogFingerprint = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<CatalogFingerprint, PostgresExecutionError> =>
   Effect.gen(function* () {
     const previous = yield* setting(session, "SELECT current_setting('search_path') AS value");
@@ -367,7 +783,8 @@ export const catalogFingerprint = (
       );
     }
     const entries: Record<string, readonly Readonly<Record<string, CatalogValue>>[]> = {};
-    for (const [name, sql] of Object.entries(queries(scope))) {
+    const texts = yield* heldTypeTexts(session, scope);
+    for (const [name, sql] of Object.entries(queries(scope, texts))) {
       const rows = yield* catalogQuery(session, name, sql);
       entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }

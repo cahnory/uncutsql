@@ -27,6 +27,7 @@ import {
   multirangeIdentity,
   multirangeKey,
   opclassKey,
+  opclassSchemaKey,
   subtypeDiffKey,
   subtypeKey,
 } from "./range-types.ts";
@@ -267,6 +268,7 @@ const rangeStatement = (
     const known = [
       subtypeKey,
       opclassKey,
+      opclassSchemaKey,
       rangeCollationKey,
       canonicalKey,
       subtypeDiffKey,
@@ -326,7 +328,16 @@ const rangeStatement = (
         : {}),
       subtype: subtype.success,
       ...(subtypeDiff === undefined ? {} : { subtypeDiff }),
-      ...(typeof opclass === "string" ? { subtypeOpclass: { name: opclass } } : {}),
+      ...(typeof opclass === "string"
+        ? {
+            subtypeOpclass: {
+              name: opclass,
+              ...(typeof type.definition[opclassSchemaKey] === "string"
+                ? { schema: type.definition[opclassSchemaKey] }
+                : {}),
+            },
+          }
+        : {}),
       ...target,
     };
   });

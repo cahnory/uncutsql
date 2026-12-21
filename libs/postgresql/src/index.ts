@@ -26,7 +26,10 @@ export {
   createType,
   createView,
   declareExternalExtension,
+  declareExternalForeignDataWrapper,
   declareExternalFunction,
+  declareExternalPublication,
+  declareExternalServer,
   declareExternalTable,
   declareExternalType,
   dropCollation,
@@ -43,6 +46,7 @@ export {
   postgresqlGrammar,
   query,
   schema,
+  securityLabel,
   sequencePositionCopy,
   tableConstraint,
   typeName,
@@ -158,6 +162,7 @@ export {
   extensionType,
 } from "./model/extensions/catalog.ts";
 export type { Provided } from "./model/extensions/catalog.ts";
+export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {
   ExtensionEntry,
   ExtensionFunction,
@@ -322,6 +327,89 @@ export type {
   DropEventTrigger,
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
+export type { CreateAccessMethod, DropAccessMethod } from "./codecs/access-method.ts";
+export type { CreateTransform, DropTransform } from "./codecs/transform.ts";
+export type {
+  AlterTextSearch,
+  AlterTextSearchDictionary,
+  AlterTextSearchMapping,
+  AlterTextSearchOwner,
+  AlterTextSearchRename,
+  AlterTextSearchSetSchema,
+  CreateTextSearch,
+  CreateTextSearchConfiguration,
+  CreateTextSearchDictionary,
+  CreateTextSearchParser,
+  CreateTextSearchTemplate,
+  DropTextSearch,
+  TextSearchChange,
+  TextSearchKind,
+  TextSearchOption,
+  TextSearchValue,
+} from "./codecs/text-search.ts";
+export type {
+  AlterConversion,
+  AlterConversionOwner,
+  AlterConversionRename,
+  AlterConversionSetSchema,
+  CreateConversion,
+  DropConversion,
+} from "./codecs/conversion.ts";
+export type { CreateCast, CreateCastMethod, DropCast } from "./codecs/cast.ts";
+export type {
+  AlterOperator,
+  AlterOperatorOwner,
+  AlterOperatorSet,
+  AlterOperatorSetSchema,
+  CreateOperator,
+  DropOperator,
+  OperandType,
+  OperatorName,
+  OperatorSignature,
+} from "./codecs/operator.ts";
+export type {
+  AlterOperatorClass,
+  AlterOperatorFamilyAdd,
+  AlterOperatorFamilyDrop,
+  AlterOperatorMove,
+  AlterOperatorOwnerTo,
+  AlterOperatorRename,
+  ClassItem,
+  CreateOperatorClass,
+  CreateOperatorFamily,
+  DropOperatorClass,
+  DroppedMember,
+  FunctionMember,
+  OperatorMember,
+  StorageMember,
+} from "./codecs/operator-class.ts";
+export type {
+  AlterForeignDataWrapper,
+  AlterForeignDataWrapperOwner,
+  AlterForeignDataWrapperRename,
+  AlterForeignDataWrapperStatement,
+  AlterServer,
+  AlterServerOwner,
+  AlterServerRename,
+  AlterServerStatement,
+  AlterUserMapping,
+  CreateForeignDataWrapper,
+  CreateServer,
+  CreateUserMapping,
+  DropForeignDataWrapper,
+  DropServer,
+  DropUserMapping,
+} from "./codecs/foreign-data.ts";
+export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
+export type {
+  AlterLanguage,
+  AlterLanguageOwner,
+  AlterLanguageRename,
+  CreateLanguage,
+  DropLanguage,
+} from "./codecs/language.ts";
 export type {
   AlterPolicy,
   AlterPolicyChange,
@@ -330,6 +418,34 @@ export type {
   DropPolicy,
   PolicyCommand,
 } from "./codecs/policy.ts";
+export type {
+  AlterPublication,
+  AlterPublicationObjects,
+  AlterPublicationOwner,
+  AlterPublicationParameters,
+  AlterPublicationRename,
+  CreatePublication,
+  DropPublication,
+  PublicationObject,
+  PublicationParameters,
+  PublicationSchema,
+  PublicationTable,
+  PublishAction,
+} from "./codecs/publication.ts";
+export type {
+  AlterSubscription,
+  AlterSubscriptionConnection,
+  AlterSubscriptionOwner,
+  AlterSubscriptionParameters,
+  AlterSubscriptionPublications,
+  AlterSubscriptionRefresh,
+  AlterSubscriptionRename,
+  AlterSubscriptionSkip,
+  AlterSubscriptionState,
+  CreateSubscription,
+  DropSubscription,
+  SubscriptionParameters,
+} from "./codecs/subscription.ts";
 export type {
   AlterStatistics,
   AlterStatisticsOwner,
@@ -380,6 +496,7 @@ export type {
   ExtensionVersion,
 } from "./codecs/create-extension.ts";
 export type { CommentOn, CommentTarget } from "./codecs/comment.ts";
+export type { SecurityLabel } from "./codecs/security-label.ts";
 export type {
   AlterType,
   AlterTypeAction,
@@ -435,7 +552,10 @@ export type {
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
   ExternalColumn,
