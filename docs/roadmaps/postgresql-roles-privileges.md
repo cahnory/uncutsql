@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-After the [PostgreSQL tables roadmap](postgresql-tables.md), the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md), the [PostgreSQL schema objects roadmap](postgresql-schema-objects.md) and the [PostgreSQL catalog objects roadmap](postgresql-catalog-objects.md), the PostgreSQL dialect parses about 83.6% of PostgreSQL 18's grammar and models about 80.7% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% today). Every object of a database is then modelled, but not who owns it or who may use it: `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, roles, databases, tablespaces, `REASSIGN OWNED`, `DROP OWNED`, `ALTER SYSTEM` and large objects do not parse, and owners, policy roles and tablespaces are recorded as written. The [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas: `GRANT` (45 occurrences), `REVOKE` (43), `ALTER TABLE … OWNER TO` (92), `ALTER DEFAULT PRIVILEGES` (16).
+After the [PostgreSQL tables roadmap](postgresql-tables.md), the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md), the [PostgreSQL schema objects roadmap](postgresql-schema-objects.md) and the [PostgreSQL catalog objects roadmap](postgresql-catalog-objects.md), the PostgreSQL dialect parses about 83.6% of PostgreSQL 18's grammar and models about 80.7% ([syntax coverage report](../syntax-coverage/postgresql.md), which reads 83.6% and 80.7% since the catalog objects roadmap, re-read at PGP-01). Every object of a database is then modelled, but not who owns it or who may use it: `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, roles, databases, tablespaces, `REASSIGN OWNED`, `DROP OWNED`, `ALTER SYSTEM` and large objects do not parse, and owners, policy roles and tablespaces are recorded as written. The [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas: `GRANT` (45 occurrences), `REVOKE` (43), `ALTER TABLE … OWNER TO` (92), `ALTER DEFAULT PRIVILEGES` (16).
 
 This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0074](../adr/0074-postgresql-roles-and-privileges.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (129 forms and 404 probes; none parses today):
 
@@ -16,16 +16,16 @@ This roadmap brings these report sections to 100% parsed and 100% modelled, as [
 | `ALTER DEFAULT PRIVILEGES`          | 11    | 40     | 0       | 0       | 0             | 0               |
 | `OWNED, ALTER SYSTEM, LARGE OBJECT` | 6     | 27     | 0       | 0       | 0             | 0               |
 
-The forms come from `apps/syntax-coverage/catalogs/postgresql/objects.ts`. The roadmap also models the forms the earlier roadmaps leave to it, parsed after them and blocked by setups that create a role, a database or a tablespace, or `NotModelledYet` (47 forms, 126 probes; ADR 0074 Context):
+The forms come from `apps/syntax-coverage/catalogs/postgresql/objects.ts`. The roadmap also models the forms the earlier roadmaps leave to it, parsed after them and blocked by setups that create a role, a database or a tablespace, or `NotModelledYet` (47 forms, 126 probes; re-counted from the report at PGP-01, ADR 0074 Context):
 
 - tables (ADR 0056 Decision 11.3): `ALTER TABLE … OWNER TO`, `ALTER TABLE ALL IN TABLESPACE`, `ALTER INDEX ALL IN TABLESPACE` (3 forms, 10 probes);
 - types and expressions (ADR 0057 Decision 11.2): `OWNER TO` of types, domains and collations (3 forms, 10 probes);
 - schema objects (ADR 0061 Decision 15.1): `OWNER TO` of views, materialized views, sequences, schemas, functions, procedures, routines, aggregates, event triggers and statistics, `ALTER MATERIALIZED VIEW ALL IN TABLESPACE`, the four `CREATE SCHEMA … AUTHORIZATION` forms, `CREATE POLICY … TO` and `ALTER POLICY … TO`, the `GRANT` schema element, `COMMENT ON ROLE`, `DATABASE`, `TABLESPACE` and `LARGE OBJECT` (22 forms, 60 probes);
 - catalog objects (ADR 0073 Decision 16.1): `OWNER TO` of operators, operator classes and families, conversions, languages, text search configurations and dictionaries, wrappers, servers, foreign tables, publications and subscriptions, `CREATE`, `ALTER` and `DROP USER MAPPING FOR` a role, `SECURITY LABEL ON ROLE`, `DATABASE`, `TABLESPACE` and `LARGE OBJECT` (19 forms, 46 probes).
 
-With ADR 0074 open question 2 (a), it also parses and models the six role-switch forms of `Session: SET, RESET, SHOW` (15 probes), which the `OWNED` setups use. It is the seventh step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+With ADR 0074 settled question 2 (a), it also parses and models the six role-switch forms of `Session: SET, RESET, SHOW` (15 probes), which the `OWNED` setups use. It is the seventh step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
 
-Expected at PGP-09, with ADR 0074 settled questions 1 and 2: the report about **90.9% parsed and 90.5% modelled** (1856 forms), that is about 7.3 points parsed and 9.8 points modelled over the figures the catalog objects roadmap expects. Every section above reads 100% parsed and 100% modelled, the large-object forms as refused by design. Elsewhere, every section of the four earlier roadmaps reads 100% modelled except their by-construction exceptions (`DETACH PARTITION … FINALIZE`, `IMPORT FOREIGN SCHEMA`). What remains is the operational sections. Without open question 1 (a), 22 forms stay blocked or become defects and the report reads about 89.3% modelled; without open question 2 (a), about 90.6% parsed and 90.1% modelled.
+Expected at PGP-09, with ADR 0074 settled questions 1 and 2: the report about **90.9% parsed and 90.5% modelled** (1856 forms), that is about 7.3 points parsed and 9.8 points modelled over the figures the catalog objects roadmap expects. Every section above reads 100% parsed and 100% modelled, the large-object forms as refused by design. Elsewhere, every section of the four earlier roadmaps reads 100% modelled except their by-construction exceptions (`DETACH PARTITION … FINALIZE`, `IMPORT FOREIGN SCHEMA`). What remains is the operational sections. Without settled question 1 (a), 22 forms stay blocked or become defects and the report reads about 89.3% modelled; without settled question 2 (a), about 90.6% parsed and 90.1% modelled.
 
 Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadmaps; open to the user's review):
 
@@ -57,7 +57,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 | ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
 | ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ⏳ Pending |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
 | PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ⏳ Pending |
 | PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ⏳ Pending |
 | PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ⏳ Pending |
@@ -79,22 +79,25 @@ flowchart TD
     P8 --> P9[PGP-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class P1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGP-01 — ADR 0074 accepted, speed budget, earlier roadmaps hand-over
 
-- [ ] Check ADR 0074 against the code: `DatabaseExternals`, `CommentTarget` and `checkManagedScope` in core, the `DECLARE EXTERNAL` codecs and seeded externals, the `OWNER TO` and `AUTHORIZATION` codecs and their earlier-roadmap models, `rejectedKinds` in `codecs/comment.ts`, `FunctionRecreated` and the tail re-creation of ADR 0047, `canonicalDatabaseSchema`, the driver allowlist, externals preflight, introspection, fingerprint and extract. Correct the "Code this relies on" section where it is wrong.
-- [ ] Check what the tables, types and expressions, schema objects and catalog objects roadmaps left: where each kind keeps its owner, policy roles, user mapping roles and tablespaces "as written"; the `NotModelledYet` forms (`COMMENT ON ROLE | DATABASE | TABLESPACE | LARGE OBJECT`, `CREATE SCHEMA AUTHORIZATION` without a name, the `GRANT` schema element); `SECURITY LABEL` on shared objects in the environment class; the 47 forms and 126 probes of Goal and scope parse and are blocked. Correct Goal and scope where it differs.
-- [ ] Check natively on PostgreSQL 18.7: the default access list of each kind (`acldefault`) and of `public`; owner changes (`aclnewowner`); default privileges at creation (global, per schema, `FOR ROLE`); `REASSIGN OWNED` and `DROP OWNED` on privileges and default privileges; the implicit `ADMIN` membership of a role's creator; `REVOKE GRANT OPTION FOR … CASCADE`; column privileges after a column rename and drop; `CREATE SCHEMA AUTHORIZATION` without a name; the settings `ALTER ROLE … SET` accepts. Record the results in ADR 0074 next to the transaction-block list checked while drafting; if one contradicts a decision, return rescope.
-- [ ] Record ADR 0074's settled questions 1 and 2 (answer (a)) in its decisions.
-- [ ] Complete the list of refusals ADR 0074 mirrors from PostgreSQL, each with its code and PostgreSQL's SQLSTATE. A refusal no code of Decision 13 fits returns rescope.
-- [ ] Confirm ADR number 0074 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0074 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the catalog objects roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGP-09, at most 25% higher).
-- [ ] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 550 more probes.
+- [x] Check ADR 0074 against the code: `DatabaseExternals`, `CommentTarget` and `checkManagedScope` in core, the `DECLARE EXTERNAL` codecs and seeded externals, the `OWNER TO` and `AUTHORIZATION` codecs and their earlier-roadmap models, `rejectedKinds` in `codecs/comment.ts`, `FunctionRecreated` and the tail re-creation of ADR 0047, `canonicalDatabaseSchema`, the driver allowlist, externals preflight, introspection, fingerprint and extract. Correct the "Code this relies on" section where it is wrong.
+- [x] Check what the tables, types and expressions, schema objects and catalog objects roadmaps left: where each kind keeps its owner, policy roles, user mapping roles and tablespaces "as written"; the `NotModelledYet` forms (`COMMENT ON ROLE | DATABASE | TABLESPACE | LARGE OBJECT`, `CREATE SCHEMA AUTHORIZATION` without a name, the `GRANT` schema element); `SECURITY LABEL` on shared objects in the environment class; the 47 forms and 126 probes of Goal and scope parse and are blocked. Correct Goal and scope where it differs.
+- [x] Check natively on PostgreSQL 18.7: the default access list of each kind (`acldefault`) and of `public`; owner changes (`aclnewowner`); default privileges at creation (global, per schema, `FOR ROLE`); `REASSIGN OWNED` and `DROP OWNED` on privileges and default privileges; the implicit `ADMIN` membership of a role's creator; `REVOKE GRANT OPTION FOR … CASCADE`; column privileges after a column rename and drop; `CREATE SCHEMA AUTHORIZATION` without a name; the settings `ALTER ROLE … SET` accepts. Record the results in ADR 0074 next to the transaction-block list checked while drafting; if one contradicts a decision, return rescope.
+- [x] Record ADR 0074's settled questions 1 and 2 (answer (a)) in its decisions.
+- [x] Complete the list of refusals ADR 0074 mirrors from PostgreSQL, each with its code and PostgreSQL's SQLSTATE. A refusal no code of Decision 13 fits returns rescope.
+- [x] Confirm ADR number 0074 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0074 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the catalog objects roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGP-09, at most 25% higher).
+- [x] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 550 more probes.
+
+**Status (2026-12-21): done.** ADR 0074 is accepted with no decision changed: its code references, Context, the encoding SQLSTATE and the wording of Decision 7.3 (`REASSIGN OWNED` leaves `FOR ROLE` default privileges and held grants alone) are corrected, and the counts (129 forms and 404 probes; 47 forms and 126 probes) and percentages hold. The native checks, refusals and settled questions are in the ADR, the baselines in `libs/postgresql/DEVELOPMENT.md` and `apps/syntax-coverage/DEVELOPMENT.md` (the coverage run read 3.2 to 3.5 s on a loaded machine; re-measure idle at PGP-09).
 
 **Acceptance:** ADR 0074 is Accepted, cites existing paths, records the native checks and its settled questions; the baseline and budgets are recorded.
 **Depends on:** —
@@ -127,7 +130,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGP-04 — Databases, tablespaces and `ALTER SYSTEM`
 
-- [ ] Harness, as ADR 0074 open question 1 settles: the native check runs each setup and cleanup statement by statement in one session, split as `splitScript` splits, with `allow_in_place_tablespaces = on` as a connection option; the setups that use `outside(…)` or `SET allow_in_place_tablespaces` write their statements plainly. `pnpm coverage:syntax --native` passes; `apps/syntax-coverage/DEVELOPMENT.md` says so.
+- [ ] Harness, as ADR 0074 settled question 1 (a) settles: the native check runs each setup and cleanup statement by statement in one session, split as `splitScript` splits, with `allow_in_place_tablespaces = on` as a connection option; the setups that use `outside(…)` or `SET allow_in_place_tablespaces` write their statements plainly. `pnpm coverage:syntax --native` passes; `apps/syntax-coverage/DEVELOPMENT.md` says so.
 - [ ] `CREATE DATABASE` with every option, `ALTER DATABASE` every form, `DROP DATABASE [IF EXISTS] … (FORCE)`: names, encodings and options checked, locales as written (Decision 8.1).
 - [ ] `CREATE`, `ALTER`, `DROP TABLESPACE`: options checked, location as written, `DROP` of a used tablespace refused; renames follow (Decisions 8.2, 8.3).
 - [ ] `GRANT` and `REVOKE ON DATABASE`, `ON TABLESPACE`, `ON PARAMETER`; `COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` (Decision 8.4).
@@ -136,7 +139,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Acceptance:** the coverage report shows `DATABASE` and `TABLESPACE` covered and modelled, the three `ALTER SYSTEM` forms of `OWNED, ALTER SYSTEM, LARGE OBJECT` covered and modelled, the `ON DATABASE`, `ON TABLESPACE` and `ON PARAMETER` forms of `GRANT` and `REVOKE` covered and modelled, `COMMENT ON DATABASE | TABLESPACE` and `SECURITY LABEL ON DATABASE | TABLESPACE` modelled. A driver test per refused form.
 **Depends on:** PGP-03
-**Design:** ADR 0074 Decisions 8, 9 and 11.1; ADR 0053 Decision 5.2; ADR 0074 open question 1.
+**Design:** ADR 0074 Decisions 8, 9 and 11.1; ADR 0053 Decision 5.2; ADR 0074 settled question 1.
 
 ### PGP-05 — Privileges in the model, `diff` and `generate`; large objects
 
@@ -165,12 +168,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [ ] Owners of every kind checked and compared, the migration role as default; `CREATE SCHEMA … AUTHORIZATION`; `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` without a name refused with `OpaqueStatement` (ADR 0074 Decisions 7.1, 7.2).
 - [ ] `REASSIGN OWNED BY … TO …` and `DROP OWNED BY … [CASCADE | RESTRICT]` over the objects of the model, the privileges and the default privileges; `TableDropped` for each table `DROP OWNED` drops (Decisions 7.3 to 7.5).
-- [ ] As ADR 0074 open question 2 settles: `SET [SESSION | LOCAL] ROLE`, `RESET ROLE`, `SET [SESSION | LOCAL] SESSION AUTHORIZATION`, `RESET SESSION AUTHORIZATION` parse; replay keeps the current role per document for owners and the current-role words; the driver refuses them.
+- [ ] As ADR 0074 settled question 2 (a) settles: `SET [SESSION | LOCAL] ROLE`, `RESET ROLE`, `SET [SESSION | LOCAL] SESSION AUTHORIZATION`, `RESET SESSION AUTHORIZATION` parse; replay keeps the current role per document for owners and the current-role words; the driver refuses them.
 - [ ] Unblock the 47 earlier-roadmap forms of Goal and scope: each replays its setup and probe without a defect.
 
 **Acceptance:** the coverage report shows `OWNED, ALTER SYSTEM, LARGE OBJECT` covered and modelled (with PGP-04 and PGP-05), and the 47 forms of Goal and scope modelled; with open question 2 (a), the six role-switch forms of `Session: SET, RESET, SHOW` covered and modelled. Native tests compare owners after `REASSIGN OWNED` and the remaining catalog after `DROP OWNED`.
 **Depends on:** PGP-05
-**Design:** ADR 0074 Decisions 3.3, 7 and 12; ADR 0056 Decision 9; ADR 0074 open question 2.
+**Design:** ADR 0074 Decisions 3.3, 7 and 12; ADR 0056 Decision 9; ADR 0074 settled question 2.
 
 ### PGP-08 — Introspection, extract, drift and replay databases
 
