@@ -894,11 +894,26 @@ const opSetup = join(
 
 const operators: Section = {
   items: [
-    item("CREATE OPERATOR name ( { FUNCTION | PROCEDURE } = function_name, … )", op, [
-      "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
-      "CREATE OPERATOR === (PROCEDURE = int4eq, LEFTARG = int, RIGHTARG = int)",
-      "CREATE OPERATOR public.=== (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
-    ]),
+    item(
+      "CREATE OPERATOR name ( { FUNCTION | PROCEDURE } = function_name, … )",
+      op,
+      [
+        "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+        "CREATE OPERATOR === (PROCEDURE = int4eq, LEFTARG = int, RIGHTARG = int)",
+        "CREATE OPERATOR public.=== (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+      ],
+      {
+        rejects: [
+          "CREATE OPERATOR === ()",
+          "CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int,)",
+          "CREATE OPERATOR === FUNCTION = int4eq",
+          "CREATE OPERATOR === (FUNCTION int4eq, LEFTARG = int)",
+          "CREATE OPERATOR select (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+          "CREATE OPERATOR IF NOT EXISTS === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+          "CREATE OR REPLACE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int)",
+        ],
+      },
+    ),
     item("CREATE OPERATOR … RIGHTARG only (prefix operator)", op, [
       "CREATE OPERATOR !!! (FUNCTION = int4um, RIGHTARG = int)",
     ]),
@@ -954,7 +969,15 @@ const operators: Section = {
         "ALTER OPERATOR ===(int, int) SET (MERGES)",
         "ALTER OPERATOR ===(int, int) SET (RESTRICT = eqsel, JOIN = eqjoinsel)",
       ],
-      { setup: opSetup },
+      {
+        rejects: [
+          "ALTER OPERATOR ===(int, int) SET ()",
+          "ALTER OPERATOR ===(int, int) SET (RESTRICT = eqsel,)",
+          "ALTER OPERATOR ===(int, int) SET RESTRICT = eqsel",
+          "ALTER OPERATOR ===(int, int) SET (RESTRICT eqsel)",
+        ],
+        setup: opSetup,
+      },
     ),
     item(
       "DROP OPERATOR",
@@ -967,7 +990,18 @@ const operators: Section = {
         "DROP OPERATOR ===(int, int) CASCADE",
         "DROP OPERATOR ===(int, int) RESTRICT",
       ],
-      { setup: opSetup },
+      {
+        rejects: [
+          "DROP OPERATOR ===(int, NONE)",
+          "DROP OPERATOR ===(int)",
+          "DROP OPERATOR ===()",
+          "DROP OPERATOR ===(int, int),",
+          "DROP OPERATOR ===(int, int) CASCADE RESTRICT",
+          "DROP OPERATOR select(int, int)",
+          "DROP OPERATOR ===",
+        ],
+        setup: opSetup,
+      },
     ),
   ],
   title: "OPERATOR",
@@ -983,10 +1017,26 @@ const opfSetup = "CREATE OPERATOR FAMILY obj_opf USING btree";
 
 const operatorClasses: Section = {
   items: [
-    item("CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name", opc, [
-      "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <",
-      "CREATE OPERATOR CLASS public.obj_opc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 5 >",
-    ]),
+    item(
+      "CREATE OPERATOR CLASS … OPERATOR strategy_number operator_name",
+      opc,
+      [
+        "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <",
+        "CREATE OPERATOR CLASS public.obj_opc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 5 >",
+      ],
+      {
+        rejects: [
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS",
+          "CREATE OPERATOR CLASS obj_opc USING btree AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR 1 <,",
+          "CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree AS OPERATOR <",
+          "CREATE OPERATOR CLASS select FOR TYPE int USING btree AS OPERATOR 1 <",
+          "CREATE OPERATOR CLASS obj_opc FOR int USING btree AS OPERATOR 1 <",
+        ],
+      },
+    ),
     item(
       "CREATE OPERATOR CLASS … DEFAULT",
       opc,
@@ -1053,7 +1103,16 @@ const operatorClasses: Section = {
         "DROP OPERATOR CLASS obj_opc USING btree CASCADE",
         "DROP OPERATOR CLASS obj_opc USING btree RESTRICT",
       ],
-      { setup: opcSetup },
+      {
+        rejects: [
+          "DROP OPERATOR CLASS obj_opc",
+          "DROP OPERATOR CLASS obj_opc USING",
+          "DROP OPERATOR CLASS USING btree",
+          "DROP OPERATOR CLASS obj_opc USING btree CASCADE RESTRICT",
+          "DROP OPERATOR CLASS obj_opc, obj_opc2 USING btree",
+        ],
+        setup: opcSetup,
+      },
     ),
     item("CREATE OPERATOR FAMILY", doc("createopfamily"), [
       "CREATE OPERATOR FAMILY obj_opf USING btree",
@@ -1133,7 +1192,16 @@ const operatorClasses: Section = {
         "DROP OPERATOR FAMILY obj_opf USING btree CASCADE",
         "DROP OPERATOR FAMILY obj_opf USING btree RESTRICT",
       ],
-      { setup: opfSetup },
+      {
+        rejects: [
+          "DROP OPERATOR FAMILY obj_opf",
+          "DROP OPERATOR FAMILY obj_opf USING btree CASCADE RESTRICT",
+          "DROP OPERATOR FAMILY obj_opf USING btree,",
+          "CREATE OPERATOR FAMILY obj_opf",
+          "CREATE OPERATOR FAMILY select USING btree",
+        ],
+        setup: opfSetup,
+      },
     ),
   ],
   title: "OPERATOR CLASS and OPERATOR FAMILY",
@@ -1172,6 +1240,19 @@ const casts: Section = {
       },
     ),
     item("CREATE CAST … WITH INOUT", cast, ["CREATE CAST (obj_enum AS int) WITH INOUT"], {
+      rejects: [
+        "CREATE CAST (obj_enum AS int)",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) WITHOUT FUNCTION",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) WITH INOUT",
+        "CREATE CAST (obj_enum AS int) WITH FUNCTION",
+        "CREATE CAST (obj_enum AS int) WITHOUT INOUT",
+        "CREATE CAST (obj_enum int) WITH INOUT",
+        "CREATE CAST (obj_enum AS) WITH INOUT",
+        "CREATE CAST obj_enum AS int WITH INOUT",
+        "CREATE CAST (obj_enum AS int, text) WITH INOUT",
+        "CREATE CAST IF NOT EXISTS (obj_enum AS int) WITH INOUT",
+        "CREATE OR REPLACE CAST (obj_enum AS int) WITH INOUT",
+      ],
       setup: castTypes,
     }),
     item(
@@ -1183,7 +1264,18 @@ const casts: Section = {
         "CREATE CAST (obj_int4 AS int) WITHOUT FUNCTION AS IMPLICIT",
         "CREATE CAST (obj_enum AS int) WITH INOUT AS ASSIGNMENT",
       ],
-      { setup: castTypes },
+      {
+        rejects: [
+          "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) AS ASSIGNMENT AS IMPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH FUNCTION obj_enum_int(obj_enum) AS IMPLICIT AS IMPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH INOUT AS EXPLICIT",
+          "CREATE CAST (obj_enum AS int) WITH INOUT AS",
+          "CREATE CAST (obj_enum AS int) WITH INOUT ASSIGNMENT",
+          "CREATE CAST (obj_enum AS int) AS IMPLICIT WITH INOUT",
+          "CREATE CAST (obj_int4 AS int) WITHOUT FUNCTION AS ASSIGNMENT AS IMPLICIT",
+        ],
+        setup: castTypes,
+      },
     ),
     item(
       "DROP CAST",
@@ -1194,7 +1286,17 @@ const casts: Section = {
         "DROP CAST (obj_enum AS int) CASCADE",
         "DROP CAST (obj_enum AS int) RESTRICT",
       ],
-      { setup: join(castTypes, "CREATE CAST (obj_enum AS int) WITH INOUT") },
+      {
+        rejects: [
+          "DROP CAST obj_enum AS int",
+          "DROP CAST (obj_enum, int)",
+          "DROP CAST (obj_enum AS int) CASCADE RESTRICT",
+          "DROP CAST (obj_enum AS int),",
+          "DROP CAST (obj_enum AS int), (int AS text)",
+          "DROP CAST (obj_enum AS)",
+        ],
+        setup: join(castTypes, "CREATE CAST (obj_enum AS int) WITH INOUT"),
+      },
     ),
   ],
   title: "CAST",
@@ -1328,10 +1430,28 @@ const convSetup = "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso885
 
 const conversions: Section = {
   items: [
-    item("CREATE CONVERSION", doc("createconversion"), [
-      "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
-      "CREATE CONVERSION public.obj_conv FOR 'LATIN1' TO 'UTF8' FROM pg_catalog.iso8859_1_to_utf8",
-    ]),
+    item(
+      "CREATE CONVERSION",
+      doc("createconversion"),
+      [
+        "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+        "CREATE CONVERSION public.obj_conv FOR 'LATIN1' TO 'UTF8' FROM pg_catalog.iso8859_1_to_utf8",
+      ],
+      {
+        rejects: [
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8'",
+          "CREATE CONVERSION obj_conv TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR LATIN1 TO UTF8 FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM",
+          "CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8,",
+          "CREATE CONVERSION select FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE CONVERSION obj_conv FROM iso8859_1_to_utf8 FOR 'LATIN1' TO 'UTF8'",
+          "CREATE CONVERSION IF NOT EXISTS obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+          "CREATE OR REPLACE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+        ],
+      },
+    ),
     item("CREATE DEFAULT CONVERSION", doc("createconversion"), [
       "CREATE DEFAULT CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
     ]),
@@ -1369,7 +1489,15 @@ const conversions: Section = {
         "DROP CONVERSION obj_conv CASCADE",
         "DROP CONVERSION obj_conv RESTRICT",
       ],
-      { setup: convSetup },
+      {
+        rejects: [
+          "DROP CONVERSION obj_conv CASCADE RESTRICT",
+          "DROP CONVERSION",
+          "DROP CONVERSION obj_conv,",
+          "DROP DEFAULT CONVERSION obj_conv",
+        ],
+        setup: convSetup,
+      },
     ),
   ],
   title: "CONVERSION",
@@ -1383,10 +1511,29 @@ const langSetup = "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler";
 
 const languages: Section = {
   items: [
-    item("CREATE LANGUAGE … HANDLER call_handler", lang, [
-      "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
-      "CREATE LANGUAGE obj_lang HANDLER pg_catalog.plpgsql_call_handler",
-    ]),
+    item(
+      "CREATE LANGUAGE … HANDLER call_handler",
+      lang,
+      [
+        "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
+        "CREATE LANGUAGE obj_lang HANDLER pg_catalog.plpgsql_call_handler",
+      ],
+      {
+        rejects: [
+          "CREATE LANGUAGE obj_lang HANDLER",
+          "CREATE LANGUAGE obj_lang INLINE plpgsql_inline_handler",
+          "CREATE LANGUAGE obj_lang VALIDATOR plpgsql_validator",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler INLINE",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler VALIDATOR",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler VALIDATOR plpgsql_validator INLINE plpgsql_inline_handler",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler HANDLER plpgsql_call_handler",
+          "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler,",
+          "CREATE LANGUAGE select HANDLER plpgsql_call_handler",
+          "CREATE TRUSTED OR REPLACE LANGUAGE obj_lang HANDLER plpgsql_call_handler",
+          "CREATE LANGUAGE IF NOT EXISTS obj_lang HANDLER plpgsql_call_handler",
+        ],
+      },
+    ),
     item("CREATE LANGUAGE … INLINE inline_handler", lang, [
       "CREATE LANGUAGE obj_lang HANDLER plpgsql_call_handler INLINE plpgsql_inline_handler",
     ]),
@@ -1431,7 +1578,16 @@ const languages: Section = {
         "DROP LANGUAGE obj_lang CASCADE",
         "DROP LANGUAGE obj_lang RESTRICT",
       ],
-      { setup: langSetup },
+      {
+        rejects: [
+          "DROP LANGUAGE obj_lang CASCADE RESTRICT",
+          "DROP LANGUAGE",
+          "DROP PROCEDURAL obj_lang",
+          "DROP LANGUAGE obj_lang,",
+          "DROP TRUSTED LANGUAGE obj_lang",
+        ],
+        setup: langSetup,
+      },
     ),
   ],
   title: "LANGUAGE",
@@ -1454,7 +1610,21 @@ const transformsSection: Section = {
         "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal), TO SQL WITH FUNCTION obj_to_sql(internal))",
         "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql, TO SQL WITH FUNCTION obj_to_sql)",
       ],
-      { setup: transformFunctions },
+      {
+        rejects: [
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql ()",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal),)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL obj_from_sql(internal))",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITHOUT FUNCTION)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION)",
+          "CREATE TRANSFORM FOR int LANGUAGE plpgsql FROM SQL WITH FUNCTION obj_from_sql(internal)",
+          "CREATE TRANSFORM FOR int (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM FOR int LANGUAGE (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+          "CREATE TRANSFORM IF NOT EXISTS FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal))",
+        ],
+        setup: transformFunctions,
+      },
     ),
     item(
       "CREATE OR REPLACE TRANSFORM",
@@ -1473,7 +1643,17 @@ const transformsSection: Section = {
         "DROP TRANSFORM FOR int LANGUAGE plpgsql CASCADE",
         "DROP TRANSFORM FOR int LANGUAGE plpgsql RESTRICT",
       ],
-      { setup: transforms },
+      {
+        rejects: [
+          "DROP TRANSFORM FOR int plpgsql",
+          "DROP TRANSFORM int LANGUAGE plpgsql",
+          "DROP TRANSFORM FOR int",
+          "DROP TRANSFORM FOR int LANGUAGE",
+          "DROP TRANSFORM FOR int LANGUAGE plpgsql CASCADE RESTRICT",
+          "DROP TRANSFORM FOR int LANGUAGE plpgsql,",
+        ],
+        setup: transforms,
+      },
     ),
   ],
   title: "TRANSFORM",
@@ -1484,9 +1664,26 @@ const transformsSection: Section = {
 
 const accessMethods: Section = {
   items: [
-    item("CREATE ACCESS METHOD … TYPE INDEX", doc("create-access-method"), [
-      "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
-    ]),
+    item(
+      "CREATE ACCESS METHOD … TYPE INDEX",
+      doc("create-access-method"),
+      ["CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler"],
+      {
+        rejects: [
+          "CREATE ACCESS METHOD obj_am HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER",
+          "CREATE ACCESS METHOD obj_am TYPE FUNCTION HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX, TABLE HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am TYPE HANDLER bthandler",
+          "CREATE ACCESS METHOD obj_am HANDLER bthandler TYPE INDEX",
+          "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler,",
+          "CREATE ACCESS METHOD select TYPE INDEX HANDLER bthandler",
+          "CREATE ACCESS METHOD IF NOT EXISTS obj_am TYPE INDEX HANDLER bthandler",
+          "CREATE OR REPLACE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
+        ],
+      },
+    ),
     item("CREATE ACCESS METHOD … TYPE TABLE", doc("create-access-method"), [
       "CREATE ACCESS METHOD obj_am TYPE TABLE HANDLER heap_tableam_handler",
     ]),
@@ -1499,7 +1696,15 @@ const accessMethods: Section = {
         "DROP ACCESS METHOD obj_am CASCADE",
         "DROP ACCESS METHOD obj_am RESTRICT",
       ],
-      { setup: "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler" },
+      {
+        rejects: [
+          "DROP ACCESS METHOD obj_am CASCADE RESTRICT",
+          "DROP ACCESS METHOD",
+          "DROP ACCESS METHOD obj_am,",
+          "DROP ACCESS METHOD public.obj_am",
+        ],
+        setup: "CREATE ACCESS METHOD obj_am TYPE INDEX HANDLER bthandler",
+      },
     ),
   ],
   title: "ACCESS METHOD",
@@ -1517,10 +1722,26 @@ const altCfg = doc("altertsconfig");
 
 const textSearch: Section = {
   items: [
-    item("CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )", doc("createtsconfig"), [
-      "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default)",
-      "CREATE TEXT SEARCH CONFIGURATION public.obj_cfg (PARSER = pg_catalog.default)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH CONFIGURATION … ( PARSER = parser_name )",
+      doc("createtsconfig"),
+      [
+        "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default)",
+        "CREATE TEXT SEARCH CONFIGURATION public.obj_cfg (PARSER = pg_catalog.default)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg ()",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER = default,)",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg PARSER = default",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (PARSER default)",
+          "CREATE TEXT SEARCH CONFIGURATION obj_cfg (OPTION = default)",
+          "CREATE TEXT SEARCH CONFIGURATION select (PARSER = default)",
+          "CREATE TEXT SEARCH CONFIGURATION IF NOT EXISTS obj_cfg (PARSER = default)",
+        ],
+      },
+    ),
     item("CREATE TEXT SEARCH CONFIGURATION … ( COPY = source_config )", doc("createtsconfig"), [
       "CREATE TEXT SEARCH CONFIGURATION obj_cfg (COPY = english)",
     ]),
@@ -1531,7 +1752,19 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH simple",
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH english_stem, simple",
       ],
-      { setup: tsConfig },
+      {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH simple,",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word WITH select",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING IF NOT EXISTS FOR word WITH simple",
+        ],
+        setup: tsConfig,
+      },
     ),
     item(
       "ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING FOR token_type [, ...] WITH dictionary_name [, ...]",
@@ -1541,6 +1774,13 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word, asciiword WITH english_stem, simple",
       ],
       {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING REPLACE simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING REPLACE WITH english_stem",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg ALTER MAPPING FOR word REPLACE simple WITH english_stem, simple",
+        ],
         setup: join(
           tsConfig,
           "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH simple",
@@ -1570,6 +1810,13 @@ const textSearch: Section = {
         "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING IF EXISTS FOR word, asciiword",
       ],
       {
+        rejects: [
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR word,",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR word WITH simple",
+          "ALTER TEXT SEARCH CONFIGURATION obj_cfg DROP MAPPING FOR IF EXISTS word",
+        ],
         setup: join(
           tsConfig,
           "ALTER TEXT SEARCH CONFIGURATION obj_cfg ADD MAPPING FOR word, asciiword WITH simple",
@@ -1608,12 +1855,26 @@ const textSearch: Section = {
       ],
       { setup: tsConfig },
     ),
-    item("CREATE TEXT SEARCH DICTIONARY", doc("createtsdictionary"), [
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple)",
-      "CREATE TEXT SEARCH DICTIONARY public.obj_dict (TEMPLATE = pg_catalog.simple)",
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english)",
-      "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english, ACCEPT = false)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH DICTIONARY",
+      doc("createtsdictionary"),
+      [
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple)",
+        "CREATE TEXT SEARCH DICTIONARY public.obj_dict (TEMPLATE = pg_catalog.simple)",
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english)",
+        "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple, STOPWORDS = english, ACCEPT = false)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH DICTIONARY obj_dict",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict ()",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE = simple,)",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict TEMPLATE = simple",
+          "CREATE TEXT SEARCH DICTIONARY obj_dict (TEMPLATE simple)",
+          "CREATE TEXT SEARCH DICTIONARY select (TEMPLATE = simple)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH DICTIONARY … ( option [ = value ] [, ...] )",
       doc("altertsdictionary"),
@@ -1656,10 +1917,24 @@ const textSearch: Section = {
       ],
       { setup: tsDict },
     ),
-    item("CREATE TEXT SEARCH PARSER", doc("createtsparser"), [
-      "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
-      "CREATE TEXT SEARCH PARSER public.obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype, HEADLINE = prsd_headline)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH PARSER",
+      doc("createtsparser"),
+      [
+        "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
+        "CREATE TEXT SEARCH PARSER public.obj_prs (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype, HEADLINE = prsd_headline)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH PARSER obj_prs",
+          "CREATE TEXT SEARCH PARSER obj_prs ()",
+          "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start,)",
+          "CREATE TEXT SEARCH PARSER obj_prs (START = prsd_start, FOO = prsd_end)",
+          "CREATE TEXT SEARCH PARSER obj_prs (START prsd_start)",
+          "CREATE TEXT SEARCH PARSER select (START = prsd_start, GETTOKEN = prsd_nexttoken, END = prsd_end, LEXTYPES = prsd_lextype)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH PARSER … RENAME TO",
       doc("altertsparser"),
@@ -1683,10 +1958,24 @@ const textSearch: Section = {
       ],
       { setup: tsParser },
     ),
-    item("CREATE TEXT SEARCH TEMPLATE", doc("createtstemplate"), [
-      "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize)",
-      "CREATE TEXT SEARCH TEMPLATE public.obj_tmpl (INIT = dsimple_init, LEXIZE = dsimple_lexize)",
-    ]),
+    item(
+      "CREATE TEXT SEARCH TEMPLATE",
+      doc("createtstemplate"),
+      [
+        "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize)",
+        "CREATE TEXT SEARCH TEMPLATE public.obj_tmpl (INIT = dsimple_init, LEXIZE = dsimple_lexize)",
+      ],
+      {
+        rejects: [
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl ()",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize,)",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl (LEXIZE = dsimple_lexize, FOO = dsimple_init)",
+          "CREATE TEXT SEARCH TEMPLATE obj_tmpl LEXIZE = dsimple_lexize",
+          "CREATE TEXT SEARCH TEMPLATE select (LEXIZE = dsimple_lexize)",
+        ],
+      },
+    ),
     item(
       "ALTER TEXT SEARCH TEMPLATE … RENAME TO",
       doc("altertstemplate"),
