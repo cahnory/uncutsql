@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
+import { functionKey, publicationMemberKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseCollation,
@@ -11,6 +11,7 @@ import type {
   DatabaseIndex,
   DatabaseNamespace,
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseStatistics,
@@ -1169,6 +1170,20 @@ const canonicalPublication = (item: DatabasePublication): DatabasePublication =>
   };
 };
 
+/** A member of an external publication, normalized as a managed member is. */
+const canonicalMember = (item: DatabasePublicationMember): DatabasePublicationMember => {
+  const { "postgresql:columns": columns, "postgresql:where": where } = item.definition;
+  return {
+    ...item,
+    definition: {
+      ...(Array.isArray(columns)
+        ? { "postgresql:columns": (columns as readonly string[]).toSorted(compareCodePoints) }
+        : {}),
+      ...(where === undefined ? {} : { "postgresql:where": true }),
+    },
+  };
+};
+
 const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
   const { expressions, [ownerOption]: _owner, ...definition } = item.definition;
   return {
@@ -1347,6 +1362,11 @@ export const canonicalDatabaseSchema = (
     const publications = (model.publications ?? [])
       .map(canonicalPublication)
       .toSorted(byPublication);
+    const publicationMembers = (model.publicationMembers ?? [])
+      .map(canonicalMember)
+      .toSorted((left, right) =>
+        compareCodePoints(publicationMemberKey(left), publicationMemberKey(right)),
+      );
     if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
       return yield* refuse("Database model contains malformed subscriptions");
     }
@@ -1469,6 +1489,7 @@ export const canonicalDatabaseSchema = (
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
       ...(publications.length ? { publications } : {}),
+      ...(publicationMembers.length ? { publicationMembers } : {}),
       ...(subscriptions.length ? { subscriptions } : {}),
       ...(languages.length ? { languages } : {}),
       ...(accessMethods.length ? { accessMethods } : {}),

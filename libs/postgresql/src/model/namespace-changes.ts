@@ -314,6 +314,11 @@ export const dropNamespaces = (
     () => false,
     (schema) => schemas.has(schema),
   );
+  dropPublicationMembers(
+    state.externalPublicationMembers,
+    () => false,
+    (schema) => schemas.has(schema),
+  );
   for (const name of schemas) {
     state.namespaces.delete(name);
     forgetSlot(state.comments, JSON.stringify(["namespace", name]));
@@ -432,6 +437,7 @@ const moveResidents = (
       return [tableKey(next.identity), next];
     };
   renamePublicationSchema(state.publications, from, to);
+  renamePublicationSchema(state.externalPublicationMembers, from, to);
   rekey(state.relations, identified());
   rekey(state.views, identified());
   rekey(state.sequences, identified());

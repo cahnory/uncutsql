@@ -1300,7 +1300,18 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER stripe_server OPTIONS (api_key_id 'v
 - Every other statement on a declared object is refused, `DROP … IF EXISTS` included: `ALTER` and
   `DROP` (`UndeclaredPublication`, `UndeclaredForeignDataWrapper`, `UndeclaredServer`),
   `COMMENT ON` and `SECURITY LABEL ON` (`ExternalObjectComment`), `ALTER EXTENSION … ADD | DROP`.
-  `ALTER PUBLICATION` of a declared publication is refused for now.
+  Of `ALTER PUBLICATION`, only the table forms are accepted (next item).
+- `ALTER PUBLICATION supabase_realtime ADD | DROP | SET TABLE …` of managed tables is managed, and
+  the publication is reported as used. The checks and messages are those of a publication the files
+  create (relation kinds, column lists, row filters, `already member`). `SET TABLE` makes the
+  managed members exactly its list. `TABLES IN SCHEMA` forms are refused
+  (`UndeclaredPublication`). A dropped table loses its membership, a rename keeps it, and dropping
+  a column that a member's list or filter uses needs `CASCADE`, which removes the member. The
+  publication's parameters are unknown, so `UPDATE`, `DELETE`, `MERGE` and `INSERT … ON CONFLICT DO
+  UPDATE` on a member are checked as if it published every action, with and without
+  `publish_via_partition_root`, and are refused if either refuses. A partitioned member with a
+  column list or row filter is refused as when `publish_via_partition_root` is false. `generate` and
+  drift do not read the members yet.
 - Creating an object of a declared name is `DuplicatePublication`, `DuplicateForeignDataWrapper` or
   `DuplicateServer`, in either order, as is declaring the name of an object that the files create.
 - `extract` writes every wrapper, server and publication that no extension owns, since it has no

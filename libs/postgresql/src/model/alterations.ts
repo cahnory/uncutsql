@@ -208,6 +208,8 @@ export interface Structure {
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** The event triggers, by name (ADR 0061 Decision 10.3). */
   readonly eventTriggers?: Map<string, DatabaseEventTrigger>;
+  /** The managed members of the external publications, by name (ADR 0073 Decision 17.3). */
+  readonly externalPublicationMembers?: Map<string, DatabasePublication>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
   /** The foreign data wrappers and servers, by `foreignDataKey` (ADR 0073 Decision 8). */
@@ -1173,6 +1175,9 @@ export const dropTables = (
   dropPoliciesOn(state.policies, new Set(dropped));
   dropStatisticsOn(state.statistics, new Set(dropped));
   dropPublicationMembers(state.publications, (identity) => dropped.has(tableKey(identity)));
+  dropPublicationMembers(state.externalPublicationMembers, (identity) =>
+    dropped.has(tableKey(identity)),
+  );
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -3174,15 +3179,23 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   if (rules.refusal !== undefined) {
     return rules.refusal;
   }
-  const publications = carryPublications(state.publications, change, read, {
+  const carriedIdentity = {
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
     ...(change.schema === undefined ? {} : { schema: change.schema }),
-  });
-  if (publications.unsupported !== undefined) {
+  };
+  const publications = carryPublications(state.publications, change, read, carriedIdentity);
+  const externalMembers = carryPublications(
+    state.externalPublicationMembers,
+    change,
+    read,
+    carriedIdentity,
+  );
+  const unsupported = publications.unsupported ?? externalMembers.unsupported;
+  if (unsupported !== undefined) {
     return refusal(
       "IncompatibleChange",
-      `a publication has ${publications.unsupported}, which a rename cannot rewrite yet`,
+      `a publication has ${unsupported}, which a rename cannot rewrite yet`,
     );
   }
   const next = tableKey({
@@ -3278,6 +3291,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   };
   retargetFrom(state, key, carried);
   publications.commit();
+  externalMembers.commit();
   rules.commit();
   retargetRules(state.rules, key, carried);
   retargetPolicies(state.policies, key, carried);
@@ -3467,7 +3481,15 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
       .filter(([, { mergeWritten, used }]) => mergeWritten && !used)
       .map(([fn]) => label(fn.identity)),
     /** The publications whose column list or row filter uses the column (ADR 0073 Decision 11.3). */
-    publications: publicationsUsingColumn(state.publications, key, (where) => uses(where), name),
+    publications: [
+      ...publicationsUsingColumn(state.publications, key, (where) => uses(where), name),
+      ...publicationsUsingColumn(
+        state.externalPublicationMembers,
+        key,
+        (where) => uses(where),
+        name,
+      ),
+    ],
     read,
     /** The rules that read the column, those on its table through `OLD` and `NEW` included. */
     rules: [
@@ -3547,7 +3569,9 @@ export const dropColumn = (
       found.views.map((view) => tableKey(view.identity)),
     );
     removeRules(state, found.rules);
-    dropMemberFrom(state.publications, new Set(found.publications.map((item) => item.name)), key);
+    const publishing = new Set(found.publications.map((item) => item.name));
+    dropMemberFrom(state.publications, publishing, key);
+    dropMemberFrom(state.externalPublicationMembers, publishing, key);
     removeForeignKeys(state, found.foreign);
     if (found.functions.size) {
       const refused = dropFunctions(state, found.functions, true);

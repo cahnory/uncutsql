@@ -1,6 +1,7 @@
 import { tableKey } from "@uncutsql/core";
 import type {
   DatabasePublication,
+  DatabasePublicationMember,
   DatabaseTable,
   SchemaValue,
   TableIdentity,
@@ -463,9 +464,46 @@ export const replicaWriteRefusal = (
 ): PublicationRefusal | undefined => {
   const key = tableKey(identity);
   const table = state.relations.get(key);
-  if (table === undefined || state.publications === undefined || state.publications.size === 0) {
+  const read = (item: DatabasePublication) => publicationState(item.definition);
+  const managed = [...(state.publications?.values() ?? [])].flatMap((item) => {
+    const held = read(item);
+    return held === undefined ? [] : [held];
+  });
+  // The members of an external publication: it publishes every action, and nothing says whether it
+  // publishes via the partition root, so both values are checked (ADR 0073 Decision 17.3).
+  const external = [...(state.externalPublicationMembers?.values() ?? [])].flatMap((item) => {
+    const held = read(item);
+    return held === undefined || held.members.length === 0
+      ? []
+      : [{ ...held, publish: allActions }];
+  });
+  if (table === undefined || managed.length + external.length === 0) {
     return undefined;
   }
+  const variants =
+    external.length === 0
+      ? [managed]
+      : [false, true].map((viaRoot) => [
+          ...managed,
+          ...external.map((held) => ({ ...held, viaRoot })),
+        ]);
+  for (const held of variants) {
+    const refusal = replicaRefusal(state, identity, table, key, action, held);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  return undefined;
+};
+
+const replicaRefusal = (
+  state: Structure,
+  identity: TableIdentity,
+  table: DatabaseTable,
+  key: string,
+  action: "delete" | "update",
+  states: readonly PublicationState[],
+): PublicationRefusal | undefined => {
   const ancestors: string[] = [];
   for (
     let link = partitionLinkOf(table);
@@ -479,11 +517,7 @@ export const replicaWriteRefusal = (
     readonly entry: PublicationMember | undefined;
     readonly state: PublicationState;
   }[] = [];
-  for (const item of state.publications.values()) {
-    const held = publicationState(item.definition);
-    if (held === undefined) {
-      continue;
-    }
+  for (const held of states) {
     const named = (at: string) => held.members.find((member) => tableKey(member.identity) === at);
     const covers = (at: string) => {
       const found = state.relations.get(at);
@@ -707,3 +741,48 @@ export const dropMemberFrom = (
     }
   }
 };
+
+/** A member of an external publication, as the model's `publicationMembers` holds it. */
+const externalMemberDefinition = (
+  member: PublicationMember,
+): { readonly [key: string]: SchemaValue } => ({
+  ...(member.columns === undefined ? {} : { "postgresql:columns": [...member.columns] }),
+  ...(member.where === undefined ? {} : { "postgresql:where": member.where }),
+});
+
+/** The members of the external publications `held`, by publication then table. */
+export const externalMembersOf = (
+  held: ReadonlyMap<string, DatabasePublication>,
+): readonly DatabasePublicationMember[] =>
+  [...held.values()].toSorted(byPublication).flatMap((item) =>
+    (publicationState(item.definition)?.members ?? []).toSorted(memberOrder).map((member) => ({
+      definition: externalMemberDefinition(member),
+      publication: item.name,
+      table: member.identity,
+    })),
+  );
+
+/** One `ALTER PUBLICATION p ADD TABLE …` per member of an external publication, in model order. */
+export const publicationMemberStatements = (
+  members: readonly DatabasePublicationMember[],
+  hasDescendants: (identity: TableIdentity) => boolean = () => false,
+): readonly Statement[] =>
+  members.map((item) => {
+    const columns = item.definition["postgresql:columns"];
+    const where = item.definition["postgresql:where"];
+    return {
+      _tag: "AlterPublicationObjects" as const,
+      action: "ADD" as const,
+      name: item.publication,
+      objects: [
+        memberObject(
+          {
+            ...(Array.isArray(columns) ? { columns: columns as readonly string[] } : {}),
+            identity: item.table,
+            ...(where === undefined ? {} : { where }),
+          },
+          hasDescendants(item.table),
+        ),
+      ],
+    };
+  });

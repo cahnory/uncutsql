@@ -1020,4 +1020,79 @@ export const publicationTests = (native: Native, server: NativeServer): void => 
     }
     assert.deepEqual(failures, []);
   });
+
+  native("publications: the members of an external publication", async () => {
+    // The publication exists before the schema: a setup script creates it, the document declares it.
+    const setup = `${base} CREATE PUBLICATION ext;`;
+    const model = (sql: string) => effects(`DECLARE EXTERNAL PUBLICATION ext; ${base} ${sql}`);
+    const failures: string[] = [];
+    const cases: readonly (readonly [string, readonly [string, string] | undefined, string?])[] = [
+      ["ALTER PUBLICATION ext ADD TABLE t, ONLY u, s2.w", undefined],
+      ["ALTER PUBLICATION ext ADD TABLE t (a, c) WHERE (a > 0)", undefined],
+      ["ALTER PUBLICATION ext ADD TABLE par", undefined],
+      ["ALTER PUBLICATION ext ADD TABLE t; ALTER PUBLICATION ext SET TABLE u", undefined],
+      ["ALTER PUBLICATION ext ADD TABLE t, u; ALTER PUBLICATION ext DROP TABLE t", undefined],
+      [
+        "ALTER PUBLICATION ext ADD TABLE t; ALTER PUBLICATION ext ADD TABLE t",
+        ["42710", 'relation "t" is already member of publication "ext"'],
+      ],
+      [
+        "ALTER PUBLICATION ext DROP TABLE t",
+        ["42704", 'relation "t" is not part of the publication'],
+      ],
+      ["ALTER PUBLICATION ext ADD TABLE vw", cannotAdd("vw", "views")],
+      ["ALTER PUBLICATION ext ADD TABLE ul", cannotAdd("ul", "unlogged tables")],
+      ["ALTER PUBLICATION ext ADD TABLE ft", cannotAdd("ft", "foreign tables")],
+      [
+        "ALTER PUBLICATION ext ADD TABLE t (zz)",
+        ["42703", 'column "zz" of relation "t" does not exist'],
+      ],
+      [
+        "ALTER PUBLICATION ext ADD TABLE t, t (a)",
+        ["42710", 'conflicting or redundant column lists for table "t"'],
+      ],
+      [
+        "ALTER PUBLICATION ext ADD TABLE t (b); ALTER TABLE t DROP COLUMN b",
+        ["2BP01", "cannot drop column b of table t because other objects depend on it"],
+        "publication of table t in publication ext depends on column b",
+      ],
+      ["ALTER PUBLICATION ext ADD TABLE t (b); ALTER TABLE t DROP COLUMN b CASCADE", undefined],
+      ["ALTER PUBLICATION ext ADD TABLE t; ALTER TABLE t RENAME TO t2; DROP TABLE t2", undefined],
+      [
+        "ALTER PUBLICATION ext ADD TABLE u; UPDATE u SET a = 1",
+        [
+          "55000",
+          'cannot update table "u" because it does not have a replica identity and publishes updates',
+        ],
+      ],
+      ["ALTER PUBLICATION ext ADD TABLE u; INSERT INTO u VALUES (1)", undefined],
+    ];
+    for (const [sql, refused, text] of cases) {
+      try {
+        await server.withDatabase(async (client) => {
+          await client.query(`${setup};`);
+          const engine = await outcome(client, sql);
+          const ours = model(sql);
+          if (refused === undefined) {
+            assert.equal(engine, undefined, `engine accepts ${sql}: ${JSON.stringify(engine)}`);
+            assert.deepEqual(ours.refusals, [], `model accepts ${sql}`);
+            return;
+          }
+          assert.equal(engine?.code, refused[0], sql);
+          assert.ok(engine?.text.includes(refused[1]), `${sql}: ${engine?.text}`);
+          const [first] = ours.refusals;
+          assert.ok(first !== undefined, `model refuses ${sql}`);
+          assert.ok(first[1]!.includes(text ?? refused[1]), `${sql}: ${first[1]}`);
+        });
+      } catch (error) {
+        failures.push(
+          String((error as Error).message)
+            .split("\n")
+            .slice(0, 6)
+            .join(" | "),
+        );
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
 };

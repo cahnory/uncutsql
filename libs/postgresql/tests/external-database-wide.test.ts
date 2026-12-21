@@ -272,10 +272,6 @@ test("every statement that targets an external is refused", () => {
       "ALTER PUBLICATION supabase_realtime RENAME TO q;",
       "ALTER PUBLICATION supabase_realtime RENAME TO q",
     ],
-    [
-      "ALTER PUBLICATION supabase_realtime ADD TABLES IN SCHEMA public;",
-      "ALTER PUBLICATION supabase_realtime",
-    ],
   ] as const) {
     refused(sql, "UndeclaredPublication", owned(verb, "publication", "supabase_realtime"));
   }

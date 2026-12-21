@@ -8,6 +8,7 @@ import {
   OpaqueStatement,
   operatorKey,
   policyKey,
+  publicationMemberKey,
   ruleKey,
   SchemaDiffError,
   schemaValueEqual,
@@ -911,9 +912,11 @@ registerClassOps({ dropConstraint, dropIndexes, dropTables, dropTypes, setIndexe
 import {
   byPublication,
   changeObjects,
+  externalMembersOf,
   filterProblem,
   initialPublication,
   publicationDefinition,
+  publicationMemberStatements,
   publicationState,
   publicationStatements,
   replicaWriteRefusal,
@@ -2568,6 +2571,7 @@ interface ReplayCopy {
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalPublicationMembers: ReadonlyMap<string, DatabasePublication>;
   readonly externalPublications: readonly DatabasePublication[];
   readonly externalTables: readonly DatabaseTable[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
@@ -2769,6 +2773,10 @@ const replayWalk = (
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
     // External publications, wrappers and servers, by name (ADR 0073 Decision 17.2).
     const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
+    /** The managed members of each external publication, by name (Decision 17.3). */
+    const externalPublicationMembers = new Map<string, DatabasePublication>(
+      from?.externalPublicationMembers,
+    );
     const externalForeignData: DatabaseForeignData[] = [...(from?.externalForeignData ?? [])];
     /** Whether the server is managed or external, which foreign tables and user mappings accept. */
     const serverKnown = (name: string) =>
@@ -11301,6 +11309,53 @@ const replayWalk = (
         name: statement.name,
       });
     };
+    /**
+     * `ALTER PUBLICATION <external> ADD | DROP | SET TABLE` acts on the managed members, checked as a
+     * managed publication's are; everything else of an external publication is refused (Decision 17.3).
+     */
+    const alterExternalPublication = (statement: AlterPublication, verb: string) => {
+      const identity = { name: statement.name };
+      if (statement._tag !== "AlterPublicationObjects") {
+        refuseExternal(statement.name, "UndeclaredPublication", verb, "publication");
+        return;
+      }
+      if (statement.objects.some((item) => item._tag === "PublicationSchema")) {
+        report(
+          identity,
+          "UndeclaredPublication",
+          `${verb}: publication "${statement.name}" is external, which another tool owns; only its TABLE members among managed tables are managed`,
+        );
+        return;
+      }
+      uses.publication(statement.name);
+      const held = externalPublicationMembers.get(statement.name);
+      const state =
+        (held && publicationState(held.definition)) ?? initialPublication(undefined, false);
+      const resolved = publicationObjects(
+        statement.name,
+        verb,
+        statement.objects,
+        statement.action !== "DROP",
+      );
+      if (resolved === undefined) {
+        return;
+      }
+      const changed = changeObjects(
+        statement.name,
+        state,
+        statement.action,
+        resolved,
+        partitionedTable,
+      );
+      if ("refusal" in changed) {
+        report(identity, changed.refusal.code, `${verb}: ${changed.refusal.message}`);
+        return;
+      }
+      externalPublicationMembers.set(statement.name, {
+        definition: publicationDefinition(changed.state),
+        name: statement.name,
+      });
+    };
     const alterPublication = (statement: AlterPublication) => {
       const identity = { name: statement.name };
       const verb =
@@ -11309,8 +11364,7 @@ const replayWalk = (
           : `ALTER PUBLICATION ${statement.name}`;
       const found = publications.get(statement.name);
       if (found === undefined && externalPublication(statement.name)) {
-        // PGC-11-4 replays the TABLE forms of an external publication.
-        refuseExternal(statement.name, "UndeclaredPublication", verb, "publication");
+        alterExternalPublication(statement, verb);
         return;
       }
       if (found === undefined) {
@@ -13545,6 +13599,9 @@ const replayWalk = (
       ...(publications.size
         ? { publications: [...publications.values()].sort(byPublication) }
         : {}),
+      ...(externalPublicationMembers.size
+        ? { publicationMembers: externalMembersOf(externalPublicationMembers) }
+        : {}),
       ...(subscriptions.size
         ? { subscriptions: [...subscriptions.values()].sort(bySubscription) }
         : {}),
@@ -13807,6 +13864,7 @@ const replayWalk = (
       enums,
       eventTriggers,
       externalEnums: documentEnums,
+      externalPublicationMembers,
       externalTables: documentTables,
       foreignData,
       functions,
@@ -13845,6 +13903,7 @@ const replayWalk = (
         foreignData: externalForeignData,
         functions: externalFunctions,
         managed: (key) => relations.has(key) || views.has(key) || sequences.has(key),
+        publications: externalPublications,
         tables: () => structure.externalTables,
       },
       options.onExternalUse,
@@ -14590,6 +14649,7 @@ const replayWalk = (
       externalExtensions,
       externalForeignData,
       externalFunctions,
+      externalPublicationMembers,
       externalPublications,
       externalTables,
       externalTypes,
@@ -15143,18 +15203,20 @@ export const fromDatabaseSchema = (
     if (model.publications !== undefined && !Array.isArray(model.publications)) {
       return yield* refuse("Database model contains malformed publications");
     }
-    const publicationWritten = publicationStatements(model.publications ?? [], (identity) =>
+    const hasDescendants = (identity: TableIdentity) =>
       [...model.tables].some((table) =>
         parentsOf(table).some((parent) => parentKey(parent) === tableKey(identity)),
-      ),
-    );
+      );
+    const publicationWritten = publicationStatements(model.publications ?? [], hasDescendants);
     if ("error" in publicationWritten) {
       return yield* refuse(publicationWritten.error);
     }
-    // Temporary (ADR 0073 Decision 17.3): PGC-11-4 writes the members of external publications.
-    if (model.publicationMembers?.length) {
-      return yield* refuse("Publication members of external publications are not written yet");
-    }
+    const externalMemberWritten = publicationMemberStatements(
+      [...(model.publicationMembers ?? [])].sort((left, right) =>
+        compareCodePoints(publicationMemberKey(left), publicationMemberKey(right)),
+      ),
+      hasDescendants,
+    );
     if (model.subscriptions !== undefined && !Array.isArray(model.subscriptions)) {
       return yield* refuse("Database model contains malformed subscriptions");
     }
@@ -15637,6 +15699,8 @@ export const fromDatabaseSchema = (
       ...statisticsWritten,
       // Publications follow their tables and schemas (ADR 0073 Decision 11).
       ...publicationWritten.statements,
+      // The managed members of external publications follow their tables (Decision 17.3).
+      ...externalMemberWritten,
       // A subscription writes into tables, which exist; it is created without connecting (Decision 12.4).
       ...subscriptionWritten.statements,
       // Event triggers come last, after every function: they fire on the statements after them.
