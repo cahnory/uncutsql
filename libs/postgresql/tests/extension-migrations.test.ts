@@ -224,3 +224,94 @@ test("a pinned plpgsql is created without SCHEMA, as PostgreSQL requires pg_cata
     ["DROP EXTENSION plpgsql;"],
   );
 });
+
+/** Per catalog kind (PGC-09-6): its SQL, the member clause, and how `ALTER EXTENSION` writes it. */
+const catalogKinds = [
+  {
+    create:
+      "CREATE FOREIGN DATA WRAPPER w; CREATE SERVER s FOREIGN DATA WRAPPER w; CREATE FOREIGN TABLE ft (a int) SERVER s;",
+    drop: ["DROP FOREIGN TABLE public.ft;", "DROP SERVER s;", "DROP FOREIGN DATA WRAPPER w;"],
+    kind: "foreign data",
+    members: [
+      ["FOREIGN TABLE ft", "FOREIGN TABLE public.ft"],
+      ["SERVER s", "SERVER s"],
+      ["FOREIGN DATA WRAPPER w", "FOREIGN DATA WRAPPER w"],
+    ],
+  },
+  {
+    create: "CREATE LANGUAGE lng HANDLER plpgsql_call_handler;",
+    drop: ["DROP LANGUAGE lng;"],
+    kind: "language",
+    members: [["LANGUAGE lng", "LANGUAGE lng"]],
+  },
+  {
+    create:
+      "CREATE OPERATOR === (FUNCTION = int4ne, LEFTARG = int, RIGHTARG = int); CREATE OPERATOR FAMILY fam USING btree; CREATE OPERATOR CLASS cls FOR TYPE int USING btree FAMILY fam AS OPERATOR 1 <;",
+    drop: [
+      "DROP OPERATOR CLASS public.cls USING btree;",
+      "DROP OPERATOR FAMILY public.fam USING btree;",
+      "DROP OPERATOR public.===(INTEGER, INTEGER);",
+    ],
+    kind: "operator, family and class",
+    members: [
+      ["OPERATOR === (int, int)", "OPERATOR public.=== (INTEGER, INTEGER)"],
+      ["OPERATOR FAMILY fam USING btree", "OPERATOR FAMILY public.fam USING btree"],
+      ["OPERATOR CLASS cls USING btree", "OPERATOR CLASS public.cls USING btree"],
+    ],
+  },
+  {
+    create: "CREATE TYPE e AS ENUM ('a'); CREATE CAST (e AS int) WITH INOUT AS ASSIGNMENT;",
+    drop: ["DROP CAST (public.e AS INTEGER);"],
+    kind: "cast",
+    members: [["CAST (e AS int)", "CAST (public.e AS INTEGER)"]],
+  },
+  {
+    create:
+      "CREATE TEXT SEARCH DICTIONARY dict (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION cfg (PARSER = default); ALTER TEXT SEARCH CONFIGURATION cfg ADD MAPPING FOR asciiword WITH dict;",
+    drop: [
+      "DROP TEXT SEARCH CONFIGURATION public.cfg;",
+      "DROP TEXT SEARCH DICTIONARY public.dict;",
+    ],
+    kind: "text search",
+    members: [
+      ["TEXT SEARCH DICTIONARY dict", "TEXT SEARCH DICTIONARY public.dict"],
+      ["TEXT SEARCH CONFIGURATION cfg", "TEXT SEARCH CONFIGURATION public.cfg"],
+    ],
+  },
+] as const;
+
+for (const { create, drop, kind, members } of catalogKinds) {
+  test(`${kind}: membership is written by ALTER EXTENSION, without rebuilding the object`, () => {
+    const free = `CREATE EXTENSION citext; ${create}`;
+    const owned = `${free} ${members.map(([sql]) => `ALTER EXTENSION citext ADD ${sql};`).join(" ")}`;
+    const added = members.map(([, text]) => `ALTER EXTENSION citext ADD ${text};`);
+    const released = members.map(([, text]) => `ALTER EXTENSION citext DROP ${text};`);
+    assert.deepEqual(statements(free, owned).toSorted(), added.toSorted());
+    assert.deepEqual(statements(owned, free).toSorted(), released.toSorted());
+    assert.deepEqual((down(free, owned) as readonly string[]).toSorted(), released.toSorted());
+  });
+
+  test(`${kind}: a removed member is released before its drop, or dropped with its extension`, () => {
+    const owned = `CREATE EXTENSION citext; ${create} ${members.map(([sql]) => `ALTER EXTENSION citext ADD ${sql};`).join(" ")}`;
+    const released = members.map(([, text]) => `ALTER EXTENSION citext DROP ${text};`);
+    const kept = statements(owned, "CREATE EXTENSION citext;");
+    assert.deepEqual(kept.slice(0, released.length).toSorted(), released.toSorted());
+    for (const line of drop) {
+      assert.ok(kept.slice(released.length).includes(line), line);
+    }
+    const gone = statements(owned, "");
+    assert.ok(gone.includes("DROP EXTENSION citext;"));
+    assert.ok(gone.every((line) => !line.startsWith("ALTER EXTENSION")));
+    for (const line of drop) {
+      assert.ok(!gone.includes(line) || !line.includes("citext"), line);
+    }
+    const freed = statements(owned, create);
+    assert.deepEqual(freed.slice(0, -1).toSorted(), released.toSorted());
+    assert.equal(freed.at(-1), "DROP EXTENSION citext;");
+  });
+}
+
+test("the output of schemas without members is the plain drop of its catalog objects", () => {
+  const sql = "CREATE LANGUAGE lng HANDLER plpgsql_call_handler;";
+  assert.deepEqual(statements(sql, ""), ["DROP LANGUAGE lng;"]);
+});

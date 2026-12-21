@@ -5327,6 +5327,14 @@ ADR 0073 Decision 2.7 on ADR 0061 Decision 13.3; code in `model/extension-member
 - **Tests.** `tests/extension-migrations.test.ts`; fixtures `migrations-driver-pending/extension-{member-add,member-drop,drop-with-members,set-schema}`, applied up and down natively; the catalog snapshot gains `extensionMembers` (`pg_depend`, deptype `e`).
 - **Breaking changes.** `MigrationOperation` gains `SetExtensionSchema` and `AlterExtensionMember`; the `UnsupportedExtensionChange` message of a move changed; `memberStatements` is built on `modelObjects`.
 
+### Generate for catalog members (PGC-09-6)
+
+`planMembers` covers the kinds of PGC-09-5 (languages, access methods, transforms, conversions, operators, families and classes, casts, text search objects, wrappers, servers, foreign tables) with the rules above.
+
+- **Alter procedures.** `AlterLanguage`, `AlterOperator`, `AlterConversion`, `AlterTextSearchObject`, `AlterForeignData`, `AlterCast`, `AlterAccessMethod`, `AlterTransform`, `AlterOperatorFamily` and `AlterOperatorClass` join `pairedTags`: a change of membership alone leaves them equal and they are dropped.
+- **Drops.** A lowered drop names the object by its syntax, so `catalogDrop` finds the member of the before model it removes (`DropOperator` by name and operand types when the name is overloaded). A member removed with its dropped extension loses that drop; a member the plan drops and creates again (rebuilt access method, text search object or class) is released first and added last.
+- **Tests.** `tests/extension-migrations.test.ts` (one pair of cases per kind); fixtures `migrations-driver-pending/extension-member-catalog-{add,drop}` and `extension-drop-with-catalog-members`, applied up and down natively; the driver's `ALTER EXTENSION` allowlist test in `libs/postgresql-driver/tests/script.test.ts` (no change to `script.ts`: the leading key words already allow every form).
+
 ### plpgsql present by default (PGO-11-5)
 
 ADR 0061 Decision 13.4; messages checked natively on PostgreSQL 18.7 (`tests/native/extensions.ts`, fixture `migrations-driver-pending/extension-plpgsql-drop`, `tests/extensions.test.ts`).

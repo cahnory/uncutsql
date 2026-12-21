@@ -1,0 +1,9 @@
+CREATE TYPE obj_enum AS ENUM ('a');
+CREATE FUNCTION obj_from_sql(internal) RETURNS internal LANGUAGE internal IMMUTABLE STRICT AS 'int4recv';
+CREATE FUNCTION obj_to_sql(internal) RETURNS int LANGUAGE internal IMMUTABLE STRICT AS 'int4recv';
+CREATE TRANSFORM FOR int LANGUAGE plpgsql (FROM SQL WITH FUNCTION obj_from_sql(internal), TO SQL WITH FUNCTION obj_to_sql(internal));
+CREATE CAST (obj_enum AS int) WITH INOUT AS ASSIGNMENT;
+CREATE CONVERSION obj_conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8;
+CREATE OPERATOR === (FUNCTION = int4ne, LEFTARG = int, RIGHTARG = int);
+CREATE OPERATOR FAMILY obj_opf USING btree;
+CREATE OPERATOR CLASS obj_opc FOR TYPE int USING btree FAMILY obj_opf AS OPERATOR 1 <;
