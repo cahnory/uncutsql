@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **83.6%**. Of 1856 forms, 1551 are covered, 3 partial and 302 missing; 3123 of 3989 probes parse.
 
-Modelled: **79.0%**. Of 3989 probes, 2954 are modelled, 0 refused by design, 25 not modelled yet, 144 blocked by setup and 0 defects; 866 do not parse.
+Modelled: **80.7%**. Of 3989 probes, 2986 are modelled, 0 refused by design, 9 not modelled yet, 128 blocked by setup and 0 defects; 866 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -56,7 +56,7 @@ Model defects: none.
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
-| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 52.2% | 46 / 78 | 0 | 16 | 16 | 0 |
+| [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 100.0% | 78 / 78 | 0 | 0 | 0 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 100.0% | 21 | 21 | 0 | 0 | 64 / 64 | 76.2% | 43 / 64 | 0 | 0 | 21 | 0 |
 | [FOREIGN TABLE](#foreign-table) | 100.0% | 35 | 35 | 0 | 0 | 118 / 118 | 97.1% | 116 / 118 | 0 | 0 | 2 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 0.0% | 0 / 6 | 0 | 0 | 6 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 83.6% | 1856 | 1551 | 3 | 302 | 3123 / 3989 | 79.0% | 2954 / 3989 | 0 | 25 | 144 | 0 |
+| **All** | 83.6% | 1856 | 1551 | 3 | 302 | 3123 / 3989 | 80.7% | 2986 / 3989 | 0 | 9 | 128 | 0 |
 
 ## CREATE TABLE
 
@@ -1137,108 +1137,66 @@ Model defects: none.
 | [CREATE EXTENSION … CASCADE](https://www.postgresql.org/docs/18/sql-createextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER EXTENSION … UPDATE [ TO new_version ]](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER EXTENSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … ADD TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP ACCESS METHOD](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP CAST](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP COLLATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP CONVERSION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP DOMAIN](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP FUNCTION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP ROUTINE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP SCHEMA](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP SERVER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP TABLE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER EXTENSION … DROP TRANSFORM](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP TYPE](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … DROP VIEW](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EXTENSION … ADD AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alterextension.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP EXTENSION](https://www.postgresql.org/docs/18/sql-dropextension.html) | covered | 5 / 5 | modelled | 5 / 5 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- ALTER EXTENSION … ADD ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch ADD ACCESS METHOD obj_am` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: ACCESS METHOD is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD CAST: `ALTER EXTENSION fuzzystrmatch ADD CAST (obj_enum AS int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD CONVERSION: `ALTER EXTENSION fuzzystrmatch ADD CONVERSION obj_conv` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN DATA WRAPPER obj_fdw` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: FOREIGN DATA WRAPPER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch ADD FOREIGN TABLE obj_ft` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: FOREIGN TABLE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD OPERATOR: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR ===(int, int)` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR CLASS obj_opc USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch ADD OPERATOR FAMILY obj_opf USING btree` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch ADD PROCEDURAL LANGUAGE obj_lang` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD SERVER: `ALTER EXTENSION fuzzystrmatch ADD SERVER obj_srv` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: SERVER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH CONFIGURATION obj_cfg` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH CONFIGURATION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH DICTIONARY obj_dict` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH DICTIONARY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH PARSER obj_prs` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH PARSER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch ADD TEXT SEARCH TEMPLATE obj_tmpl` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH TEMPLATE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … ADD TRANSFORM: `ALTER EXTENSION fuzzystrmatch ADD TRANSFORM FOR int LANGUAGE plpgsql` — NotModelledYet: ALTER EXTENSION fuzzystrmatch: TRANSFORM is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER EXTENSION … DROP ACCESS METHOD: `ALTER EXTENSION fuzzystrmatch DROP ACCESS METHOD obj_am` — setup statement 3: ALTER EXTENSION fuzzystrmatch: ACCESS METHOD is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP CAST: `ALTER EXTENSION fuzzystrmatch DROP CAST (obj_enum AS int)` — setup statement 4: ALTER EXTENSION fuzzystrmatch: CAST is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP CONVERSION: `ALTER EXTENSION fuzzystrmatch DROP CONVERSION obj_conv` — setup statement 3: ALTER EXTENSION fuzzystrmatch: CONVERSION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP FOREIGN DATA WRAPPER: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN DATA WRAPPER obj_fdw` — setup statement 3: ALTER EXTENSION fuzzystrmatch: FOREIGN DATA WRAPPER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP FOREIGN TABLE: `ALTER EXTENSION fuzzystrmatch DROP FOREIGN TABLE obj_ft` — setup statement 5: ALTER EXTENSION fuzzystrmatch: FOREIGN TABLE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP OPERATOR: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR ===(int, int)` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP OPERATOR CLASS: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR CLASS obj_opc USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR CLASS is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP OPERATOR FAMILY: `ALTER EXTENSION fuzzystrmatch DROP OPERATOR FAMILY obj_opf USING btree` — setup statement 3: ALTER EXTENSION fuzzystrmatch: OPERATOR FAMILY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP PROCEDURAL LANGUAGE: `ALTER EXTENSION fuzzystrmatch DROP PROCEDURAL LANGUAGE obj_lang` — setup statement 3: ALTER EXTENSION fuzzystrmatch: LANGUAGE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP SERVER: `ALTER EXTENSION fuzzystrmatch DROP SERVER obj_srv` — setup statement 4: ALTER EXTENSION fuzzystrmatch: SERVER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP TEXT SEARCH CONFIGURATION: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH CONFIGURATION obj_cfg` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH CONFIGURATION is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP TEXT SEARCH DICTIONARY: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH DICTIONARY obj_dict` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH DICTIONARY is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP TEXT SEARCH PARSER: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH PARSER obj_prs` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH PARSER is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP TEXT SEARCH TEMPLATE: `ALTER EXTENSION fuzzystrmatch DROP TEXT SEARCH TEMPLATE obj_tmpl` — setup statement 3: ALTER EXTENSION fuzzystrmatch: TEXT SEARCH TEMPLATE is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-- ALTER EXTENSION … DROP TRANSFORM: `ALTER EXTENSION fuzzystrmatch DROP TRANSFORM FOR int LANGUAGE plpgsql` — setup statement 5: ALTER EXTENSION fuzzystrmatch: TRANSFORM is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)
-
-</details>
 
 ## FOREIGN DATA WRAPPER, SERVER, USER MAPPING
 

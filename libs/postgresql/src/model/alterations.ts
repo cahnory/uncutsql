@@ -194,7 +194,7 @@ import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 /** The structure the statements read so far give, which a change rewrites in place. */
 export interface Structure {
   /** The declared access methods, by name, for what the members of a class belong to. */
-  readonly accessMethods?: ReadonlyMap<string, DatabaseAccessMethod>;
+  readonly accessMethods?: Map<string, DatabaseAccessMethod>;
   /** The casts, by `castKey` (ADR 0073 Decision 5.1). */
   readonly casts?: Map<string, DatabaseCast>;
   /** By slot, as `resolveComment` writes them. */

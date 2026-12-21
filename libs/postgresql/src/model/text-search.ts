@@ -25,7 +25,7 @@ import {
 import { extensionByName } from "./extensions/catalog.ts";
 import { extensionSchema } from "./extensions/declarations.ts";
 import type { LanguageFunctionShape } from "./function-calls.ts";
-import { defaultNamespace, ownerOption } from "./identity.ts";
+import { defaultNamespace, memberOfKey, ownerOption } from "./identity.ts";
 
 /*
  * Text search parsers, templates and dictionaries (ADR 0073 Decisions 7.1, 7.3 and 7.6). Defaults
@@ -455,7 +455,7 @@ export const textSearchStatements = (
     if (item.kind === "configuration") {
       const parser = configurationParser(item);
       const mappings = configurationMappings(item);
-      const known = new Set([parserKey, mappingsKey, ownerOption]);
+      const known = new Set([parserKey, mappingsKey, ownerOption, memberOfKey]);
       if (
         parser === undefined ||
         mappings === undefined ||
@@ -545,7 +545,9 @@ export const textSearchStatements = (
     const known = new Set<string>(Object.values(referenceKeys));
     if (
       required.some((key) => functions[key] === undefined) ||
-      Object.keys(definition).some((key) => key !== ownerOption && !known.has(key))
+      Object.keys(definition).some(
+        (key) => key !== ownerOption && key !== memberOfKey && !known.has(key),
+      )
     ) {
       return problem;
     }

@@ -256,7 +256,6 @@ import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggreg
 import {
   alterRoutine,
   followOperatorUses,
-  followTextSearchUses,
   keptByReplace,
   writtenRoutineName,
 } from "./model/alter-function.ts";
@@ -453,6 +452,7 @@ import {
 } from "./model/event-triggers.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtensions, setExtensionSchema, updateExtension } from "./model/extension-changes.ts";
+import { moveTextSearchObject } from "./model/extension-member-moves.ts";
 import {
   changeMember,
   functionLabel as describeFunction,
@@ -850,14 +850,11 @@ import {
   configurationMappings,
   configurationModel,
   configurationParser,
-  configurationsOf,
-  dictionariesOf,
   dictionaryModel,
   dictionaryOptions,
   dictionaryTemplate,
   droppedTokens,
   mappedTokens,
-  movedTextSearch,
   optionsProblem,
   orderTextSearch,
   parserFunctions,
@@ -873,10 +870,7 @@ import {
   textSearchStatements,
   textSearchUsers,
   unknownToken,
-  withDictionary,
   withMappings,
-  withParser,
-  withTemplate,
   withTextSearchOwner,
 } from "./model/text-search.ts";
 import type {
@@ -4202,7 +4196,14 @@ const replayWalk = (
     };
     /** `ALTER EXTENSION` and `DROP EXTENSION`, at the statement `position`. */
     const changeExtension = (statement: AlterExtension | DropExtension, position: number) => {
-      const state = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const state = {
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        languages,
+        namespaces,
+      };
       if (statement._tag === "DropExtension") {
         const names = statement.extensions.map((item) => item.name);
         const before = keysBefore();
@@ -4228,7 +4229,7 @@ const replayWalk = (
       const moved: (readonly [string, string])[] = [];
       const refusal =
         statement._tag === "AlterExtensionMember"
-          ? changeMember(state, statement)
+          ? changeMember(state, statement, (target) => resolveComment(target, commentState()))
           : statement._tag === "AlterExtensionSetSchema"
             ? setExtensionSchema(state, name, statement.schema, undefined, moved)
             : updateExtension(state, name, statement.version?.value);
@@ -9494,41 +9495,9 @@ const replayWalk = (
         );
         return;
       }
-      // The expressions that name it keep naming it (PostgreSQL holds them by OID).
-      const followers = followTextSearchUses(structure, item, moved);
-      if (followers.conflicts.length > 0) {
-        report(
-          identity,
-          "NotModelledYet",
-          `${verb}: ${[...new Set(followers.conflicts)].join(", ")} may name text search ${kind} ${shownName(item.identity)} in a constant that the model does not tell from another use: the constants cannot follow`,
-        );
-        return;
-      }
-      followers.commit();
-      textSearch.delete(key);
-      textSearch.set(textSearchKey({ identity: moved, kind }), movedTextSearch(item, moved));
-      // What names the object follows it: the dictionaries of a template, the configurations of a
-      // parser, and the mappings of a dictionary.
-      const to = { name: moved.name, schema: moved.schema! };
-      const from = { name: item.identity.name, schema: item.identity.schema! };
-      if (kind === "template") {
-        for (const dictionary of dictionariesOf(textSearch.values(), item.identity)) {
-          textSearch.set(textSearchKey(dictionary), withTemplate(dictionary, to));
-        }
-      } else if (kind === "parser") {
-        for (const configuration of configurationsOf(textSearch.values(), {
-          identity: item.identity,
-          kind,
-        })) {
-          textSearch.set(textSearchKey(configuration), withParser(configuration, to));
-        }
-      } else if (kind === "dictionary") {
-        for (const configuration of configurationsOf(textSearch.values(), {
-          identity: item.identity,
-          kind,
-        })) {
-          textSearch.set(textSearchKey(configuration), withDictionary(configuration, from, to));
-        }
+      const refusal = moveTextSearchObject(structure, item, moved);
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
       }
     };
     const dropTextSearch = (statement: DropTextSearch) => {
@@ -13726,6 +13695,7 @@ const replayWalk = (
         collations,
         extensions,
         externalExtensions,
+        languages,
         namespaces,
       }).length > 0;
     const uses = externalUses(
@@ -13961,7 +13931,14 @@ const replayWalk = (
       const applied = onStatement?.(position, statement, replayState);
       // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
       // the statement and checked after it.
-      const memberView = { ...structure, collations, extensions, externalExtensions, namespaces };
+      const memberView = {
+        ...structure,
+        collations,
+        extensions,
+        externalExtensions,
+        languages,
+        namespaces,
+      };
       const held =
         membersSeen && statement._tag !== "AlterExtensionMember"
           ? listMembers(memberView)

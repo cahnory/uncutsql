@@ -6,7 +6,7 @@ import type { Statement } from "../codecs/schema.ts";
 import { builtinLanguages } from "./builtin-catalog.ts";
 import { extensionByName } from "./extensions/catalog.ts";
 import { declaresUnlistedExtension, defaultExtension } from "./extensions/declarations.ts";
-import { ownerOption } from "./identity.ts";
+import { memberOfKey, ownerOption } from "./identity.ts";
 
 /*
  * Languages (ADR 0073 Decisions 6.1, 6.2 and 6.5). The definition holds `postgresql:handler`,
@@ -88,6 +88,8 @@ export const languageModel = (
   replaced?: DatabaseLanguage,
 ): DatabaseLanguage => {
   const owner = replaced?.definition[ownerOption];
+  // The extension a language is a member of keeps it through `CREATE OR REPLACE`, as functions do.
+  const member = replaced?.definition[memberOfKey];
   return {
     ...(replaced?.comment === undefined ? {} : { comment: replaced.comment }),
     definition: {
@@ -96,6 +98,7 @@ export const languageModel = (
       ...(functions.validator === undefined ? {} : { [validatorKey]: functions.validator }),
       ...(statement.trusted === true ? { [trustedKey]: true } : {}),
       ...(owner === undefined ? {} : { [ownerOption]: owner }),
+      ...(member === undefined ? {} : { [memberOfKey]: member }),
     },
     name: statement.name,
   };

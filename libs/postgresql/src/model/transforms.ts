@@ -8,7 +8,7 @@ import { extensionOverloads, useExtensions } from "./extensions/functions.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { argumentsOf, isAggregate, isProcedure, typeValue } from "./functions.ts";
 import type { Properties } from "./functions.ts";
-import { defaultNamespace } from "./identity.ts";
+import { defaultNamespace, memberOfKey } from "./identity.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
 import { resolutionDataType } from "./type-resolution.ts";
 
@@ -69,6 +69,10 @@ export const transformModel = (
   definition: {
     ...(functions.fromSql === undefined ? {} : { [fromKey]: functions.fromSql }),
     ...(functions.toSql === undefined ? {} : { [toKey]: functions.toSql }),
+    // The extension a transform is a member of keeps it through `CREATE OR REPLACE`.
+    ...(replaced?.definition[memberOfKey] === undefined
+      ? {}
+      : { [memberOfKey]: replaced.definition[memberOfKey] }),
   },
   language,
   type,

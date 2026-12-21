@@ -1,15 +1,23 @@
-// The members of an extension (ADR 0061 Decisions 13.3, 13.6 and 13.7): `ALTER EXTENSION … ADD |
-// DROP`, the key `postgresql:memberOf` that records a member on the member, what `DROP EXTENSION`
-// and `SET SCHEMA` do with members, and the check that no statement but those drops one. Checked
-// natively on PostgreSQL 18.7 (`ExecAlterExtensionContentsStmt`, `AlterExtensionNamespace`).
+// The members of an extension (ADR 0061 Decisions 13.3, 13.6 and 13.7, ADR 0073 Decision 2.7):
+// `ALTER EXTENSION … ADD | DROP`, the key `postgresql:memberOf` that records a member on the member,
+// what `DROP EXTENSION` and `SET SCHEMA` do with members, and the check that no statement but those
+// drops one. Checked natively on PostgreSQL 18.7 (`ExecAlterExtensionContentsStmt`,
+// `AlterExtensionNamespace`).
 import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { NotModelledYet, tableKey } from "@uncutsql/core";
+import {
+  NotModelledYet,
+  operatorFamilyKey,
+  operatorKey,
+  tableKey,
+  textSearchKey,
+} from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { RoutineWord } from "../codecs/alter-function.ts";
+import type { CommentTarget } from "../codecs/comment.ts";
 import type { AlterExtensionMember, ExtensionMember } from "../codecs/create-extension.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { aggregateSignatureOf } from "./aggregates.ts";
@@ -25,31 +33,29 @@ import {
 } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { movedCollation } from "./collations.ts";
+import type { CommentResolution } from "./comments.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { notManaged } from "./extension-structure.ts";
-import type { ExtensionStructure } from "./extension-structure.ts";
+import {
+  dropConversionsCastsTransforms,
+  dropForeign,
+  dropLanguages,
+  dropSearchAndOperators,
+} from "./extension-member-drops.ts";
+import type { MemberDrop } from "./extension-member-drops.ts";
+import { moveCatalogMember } from "./extension-member-moves.ts";
+import { bagName, itemName, mapOf, memberOf, notManaged, setItem } from "./extension-structure.ts";
+import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { extensionSchema, writtenName } from "./extensions/declarations.ts";
+import { isForeignTable } from "./foreign-tables.ts";
 import { isAggregate, isProcedure, resolveRoutine, typeSyntax } from "./functions.ts";
 import { defaultNamespace, memberOfKey, relationIdentity } from "./identity.ts";
 import { forgetSlot } from "./label-slots.ts";
+import { operatorDescription, operatorOperands } from "./operators.ts";
+import { transformId, transformText, typeText } from "./routine-transforms.ts";
 import { dropTypes, relocateType } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
-
-type Slot =
-  | "collations"
-  | "domains"
-  | "enums"
-  | "eventTriggers"
-  | "functions"
-  | "namespaces"
-  | "relations"
-  | "sequences"
-  | "types"
-  | "views";
-
-type Item = { readonly identity?: TableIdentity; readonly name: string };
 
 /** What `DROP EXTENSION` asks of its caller: who uses a collation, and dropping schemas (`dropNamespaces`). */
 export interface MemberDrops {
@@ -68,23 +74,20 @@ const slots: readonly Slot[] = [
   "domains",
   "collations",
   "eventTriggers",
+  "accessMethods",
+  "casts",
+  "conversions",
+  "foreignData",
+  "languages",
+  "operatorClasses",
+  "operatorFamilies",
+  "operators",
+  "textSearch",
+  "transforms",
 ];
 
 /** The kinds whose bag is `options` and absent when empty (the others hold at least one key). */
 const optionalBag: ReadonlySet<Slot> = new Set(["enums", "views"]);
-
-const mapOf = (state: ExtensionStructure, slot: Slot): Map<string, Item> | undefined =>
-  (state as unknown as Partial<Record<Slot, Map<string, Item>>>)[slot];
-
-const bagName = (item: object): "definition" | "options" =>
-  "definition" in item ? "definition" : "options";
-
-/** The extension an object is a member of, if any. */
-const memberOf = (item: object): string | undefined => {
-  const bag = (item as Record<string, unknown>)[bagName(item)];
-  const value = isRecord(bag) ? bag[memberOfKey] : undefined;
-  return typeof value === "string" ? value : undefined;
-};
 
 /** `item` with the key set to `extension`, or removed. */
 const withMember = <T extends object>(item: T, slot: Slot, extension: string | undefined): T => {
@@ -124,10 +127,21 @@ export const functionText = (fn: DatabaseFunction): string =>
 export const functionLabel = (fn: DatabaseFunction): string =>
   `function ${shown(functionText(fn))}`;
 
+type Described = Item & {
+  readonly kind?: string;
+  readonly language?: string;
+  readonly left?: unknown;
+  readonly method?: string;
+  readonly right?: unknown;
+  readonly source?: unknown;
+  readonly target?: unknown;
+  readonly type?: unknown;
+};
+
 const nounOf = (slot: Slot, item: object): string => {
   switch (slot) {
     case "relations":
-      return "table";
+      return isForeignTable(item as never) ? "foreign table" : "table";
     case "views":
       return isMaterialized(item as never) ? "materialized view" : "view";
     case "functions":
@@ -145,18 +159,59 @@ const nounOf = (slot: Slot, item: object): string => {
       return "collation";
     case "sequences":
       return "sequence";
+    case "accessMethods":
+      return "access method";
+    case "casts":
+      return "cast";
+    case "conversions":
+      return "conversion";
+    case "foreignData":
+      return (item as Described).kind === "server" ? "server" : "foreign-data wrapper";
+    case "languages":
+      return "language";
+    case "operatorClasses":
+      return "operator class";
+    case "operatorFamilies":
+      return "operator family";
+    case "operators":
+      return "operator";
+    case "textSearch":
+      return `text search ${(item as Described).kind}`;
+    case "transforms":
+      return "transform";
   }
 };
 
-const labelOf = (slot: Slot, item: Item): string => {
+/** The object as `getObjectDescription` writes it, in the words of PostgreSQL 18.7. */
+const labelOf = (slot: Slot, item: Described): string => {
   const noun = nounOf(slot, item);
-  if (slot === "namespaces" || slot === "eventTriggers") {
-    return `${noun} ${item.name}`;
+  switch (slot) {
+    case "namespaces":
+    case "eventTriggers":
+    case "accessMethods":
+    case "foreignData":
+    case "languages":
+      return `${noun} ${item.name}`;
+    case "functions":
+      return functionLabel(item as DatabaseFunction);
+    case "casts":
+      return `cast from ${typeText(item.source)} to ${typeText(item.target)}`;
+    case "transforms":
+      return transformText(item as never);
+    case "operators": {
+      const { identity } = item;
+      const text = operatorDescription(
+        identity!.schema === defaultNamespace ? identity!.name : qualified(identity!),
+        operatorOperands(item as never),
+      );
+      return `${noun} ${text}`;
+    }
+    case "operatorClasses":
+    case "operatorFamilies":
+      return `${noun} ${shown(qualified(item.identity!))} for access method ${item.method}`;
+    default:
+      return `${noun} ${shown(qualified(item.identity!))}`;
   }
-  if (slot === "functions") {
-    return functionLabel(item as DatabaseFunction);
-  }
-  return `${noun} ${shown(qualified(item.identity!))}`;
 };
 
 /** Every member of the state, with the extension it is a member of. */
@@ -171,7 +226,7 @@ export const listMembers = (state: ExtensionStructure): readonly Member[] =>
               extension,
               key,
               label: labelOf(slot, item),
-              name: item.name,
+              name: itemName(slot, item),
               ...(item.identity?.schema === undefined ? {} : { schema: item.identity.schema }),
               slot,
             },
@@ -180,17 +235,31 @@ export const listMembers = (state: ExtensionStructure): readonly Member[] =>
   );
 
 const dropTags: ReadonlySet<string> = new Set([
+  "DropAccessMethod",
+  "DropCast",
   "DropCollation",
+  "DropConversion",
   "DropDomain",
   "DropEventTrigger",
+  "DropForeignDataWrapper",
   "DropForeignTable",
   "DropFunction",
+  "DropLanguage",
+  "DropOperator",
+  "DropOperatorClass",
+  "DropOperatorFamily",
   "DropSchema",
   "DropSequence",
+  "DropServer",
   "DropTable",
+  "DropTextSearch",
+  "DropTransform",
   "DropType",
   "DropView",
 ]);
+
+/** The statement that drops an object that no name tells apart, and a cast or a transform. */
+const dropTagOf: Partial<Record<Slot, string>> = { casts: "DropCast", transforms: "DropTransform" };
 
 /** The `[schema.]name` pairs a statement writes, and the schemas of a `DROP SCHEMA`. */
 const written = (value: unknown): readonly { name: string; schema?: string }[] => {
@@ -209,8 +278,12 @@ const written = (value: unknown): readonly { name: string; schema?: string }[] =
           },
         ]
       : []),
-    ...(value["_tag"] === "DropSchema"
-      ? (value["schemas"] as readonly string[]).map((name) => ({ name }))
+    ...(value["_tag"] === "DropSchema" ||
+    value["_tag"] === "DropForeignDataWrapper" ||
+    value["_tag"] === "DropServer"
+      ? (value[value["_tag"] === "DropSchema" ? "schemas" : "names"] as readonly string[]).map(
+          (name) => ({ name }),
+        )
       : []),
     ...Object.values(value).flatMap(written),
   ];
@@ -264,11 +337,13 @@ export const lostMembers = (
     (member) =>
       extensions.includes(member.extension) &&
       !kept.has(`${member.slot}\u0000${member.key}`) &&
-      names.some(
-        (item) =>
-          item.name === member.name &&
-          (member.schema === undefined || extensionSchema(item) === member.schema),
-      ),
+      (dropTagOf[member.slot] !== undefined
+        ? statement._tag === dropTagOf[member.slot]
+        : names.some(
+            (item) =>
+              item.name === member.name &&
+              (member.schema === undefined || extensionSchema(item) === member.schema),
+          )),
   );
   return named === undefined
     ? { extensions: extensions.filter((name) => gone.has(name)) }
@@ -303,8 +378,82 @@ const wrongKind = (name: string, wanted: string): Refusal => ({
 
 const routineWants = new Set<string>(["AGGREGATE", "FUNCTION", "PROCEDURE", "ROUTINE"]);
 
+/** The diagnostic code of a missing object of each catalog kind (ADR 0073 Decision 14.2). */
+const missingCodes: Readonly<Record<string, string>> = {
+  "ACCESS METHOD": "UndeclaredAccessMethod",
+  CAST: "UndeclaredCast",
+  CONVERSION: "UndeclaredConversion",
+  "FOREIGN DATA WRAPPER": "UndeclaredForeignDataWrapper",
+  LANGUAGE: "UndeclaredLanguage",
+  OPERATOR: "UndeclaredOperator",
+  "OPERATOR CLASS": "UndeclaredOperatorClass",
+  "OPERATOR FAMILY": "UndeclaredOperatorFamily",
+  SERVER: "UndeclaredServer",
+  "TEXT SEARCH CONFIGURATION": "UndeclaredTextSearchConfiguration",
+  "TEXT SEARCH DICTIONARY": "UndeclaredTextSearchDictionary",
+  "TEXT SEARCH PARSER": "UndeclaredTextSearchParser",
+  "TEXT SEARCH TEMPLATE": "UndeclaredTextSearchTemplate",
+  TRANSFORM: "UndeclaredTransform",
+};
+
+/** The slot of the kinds a comment target names, by the first part of its slot. */
+const slotOfKind: Readonly<Record<string, Slot>> = {
+  accessMethod: "accessMethods",
+  cast: "casts",
+  conversion: "conversions",
+  foreignDataWrapper: "foreignData",
+  language: "languages",
+  operator: "operators",
+  operatorClass: "operatorClasses",
+  operatorFamily: "operatorFamilies",
+  server: "foreignData",
+  textSearch: "textSearch",
+  transform: "transforms",
+};
+
+/** Resolves a catalog kind as `COMMENT ON` does: the replay's own lookups, with their codes. */
+export type MemberResolver = (target: CommentTarget) => CommentResolution;
+
+/** The object a member of the catalog kinds names, a catalog object of a declared extension, or why it names none. */
+const locateCatalog = (
+  state: ExtensionStructure,
+  member: ExtensionMember,
+  resolve: MemberResolver | undefined,
+): Located => {
+  const noun = member.kind.toLowerCase();
+  const code = missingCodes[member.kind]!;
+  if (resolve === undefined) {
+    return undeclared(code, noun);
+  }
+  const resolution = resolve(member as CommentTarget);
+  if (!("code" in resolution)) {
+    const [kind, ...keys] = JSON.parse(resolution.slot) as string[];
+    const slot = slotOfKind[kind!]!;
+    const key = slot === "operatorClasses" ? `${keys[0]}\u0001${keys[1]}` : keys[0]!;
+    const item = mapOf(state, slot)!.get(key)!;
+    return { extension: memberOf(item), key, label: labelOf(slot, item), slot };
+  }
+  if (resolution.provided !== undefined) {
+    return { catalog: resolution.provided.extension, label: `${noun} ${resolution.label}` };
+  }
+  if (resolution.code === "InvalidCommentTarget" && resolution.message.includes("is built in")) {
+    return {
+      code,
+      reason: `${noun} ${resolution.label} is built in, which no schema file declares`,
+    };
+  }
+  return {
+    code: resolution.code.startsWith("Undeclared") ? resolution.code : code,
+    reason: resolution.message.replace(/^COMMENT ON [^:]*: /u, ""),
+  };
+};
+
 /** The object a member names, a catalog object of a declared extension, or why it names none. */
-const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"]): Located => {
+const locate = (
+  state: ExtensionStructure,
+  member: AlterExtensionMember["member"],
+  resolve: MemberResolver | undefined,
+): Located => {
   const found = (slot: Slot, key: string): Located => {
     const item = mapOf(state, slot)!.get(key)!;
     return { extension: memberOf(item), key, label: labelOf(slot, item), slot };
@@ -324,6 +473,7 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
         ? found("eventTriggers", member.name)
         : undeclared("UndeclaredEventTrigger", `event trigger "${member.name}"`);
     case "TABLE":
+    case "FOREIGN TABLE":
     case "VIEW":
     case "MATERIALIZED VIEW":
     case "SEQUENCE":
@@ -334,17 +484,18 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
       const key = tableKey(identity);
       const written = shown(qualified(identity));
       const view = state.views.get(key);
-      const held: { readonly noun: string; readonly slot: Slot } | undefined = state.relations.has(
-        key,
-      )
-        ? { noun: "table", slot: "relations" }
-        : view !== undefined
-          ? { noun: isMaterialized(view) ? "materialized view" : "view", slot: "views" }
-          : state.sequences.has(key)
-            ? { noun: "sequence", slot: "sequences" }
-            : undefined;
+      const table = state.relations.get(key);
+      const held: { readonly noun: string; readonly slot: Slot } | undefined =
+        table !== undefined
+          ? { noun: isForeignTable(table) ? "foreign table" : "table", slot: "relations" }
+          : view !== undefined
+            ? { noun: isMaterialized(view) ? "materialized view" : "view", slot: "views" }
+            : state.sequences.has(key)
+              ? { noun: "sequence", slot: "sequences" }
+              : undefined;
       switch (member.kind) {
         case "TABLE":
+        case "FOREIGN TABLE":
         case "VIEW":
         case "MATERIALIZED VIEW":
         case "SEQUENCE": {
@@ -356,12 +507,12 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
             return wrongKind(member.name, `a ${wanted}`);
           }
           const code =
-            member.kind === "TABLE"
+            member.kind === "TABLE" || member.kind === "FOREIGN TABLE"
               ? "UndeclaredTable"
               : member.kind === "SEQUENCE"
                 ? "UndeclaredSequence"
                 : "UndeclaredView";
-          return state.declaredExternalTables.some((table) => tableKey(table.identity) === key)
+          return state.declaredExternalTables.some((item) => tableKey(item.identity) === key)
             ? {
                 code,
                 reason: `${wanted} "${written}" is external, which another tool owns, so it cannot be a member`,
@@ -395,10 +546,7 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
     }
     default: {
       if (!routineWants.has(member.kind)) {
-        return {
-          code: NotModelledYet,
-          reason: `${member.kind} is not modelled yet: the catalog objects roadmap owns it (ADR 0061 Decision 15.2)`,
-        };
+        return locateCatalog(state, member, resolve);
       }
       const lookup = resolveRoutine(state.functions, member as never, member.kind as RoutineWord);
       if ("problem" in lookup) {
@@ -427,27 +575,41 @@ const locate = (state: ExtensionStructure, member: AlterExtensionMember["member"
 
 const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => {
   const kinds: Partial<Record<Slot, readonly string[]>> = {
+    accessMethods: ["accessMethod"],
+    casts: ["cast"],
     collations: ["collation"],
+    conversions: ["conversion"],
     domains: ["domain"],
     enums: ["enum", "type"],
     eventTriggers: ["eventTrigger"],
+    foreignData: ["foreignDataWrapper", "server"],
     functions: ["function"],
+    languages: ["language"],
     namespaces: ["namespace"],
+    operatorClasses: ["operatorClass"],
+    operatorFamilies: ["operatorFamily"],
+    operators: ["operator"],
     relations: ["table"],
     sequences: ["sequence"],
+    textSearch: ["textSearch"],
+    transforms: ["transform"],
     types: ["type"],
     views: ["view"],
   };
-  (kinds[slot] ?? []).forEach((kind) => forgetSlot(state.comments, JSON.stringify([kind, key])));
+  (kinds[slot] ?? []).forEach((kind) =>
+    forgetSlot(state.comments, JSON.stringify([kind, ...key.split("\u0001")])),
+  );
 };
 
 /**
  * `ALTER EXTENSION name ADD | DROP member`, in PostgreSQL's order: the extension, the object, then
- * its membership. Nothing changes when a refusal is returned.
+ * its membership. Nothing changes when a refusal is returned. `resolve` finds the objects of the
+ * catalog kinds (ADR 0073 Decision 2.7) as `COMMENT ON` does.
  */
 export const changeMember = (
   state: ExtensionStructure,
   statement: AlterExtensionMember,
+  resolve?: MemberResolver,
 ): Refusal | undefined => {
   const { name } = statement;
   const unmanaged = notManaged(state, name);
@@ -455,7 +617,7 @@ export const changeMember = (
     return unmanaged;
   }
   const adding = statement.action === "ADD";
-  const target = locate(state, statement.member);
+  const target = locate(state, statement.member, resolve);
   if ("code" in target) {
     return target;
   }
@@ -469,7 +631,7 @@ export const changeMember = (
         }
       : {
           code: NotModelledYet,
-          reason: `DROP ${statement.member.kind}: ${target.label} is provided by the catalog of extension "${target.catalog}"; dropping a catalog member is a limit of the model (it has no external type), not a PostgreSQL refusal`,
+          reason: `DROP ${statement.member.kind}: ${target.label} is provided by the catalog of extension "${target.catalog}"; dropping a catalog member is a limit of the model (it holds no object of an extension's catalog), not a PostgreSQL refusal`,
         };
   }
   if (
@@ -494,8 +656,12 @@ export const changeMember = (
       reason: `${target.label} is not a member of extension "${name}"`,
     };
   }
-  const map = mapOf(state, target.slot)!;
-  map.set(target.key, withMember(map.get(target.key)!, target.slot, adding ? name : undefined));
+  setItem(
+    state,
+    target.slot,
+    target.key,
+    withMember(mapOf(state, target.slot)!.get(target.key)!, target.slot, adding ? name : undefined),
+  );
   return undefined;
 };
 
@@ -507,8 +673,11 @@ const identitiesOf = (state: ExtensionStructure, slot: Slot, keys: readonly stri
 
 /**
  * Drops the members of `extension` as `DROP EXTENSION` does, in an order in which members that use
- * one another go together: event triggers, views, functions, tables, sequences, types, collations
- * and schemas. What else depends on a member refuses, or with `cascade` goes with it.
+ * one another go together: event triggers, casts, transforms and conversions, views, foreign
+ * tables with their servers and wrappers, text search objects, operator classes and families,
+ * operators, access methods, languages with the functions written in them, then functions, tables,
+ * sequences, types, collations and schemas. What else depends on a member refuses, or with
+ * `cascade` goes with it.
  */
 export const dropMembers = (
   state: ExtensionStructure,
@@ -520,10 +689,20 @@ export const dropMembers = (
     listMembers(state)
       .filter((member) => member.extension === extension && member.slot === slot)
       .map(({ key }) => key);
+  const drop: MemberDrop = {
+    cascade,
+    extension,
+    forget: (slot, key) => forgetsComments(state, slot, key),
+    members,
+  };
   members("eventTriggers").forEach((key) => {
     state.eventTriggers?.delete(key);
     forgetsComments(state, "eventTriggers", key);
   });
+  const early = dropConversionsCastsTransforms(state, drop);
+  if (early !== undefined) {
+    return early;
+  }
   for (const materialized of [false, true]) {
     const views = members("views").filter(
       (key) => isMaterialized(state.views.get(key)!) === materialized,
@@ -532,6 +711,12 @@ export const dropMembers = (
       views.length === 0
         ? undefined
         : dropViews(state, identitiesOf(state, "views", views), materialized, false, cascade);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  for (const phase of [dropForeign, dropSearchAndOperators, dropLanguages]) {
+    const refusal = phase(state, drop);
     if (refusal !== undefined) {
       return refusal;
     }
@@ -604,7 +789,7 @@ export const moveMembers = (
       reason: `cannot move extension "${extension}" into schema "${to}" because the extension contains the schema`,
     };
   }
-  const moving = members.filter(({ slot }) => slot !== "namespaces" && slot !== "eventTriggers");
+  const moving = members.filter(({ slot }) => !unscoped.has(slot));
   for (const member of moving) {
     const item = mapOf(state, member.slot)!.get(member.key)!;
     if (item.identity?.schema !== from) {
@@ -646,6 +831,13 @@ export const moveMembers = (
         state.collations!.set(target, movedCollation(collation, next));
         break;
       }
+      case "conversions":
+      case "operatorClasses":
+      case "operatorFamilies":
+      case "operators":
+      case "textSearch":
+        refusal = moveCatalogMember(state, member.slot, member.key, next);
+        break;
       default:
         refusal = relocateType(state, item.identity!, next);
     }
@@ -659,6 +851,16 @@ export const moveMembers = (
   return moved;
 };
 
+/** The members that live in no schema: the others are moved, or refuse the move. */
+const unscoped: ReadonlySet<Slot> = new Set([
+  "accessMethods",
+  "casts",
+  "eventTriggers",
+  "foreignData",
+  "languages",
+  "namespaces",
+  "transforms",
+]);
 const failure = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /** An object of a model of a kind an extension can own, as `ALTER EXTENSION` names it. */
@@ -704,15 +906,34 @@ export const modelObjects = (
     };
     const relation =
       (
-        kind: "SEQUENCE" | "TABLE" | "VIEW" | "MATERIALIZED VIEW" | "COLLATION" | "DOMAIN" | "TYPE",
+        kind:
+          | "SEQUENCE"
+          | "TABLE"
+          | "FOREIGN TABLE"
+          | "VIEW"
+          | "MATERIALIZED VIEW"
+          | "COLLATION"
+          | "CONVERSION"
+          | "DOMAIN"
+          | "TYPE"
+          | "TEXT SEARCH CONFIGURATION"
+          | "TEXT SEARCH DICTIONARY"
+          | "TEXT SEARCH PARSER"
+          | "TEXT SEARCH TEMPLATE",
       ) =>
-      (item: { readonly identity: TableIdentity; readonly name: string }) =>
-        Effect.succeed<ExtensionMember>({ kind, name: item.name, schema: item.identity.schema! });
+      (item: { readonly identity: TableIdentity }) =>
+        Effect.succeed<ExtensionMember>({
+          kind,
+          name: item.identity.name,
+          schema: item.identity.schema!,
+        });
     for (const item of model.namespaces ?? []) {
       yield* add(item, `0 ${item.name}`, () => Effect.succeed({ kind: "SCHEMA", name: item.name }));
     }
     for (const item of model.tables ?? []) {
-      yield* add(item, `1 ${tableKey(item.identity)}`, () => relation("TABLE")(item));
+      yield* add(item, `1 ${tableKey(item.identity)}`, () =>
+        relation(isForeignTable(item) ? "FOREIGN TABLE" : "TABLE")(item),
+      );
     }
     for (const item of model.views ?? []) {
       yield* add(item, `2 ${tableKey(item.identity)}`, () =>
@@ -760,6 +981,95 @@ export const modelObjects = (
         Effect.succeed({ kind: "EVENT TRIGGER", name: item.name }),
       );
     }
+    const written = function* (value: unknown, what: string) {
+      const type = typeSyntax(value);
+      if (type === undefined) {
+        return yield* failure(`${what} has a type that PostgreSQL syntax cannot write`);
+      }
+      return type as TypeName;
+    };
+    for (const item of model.accessMethods ?? []) {
+      yield* add(item, `8 accessMethod ${item.name}`, () =>
+        Effect.succeed({ kind: "ACCESS METHOD", name: item.name }),
+      );
+    }
+    for (const item of model.casts ?? []) {
+      yield* add(item, `8 cast ${JSON.stringify([item.source, item.target])}`, () =>
+        Effect.gen(function* () {
+          const source = yield* written(item.source, "A cast");
+          const target = yield* written(item.target, "A cast");
+          return { kind: "CAST", source, target } as const;
+        }),
+      );
+    }
+    for (const item of model.conversions ?? []) {
+      yield* add(item, `8 conversion ${tableKey(item.identity)}`, () =>
+        relation("CONVERSION")(item),
+      );
+    }
+    for (const item of model.foreignData ?? []) {
+      if (item.kind !== "userMapping") {
+        yield* add(item, `8 foreignData ${item.kind} ${item.name}`, () =>
+          Effect.succeed<ExtensionMember>({
+            kind: item.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER",
+            name: item.name,
+          }),
+        );
+      }
+    }
+    for (const item of model.languages ?? []) {
+      yield* add(item, `8 language ${item.name}`, () =>
+        Effect.succeed({ kind: "LANGUAGE", name: item.name }),
+      );
+    }
+    for (const item of model.operators ?? []) {
+      yield* add(item, `8 operator ${operatorKey(item)}`, () =>
+        Effect.gen(function* () {
+          return {
+            kind: "OPERATOR",
+            ...(item.left === undefined ? {} : { left: yield* written(item.left, "An operator") }),
+            name: item.identity.name,
+            right: yield* written(item.right, "An operator"),
+            schema: item.identity.schema!,
+          } as const;
+        }),
+      );
+    }
+    for (const family of model.operatorFamilies ?? []) {
+      const of = (kind: "OPERATOR CLASS" | "OPERATOR FAMILY", identity: TableIdentity) =>
+        Effect.succeed<ExtensionMember>({
+          kind,
+          method: family.method,
+          name: identity.name,
+          schema: identity.schema!,
+        });
+      yield* add(family, `8 family ${operatorFamilyKey(family)}`, () =>
+        of("OPERATOR FAMILY", family.identity),
+      );
+      for (const item of family.classes ?? []) {
+        yield* add(
+          item,
+          `8 family ${operatorFamilyKey(family)} class ${tableKey(item.identity)}`,
+          () => of("OPERATOR CLASS", item.identity),
+        );
+      }
+    }
+    for (const item of model.textSearch ?? []) {
+      yield* add(item, `8 textSearch ${textSearchKey(item)}`, () =>
+        relation(`TEXT SEARCH ${item.kind.toUpperCase()}` as "TEXT SEARCH PARSER")(item),
+      );
+    }
+    for (const item of model.transforms ?? []) {
+      yield* add(item, `8 transform ${transformId(item.type, item.language)}`, () =>
+        Effect.gen(function* () {
+          return {
+            kind: "TRANSFORM",
+            language: item.language,
+            type: yield* written(item.type, "A transform"),
+          } as const;
+        }),
+      );
+    }
     return found;
   });
 
@@ -799,27 +1109,43 @@ export const memberStatements = (
   );
 
 const slotLists = [
+  "accessMethods",
+  "casts",
   "collations",
+  "conversions",
   "domains",
   "enums",
   "eventTriggers",
+  "foreignData",
   "functions",
+  "languages",
   "namespaces",
+  "operators",
   "sequences",
   "tables",
+  "textSearch",
+  "transforms",
   "types",
   "views",
 ] as const;
 
 const slotOf: Record<(typeof slotLists)[number], Slot> = {
+  accessMethods: "accessMethods",
+  casts: "casts",
   collations: "collations",
+  conversions: "conversions",
   domains: "domains",
   enums: "enums",
   eventTriggers: "eventTriggers",
+  foreignData: "foreignData",
   functions: "functions",
+  languages: "languages",
   namespaces: "namespaces",
+  operators: "operators",
   sequences: "sequences",
   tables: "relations",
+  textSearch: "textSearch",
+  transforms: "transforms",
   types: "types",
   views: "views",
 };
@@ -846,6 +1172,34 @@ export const withoutMembership = (
         return next;
       });
     }
+  }
+  // The classes live in their families: the family and each class lose their own membership.
+  const families = model.operatorFamilies;
+  if (
+    families?.some(
+      (family) =>
+        memberOf(family) !== undefined ||
+        (family.classes ?? []).some((item) => memberOf(item) !== undefined),
+    )
+  ) {
+    lists["operatorFamilies"] = families.map((family) => {
+      const classes = (family.classes ?? []).map((item) => {
+        if (memberOf(item) === undefined) {
+          return item;
+        }
+        const next = withMember(item, "operatorClasses", undefined);
+        replaced.set(item, next);
+        return next;
+      });
+      const free =
+        memberOf(family) === undefined ? family : withMember(family, "operatorFamilies", undefined);
+      if (free === family && classes.every((item, at) => item === family.classes![at])) {
+        return family;
+      }
+      const next = { ...free, ...(family.classes === undefined ? {} : { classes }) };
+      replaced.set(family, next);
+      return next;
+    });
   }
   return Object.keys(lists).length === 0 ? model : { ...model, ...lists };
 };
