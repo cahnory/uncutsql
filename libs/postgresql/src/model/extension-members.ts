@@ -436,6 +436,15 @@ const locateCatalog = (
   if (resolution.provided !== undefined) {
     return { catalog: resolution.provided.extension, label: `${noun} ${resolution.label}` };
   }
+  if (
+    resolution.code === "ExternalObjectComment" &&
+    (member.kind === "FOREIGN DATA WRAPPER" || member.kind === "SERVER")
+  ) {
+    return {
+      code,
+      reason: `${noun} "${resolution.label}" is external, which another tool owns, so it cannot be a member`,
+    };
+  }
   if (resolution.code === "InvalidCommentTarget" && resolution.message.includes("is built in")) {
     return {
       code,

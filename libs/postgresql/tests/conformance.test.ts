@@ -1517,6 +1517,26 @@ const createType = {
     "CREATE TYPE t AS (a integer,)",
   ],
 };
+const declareExternalPublication = {
+  accepted: ["DECLARE EXTERNAL PUBLICATION supabase_realtime"],
+  rejected: [
+    "DECLARE EXTERNAL PUBLICATION",
+    "DECLARE EXTERNAL PUBLICATION p FOR ALL TABLES",
+    "CREATE PUBLICATION p",
+  ],
+};
+const declareExternalForeignDataWrapper = {
+  accepted: ["DECLARE EXTERNAL FOREIGN DATA WRAPPER w"],
+  rejected: [
+    "DECLARE EXTERNAL FOREIGN DATA WRAPPER",
+    "DECLARE EXTERNAL FOREIGN DATA WRAPPER w HANDLER h",
+    "DECLARE EXTERNAL FOREIGN TABLE t",
+  ],
+};
+const declareExternalServer = {
+  accepted: ["DECLARE EXTERNAL SERVER s"],
+  rejected: ["DECLARE EXTERNAL SERVER", "DECLARE EXTERNAL SERVER s TYPE 'x'", "CREATE SERVER s"],
+};
 const declareExternalType = {
   accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
   rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
@@ -2032,6 +2052,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["DECLARE EXTERNAL EXTENSION citext", "CREATE EXTENSION citext"],
   },
+  declareExternalForeignDataWrapper,
   declareExternalFunction: {
     accepted: [
       "DECLARE EXTERNAL FUNCTION f() RETURNS void",
@@ -2044,6 +2065,8 @@ const postgresqlCorpus: RuleCorpus = {
       "DECLARE EXTERNAL TABLE t ()",
     ],
   },
+  declareExternalPublication,
+  declareExternalServer,
   declareExternalTable: {
     accepted: [
       "DECLARE EXTERNAL TABLE t ()",
@@ -2272,10 +2295,13 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
   },
+  "statements.DECLARE_FOREIGN.codec": declareExternalForeignDataWrapper,
   "statements.DECLARE_FUNCTION.codec": {
     accepted: ["DECLARE EXTERNAL FUNCTION s.f(int) RETURNS int"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
   },
+  "statements.DECLARE_PUBLICATION.codec": declareExternalPublication,
+  "statements.DECLARE_SERVER.codec": declareExternalServer,
   "statements.DECLARE_TABLE.codec": {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],

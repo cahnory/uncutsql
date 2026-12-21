@@ -102,14 +102,24 @@ export const serverId = (name: string): string =>
 /** Where a foreign data wrapper comes from. */
 export type WrapperSource =
   | { readonly kind: "declared"; readonly wrapper: NamedForeignData }
-  | { readonly extension: string; readonly kind: "extension" };
+  | { readonly extension: string; readonly kind: "extension" }
+  | { readonly kind: "external" };
 
 /** What the replay holds that names wrappers. */
 export interface WrapperScope {
   /** Every declared extension, managed or external. */
   readonly extensions: readonly DatabaseExtension[];
+  /** The external wrappers and servers (ADR 0073 Decision 17.2). */
+  readonly externalForeignData: readonly DatabaseForeignData[];
   readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
 }
+
+/** Whether `name` is an external foreign data wrapper or server of `kind`. */
+export const isExternalForeignData = (
+  list: readonly DatabaseForeignData[],
+  kind: "foreignDataWrapper" | "server",
+  name: string,
+): boolean => list.some((item) => item.kind === kind && item.name === name);
 
 /** The catalog extension of `extensions` that creates the wrapper `name`. */
 const extensionOf = (name: string, extensions: readonly DatabaseExtension[]): string | undefined =>
@@ -123,6 +133,9 @@ export const wrapperSource = (name: string, scope: WrapperScope): WrapperSource 
   if (declared !== undefined && declared.kind !== "userMapping") {
     return { kind: "declared", wrapper: declared };
   }
+  if (isExternalForeignData(scope.externalForeignData, "foreignDataWrapper", name)) {
+    return { kind: "external" };
+  }
   const extension = extensionOf(name, scope.extensions);
   return extension === undefined ? undefined : { extension, kind: "extension" };
 };
@@ -135,7 +148,7 @@ export const wrapperSource = (name: string, scope: WrapperScope): WrapperSource 
 export const serverWrapper = (
   name: string,
   scope: WrapperScope,
-): "declared" | "extension" | "recorded" | "undeclared" => {
+): "declared" | "extension" | "external" | "recorded" | "undeclared" => {
   const source = wrapperSource(name, scope);
   if (source !== undefined) {
     return source.kind;

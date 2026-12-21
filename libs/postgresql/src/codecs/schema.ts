@@ -40,7 +40,10 @@ import { doRefusal } from "./data-statements.ts";
 import type { Delete, Truncate, Update } from "./data-statements.ts";
 import type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
 } from "./declare-external.ts";
@@ -193,7 +196,10 @@ export type Statement =
   | CreateTrigger
   | CreateView
   | DeclareExternalExtension
+  | DeclareExternalForeignDataWrapper
   | DeclareExternalFunction
+  | DeclareExternalPublication
+  | DeclareExternalServer
   | DeclareExternalTable
   | DeclareExternalType
   | DropEventTrigger
@@ -314,8 +320,14 @@ export interface PostgresqlStatementMembers {
   readonly CONVERSION: StatementMember<CreateConversion>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
   readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
+  /** Under `DECLARE_FOREIGN`, the key of the statements read after `DECLARE EXTERNAL FOREIGN DATA WRAPPER`. */
+  readonly DECLARE_FOREIGN: StatementMember<DeclareExternalForeignDataWrapper>;
   /** Under `DECLARE_FUNCTION`, the key of the statements read after `DECLARE EXTERNAL FUNCTION`. */
   readonly DECLARE_FUNCTION: StatementMember<DeclareExternalFunction>;
+  /** Under `DECLARE_PUBLICATION`, the key of the statements read after `DECLARE EXTERNAL PUBLICATION`. */
+  readonly DECLARE_PUBLICATION: StatementMember<DeclareExternalPublication>;
+  /** Under `DECLARE_SERVER`, the key of the statements read after `DECLARE EXTERNAL SERVER`. */
+  readonly DECLARE_SERVER: StatementMember<DeclareExternalServer>;
   /** Under `DECLARE_TABLE`, the key of the statements read after `DECLARE EXTERNAL TABLE`. */
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
@@ -654,7 +666,10 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createUserMapping: Codec<CreateUserMapping>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
+  readonly declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  readonly declareExternalPublication: Codec<DeclareExternalPublication>;
+  readonly declareExternalServer: Codec<DeclareExternalServer>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
@@ -944,10 +959,25 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalExtension: true },
   },
+  DECLARE_FOREIGN: {
+    codec: codecs.declareExternalForeignDataWrapper,
+    modifiers: [],
+    tags: { DeclareExternalForeignDataWrapper: true },
+  },
   DECLARE_FUNCTION: {
     codec: codecs.declareExternalFunction,
     modifiers: [],
     tags: { DeclareExternalFunction: true },
+  },
+  DECLARE_PUBLICATION: {
+    codec: codecs.declareExternalPublication,
+    modifiers: [],
+    tags: { DeclareExternalPublication: true },
+  },
+  DECLARE_SERVER: {
+    codec: codecs.declareExternalServer,
+    modifiers: [],
+    tags: { DeclareExternalServer: true },
   },
   DECLARE_TABLE: {
     codec: codecs.declareExternalTable,
@@ -1240,13 +1270,14 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         return yield* Effect.fail(parseError(kindAt, expectedDeclare, true));
       }
       const key = `${declarePrefix}${kind.word.toUpperCase()}`;
-      if (Object.hasOwn(record, key)) {
-        return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
-      }
       // `MATERIALIZED VIEW`, `FOREIGN TABLE` and `EVENT TRIGGER` are named in full.
       const second = ["event", "foreign", "materialized"].includes(kind.word)
         ? word((yield* trivia.decode(kind.next)).next)
         : undefined;
+      // `FOREIGN` is a kind only as `FOREIGN DATA WRAPPER`; `FOREIGN TABLE` is named below.
+      if (Object.hasOwn(record, key) && (kind.word !== "foreign" || second?.word === "data")) {
+        return (yield* record[key]!.codec.decode(start)) as Read<Statement>;
+      }
       const name = [kind.word, ...(second === undefined ? [] : [second.word])]
         .join(" ")
         .toUpperCase();

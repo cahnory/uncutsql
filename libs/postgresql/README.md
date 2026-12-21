@@ -1278,7 +1278,37 @@ CREATE TABLE profiles (
 Generated code has no types for external tables. A foreign key to one is accepted, and its column
 takes no branded type from it.
 
-Not supported yet: external views, types, sequences and other kinds; checking column references
+A platform can also own a publication, a foreign data wrapper or a server (Supabase's
+`supabase_realtime`, or the wrappers and servers of its integrations). Declare the ones your files
+name by their name alone:
+
+```sql
+DECLARE EXTERNAL FOREIGN DATA WRAPPER stripe_wrapper;
+DECLARE EXTERNAL SERVER stripe_server;
+DECLARE EXTERNAL PUBLICATION supabase_realtime;
+
+CREATE FOREIGN TABLE stripe_customers (id text, email text) SERVER stripe_server;
+CREATE USER MAPPING FOR CURRENT_USER SERVER stripe_server OPTIONS (api_key_id 'vault-id');
+```
+
+- A declaration carries only the name, which is never schema-qualified. `IF NOT EXISTS`, a
+  publication's `FOR …` and `WITH (…)`, a wrapper's `HANDLER`, `VALIDATOR` and `OPTIONS` and a
+  server's `TYPE`, `VERSION`, `FOREIGN DATA WRAPPER` and `OPTIONS` are rejected by name.
+- A foreign table, a user mapping, `CREATE SERVER … FOREIGN DATA WRAPPER` and
+  `IMPORT FOREIGN SCHEMA` can name a declared server or wrapper. They are managed, and the
+  external is reported as used.
+- Every other statement on a declared object is refused, `DROP … IF EXISTS` included: `ALTER` and
+  `DROP` (`UndeclaredPublication`, `UndeclaredForeignDataWrapper`, `UndeclaredServer`),
+  `COMMENT ON` and `SECURITY LABEL ON` (`ExternalObjectComment`), `ALTER EXTENSION … ADD | DROP`.
+  `ALTER PUBLICATION` of a declared publication is refused for now.
+- Creating an object of a declared name is `DuplicatePublication`, `DuplicateForeignDataWrapper` or
+  `DuplicateServer`, in either order, as is declaring the name of an object that the files create.
+- `extract` writes every wrapper, server and publication that no extension owns, since it has no
+  schema files. Delete the ones another tool owns from the extracted files, and declare external
+  the ones the files reference.
+
+Not supported yet: external views, types other than enums, sequences, subscriptions, languages,
+access methods, casts, transforms and other kinds; checking column references
 inside view queries; checking at apply time that the objects exist; and ignoring unmanaged schemas
 in drift detection. Migrations also refuse a view that reads a sequence.
 

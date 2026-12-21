@@ -63,7 +63,7 @@ import { domainChecks, domainConstraintNames, notNullOf } from "./domains.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
-import { serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
+import { isExternalForeignData, serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
 import { isForeignTable } from "./foreign-tables.ts";
 import {
   aggregateInputs,
@@ -97,7 +97,9 @@ export interface CommentState {
   readonly extensionScope: ExtensionScope;
   readonly externalEnums: ReadonlyMap<string, DatabaseEnum>;
   readonly externalExtensions: readonly DatabaseExtension[];
+  readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalPublications: readonly DatabasePublication[];
   readonly externalTables: readonly DatabaseTable[];
   readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
@@ -410,6 +412,12 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     }
     case "PUBLICATION": {
       label = target.name;
+      if (
+        !state.publications.has(target.name) &&
+        state.externalPublications.some((item) => item.name === target.name)
+      ) {
+        return external(`publication ${target.name} is external`);
+      }
       return state.publications.has(target.name)
         ? found("publication", target.name)
         : fail(
@@ -704,6 +712,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       label = target.name;
       const source = wrapperSource(target.name, {
         extensions: [...state.extensions, ...state.externalExtensions],
+        externalForeignData: state.externalForeignData,
         foreignData: state.foreignData,
       });
       if (source === undefined) {
@@ -712,12 +721,21 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
           `foreign-data wrapper ${JSON.stringify(target.name)} does not exist, or no earlier CREATE FOREIGN DATA WRAPPER declares it`,
         );
       }
+      if (source.kind === "external") {
+        return external(`foreign-data wrapper ${target.name} is external`);
+      }
       return source.kind === "declared"
         ? found("foreignDataWrapper", wrapperId(target.name))
         : extensionOwned(source.extension);
     }
     case "SERVER": {
       label = target.name;
+      if (
+        !state.foreignData.has(serverId(target.name)) &&
+        isExternalForeignData(state.externalForeignData, "server", target.name)
+      ) {
+        return external(`server ${target.name} is external`);
+      }
       return state.foreignData.get(serverId(target.name))?.kind === "server"
         ? found("server", serverId(target.name))
         : fail(

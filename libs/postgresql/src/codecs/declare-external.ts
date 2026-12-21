@@ -331,6 +331,90 @@ export const declareExternalExtensionRule = (
     }),
   );
 
+/** `DECLARE EXTERNAL PUBLICATION name` (ADR 0073 Decision 17.2). */
+export interface DeclareExternalPublication {
+  readonly _tag: "DeclareExternalPublication";
+  readonly name: string;
+}
+
+/** `DECLARE EXTERNAL FOREIGN DATA WRAPPER name` (ADR 0073 Decision 17.2). */
+export interface DeclareExternalForeignDataWrapper {
+  readonly _tag: "DeclareExternalForeignDataWrapper";
+  readonly name: string;
+}
+
+/** `DECLARE EXTERNAL SERVER name` (ADR 0073 Decision 17.2). */
+export interface DeclareExternalServer {
+  readonly _tag: "DeclareExternalServer";
+  readonly name: string;
+}
+
+const ifNotExists: Forms = [[phrase("IF NOT EXISTS"), "IF NOT EXISTS"]];
+
+/** The clauses of each database-wide kind that a declaration cannot carry (Decision 17.2). */
+const rejectedPublication: Forms = [
+  [keyword("FOR"), "FOR …"],
+  [keyword("WITH"), "WITH (…)"],
+];
+const rejectedWrapper: Forms = [
+  [phrase("NO HANDLER"), "NO HANDLER"],
+  [keyword("HANDLER"), "HANDLER"],
+  [phrase("NO VALIDATOR"), "NO VALIDATOR"],
+  [keyword("VALIDATOR"), "VALIDATOR"],
+  [keyword("OPTIONS"), "OPTIONS"],
+];
+const rejectedServer: Forms = [
+  [keyword("TYPE"), "TYPE"],
+  [keyword("VERSION"), "VERSION"],
+  [phrase("FOREIGN DATA WRAPPER"), "FOREIGN DATA WRAPPER"],
+  [keyword("OPTIONS"), "OPTIONS"],
+];
+
+/** Builds a declaration of a name: `DECLARE EXTERNAL <words> name`. */
+const nameDeclarationRule = <Tag extends string>(
+  names: PostgresNames,
+  tag: Tag,
+  words_: string,
+  rejected: Forms,
+): Codec<{ readonly _tag: Tag; readonly name: string }> => {
+  const kind = phrase(words_);
+  return located(
+    tag,
+    make<{ readonly _tag: Tag; readonly name: string }>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          yield* decodeHead(state, kind, `DECLARE EXTERNAL ${words_}`);
+          yield* rejectForms(state, ifNotExists);
+          const name = yield* need(state, names.columnId);
+          yield* rejectForms(state, rejected);
+          return finish(state, { _tag: tag, name });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          return `DECLARE EXTERNAL ${words_} ${yield* names.columnId.encode(value.name)}`;
+        }),
+    }),
+  );
+};
+
+/** Builds `DECLARE EXTERNAL PUBLICATION`. */
+export const declareExternalPublicationRule = (names: PostgresNames) =>
+  nameDeclarationRule(names, "DeclareExternalPublication", "PUBLICATION", rejectedPublication);
+
+/** Builds `DECLARE EXTERNAL FOREIGN DATA WRAPPER`. */
+export const declareExternalForeignDataWrapperRule = (names: PostgresNames) =>
+  nameDeclarationRule(
+    names,
+    "DeclareExternalForeignDataWrapper",
+    "FOREIGN DATA WRAPPER",
+    rejectedWrapper,
+  );
+
+/** Builds `DECLARE EXTERNAL SERVER`. */
+export const declareExternalServerRule = (names: PostgresNames) =>
+  nameDeclarationRule(names, "DeclareExternalServer", "SERVER", rejectedServer);
+
 const unqualifiedType = "a schema-qualified name (an external type must be qualified)";
 
 /** Builds `DECLARE EXTERNAL TYPE … AS ENUM`; the name must be qualified. */

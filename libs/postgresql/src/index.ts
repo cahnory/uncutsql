@@ -26,7 +26,10 @@ export {
   createType,
   createView,
   declareExternalExtension,
+  declareExternalForeignDataWrapper,
   declareExternalFunction,
+  declareExternalPublication,
+  declareExternalServer,
   declareExternalTable,
   declareExternalType,
   dropCollation,
@@ -549,7 +552,10 @@ export type {
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
   ExternalColumn,

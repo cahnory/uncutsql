@@ -135,7 +135,10 @@ import { assignedColumns } from "./codecs/data-statements.ts";
 import type { Delete, SetClause, Update } from "./codecs/data-statements.ts";
 import type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
@@ -490,6 +493,7 @@ import {
   alteredWrapper,
   applyOptions,
   foreignDataStatements,
+  isExternalForeignData,
   mappingName,
   mappingRole,
   mappingWithOptions,
@@ -2148,6 +2152,9 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterServerOwner":
     case "AlterServerRename":
     case "CreateServer":
+    case "DeclareExternalForeignDataWrapper":
+    case "DeclareExternalPublication":
+    case "DeclareExternalServer":
       return { name: statement.name };
     case "DropForeignDataWrapper":
     case "DropPublication":
@@ -2479,7 +2486,10 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
         entries.add("types:*");
         break;
       case "DeclareExternalExtension":
+      case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalPublication":
+      case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return undefined;
@@ -2556,7 +2566,9 @@ interface ReplayCopy {
   readonly extensions: readonly DatabaseExtension[];
   readonly externalEnums: readonly DatabaseEnum[];
   readonly externalExtensions: readonly DatabaseExtension[];
+  readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalPublications: readonly DatabasePublication[];
   readonly externalTables: readonly DatabaseTable[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
   readonly failed: ReadonlySet<string>;
@@ -2755,6 +2767,13 @@ const replayWalk = (
     // Every database starts with `plpgsql`, as with `public` (ADR 0061 Decision 13.4).
     const extensions: DatabaseExtension[] = [...(from?.extensions ?? [defaultExtension])];
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    // External publications, wrappers and servers, by name (ADR 0073 Decision 17.2).
+    const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
+    const externalForeignData: DatabaseForeignData[] = [...(from?.externalForeignData ?? [])];
+    /** Whether the server is managed or external, which foreign tables and user mappings accept. */
+    const serverKnown = (name: string) =>
+      foreignData.get(serverId(name))?.kind === "server" ||
+      isExternalForeignData(externalForeignData, "server", name);
     // Languages by name (ADR 0073 Decision 6.1); the extensions' and the built-in ones are not here.
     const languages = new Map<string, DatabaseLanguage>(from?.languages);
     const languageScope = (): LanguageScope => ({
@@ -4975,13 +4994,16 @@ const replayWalk = (
         foreignEntries = foreignTableOptions(foreign.server, foreign.options ?? []);
         if (!taken(tableKey(identity))) {
           const verb = `${head} ${identity.schema}.${identity.name}`;
-          if (foreignData.get(serverId(foreign.server))?.kind !== "server") {
+          if (!serverKnown(foreign.server)) {
             report(
               identity,
               "UndeclaredServer",
               `${verb}: server "${foreign.server}" does not exist`,
             );
             return;
+          }
+          if (isExternalForeignData(externalForeignData, "server", foreign.server)) {
+            uses.foreignData("server", foreign.server);
           }
           if (optionsAfter([], foreign.options ?? [], identity, verb) === undefined) {
             return;
@@ -9801,8 +9823,57 @@ const replayWalk = (
     // `AlterForeignServer` (`foreigncmds.c`), then the user mappings of Decision 8.3.
     const wrapperScope = (): WrapperScope => ({
       extensions: [...extensions, ...externalExtensions],
+      externalForeignData,
       foreignData,
     });
+    /** The refusal of a statement that alters or drops what another tool owns (Decision 17.2). */
+    const refuseExternal = (name: string, code: string, verb: string, noun: string) =>
+      report({ name }, code, `${verb}: ${noun} "${name}" is external, which another tool owns`);
+    const externalServer = (name: string) =>
+      isExternalForeignData(externalForeignData, "server", name);
+    const externalPublication = (name: string) =>
+      externalPublications.some((item) => item.name === name);
+    /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER | SERVER` (Decision 17.2). */
+    const declareExternalForeignData = (
+      statement: DeclareExternalForeignDataWrapper | DeclareExternalServer,
+    ) => {
+      const identity = { name: statement.name };
+      const wrapper = statement._tag === "DeclareExternalForeignDataWrapper";
+      const noun = wrapper ? "foreign-data wrapper" : "server";
+      const verb = `DECLARE EXTERNAL ${wrapper ? "FOREIGN DATA WRAPPER" : "SERVER"} ${statement.name}`;
+      tooLong(identity, `${wrapper ? "foreign data wrapper" : "server"} ${statement.name}`, [
+        statement.name,
+      ]);
+      const source = wrapper ? wrapperSource(statement.name, wrapperScope()) : undefined;
+      const held = wrapper
+        ? source !== undefined && source.kind !== "external"
+        : foreignData.has(serverId(statement.name));
+      if (held) {
+        report(
+          identity,
+          wrapper ? "DuplicateForeignDataWrapper" : "DuplicateServer",
+          `${verb}: ${noun} "${statement.name}" already exists`,
+        );
+        return;
+      }
+      const kind = wrapper ? "foreignDataWrapper" : "server";
+      externalForeignData.push({ definition: {}, kind, name: statement.name });
+      seed.shadowForeignData(kind, statement.name);
+    };
+    const declareExternalPublication = (statement: DeclareExternalPublication) => {
+      const identity = { name: statement.name };
+      tooLong(identity, `publication ${statement.name}`, [statement.name]);
+      if (publications.has(statement.name)) {
+        report(
+          identity,
+          "DuplicatePublication",
+          `DECLARE EXTERNAL PUBLICATION ${statement.name}: publication "${statement.name}" already exists`,
+        );
+        return;
+      }
+      externalPublications.push({ definition: {}, name: statement.name });
+      seed.shadowPublication(statement.name);
+    };
     /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
     const wrapperFunctions = (
       statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
@@ -9877,6 +9948,10 @@ const replayWalk = (
           "UndeclaredForeignDataWrapper",
           `${verb}: foreign-data wrapper "${name}" does not exist`,
         );
+        return undefined;
+      }
+      if (source.kind === "external") {
+        refuseExternal(name, "UndeclaredForeignDataWrapper", verb, "foreign-data wrapper");
         return undefined;
       }
       if (source.kind !== "declared") {
@@ -9956,6 +10031,9 @@ const replayWalk = (
             );
             return;
           }
+        } else if (source.kind === "external") {
+          refuseExternal(name, "UndeclaredForeignDataWrapper", verb, "foreign-data wrapper");
+          return;
         } else if (source.kind === "extension") {
           report(
             identity,
@@ -9988,6 +10066,17 @@ const replayWalk = (
       const identity = { name: statement.name };
       const verb = `CREATE SERVER ${statement.name}`;
       const existing = foreignData.get(serverId(statement.name));
+      if (existing === undefined && externalServer(statement.name)) {
+        // Nothing of an external server is known, so `IF NOT EXISTS` cannot tell it is the same.
+        report(
+          identity,
+          statement.ifNotExists === true ? "IgnoredIfNotExists" : "DuplicateServer",
+          statement.ifNotExists === true
+            ? `CREATE SERVER IF NOT EXISTS ${statement.name} differs from the existing server and would be skipped`
+            : `${verb}: server "${statement.name}" already exists`,
+        );
+        return;
+      }
       if (existing !== undefined) {
         if (statement.ifNotExists === true) {
           const applied = applyOptions([], statement.options ?? []);
@@ -10018,13 +10107,17 @@ const replayWalk = (
         report(identity, "DuplicateServer", `${verb}: server "${statement.name}" already exists`);
         return;
       }
-      if (serverWrapper(statement.wrapper, wrapperScope()) === "undeclared") {
+      const resolved = serverWrapper(statement.wrapper, wrapperScope());
+      if (resolved === "undeclared") {
         report(
           identity,
           "UndeclaredForeignDataWrapper",
           `${verb}: foreign-data wrapper "${statement.wrapper}" does not exist`,
         );
         return;
+      }
+      if (resolved === "external") {
+        uses.foreignData("foreignDataWrapper", statement.wrapper);
       }
       const options = optionsAfter([], statement.options ?? [], identity, verb);
       if (options === undefined) {
@@ -10038,6 +10131,10 @@ const replayWalk = (
     /** The server a statement names, after reporting why it names none. */
     const alterableServer = (name: string, verb: string): NamedForeignData | undefined => {
       const found = foreignData.get(serverId(name));
+      if (found === undefined && externalServer(name)) {
+        refuseExternal(name, "UndeclaredServer", verb, "server");
+        return undefined;
+      }
       if (found === undefined || found.kind === "userMapping") {
         report({ name }, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
         return undefined;
@@ -10065,7 +10162,7 @@ const replayWalk = (
         return;
       }
       if (statement._tag === "AlterServerRename") {
-        if (foreignData.has(serverId(statement.to))) {
+        if (foreignData.has(serverId(statement.to)) || externalServer(statement.to)) {
           report(identity, "DuplicateServer", `${verb}: server "${statement.to}" already exists`);
           return;
         }
@@ -10106,6 +10203,10 @@ const replayWalk = (
       const verb = `DROP SERVER ${statement.names.join(", ")}`;
       const dropped: string[] = [];
       for (const name of statement.names) {
+        if (!foreignData.has(serverId(name)) && externalServer(name)) {
+          refuseExternal(name, "UndeclaredServer", verb, "server");
+          return;
+        }
         if (!foreignData.has(serverId(name))) {
           if (statement.ifExists !== true) {
             report(identity, "UndeclaredServer", `${verb}: server "${name}" does not exist`);
@@ -10148,13 +10249,16 @@ const replayWalk = (
     const importForeignSchema = (statement: ImportForeignSchema) => {
       const identity = { name: statement.server };
       const verb = `IMPORT FOREIGN SCHEMA ${statement.remote} FROM SERVER ${statement.server} INTO ${statement.into}`;
-      if (foreignData.get(serverId(statement.server))?.kind !== "server") {
+      if (!serverKnown(statement.server)) {
         report(
           identity,
           "UndeclaredServer",
           `${verb}: server "${statement.server}" does not exist`,
         );
         return;
+      }
+      if (externalServer(statement.server)) {
+        uses.foreignData("server", statement.server);
       }
       if (!namespaces.has(statement.into)) {
         report(
@@ -10176,9 +10280,12 @@ const replayWalk = (
     ): { readonly found?: UserMapping; readonly id: string; readonly server: boolean } => {
       const id = userMappingId(statement.role, statement.server);
       const found = foreignData.get(id);
+      if (externalServer(statement.server)) {
+        uses.foreignData("server", statement.server);
+      }
       return {
         id,
-        server: foreignData.get(serverId(statement.server))?.kind === "server",
+        server: serverKnown(statement.server),
         ...(found?.kind === "userMapping" ? { found } : {}),
       };
     };
@@ -11168,7 +11275,7 @@ const replayWalk = (
       const identity = { name: statement.name };
       const verb = `CREATE PUBLICATION ${statement.name}`;
       tooLong(identity, `publication ${statement.name}`, [statement.name]);
-      if (publications.has(statement.name)) {
+      if (publications.has(statement.name) || externalPublication(statement.name)) {
         report(
           identity,
           "DuplicatePublication",
@@ -11201,6 +11308,11 @@ const replayWalk = (
           ? `ALTER PUBLICATION ${statement.name} RENAME TO ${statement.to}`
           : `ALTER PUBLICATION ${statement.name}`;
       const found = publications.get(statement.name);
+      if (found === undefined && externalPublication(statement.name)) {
+        // PGC-11-4 replays the TABLE forms of an external publication.
+        refuseExternal(statement.name, "UndeclaredPublication", verb, "publication");
+        return;
+      }
       if (found === undefined) {
         report(
           identity,
@@ -11223,7 +11335,7 @@ const replayWalk = (
       switch (statement._tag) {
         case "AlterPublicationRename": {
           // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
-          if (publications.has(statement.to)) {
+          if (publications.has(statement.to) || externalPublication(statement.to)) {
             report(
               identity,
               "DuplicatePublication",
@@ -11285,6 +11397,18 @@ const replayWalk = (
       }
     };
     const dropPublication = (statement: DropPublication) => {
+      const owned = statement.names.find(
+        (name) => !publications.has(name) && externalPublication(name),
+      );
+      if (owned !== undefined) {
+        refuseExternal(
+          owned,
+          "UndeclaredPublication",
+          `DROP PUBLICATION ${statement.names.join(", ")}`,
+          "publication",
+        );
+        return;
+      }
       const missing = statement.names.filter((name) => !publications.has(name));
       if (missing.length > 0 && statement.ifExists !== true) {
         report(
@@ -12822,7 +12946,9 @@ const replayWalk = (
       extensionScope,
       externalEnums: enumTypes.external,
       externalExtensions,
+      externalForeignData,
       externalFunctions,
+      externalPublications,
       externalTables,
       foreignData,
       functions,
@@ -13431,12 +13557,23 @@ const replayWalk = (
       ...(externalEnums.length ||
       externalTables.length ||
       externalFunctions.length ||
-      externalExtensions.length
+      externalExtensions.length ||
+      externalForeignData.length ||
+      externalPublications.length
         ? {
             externals: {
               ...(externalEnums.length ? { enums: externalEnums } : {}),
               ...(externalExtensions.length ? { extensions: externalExtensions } : {}),
+              ...(externalForeignData.length
+                ? {
+                    foreignData: externalForeignData as Extract<
+                      DatabaseForeignData,
+                      { readonly kind: "foreignDataWrapper" | "server" }
+                    >[],
+                  }
+                : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
+              ...(externalPublications.length ? { publications: externalPublications } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
@@ -13648,12 +13785,14 @@ const replayWalk = (
     const seed = seedExternals(
       options.externals,
       statements,
-      { extensions, namespaces },
+      { extensions, foreignData, namespaces, publications },
       {
         enums: [externalEnums, documentEnums],
         enumTypes: externalTypes,
         extensions: externalExtensions,
+        foreignData: externalForeignData,
         functions: externalFunctions,
+        publications: externalPublications,
         tables: [externalTables, documentTables],
       },
     );
@@ -13703,6 +13842,7 @@ const replayWalk = (
       {
         declaredTables: externalTables,
         extensions: externalExtensions,
+        foreignData: externalForeignData,
         functions: externalFunctions,
         managed: (key) => relations.has(key) || views.has(key) || sequences.has(key),
         tables: () => structure.externalTables,
@@ -14324,6 +14464,13 @@ const replayWalk = (
         case "DeclareExternalFunction":
           declareExternalFunction(statement);
           break;
+        case "DeclareExternalPublication":
+          declareExternalPublication(statement);
+          break;
+        case "DeclareExternalForeignDataWrapper":
+        case "DeclareExternalServer":
+          declareExternalForeignData(statement);
+          break;
         case "DeclareExternalTable":
           declareExternalTable(statement);
           break;
@@ -14441,7 +14588,9 @@ const replayWalk = (
       extensions,
       externalEnums,
       externalExtensions,
+      externalForeignData,
       externalFunctions,
+      externalPublications,
       externalTables,
       externalTypes,
       failed,

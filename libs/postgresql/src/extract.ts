@@ -1312,7 +1312,10 @@ const assignment = (
       case "DropDomain":
         return category("2-types");
       case "DeclareExternalExtension":
+      case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalPublication":
+      case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return category("3-externals");

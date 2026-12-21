@@ -89,13 +89,19 @@ import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/da
 import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
+  declareExternalForeignDataWrapperRule,
   declareExternalFunctionRule,
+  declareExternalPublicationRule,
+  declareExternalServerRule,
   declareExternalTableRule,
   declareExternalTypeRule,
 } from "./codecs/declare-external.ts";
 import type {
   DeclareExternalExtension,
+  DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
+  DeclareExternalPublication,
+  DeclareExternalServer,
   DeclareExternalTable,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
@@ -377,8 +383,14 @@ export interface PostgresqlGrammar {
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
+  /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER name`. */
+  readonly declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper>;
   /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
+  /** `DECLARE EXTERNAL PUBLICATION name`. */
+  readonly declareExternalPublication: Codec<DeclareExternalPublication>;
+  /** `DECLARE EXTERNAL SERVER name`. */
+  readonly declareExternalServer: Codec<DeclareExternalServer>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   /** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )`. */
@@ -822,6 +834,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
+  const declareExternalForeignDataWrapper = declareExternalForeignDataWrapperRule(names);
+  const declareExternalPublication = declareExternalPublicationRule(names);
+  const declareExternalServer = declareExternalServerRule(names);
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
   const createType = createTypeRule({ names, typeName: type });
@@ -894,7 +909,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createUserMapping,
       createView,
       declareExternalExtension,
+      declareExternalForeignDataWrapper,
       declareExternalFunction,
+      declareExternalPublication,
+      declareExternalServer,
       declareExternalTable,
       declareExternalType,
       deleteStatement,
@@ -1004,7 +1022,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createUserMapping,
     createView,
     declareExternalExtension,
+    declareExternalForeignDataWrapper,
     declareExternalFunction,
+    declareExternalPublication,
+    declareExternalServer,
     declareExternalTable,
     declareExternalType,
     defaultExpression,
@@ -1205,3 +1226,14 @@ export const declareExternalFunction: Codec<DeclareExternalFunction> =
 
 /** `DECLARE EXTERNAL TABLE` of the default grammar. */
 export const declareExternalTable: Codec<DeclareExternalTable> = grammar.declareExternalTable;
+
+/** `DECLARE EXTERNAL PUBLICATION` of the default grammar. */
+export const declareExternalPublication: Codec<DeclareExternalPublication> =
+  grammar.declareExternalPublication;
+
+/** `DECLARE EXTERNAL FOREIGN DATA WRAPPER` of the default grammar. */
+export const declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper> =
+  grammar.declareExternalForeignDataWrapper;
+
+/** `DECLARE EXTERNAL SERVER` of the default grammar. */
+export const declareExternalServer: Codec<DeclareExternalServer> = grammar.declareExternalServer;
