@@ -12,6 +12,10 @@ import {
   description,
   driverTables,
   extensionComment,
+  heldMappings,
+  heldNames,
+  heldPairs,
+  heldTypeTexts,
   historySchema,
   identityOwned,
   literal,
@@ -22,8 +26,10 @@ import {
   notHistory,
   securityLabelQuery,
 } from "./inspect.ts";
+import type { HeldTypeTexts } from "./inspect.ts";
+import type { Scope } from "./scope.ts";
 
-const queries = (scope: readonly string[]) => ({
+const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects } = full) => ({
   // ADR 0073 Decision 2.1: user access methods (neither built in nor owned by an extension) with
   // their kind and handler as `schema.name`.
   accessMethods: `
@@ -32,6 +38,7 @@ const queries = (scope: readonly string[]) => ({
         JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = am.amhandler::oid) AS handler
     FROM pg_am am
     WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+      AND ${heldNames(objects, "accessMethods", "am.amname")}
     ORDER BY 1`,
   // ADR 0073 Decision 2.1: user casts (OID 16384 and above, not extension members): the types, the
   // function as `schema.name` (NULL without), the method and the context.
@@ -42,6 +49,7 @@ const queries = (scope: readonly string[]) => ({
       c.castmethod::text AS method, c.castcontext::text AS context
     FROM pg_cast c
     WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+      AND ${heldPairs(texts.casts, "format_type(c.castsource, NULL)", "format_type(c.casttarget, NULL)")}
       -- The cast of a range type to its multirange type belongs to the range (internal dependency).
       AND NOT EXISTS (SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_cast'::regclass AND d.objid = c.oid AND d.deptype = 'i')
@@ -155,26 +163,31 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'access method', NULL::text, am.amname, NULL, ${description("pg_am", "am.oid")}
       FROM pg_am am
       WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+        AND ${heldNames(objects, "accessMethods", "am.amname")}
       UNION ALL
       SELECT 'cast', NULL::text, format_type(c.castsource, NULL), format_type(c.casttarget, NULL),
         ${description("pg_cast", "c.oid")}
       FROM pg_cast c
       WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+        AND ${heldPairs(texts.casts, "format_type(c.castsource, NULL)", "format_type(c.casttarget, NULL)")}
       UNION ALL
       SELECT 'foreign data wrapper', NULL::text, w.fdwname, NULL,
         ${description("pg_foreign_data_wrapper", "w.oid")}
       FROM pg_foreign_data_wrapper w
       WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+        AND ${heldNames(objects, "wrappers", "w.fdwname")}
       UNION ALL
       SELECT 'server', NULL::text, s.srvname, NULL, ${description("pg_foreign_server", "s.oid")}
       FROM pg_foreign_server s
       WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+        AND ${heldNames(objects, "servers", "s.srvname")}
       UNION ALL
       SELECT 'transform', NULL::text, format_type(tr.trftype, NULL),
         (SELECT l.lanname FROM pg_language l WHERE l.oid = tr.trflang),
         ${description("pg_transform", "tr.oid")}
       FROM pg_transform tr
       WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+        AND ${heldPairs(texts.transforms, "format_type(tr.trftype, NULL)", "(SELECT l.lanname FROM pg_language l WHERE l.oid = tr.trflang)")}
       UNION ALL
       SELECT 'operator family', n.nspname, f.opfname,
         (SELECT am.amname FROM pg_am am WHERE am.oid = f.opfmethod),
@@ -193,6 +206,7 @@ const queries = (scope: readonly string[]) => ({
       SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
       FROM pg_language l
       WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+        AND ${heldNames(objects, "languages", "l.lanname")}
       UNION ALL
       SELECT 'type', n.nspname, t.typname, NULL, ${description("pg_type", "t.oid")}
       FROM pg_type t
@@ -299,6 +313,7 @@ const queries = (scope: readonly string[]) => ({
       NULLIF(pg_get_userbyid(w.fdwowner), current_user) AS role
     FROM pg_foreign_data_wrapper w
     WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+      AND ${heldNames(objects, "wrappers", "w.fdwname")}
     UNION ALL
     SELECT 'server', s.srvname,
       concat_ws(' ', 'wrapper=' || w.fdwname, 'type=' || s.srvtype, 'version=' || s.srvversion,
@@ -307,13 +322,14 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_foreign_server s
     JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
     WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+      AND ${heldNames(objects, "servers", "s.srvname")}
     UNION ALL
     SELECT 'mapping', m.srvname || ' ' || CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE m.usename::text END,
       'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(m.umoptions) o),
       NULL
     FROM pg_user_mappings m
     JOIN pg_foreign_server s ON s.oid = m.srvid
-    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")} AND ${heldMappings(objects, "m")}
     ORDER BY 1, 2`,
   // ADR 0073 Decision 9: the server and options of a foreign table (`pg_foreign_table`) and the
   // options of its columns (`attfdwoptions`), the options sorted. `sub` is the column, empty for the table.
@@ -402,6 +418,7 @@ const queries = (scope: readonly string[]) => ({
       NULLIF(pg_get_userbyid(l.lanowner), current_user) AS role
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+      AND ${heldNames(objects, "languages", "l.lanname")}
     ORDER BY 1`,
   // ADR 0073 Decision 4: user operator families and classes (managed schemas, not extension
   // members), as rows of a kind: the object with its method and owner unless it is the running
@@ -510,6 +527,7 @@ const queries = (scope: readonly string[]) => ({
       ) AS detail,
       NULLIF(pg_get_userbyid(p.pubowner), current_user) AS role
     FROM pg_publication p
+    WHERE ${heldNames(objects, "publications", "p.pubname")}
     ORDER BY p.pubname COLLATE "C"`,
   // Implicit identity sequences are left out: their names follow the table's history.
   relations: `
@@ -540,7 +558,7 @@ const queries = (scope: readonly string[]) => ({
   securityLabels: `
     SELECT provider, label, kind, schema, name, "column", extension,
       array_to_string("argTypes", ',') AS "argTypes"
-    FROM (${securityLabelQuery(scope)}) found`,
+    FROM (${securityLabelQuery(full)}) found`,
   // Sequences without an identity dependency: type, parameters and owner by name (never the
   // current value, which is data).
   sequences: `
@@ -601,6 +619,7 @@ const queries = (scope: readonly string[]) => ({
       NULLIF(pg_get_userbyid(s.subowner), current_user) AS role
     FROM pg_subscription s
     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+      AND ${heldNames(objects, "subscriptions", "s.subname")}
     ORDER BY s.subname::text COLLATE "C"`,
   // ADR 0073 Decisions 2.1 and 7: user text search objects (managed schemas, not extension members),
   // as rows of a kind: the functions of a parser or template, the template and options of a
@@ -656,6 +675,7 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_transform tr
     JOIN pg_language l ON l.oid = tr.trflang
     WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+      AND ${heldPairs(texts.transforms, "format_type(tr.trftype, NULL)", "l.lanname::text")}
     ORDER BY format_type(tr.trftype, NULL) COLLATE "C", l.lanname COLLATE "C"`,
   // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
   // table and the deferral options; `extensions` are those the trigger depends on (type x).
@@ -735,7 +755,7 @@ const setting = (session: PostgresSession, sql: string) =>
  */
 export const catalogFingerprint = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<CatalogFingerprint, PostgresExecutionError> =>
   Effect.gen(function* () {
     const previous = yield* setting(session, "SELECT current_setting('search_path') AS value");
@@ -749,7 +769,8 @@ export const catalogFingerprint = (
       );
     }
     const entries: Record<string, readonly Readonly<Record<string, CatalogValue>>[]> = {};
-    for (const [name, sql] of Object.entries(queries(scope))) {
+    const texts = yield* heldTypeTexts(session, scope);
+    for (const [name, sql] of Object.entries(queries(scope, texts))) {
       const rows = yield* catalogQuery(session, name, sql);
       entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }

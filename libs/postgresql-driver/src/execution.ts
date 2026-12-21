@@ -11,8 +11,10 @@ import { openClient, parseTarget, setUpTransaction, verifyServerVersion } from "
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { query } from "./history.ts";
 import type { HistorySession, HistoryState } from "./history.ts";
-import { inspectDatabase, listUserNamespaces } from "./inspect.ts";
+import { inspectDatabase, listDatabaseWide, listUserNamespaces } from "./inspect.ts";
 import type { InspectOptions } from "./inspect.ts";
+import { everyObject, grownObjects, heldObjects } from "./scope.ts";
+import type { Scope } from "./scope.ts";
 import { excerpt } from "./script.ts";
 import type { Script, ScriptStatement } from "./script.ts";
 
@@ -30,9 +32,14 @@ export const isNonempty = (model: DatabaseSchema): boolean =>
   (model.extensions ?? []).some(({ name }) => name !== "plpgsql") ||
   (model.enums?.length ?? 0) > 0;
 
-/** The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4). */
-export const scopeOf = (state: Pick<HistoryState, "snapshot">): readonly string[] =>
-  (state.snapshot.namespaces ?? []).map((namespace) => namespace.name);
+/**
+ * The managed scope of a recorded state: the namespaces of its snapshot (ADR 0024 Decision 4) and
+ * the database-wide objects it holds (ADR 0073 Decision 17.1).
+ */
+export const scopeOf = (state: Pick<HistoryState, "snapshot">): Scope => ({
+  namespaces: (state.snapshot.namespaces ?? []).map((namespace) => namespace.name),
+  objects: heldObjects(state.snapshot),
+});
 
 interface DatabaseError {
   readonly detail?: string;
@@ -82,29 +89,33 @@ export const executeScript = (
   });
 
 /**
- * Executes an up script and returns the scope after it: the namespaces of `scope` that still
- * exist and those the script created.
+ * Executes an up script and returns the scope after it: the namespaces and database-wide objects
+ * of `scope` that still exist and those the script created.
  */
 export const executeUp = (
   session: HistorySession,
   id: number,
   script: Script,
-  scope: readonly string[],
+  scope: Scope,
   statementFailure?: StatementFailure,
 ) =>
   Effect.gen(function* () {
     const before = new Set(yield* listUserNamespaces(session));
+    const objectsBefore = yield* listDatabaseWide(session);
     yield* executeScript(session, id, script, statementFailure);
     const after = yield* listUserNamespaces(session);
-    return after.filter((name) => scope.includes(name) || !before.has(name));
+    const objectsAfter = yield* listDatabaseWide(session);
+    return {
+      namespaces: after.filter((name) => scope.namespaces.includes(name) || !before.has(name)),
+      objects:
+        scope.objects === everyObject
+          ? scope.objects
+          : grownObjects(scope.objects, objectsBefore, objectsAfter),
+    } satisfies Scope;
   });
 
 /** The canonical live model and the catalog fingerprint, read inside the transaction. */
-export const inspect = (
-  session: HistorySession,
-  scope: readonly string[],
-  options?: InspectOptions,
-) =>
+export const inspect = (session: HistorySession, scope: Scope, options?: InspectOptions) =>
   Effect.gen(function* () {
     const model = yield* inspectDatabase(session, scope, options);
     const fingerprint = yield* catalogFingerprint(session, scope);

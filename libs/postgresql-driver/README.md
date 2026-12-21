@@ -32,14 +32,14 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   Other schemas, and objects that belong to extensions, are ignored: they are never compared or
   reported as drift. In a managed schema, an object UncutSQL does not support (such as a
   column of an unsupported type) is refused by name.
-  The database-wide catalog objects are the exception: publications, subscriptions, foreign data
-  wrappers, servers, user mappings, languages, access methods, casts and transforms. Every one not
-  owned by an extension and not built in is always compared and reported as drift, whoever created
-  it, and there is no external declaration for them. Reading a database with a subscription needs a
-  superuser (see the publications bullet below). To apply to a database that holds one: without
-  UncutSQL history, declare the object and [adopt](#adopt-an-existing-database) the database; with
-  history (`adopt` refuses it), drop the object, or drop it and declare it so that the next
-  migration creates it again.
+  The same holds for the database-wide objects: publications, subscriptions, foreign data wrappers,
+  servers, user mappings, languages, access methods, casts and transforms. Only the ones your
+  migrations create are managed. They are compared exactly, fingerprinted and reported as drift. The
+  others, such as the publication `supabase_realtime` that a platform creates, are ignored: not
+  read, not refused, not reported. A migration that creates one that already exists fails at that
+  statement, as PostgreSQL fails, and nothing is committed. `extract` has no migrations to tell
+  them apart and writes every one that is not built in or owned by an extension: delete from the
+  extracted files the ones another tool owns.
 - **Enum types.** Enum types of managed schemas are migrated and checked for drift: a label added,
   renamed or reordered by hand, and a type created, renamed or dropped outside UncutSQL, are
   reported. Columns and function signatures may use them, and external enums of other schemas.
@@ -120,7 +120,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   `refresh = false`). It refuses before running anything, naming the statement, a `CREATE
   SUBSCRIPTION` that creates a slot, `REFRESH PUBLICATION`, publication lists that refresh,
   `SET (failover)`, `SET (two_phase = false)` and every `DROP SUBSCRIPTION`. Reading a subscription
-  needs a superuser: the connection string is not readable otherwise.
+  that your migrations create needs a superuser: the connection string is not readable otherwise.
+  A role that is not a superuser can apply to a database whose subscriptions are all ignored.
 - **Aggregates, event triggers, rules and policies.** A migration may create, alter and drop them
   (and `CREATE OR REPLACE TRIGGER`, and temporary sequences, which must be dropped in the same
   migration). A migration that leaves a rule, a policy, an aggregate or an event-trigger function in
@@ -266,11 +267,11 @@ empty stand-ins for the external objects your schema files declare.
 
 **Compared.** The managed schemas (`public` and those the migrations create) must match migration N
 exactly, including definitions such as defaults, view queries and index expressions, comments and
-extension versions. When N is the last migration, they must also match your schema files. The database-wide catalog
-objects that are neither built in nor owned by an extension (publications, subscriptions, foreign
-data wrappers, servers, user mappings, languages, access methods, casts and transforms) must match
-migration N too, wherever they live, and reading a subscription needs a superuser. Declared
-external objects are checked as `apply` checks them. Differences are listed object by object:
+extension versions. When N is the last migration, they must also match your schema files. The
+database-wide objects (publications, subscriptions, foreign data wrappers, servers, user mappings,
+languages, access methods, casts and transforms) that migrations 1 to N create must match too, and
+reading a subscription among them needs a superuser. Those that no migration creates are ignored.
+Declared external objects are checked as `apply` checks them. Differences are listed object by object:
 
 ```
 Database differs from migration 2:

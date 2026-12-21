@@ -53,6 +53,7 @@ import {
 import type { ExtractInspection, Refusal } from "./inspect.ts";
 import { omitDependents, omitUnits } from "./omissions.ts";
 import { inspectExternalReferences } from "./references.ts";
+import { everyObject } from "./scope.ts";
 
 const defaultScope = ["public"];
 
@@ -344,7 +345,10 @@ export const extractSchema = (
   Effect.gen(function* () {
     const scope = options.managedSchemas ?? defaultScope;
     const notes = yield* checkScope(session, scope);
-    const inspection = yield* inspectForExtract(session, scope);
+    const inspection = yield* inspectForExtract(session, {
+      namespaces: scope,
+      objects: everyObject,
+    });
     yield* catalogQuery(session, "search path", "SET LOCAL search_path = pg_catalog");
     const definitions = yield* readDefinitions(session, scope, inspection.units);
     yield* catalogQuery(session, "search path", "SET LOCAL search_path = public");

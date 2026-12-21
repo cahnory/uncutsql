@@ -24,6 +24,7 @@ import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
 import { checkPrefix, replay } from "../src/replay.ts";
 import { parseScript, pinnedExtensions } from "../src/script.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -99,8 +100,8 @@ const stateOf = (client: pg.Client) =>
     Effect.gen(function* () {
       return {
         data: yield* readData(client, scope),
-        fingerprint: yield* catalogFingerprint(client, scope),
-        model: yield* inspectDatabase(client, scope),
+        fingerprint: yield* catalogFingerprint(client, wholeObjects(scope)),
+        model: yield* inspectDatabase(client, wholeObjects(scope)),
       };
     }),
   );

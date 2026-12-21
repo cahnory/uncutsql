@@ -19,6 +19,7 @@ import { inspectDatabase, inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
 import { baseTypeSql } from "./base-type.ts";
 import { applyExtracted } from "./first-migration.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -29,7 +30,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 const scope = ["public"];
 
 const extract = async (client: pg.Client) => {
-  const inspection = await Effect.runPromise(inspectForExtract(client, scope));
+  const inspection = await Effect.runPromise(inspectForExtract(client, wholeObjects(scope)));
   const result = await Effect.runPromise(omitDependents(client, inspection));
   return { ...result, inspection, lines: formatExtractOmissions(result.omitted) };
 };
@@ -140,7 +141,10 @@ native("physical attributes are reported and the objects are kept", () =>
         "unsupported storage parameter fillfactor public.t_pkey",
         "unsupported tablespace extract_space public.u",
       ]);
-      assert.deepEqual(model, await Effect.runPromise(inspectDatabase(client, scope)));
+      assert.deepEqual(
+        model,
+        await Effect.runPromise(inspectDatabase(client, wholeObjects(scope))),
+      );
       // Table-column storage and statistics targets are read into the model, not listed.
       const table = model.tables.find(({ name }) => name === "t");
       const constraintsOf = (column: string) =>
@@ -318,7 +322,7 @@ const everything = `
 
 const fingerprintOf = async (client: pg.Client, managed: readonly string[]) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const fingerprint = await Effect.runPromise(catalogFingerprint(client, managed));
+  const fingerprint = await Effect.runPromise(catalogFingerprint(client, wholeObjects(managed)));
   await client.query("COMMIT");
   return fingerprint;
 };
@@ -476,7 +480,9 @@ native("test 8: apply refuses the database of test 3 with the first refusal", ()
     const target = (await server.cluster()).url(client.database!);
     const message =
       "index public.orders_code is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY";
-    const failure = await Effect.runPromise(Effect.flip(inspectDatabase(client, scope)));
+    const failure = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(scope))),
+    );
     assert.equal(failure.message, message);
     const refused = await Effect.runPromise(
       Effect.flip(applyMigrations(target, [], { namespaces: [], tables: [] }, () => Effect.void)),
@@ -509,7 +515,7 @@ test(
         }
         throw error;
       }
-      const model = await Effect.runPromise(inspectDatabase(client, scope));
+      const model = await Effect.runPromise(inspectDatabase(client, wholeObjects(scope)));
       assert.deepEqual(model.extensions, [{ name: "plperl", version: "1.0" }, { name: "plpgsql" }]);
     });
   },

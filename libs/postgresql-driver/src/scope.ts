@@ -1,0 +1,98 @@
+// The managed scope of a run (ADR 0024 Decision 4, ADR 0073 Decision 17.1): the namespaces the model
+// holds, and the database-wide objects it holds, by the model's keys.
+import type { DatabaseSchema } from "@uncutsql/core";
+import { stableJson } from "@uncutsql/core/utils";
+
+/** The database-wide objects the model holds, by kind. */
+export interface HeldObjects {
+  readonly accessMethods: readonly string[];
+  /** `castKey`: the model's source and target types. */
+  readonly casts: readonly string[];
+  readonly languages: readonly string[];
+  readonly publications: readonly string[];
+  readonly servers: readonly string[];
+  readonly subscriptions: readonly string[];
+  /** `transformKey`: the model's type and language. */
+  readonly transforms: readonly string[];
+  /** The role as `inspect` gives it, then the server. */
+  readonly userMappings: readonly (readonly [string, string])[];
+  readonly wrappers: readonly string[];
+}
+
+/** Every database-wide object: for `extract`, which has no model, and for nothing else. */
+export const everyObject = "every";
+
+export interface Scope {
+  readonly namespaces: readonly string[];
+  readonly objects: HeldObjects | typeof everyObject;
+}
+
+/** No database-wide object: the scope of an empty model. */
+export const noObjects: HeldObjects = {
+  accessMethods: [],
+  casts: [],
+  languages: [],
+  publications: [],
+  servers: [],
+  subscriptions: [],
+  transforms: [],
+  userMappings: [],
+  wrappers: [],
+};
+
+/** The key of a cast, by the model's types. */
+export const castKey = (source: unknown, target: unknown): string => stableJson([source, target]);
+
+/** The key of a transform, by the model's type and language. */
+export const transformKey = (type: unknown, language: string): string =>
+  stableJson([type, language]);
+
+/** The database-wide objects `model` holds. */
+export const heldObjects = (model: DatabaseSchema): HeldObjects => {
+  const foreign = model.foreignData ?? [];
+  return {
+    accessMethods: (model.accessMethods ?? []).map(({ name }) => name),
+    casts: (model.casts ?? []).map(({ source, target }) => castKey(source, target)),
+    languages: (model.languages ?? []).map(({ name }) => name),
+    publications: (model.publications ?? []).map(({ name }) => name),
+    servers: foreign.flatMap((item) => (item.kind === "server" ? [item.name] : [])),
+    subscriptions: (model.subscriptions ?? []).map(({ name }) => name),
+    transforms: (model.transforms ?? []).map(({ language, type }) => transformKey(type, language)),
+    userMappings: foreign.flatMap((item) =>
+      item.kind === "userMapping" ? [[item.role, item.server] as const] : [],
+    ),
+    wrappers: foreign.flatMap((item) => (item.kind === "foreignDataWrapper" ? [item.name] : [])),
+  };
+};
+
+/**
+ * The scope after a script: the objects of `held` that `after` still lists, plus those that `before`
+ * did not list.
+ */
+export const grownObjects = (
+  held: HeldObjects,
+  before: HeldObjects,
+  after: HeldObjects,
+): HeldObjects => {
+  const grown = <A extends string>(
+    keep: readonly A[],
+    old: readonly A[],
+    found: readonly A[],
+  ): readonly A[] => found.filter((key) => keep.includes(key) || !old.includes(key));
+  const pairKey = (pair: readonly [string, string]) => JSON.stringify(pair);
+  const keptPairs = held.userMappings.map(pairKey);
+  const oldPairs = before.userMappings.map(pairKey);
+  return {
+    accessMethods: grown(held.accessMethods, before.accessMethods, after.accessMethods),
+    casts: grown(held.casts, before.casts, after.casts),
+    languages: grown(held.languages, before.languages, after.languages),
+    publications: grown(held.publications, before.publications, after.publications),
+    servers: grown(held.servers, before.servers, after.servers),
+    subscriptions: grown(held.subscriptions, before.subscriptions, after.subscriptions),
+    transforms: grown(held.transforms, before.transforms, after.transforms),
+    userMappings: after.userMappings.filter(
+      (pair) => keptPairs.includes(pairKey(pair)) || !oldPairs.includes(pairKey(pair)),
+    ),
+    wrappers: grown(held.wrappers, before.wrappers, after.wrappers),
+  };
+};

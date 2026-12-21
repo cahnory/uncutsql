@@ -17,7 +17,7 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 import { catalogFingerprint } from "../src/catalog.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { applyMigrations, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -28,7 +28,7 @@ const native = (name: string, body: () => Promise<void>): void => {
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await inspectDatabase(client, scope).pipe(Effect.runPromise);
   await client.query("COMMIT");
   return read;
@@ -99,7 +99,7 @@ native("the fingerprint covers the schema and sequence owners and the sequence p
   server.withDatabase(async (client) => {
     const fingerprintOf = async () => {
       await client.query("BEGIN; SET LOCAL search_path = public");
-      const scope = await Effect.runPromise(listUserNamespaces(client));
+      const scope = await wholeScope(client);
       const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
       await client.query("COMMIT");
       return JSON.stringify(fingerprint);

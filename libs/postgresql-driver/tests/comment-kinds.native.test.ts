@@ -14,7 +14,7 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 import { catalogFingerprint } from "../src/catalog.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -64,7 +64,7 @@ COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'transform';
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await inspectDatabase(client, scope).pipe(Effect.runPromise);
   await client.query("COMMIT");
   return read;
@@ -72,7 +72,7 @@ const inspectedModel = async (client: pg.Client) => {
 
 const fingerprintOf = async (client: pg.Client) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
   await client.query("COMMIT");
   return fingerprint;

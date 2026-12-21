@@ -66,6 +66,8 @@ import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { afterKeyExpression, partitionBound, partitionKeyText } from "./partitions.ts";
+import { castKey, noObjects, transformKey } from "./scope.ts";
+import type { HeldObjects, Scope } from "./scope.ts";
 
 /**
  * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
@@ -89,6 +91,42 @@ export const userNamespace = (alias: string): string =>
 /** The user namespaces named in `scope`, the managed ones (ADR 0024 Decision 4). */
 export const managedNamespace = (alias: string, scope: readonly string[]): string =>
   `${alias}.nspname = ANY(ARRAY[${scope.map(literal).join(", ")}]::text[]) AND ${userNamespace(alias)}`;
+
+/**
+ * The database-wide objects of one kind that the scope holds, by name (ADR 0073 Decision 17.1):
+ * `column` is the name expression of the kind's catalog row.
+ */
+export const heldNames = (
+  objects: Scope["objects"],
+  kind: "accessMethods" | "languages" | "publications" | "servers" | "subscriptions" | "wrappers",
+  column: string,
+): string =>
+  objects === "every"
+    ? "TRUE"
+    : `${column}::text = ANY(ARRAY[${objects[kind].map(literal).join(", ")}]::text[])`;
+
+/** The role of the user mapping row `alias` (`pg_user_mappings`) as `inspect` gives it. */
+const userMappingRole = (alias: string): string =>
+  `CASE WHEN ${alias}.umuser = 0 THEN 'PUBLIC' WHEN ${alias}.usename = current_user THEN 'CURRENT_USER'
+        ELSE ${alias}.usename::text END`;
+
+/** The user mappings of the scope, by role and server, for the `pg_user_mappings` row `alias`. */
+export const heldMappings = (objects: Scope["objects"], alias: string): string =>
+  objects === "every"
+    ? "TRUE"
+    : heldPairs(objects.userMappings, userMappingRole(alias), `${alias}.srvname::text`);
+
+/** The row whose two expressions `first` and `second` are one of `pairs`; none when there are none. */
+export const heldPairs = (
+  pairs: readonly (readonly [string, string])[],
+  first: string,
+  second: string,
+): string =>
+  pairs.length === 0
+    ? "FALSE"
+    : `EXISTS (SELECT 1 FROM (VALUES ${pairs
+        .map((pair) => `(${literal(pair[0])}, ${literal(pair[1])})`)
+        .join(", ")}) held(one, two) WHERE held.one = ${first} AND held.two = ${second})`;
 
 /**
  * The extensions that `pg_catalog` holds: `plpgsql`, the model's default entry (ADR 0061 Decision
@@ -297,8 +335,11 @@ const functionRef = (
 ): string => `(SELECT json_build_object('schema', n.nspname, 'name', p.proname)
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = ${oid})`;
 
-/** The subscriptions of this database; `connection` is the expression of the connection string. */
-const subscriptionQuery = (connection: string): string => `
+/**
+ * The subscriptions of this database that `held` keeps; `connection` is the expression of the
+ * connection string.
+ */
+const subscriptionQuery = (connection: string, held: string): string => `
     SELECT ${unitAddress("pg_subscription", "s.oid")} AS unit, s.subname::text AS name,
       ${connection} AS connection, s.subenabled AS enabled, s.subbinary AS binary,
       s.substream::text AS streaming, s.subtwophasestate::text AS "twoPhase",
@@ -308,6 +349,7 @@ const subscriptionQuery = (connection: string): string => `
       s.suborigin AS origin, ${description("pg_subscription", "s.oid")} AS comment
     FROM pg_subscription s
     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+      AND ${held}
     ORDER BY s.subname::text COLLATE "C"`;
 
 /**
@@ -316,7 +358,7 @@ const subscriptionQuery = (connection: string): string => `
  * `extension` names the owner of those. `column` is set for a column label. `argKey` is read by
  * `inspect` only: the fingerprint holds no object identifier.
  */
-export const securityLabelQuery = (scope: readonly string[]): string => `
+export const securityLabelQuery = ({ namespaces: scope, objects }: Scope): string => `
     SELECT l.provider, l.label, CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'view'
         WHEN 'S' THEN 'sequence' ELSE 'table' END AS kind,
       n.nspname AS schema, c.relname AS name, a.attname AS "column", NULL::text AS extension,
@@ -356,18 +398,21 @@ export const securityLabelQuery = (scope: readonly string[]): string => `
       ${owningExtension("pg_language", "g.oid", "ex.extname")}, NULL, NULL
     FROM pg_seclabel l
     JOIN pg_language g ON l.classoid = 'pg_language'::regclass AND g.oid = l.objoid
+    WHERE ${owningExtension("pg_language", "g.oid", "ex.extname")} IS NOT NULL
+      OR ${heldNames(objects, "languages", "g.lanname")}
     UNION ALL
     SELECT l.provider, l.label, 'publication', NULL, p.pubname, NULL, NULL, NULL, NULL
     FROM pg_seclabel l
     JOIN pg_publication p ON l.classoid = 'pg_publication'::regclass AND p.oid = l.objoid
+    WHERE ${heldNames(objects, "publications", "p.pubname")}
     UNION ALL
     SELECT l.provider, l.label, 'subscription', NULL, s.subname, NULL, NULL, NULL, NULL
     FROM pg_seclabel l
     JOIN pg_subscription s ON l.classoid = 'pg_subscription'::regclass AND s.oid = l.objoid
-    WHERE l.objsubid = 0
+    WHERE l.objsubid = 0 AND ${heldNames(objects, "subscriptions", "s.subname")}
     ORDER BY 3, 4, 5, 6, 1`;
 
-const queries = (scope: readonly string[]) => ({
+const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
   // OID below `FirstNormalObjectId`) nor members of an extension. `kind` is `amtype`; the handler is
   // named by schema and name.
@@ -380,6 +425,7 @@ const queries = (scope: readonly string[]) => ({
       ${description("pg_am", "am.oid")} AS comment
     FROM pg_am am
     WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+      AND ${heldNames(objects, "accessMethods", "am.amname")}
     ORDER BY am.amname COLLATE "C"`,
   // ADR 0073 Decision 2.1: the user casts, the `pg_cast` rows of OID 16384 and above that are not
   // extension members: the two types, the context, the method, and the function with the types of
@@ -621,6 +667,7 @@ const queries = (scope: readonly string[]) => ({
       ${description("pg_foreign_data_wrapper", "w.oid")} AS comment
     FROM pg_foreign_data_wrapper w
     WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+      AND ${heldNames(objects, "wrappers", "w.fdwname")}
     ORDER BY w.fdwname COLLATE "C"`,
   foreignServers: `
     SELECT ${unitAddress("pg_foreign_server", "s.oid")} AS unit, s.srvname AS name,
@@ -630,6 +677,7 @@ const queries = (scope: readonly string[]) => ({
     FROM pg_foreign_server s
     JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
     WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+      AND ${heldNames(objects, "servers", "s.srvname")}
     ORDER BY s.srvname COLLATE "C"`,
   // ADR 0023 Decision 7. The body is `prosrc` verbatim, never the `pg_get_functiondef` text.
   // `allTypes`, `modes` and `names` cover OUT and TABLE columns too; `modes` is null when every
@@ -771,6 +819,7 @@ const queries = (scope: readonly string[]) => ({
       ${description("pg_language", "l.oid")} AS comment
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
+      AND ${heldNames(objects, "languages", "l.lanname")}
     ORDER BY l.lanname COLLATE "C"`,
   namespaces: `
     SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
@@ -870,6 +919,7 @@ const queries = (scope: readonly string[]) => ({
         WHERE pn.pnpubid = p.oid) AS schemas,
       ${description("pg_publication", "p.oid")} AS comment
     FROM pg_publication p
+    WHERE ${heldNames(objects, "publications", "p.pubname")}
     ORDER BY p.pubname COLLATE "C"`,
   // ADR 0057 Decision 5.10: a range type, with the options that differ from the defaults. The
   // constructor functions are named only where they do not carry the type's name.
@@ -1008,7 +1058,7 @@ const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decision 13.5: the labels of `pg_seclabel` (never `pg_shseclabel`, which holds the
   // shared objects) of the objects the model holds, and of the objects that a declared extension
   // provides: `extension` names the owner of those. `column` is set for a column label.
-  securityLabels: securityLabelQuery(scope),
+  securityLabels: securityLabelQuery(full),
   sequences: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
@@ -1069,7 +1119,7 @@ const queries = (scope: readonly string[]) => ({
   // ADR 0073 Decisions 2.1 and 12: a subscription of this database. `pg_subscription` is shared and
   // a role that is not a superuser reads every column but `subconninfo`: `connection` is NULL for
   // it (`readRows` reads the column when the role may).
-  subscriptions: subscriptionQuery("NULL::text"),
+  subscriptions: subscriptionQuery("NULL::text", heldNames(objects, "subscriptions", "s.subname")),
   textSearchConfigurations: `
     SELECT ${unitAddress("pg_ts_config", "o.oid")} AS unit, n.nspname AS schema,
       o.cfgname AS name,
@@ -1230,8 +1280,7 @@ const queries = (scope: readonly string[]) => ({
     ORDER BY 1, 3, 4, 5`,
   userMappings: `
     SELECT ${unitAddress("pg_user_mapping", "m.umid")} AS unit, m.srvname AS server,
-      CASE WHEN m.umuser = 0 THEN 'PUBLIC' WHEN m.usename = current_user THEN 'CURRENT_USER'
-        ELSE m.usename::text END AS role,
+      ${userMappingRole("m")} AS role,
       ${optionRows("m.umoptions")} AS options,
       ((m.umuser <> 0 AND m.usename = current_user
           AND (pg_has_role(s.srvowner, 'USAGE') OR has_server_privilege(s.oid, 'USAGE')))
@@ -1239,7 +1288,7 @@ const queries = (scope: readonly string[]) => ({
         OR (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)) AS visible
     FROM pg_user_mappings m
     JOIN pg_foreign_server s ON s.oid = m.srvid
-    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")} AND ${heldMappings(objects, "m")}
     ORDER BY m.srvname COLLATE "C", 3`,
   // The commented columns of views and materialized views; those of tables are read with them.
   viewColumnComments: `
@@ -1391,7 +1440,7 @@ export const catalogQuery = (
 /** The invalid indexes of the managed namespaces `scope` (ADR 0030 Decision 5, step 2). */
 export const readInvalidIndexes = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<readonly IndexName[], PostgresExecutionError> =>
   Effect.map(catalogQuery(session, "invalidIndexes", queries(scope).invalidIndexes), (rows) =>
     rows.map((row) => ({
@@ -1413,25 +1462,145 @@ export const listUserNamespaces = (
     (rows) => rows.map((row) => String(row["name"])),
   );
 
+const castRowKey = (row: Row): string | undefined => {
+  const model = castModel(row);
+  return model === undefined ? undefined : castKey(model.source, model.target);
+};
+
+const transformRowKey = (row: Row): string | undefined => {
+  const model = transformModel(row);
+  return model === undefined ? undefined : transformKey(model.type, model.language);
+};
+
+/** The rows of a kind keyed by the model's types, which no query can compare: those the scope holds. */
+const heldRows = (
+  rows: readonly Row[],
+  key: (row: Row) => string | undefined,
+  held: readonly string[] | "every",
+): readonly Row[] =>
+  held === "every"
+    ? rows
+    : rows.filter((row) => {
+        const found = key(row);
+        return found !== undefined && held.includes(found);
+      });
+
+/** The casts (source, target) and transforms (type, language) of the scope, as live texts. */
+export interface HeldTypeTexts {
+  readonly casts: readonly (readonly [string, string])[];
+  readonly transforms: readonly (readonly [string, string])[];
+}
+
+/**
+ * The live texts of the casts and transforms that the scope holds, as the fingerprint and its
+ * comments name them: `format_type` of the two types, and of the type with the language.
+ */
+export const heldTypeTexts = (
+  session: PostgresSession,
+  scope: Scope,
+): Effect.Effect<HeldTypeTexts, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const { objects } = scope;
+    const casts = yield* catalogQuery(session, "casts", queries(scope).casts);
+    const transforms = yield* catalogQuery(session, "transforms", queries(scope).transforms);
+    return {
+      casts: heldRows(casts, castRowKey, objects === "every" ? objects : objects.casts).map(
+        (row) => [text(row["source"]), text(row["target"])] as const,
+      ),
+      transforms: heldRows(
+        transforms,
+        transformRowKey,
+        objects === "every" ? objects : objects.transforms,
+      ).map((row) => [text(row["type"]), text(row["language"])] as const),
+    };
+  });
+
+/**
+ * The database-wide objects that exist, by the keys of the scope (ADR 0073 Decision 17.1): those
+ * that no extension owns and that are not built in. It never reads `subconninfo`.
+ */
+export const listDatabaseWide = (
+  session: PostgresSession,
+): Effect.Effect<HeldObjects, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const names = (label: string, sql: string) =>
+      Effect.map(catalogQuery(session, label, sql), (rows) => rows.map((row) => text(row["name"])));
+    const scope: Scope = { namespaces: [], objects: noObjects };
+    const casts = yield* catalogQuery(session, "casts", queries(scope).casts);
+    const transforms = yield* catalogQuery(session, "transforms", queries(scope).transforms);
+    const mappings = yield* catalogQuery(
+      session,
+      "user mappings",
+      `SELECT ${userMappingRole("m")} AS role, m.srvname::text AS server
+      FROM pg_user_mappings m JOIN pg_foreign_server s ON s.oid = m.srvid
+      WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}`,
+    );
+    return {
+      accessMethods: yield* names(
+        "access methods",
+        `SELECT am.amname::text AS name FROM pg_am am
+        WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}`,
+      ),
+      casts: casts.flatMap((row) => castRowKey(row) ?? []),
+      languages: yield* names(
+        "languages",
+        `SELECT l.lanname::text AS name FROM pg_language l
+        WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}`,
+      ),
+      publications: yield* names(
+        "publications",
+        "SELECT p.pubname::text AS name FROM pg_publication p",
+      ),
+      servers: yield* names(
+        "servers",
+        `SELECT s.srvname::text AS name FROM pg_foreign_server s
+        WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}`,
+      ),
+      subscriptions: yield* names(
+        "subscriptions",
+        `SELECT s.subname::text AS name FROM pg_subscription s
+        WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())`,
+      ),
+      transforms: transforms.flatMap((row) => transformRowKey(row) ?? []),
+      userMappings: mappings.map((row) => [text(row["role"]), text(row["server"])] as const),
+      wrappers: yield* names(
+        "foreign data wrappers",
+        `SELECT w.fdwname::text AS name FROM pg_foreign_data_wrapper w
+        WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}`,
+      ),
+    };
+  });
+
 const readRows = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<Rows, PostgresExecutionError> =>
   Effect.gen(function* () {
     const rows: Record<string, readonly Row[]> = {};
-    const readable = yield* catalogQuery(
-      session,
-      "subscription privilege",
-      "SELECT has_column_privilege('pg_subscription', 'subconninfo', 'SELECT') AS readable",
-    );
+    const { objects } = scope;
+    // `subconninfo` is read, and its privilege checked, only for held subscriptions (Decision 17.4).
+    const readable =
+      objects === "every" || objects.subscriptions.length > 0
+        ? yield* catalogQuery(
+            session,
+            "subscription privilege",
+            "SELECT has_column_privilege('pg_subscription', 'subconninfo', 'SELECT') AS readable",
+          )
+        : [];
     for (const [name, sql] of Object.entries(queries(scope))) {
-      rows[name] = yield* catalogQuery(
+      const found = yield* catalogQuery(
         session,
         name,
         name === "subscriptions" && readable[0]?.["readable"] === true
-          ? subscriptionQuery("s.subconninfo")
+          ? subscriptionQuery("s.subconninfo", heldNames(objects, "subscriptions", "s.subname"))
           : sql,
       );
+      rows[name] =
+        name === "casts"
+          ? heldRows(found, castRowKey, objects === "every" ? objects : objects.casts)
+          : name === "transforms"
+            ? heldRows(found, transformRowKey, objects === "every" ? objects : objects.transforms)
+            : found;
     }
     return rows as Rows;
   });
@@ -4203,7 +4372,7 @@ const buildModel = (
  */
 export const inspectDatabase = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
   options: InspectOptions = {},
 ): Effect.Effect<DatabaseSchema, PostgresExecutionError> =>
   Effect.flatMap(readRows(session, scope), (rows) => building(buildModel(rows, options)));
@@ -4232,7 +4401,7 @@ const building = <A>(
  */
 export const inspectRefusals = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<readonly Refusal[], PostgresExecutionError> =>
   Effect.flatMap(readRows(session, scope), (rows) =>
     building(
@@ -4259,12 +4428,16 @@ export interface ExtractInspection {
  */
 export const inspectForExtract = (
   session: PostgresSession,
-  scope: readonly string[],
+  scope: Scope,
 ): Effect.Effect<ExtractInspection, PostgresExecutionError> =>
   Effect.gen(function* () {
     const rows = yield* readRows(session, scope);
-    const attributes = yield* catalogQuery(session, "attributes", attributeQuery(scope));
-    const notNulls = yield* catalogQuery(session, "notNullConstraints", notNullQuery(scope));
+    const attributes = yield* catalogQuery(session, "attributes", attributeQuery(scope.namespaces));
+    const notNulls = yield* catalogQuery(
+      session,
+      "notNullConstraints",
+      notNullQuery(scope.namespaces),
+    );
     return yield* building(
       Effect.gen(function* () {
         const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };

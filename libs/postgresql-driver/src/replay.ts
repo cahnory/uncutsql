@@ -34,6 +34,7 @@ import { signatureType } from "./externals.ts";
 import { emptySchema, query } from "./history.ts";
 import type { HistorySession } from "./history.ts";
 import { inspectDatabase, listUserNamespaces, literal } from "./inspect.ts";
+import { noObjects } from "./scope.ts";
 import { excerpt, parseScript, transactionalStep } from "./script.ts";
 import type { Script, ScriptStatement } from "./script.ts";
 
@@ -75,7 +76,10 @@ const checkEmpty = (session: HistorySession) =>
   inTransaction(session, () =>
     Effect.gen(function* () {
       const namespaces = yield* listUserNamespaces(session);
-      const model = yield* inspectDatabase(session, ["public"]).pipe(
+      const model = yield* inspectDatabase(session, {
+        namespaces: ["public"],
+        objects: noObjects,
+      }).pipe(
         Effect.mapError(
           (error) =>
             new PostgresExecutionError({

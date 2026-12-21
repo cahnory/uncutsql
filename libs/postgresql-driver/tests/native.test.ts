@@ -49,6 +49,7 @@ import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 import { parseScript } from "../src/script.ts";
 import { baseTypeSql } from "./base-type.ts";
+import { wholeObjects } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -133,14 +134,14 @@ const declared = (text: string) =>
 const userNamespaces = (client: pg.Client) => Effect.runPromise(listUserNamespaces(client));
 
 const inspected = async (client: pg.Client) =>
-  inspectDatabase(client, await userNamespaces(client));
+  inspectDatabase(client, wholeObjects(await userNamespaces(client)));
 
 /** The live canonical model and fingerprint, read in one transaction as the driver does. */
 const read = async (client: pg.Client, managed?: readonly string[]) => {
   await client.query("BEGIN");
   try {
     await Effect.runPromise(setUpTransaction(client));
-    const scope = managed ?? (await userNamespaces(client));
+    const scope = wholeObjects(managed ?? (await userNamespaces(client)));
     const model = await Effect.runPromise(inspectDatabase(client, scope));
     const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
     // The previous search_path is restored.
@@ -633,7 +634,9 @@ native("the fingerprint uses ordinal positions and shows identity sequence names
 
 native("the fingerprint is read inside a transaction only", async () => {
   await server.withDatabase(async (client) => {
-    const error = await Effect.runPromise(Effect.flip(catalogFingerprint(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(catalogFingerprint(client, wholeObjects(["public"]))),
+    );
     assert.match(error.message, /inside a transaction/);
   });
 });
@@ -1133,7 +1136,10 @@ native("an external extension in an unmanaged schema types managed objects", asy
     assert.deepEqual(rewritten(modelOf(text)), model);
     // Neither names nor classes depend on the search_path of the session.
     await client.query("SET search_path = public, extensions");
-    assert.deepEqual(await Effect.runPromise(inspectDatabase(client, ["public"])), model);
+    assert.deepEqual(
+      await Effect.runPromise(inspectDatabase(client, wholeObjects(["public"]))),
+      model,
+    );
   });
   // The generated migration of the same schema applies and verifies.
   await server.withDatabase(async (client) => {
@@ -1184,7 +1190,9 @@ for (const [name, text, object] of [
     [extension],
     async (client) => {
       await client.query(text);
-      const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+      const error = await Effect.runPromise(
+        Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+      );
       assert.equal(error.message, `Unsupported live schema object ${object}`);
     },
   );
@@ -1677,7 +1685,9 @@ native("triggers: added, changed, disabled and dropped triggers are drift", asyn
     const disabled = "Unsupported live schema object disabled trigger public.t.x";
     assert.deepEqual(await failures(), [disabled, disabled]);
     await client.query("BEGIN");
-    const fingerprint = await Effect.runPromise(catalogFingerprint(client, ["public"]));
+    const fingerprint = await Effect.runPromise(
+      catalogFingerprint(client, wholeObjects(["public"])),
+    );
     await client.query("COMMIT");
     assert.equal(fingerprint.triggers[0]?.["enabled"], "D");
     await client.query("ALTER TABLE t ENABLE TRIGGER x");
@@ -2643,11 +2653,13 @@ native("an invalid index in the managed scope is refused by name", async () => {
       await writer.query("ROLLBACK");
     });
     assert.equal((await applyFailure(target, files, models[1]!)).message, refusal);
-    const error = await Effect.runPromise(Effect.flip(inspectDatabase(client, ["public"])));
+    const error = await Effect.runPromise(
+      Effect.flip(inspectDatabase(client, wholeObjects(["public"]))),
+    );
     assert.equal(error.message, refusal);
     // The exemption that resumption needs.
     const model = await Effect.runPromise(
-      inspectDatabase(client, ["public"], {
+      inspectDatabase(client, wholeObjects(["public"]), {
         exemptInvalidIndexes: [{ name: "orders_created_idx", schema: "public" }],
       }),
     );

@@ -19,7 +19,7 @@ import { catalogFingerprint } from "../src/catalog.ts";
 import { setUpTransaction } from "../src/connection.ts";
 import { describeDifferences } from "../src/differences.ts";
 import { applyMigrations, extract as extractOperation, inspectDatabase } from "../src/index.ts";
-import { listUserNamespaces } from "../src/inspect.ts";
+import { wholeScope } from "./whole-scope.ts";
 
 const server = nativeServer();
 
@@ -84,7 +84,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
 const inspectedModel = async (client: pg.Client) => {
   await client.query("BEGIN");
   await Effect.runPromise(setUpTransaction(client));
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const read = await Effect.runPromise(inspectDatabase(client, scope));
   await client.query("COMMIT");
   return read;
@@ -115,7 +115,7 @@ const canonicalReplayed = async (sql: string): Promise<DatabaseSchema> =>
 
 const fingerprintOf = async (client: pg.Client) => {
   await client.query("BEGIN; SET LOCAL search_path = public");
-  const scope = await Effect.runPromise(listUserNamespaces(client));
+  const scope = await wholeScope(client);
   const fingerprint = await Effect.runPromise(catalogFingerprint(client, scope));
   await client.query("COMMIT");
   return fingerprint;

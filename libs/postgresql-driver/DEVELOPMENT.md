@@ -470,6 +470,30 @@ namespaces named in `scope` (`managedNamespace` in `src/inspect.ts`; `pg_*`,
 Created schemas are found by listing every user namespace before and after the script, in its
 transaction.
 
+### Database-wide objects (ADR 0073 Decision 17.1 and 17.4)
+
+The scope is a `Scope` (`src/scope.ts`): the `namespaces` above and `objects`, the database-wide
+objects the model holds, or the explicit value `everyObject`, which only `extract` passes. `objects`
+has one list per kind: publication, subscription, wrapper, server, language and access method names;
+user mappings as `[role, server]` with the role as `inspect` gives it (`PUBLIC`, `CURRENT_USER` or
+the name); casts and transforms as `stableJson` of the model's types (and language). `scopeOf`
+(`execution.ts`) derives them from a snapshot's lists, so the rows above apply to them too. `executeUp`
+lists the objects that no extension owns and that are not built in (`listDatabaseWide`, by the same
+keys, never reading `subconninfo`) before and after the script, and keeps the tip's objects that
+remain plus the ones that appeared. Replay starts from the empty scope and grows through `executeUp`;
+stand-ins are created before the first script and never enter it.
+
+Filtered queries: `inspect.ts` adds `heldNames` (names), `heldMappings` and a post-read key filter for
+casts and transforms (`readRows`; their key is the model's type, which no query compares) to the
+queries of these kinds and to `securityLabelQuery`; objects outside the scope are not read, so they are
+not refused by `inspectRefusals`, and their comments and labels are ignored. `catalog.ts` filters the
+fingerprint entries of these kinds, and the comment rows, by the same keys (`heldTypeTexts` turns the
+held casts and transforms into `format_type` texts for SQL). Subscriptions: `readRows` checks
+`has_column_privilege` on `subconninfo`, and reads it, only when the scope holds a subscription, and
+the query keeps only those. A non-superuser role can therefore apply to a database with unmanaged
+subscriptions. `extract` and its omissions keep reading every object. Tests: `tests/database-wide-scope.native.test.ts`
+(`tests/whole-scope.ts` gives the others the whole-database scope).
+
 Rows of `pg_class`, `pg_proc`, `pg_type` and `pg_collation` that belong to an extension
 (`pg_depend`, `deptype 'e'`) are excluded from introspection and the fingerprint. Columns,
 constraints, indexes, triggers, rules and policies follow their relation, as does the relation of

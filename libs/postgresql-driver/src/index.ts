@@ -68,6 +68,7 @@ import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
 import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
 import type { ReplayScript } from "./replay.ts";
+import type { Scope } from "./scope.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
 
@@ -86,6 +87,7 @@ export { catalogFingerprint } from "./catalog.ts";
 export type { CatalogFingerprint, CatalogValue } from "./catalog.ts";
 export { inspectDatabase } from "./inspect.ts";
 export type { InspectOptions } from "./inspect.ts";
+export type { HeldObjects, Scope } from "./scope.ts";
 export { scriptBody, splitScript } from "./script.ts";
 export type { ScriptStatement } from "./script.ts";
 
@@ -385,7 +387,7 @@ type Pending =
       readonly next: MigrationSource;
       /** The state at the commit of the migration's transaction. */
       readonly recorded: ProgressState;
-      readonly scope: readonly string[];
+      readonly scope: Scope;
       readonly script: Script;
     };
 
@@ -950,7 +952,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
       /** Reads the tip and calls `read` before rolling back the replay. */
       const replayTip = <A>(
         scripts: readonly ReplayScript[],
-        read: (scope: readonly string[]) => Effect.Effect<A, PostgresExecutionError>,
+        read: (scope: Scope) => Effect.Effect<A, PostgresExecutionError>,
       ) =>
         Effect.gen(function* () {
           let result: { readonly state: ReplayedState; readonly value: A } | undefined;
@@ -963,7 +965,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
                 const { fingerprint, model } = snapshots.at(-1)!;
                 const scope = scopeOf({ snapshot: model });
                 // Before `read`: rendering changes `search_path`, on which row text depends.
-                const data = yield* readData(session, scope);
+                const data = yield* readData(session, scope.namespaces);
                 result = { state: { data, fingerprint, model }, value: yield* read(scope) };
               }),
             { nothingWritten: "Nothing was written.", settings: compactSettings },
@@ -972,7 +974,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
         });
       return Effect.gen(function* () {
         const original = yield* replayTip(scripts, (scope) =>
-          renderBaseline(session, scope, scripts),
+          renderBaseline(session, scope.namespaces, scripts),
         );
         const sql = original.value;
         // `checkPrefix` refused an empty prefix.
