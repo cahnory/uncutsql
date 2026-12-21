@@ -4168,6 +4168,23 @@ higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse
 reference only, not pass/fail, as PGO-13 settled. Above budget, PGC-10 does not close until the parser is
 brought back within it.
 
+### Budget check at PGC-10 (2026-12-21)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on 0c34851d (PGC-01 baseline, a temporary worktree, removed afterwards) and cee34b4a (HEAD), one session; median of the three per-run PostgreSQL synthetic (25 tables) medians. Load was not idle: 1 min 2.8 to 4.2 before the six runs, 5 min 9.3 to 13.4 (earlier work on the machine).
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median of 3 runs)                            | 0c34851d | cee34b4a | Ratio | Budget |
+| --------------------------------------------------------- | -------- | -------- | ----- | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 55.916   | 57.937   | 1.04  | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 84.675   | 84.292   | 1.00  | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 18.712   | 18.941   | 1.01  | 1.25   |
+
+Per-run medians (ms, runs 1 to 3): parse 55.679, 56.057, 55.916 (0c34851d) and 55.807, 59.385, 57.937 (cee34b4a); analyze 84.195, 84.675, 85.409 and 84.035, 89.406, 84.292; toDatabaseSchema 18.345, 18.779, 18.712 and 18.692, 18.993, 18.941.
+
+Uptime before each run (1 min load): 4.22, 2.86, 2.80, 3.38, 3.37, 3.99 for runs 1 to 6 in the order baseline, HEAD, baseline, HEAD, baseline, HEAD.
+
+Verdict: within budget. All three ratios are at most 1.25 (the largest is 1.04).
+
 ## Built-in catalog (ADR 0057 Decision 2.3, PGE-05-1)
 
 `model/builtin-catalog-data.ts` is generated from PostgreSQL 18.7's `pg_catalog`; `model/builtin-catalog.ts` decodes it on first use (`builtinFunctions()`, `builtinOperators()`, `builtinCasts()`, `builtinTypes()`, `builtinFunctionNames()`, `builtinAggregateNames()`), so loading the dialect and `toDatabaseSchema` pay nothing for the 266 KB of rows. It holds, with `pg_type.typname` type names:
