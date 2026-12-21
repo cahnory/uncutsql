@@ -75,7 +75,7 @@ type QualifiedKind =
 /**
  * The object a `COMMENT ON` names (PostgreSQL `CommentStmt`). `table` is the relation of a column,
  * constraint, policy, rule or trigger. `PROCEDURAL LANGUAGE` is `LANGUAGE`. A routine name has no
- * `arguments` when no list is written. In an `OPERATOR`, an absent `left` or `right` is `NONE`.
+ * `arguments` when no list is written. In an `OPERATOR`, an absent `left` is `NONE`; a `NONE` right operand is a syntax error.
  */
 export type CommentTarget =
   | { readonly kind: NamedKind; readonly name: string }
@@ -111,7 +111,7 @@ export type CommentTarget =
       readonly kind: "OPERATOR";
       readonly left?: TypeName;
       readonly name: string;
-      readonly right?: TypeName;
+      readonly right: TypeName;
       readonly schema?: string;
     }
   | {
@@ -360,13 +360,20 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
               "supported syntax (missing argument: use NONE to denote the missing argument of a unary operator)",
             );
           }
+          const rightAt = yield* tokenStart(state.cursor);
           const right = yield* decodeOperatorType(state);
+          if (right === undefined) {
+            return yield* rejectAt(
+              rightAt,
+              "supported syntax (postfix operators are not supported)",
+            );
+          }
           yield* need(state, closeParen);
           return {
             kind: "OPERATOR" as const,
             ...(left === undefined ? {} : { left }),
             name,
-            ...(right === undefined ? {} : { right }),
+            right,
             ...(schema === undefined ? {} : { schema }),
           };
         }
@@ -470,9 +477,8 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
             item.schema === undefined
               ? text
               : `${yield* names.columnId.encode(item.schema)}.${text}`;
-          const side = (type: TypeName | undefined) =>
-            type === undefined ? Effect.succeed("NONE") : typeName.encode(type);
-          return `OPERATOR ${written}(${yield* side(item.left)}, ${yield* side(item.right)})`;
+          const left = item.left === undefined ? "NONE" : yield* typeName.encode(item.left);
+          return `OPERATOR ${written}(${left}, ${yield* typeName.encode(item.right)})`;
         }
         case "operatorClass": {
           const item = target as Extract<

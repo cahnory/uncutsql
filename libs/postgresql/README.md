@@ -965,7 +965,11 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   `TRIGGER … ON`, `TYPE` (enums), `FUNCTION`, `PROCEDURE` and `ROUTINE` (with their argument types,
   or by name alone when it is unique), `AGGREGATE` (with its signature), `EXTENSION`,
   `EVENT TRIGGER`, `RULE … ON`, `POLICY … ON`, `STATISTICS`, `DOMAIN`, `COLLATION` and
-  `CONSTRAINT … ON DOMAIN`. A comment follows its object through renames and moves, and is lost
+  `CONSTRAINT … ON DOMAIN`, and the objects of the catalog statements: `ACCESS METHOD`, `CAST`,
+  `CONVERSION`, `FOREIGN DATA WRAPPER`, `FOREIGN TABLE`, `LANGUAGE`, `OPERATOR`, `OPERATOR CLASS | FAMILY … USING`,
+  `SERVER`, `TEXT SEARCH CONFIGURATION | DICTIONARY | PARSER | TEMPLATE`, `TRANSFORM`, `PUBLICATION` and
+  `SUBSCRIPTION`. Objects PostgreSQL or an extension provides (the `sql` language, the `btree` method, `plpgsql`)
+  take no comment in a schema file. A comment follows its object through renames and moves, and is lost
   when the object is dropped and created again.
 - Write the statement after the object it names. Constraints and indexes are named by their
   written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary

@@ -156,15 +156,15 @@ type Source<T> =
 const searchSchemas = (schema: string | undefined): readonly string[] =>
   schema === undefined ? ["pg_catalog", defaultNamespace] : [schema];
 
-const extensionsIn = (scope: FamilyScope, schema: string) =>
+const extensionsIn = (scope: Pick<FamilyScope, "extensions">, schema: string) =>
   extensionCatalog.filter((entry) => {
     const declared = scope.extensions.earlier(entry.name);
     return declared !== undefined && extensionSchema(declared) === schema;
   });
 
 /** The family `written` USING `method`, as `get_opfamily_oid` finds it. */
-const findFamily = (
-  scope: FamilyScope,
+export const findFamily = (
+  scope: Pick<FamilyScope, "extensions" | "families">,
   written: { readonly name: string; readonly schema?: string },
   method: string,
 ): Source<DatabaseOperatorFamily> | undefined => {
@@ -192,8 +192,8 @@ const findFamily = (
 };
 
 /** The class `written` USING `method`. */
-const findClass = (
-  scope: FamilyScope,
+export const findClass = (
+  scope: Pick<FamilyScope, "extensions" | "families">,
   written: { readonly name: string; readonly schema?: string },
   method: string,
 ):

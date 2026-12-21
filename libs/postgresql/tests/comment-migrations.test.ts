@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration } from "../src/index.ts";
+import { catalog, catalogComments } from "./fixtures/catalog-comments.ts";
 import { commented } from "./fixtures/comment-cases.ts";
 import { downMigration, modelOf, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
@@ -497,4 +498,46 @@ test("the comments of the later kinds are written for created objects, changed a
     "COMMENT ON STATISTICS public.s IS NULL;",
   ]);
   assert.deepEqual(comments(down), created);
+});
+
+test("the comments of the catalog kinds are written for created objects, changed and removed", () => {
+  const created = comments(upOf("", catalogComments));
+  assert.deepEqual(created.sort(), [
+    "COMMENT ON ACCESS METHOD obj_am IS 'access method';",
+    "COMMENT ON CAST (public.obj_enum AS INTEGER) IS 'cast';",
+    "COMMENT ON COLUMN public.obj_ft.a IS 'foreign column';",
+    "COMMENT ON CONVERSION public.obj_conv IS 'conversion';",
+    "COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'wrapper';",
+    "COMMENT ON FOREIGN TABLE public.obj_ft IS 'foreign table';",
+    "COMMENT ON LANGUAGE obj_lang IS 'language';",
+    "COMMENT ON OPERATOR CLASS public.obj_opc USING btree IS 'class';",
+    "COMMENT ON OPERATOR FAMILY public.obj_opf USING btree IS 'family';",
+    "COMMENT ON OPERATOR public.===(INTEGER, INTEGER) IS 'operator';",
+    "COMMENT ON SERVER obj_srv IS 'server';",
+    "COMMENT ON TEXT SEARCH CONFIGURATION public.obj_cfg IS 'configuration';",
+    "COMMENT ON TEXT SEARCH DICTIONARY public.obj_dict IS 'dictionary';",
+    "COMMENT ON TEXT SEARCH PARSER public.obj_prs IS 'parser';",
+    "COMMENT ON TEXT SEARCH TEMPLATE public.obj_tmpl IS 'template';",
+    "COMMENT ON TRANSFORM FOR INTEGER LANGUAGE plpgsql IS 'transform';",
+  ]);
+  const { down, up } = migrations(catalogComments, catalog);
+  assert.deepEqual(
+    comments(up).sort(),
+    created.map((line) => line.replace(/ IS '.*';$/, " IS NULL;")).sort(),
+  );
+  assert.deepEqual(comments(down).sort(), created);
+  const changed = comments(
+    upOf(
+      catalogComments,
+      catalogComments
+        .replace("IS 'foreign table'", "IS 'other table'")
+        .replace("IS 'family'", "IS 'other family'")
+        .replace("IS 'class'", "IS 'other class'"),
+    ),
+  );
+  assert.deepEqual(changed.sort(), [
+    "COMMENT ON FOREIGN TABLE public.obj_ft IS 'other table';",
+    "COMMENT ON OPERATOR CLASS public.obj_opc USING btree IS 'other class';",
+    "COMMENT ON OPERATOR FAMILY public.obj_opf USING btree IS 'other family';",
+  ]);
 });

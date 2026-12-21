@@ -16,6 +16,7 @@ import type { CommentTarget } from "../codecs/comment.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { defaultComment, functionComments, textSearchCommentKind } from "../model/comments.ts";
 import { domainChecks, notNullOf } from "../model/domains.ts";
+import { isForeignTable } from "../model/foreign-tables.ts";
 import { typeSyntax, typeValue } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { viewColumns } from "../model/triggers.ts";
@@ -560,7 +561,11 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
   for (const table of after.tables) {
     const key = resolvedTableKey(table.identity);
     const schema = table.identity.schema ?? defaultNamespace;
-    write(slot("table", key), table.comment, () => ({ kind: "TABLE", name: table.name, schema }));
+    write(slot("table", key), table.comment, () => ({
+      kind: isForeignTable(table) ? "FOREIGN TABLE" : "TABLE",
+      name: table.name,
+      schema,
+    }));
     for (const column of table.columns) {
       write(slot("column", key, column.name), column.comment, () => ({
         column: column.name,
@@ -737,6 +742,27 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
       write(slot(item.kind, item.name), item.comment, () => ({
         kind: item.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER",
         name: item.name,
+      }));
+    }
+  }
+  for (const family of after.operatorFamilies ?? []) {
+    const { method } = family;
+    write(
+      slot("operatorFamily", resolvedTableKey(family.identity), method),
+      family.comment,
+      () => ({
+        kind: "OPERATOR FAMILY",
+        method,
+        name: family.identity.name,
+        schema: family.identity.schema ?? defaultNamespace,
+      }),
+    );
+    for (const item of family.classes ?? []) {
+      write(slot("operatorClass", resolvedTableKey(item.identity), method), item.comment, () => ({
+        kind: "OPERATOR CLASS",
+        method,
+        name: item.identity.name,
+        schema: item.identity.schema ?? defaultNamespace,
       }));
     }
   }

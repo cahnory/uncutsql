@@ -267,6 +267,7 @@ test("named rejections are located at the offending token", () => {
       "int) IS 'x'",
       "missing argument: use NONE to denote the missing argument of a unary operator",
     ],
+    ["COMMENT ON OPERATOR === (int, ", "NONE) IS 'x'", "postfix operators are not supported"],
   ];
   for (const [before, rest, message] of cases) {
     const error = failure(before + rest);

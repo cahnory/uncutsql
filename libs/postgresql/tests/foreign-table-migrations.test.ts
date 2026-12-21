@@ -126,7 +126,7 @@ test("a server change is a drop and a create that rebuilds the view, trigger and
     CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
     CREATE FOREIGN TABLE ft (a integer OPTIONS (column_name 'x')) SERVER ${server};
     CREATE TRIGGER g BEFORE INSERT ON ft FOR EACH ROW EXECUTE FUNCTION f();
-    COMMENT ON TABLE ft IS 'hi'; CREATE VIEW v AS SELECT a FROM ft;`;
+    COMMENT ON FOREIGN TABLE ft IS 'hi'; CREATE VIEW v AS SELECT a FROM ft;`;
   const lines = generated(model("s"), model("s2"));
   assert.deepEqual(
     lines.filter((line) => !/^\s|^\)/.test(line)),
@@ -137,7 +137,7 @@ test("a server change is a drop and a create that rebuilds the view, trigger and
       "CREATE FOREIGN TABLE public.ft (",
       "CREATE VIEW public.v AS SELECT a FROM public.ft;",
       "CREATE TRIGGER g BEFORE INSERT ON public.ft FOR EACH ROW EXECUTE FUNCTION public.f();",
-      "COMMENT ON TABLE public.ft IS 'hi';",
+      "COMMENT ON FOREIGN TABLE public.ft IS 'hi';",
     ],
   );
   assert.ok(lines.includes(") SERVER s2;"));

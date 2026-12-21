@@ -801,12 +801,19 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - `public`'s `standard public schema`, and an extension comment equal to
   `pg_available_extension_versions.comment` of the installed version, read as no comment
   (`namespaceComment` and `extensionComment` in `src/inspect.ts`).
+- The allowlist takes `COMMENT ON` of every kind `generate` writes (PGC-09-3): the one-word kinds
+  (`commentKinds` in `src/script.ts`, now with `CAST`, `CONVERSION`, `LANGUAGE`, `OPERATOR`, `SERVER` and
+  `TRANSFORM`) and the multi-word ones (`commentWords`: `ACCESS METHOD`, `EVENT TRIGGER`,
+  `FOREIGN DATA WRAPPER`, `FOREIGN TABLE`, `MATERIALIZED VIEW`, `OPERATOR CLASS | FAMILY`,
+  `PROCEDURAL LANGUAGE`, `TEXT SEARCH …`). `DATABASE`, `ROLE`, `TABLESPACE` and `LARGE OBJECT` stay refused.
+  `inspect` reads the comment of every kind it models, access methods included (`pg_am`); foreign
+  tables are read with the tables.
 - Comments the model cannot hold are refused as `comment on <kind> <name> cannot be represented:
   …`: on `NOT NULL` constraints, constraint triggers' `pg_constraint` rows, indexes of primary key
   and unique constraints and identity sequences.
 - The catalog fingerprint has a `comments` entry, one row per managed comment: `kind` (`schema`,
   `extension`, `table`, `view`, `materialized view`, `sequence`, `index`, `column`, `constraint`,
-  `trigger`, `function` or `type`), `schema`, `name`, `sub` (column, constraint, trigger or
+  `trigger`, `function`, `type`, or, since PGC-09-3, `foreign table`, `access method`, `cast`, `foreign data wrapper`, `server`, `transform`, `operator family` and `operator class`), `schema`, `name`, `sub` (column, constraint, trigger or
   function identity arguments, otherwise null) and `comment`. Default comments have no row, and
   there are no OIDs. A history row without the entry decodes it as empty.
 - Comments do not make a database without history nonempty. A non-default comment on `public`

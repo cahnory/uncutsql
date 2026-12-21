@@ -5,7 +5,7 @@ import type { DatabaseIndex, DatabaseTable, DatabaseView } from "@uncutsql/core"
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Statement } from "../codecs/schema.ts";
-import { commentStatements } from "./comments.ts";
+import { commentStatements } from "./comment-statements.ts";
 import { indexSyntax, withoutAlterOptions } from "./indexes.ts";
 import { indexPropertyStatements } from "./tables.ts";
 import { viewIndexesOption } from "./views.ts";

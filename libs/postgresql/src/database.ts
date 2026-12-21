@@ -351,9 +351,9 @@ import type { CollationProblem, CollationReference, CollationScope } from "./mod
 import { definedEntries, statisticsEntry } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import { commandTag } from "./model/command-tags.ts";
+import { commentStatements } from "./model/comment-statements.ts";
 import {
   applyComments,
-  commentStatements,
   commentTypeProblems,
   functionComments,
   isUndeclared,
@@ -12826,18 +12826,26 @@ const replayWalk = (
       ...(from?.unresolved ?? []),
     ];
     const commentState = (): CommentState => ({
+      accessMethods,
+      casts,
       collations,
+      conversions,
       domains,
       enums,
       eventTriggers,
       extensions,
+      extensionScope,
       externalEnums: enumTypes.external,
       externalExtensions,
       externalFunctions,
       externalTables,
+      foreignData,
       functions,
       indexes,
+      languages,
       namespaces,
+      operatorFamilies,
+      operators,
       policies,
       publications,
       rules,
@@ -12846,6 +12854,8 @@ const replayWalk = (
       statistics,
       subscriptions,
       tables: relations,
+      textSearch,
+      transforms,
       triggers,
       types,
       views,
@@ -12889,8 +12899,41 @@ const replayWalk = (
         return true;
       };
       switch (kind) {
+        case "accessMethod":
+          return update(accessMethods);
+        case "cast":
+          return update(casts);
         case "collation":
           return update(collations);
+        case "conversion":
+          return update(conversions);
+        case "foreignDataWrapper":
+        case "server":
+          foreignData.set(
+            key,
+            set(foreignData.get(key)! as { readonly comment?: string }) as never,
+          );
+          return true;
+        case "language":
+          return update(languages);
+        case "operator":
+          return update(operators);
+        case "operatorFamily":
+          return update(operatorFamilies);
+        case "operatorClass": {
+          const family = operatorFamilies.get(key)!;
+          operatorFamilies.set(key, {
+            ...family,
+            classes: (family.classes ?? []).map((item) =>
+              tableKey(item.identity) === name ? set(item) : item,
+            ),
+          });
+          return true;
+        }
+        case "textSearch":
+          return update(textSearch);
+        case "transform":
+          return update(transforms);
         case "domain":
           return update(domains);
         case "domainConstraint":

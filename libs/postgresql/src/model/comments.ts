@@ -2,17 +2,33 @@
 // the model, and the statements that write a model's comments back.
 import { Effect, Result } from "effect";
 
-import { functionKey, NotModelledYet, policyKey, ruleKey, tableKey } from "@uncutsql/core";
+import {
+  functionKey,
+  NotModelledYet,
+  operatorFamilyKey,
+  operatorKey,
+  policyKey,
+  ruleKey,
+  tableKey,
+  textSearchKey,
+} from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseAccessMethod,
+  DatabaseCast,
   DatabaseCollation,
+  DatabaseConversion,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
   DatabaseExtension,
+  DatabaseForeignData,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseLanguage,
   DatabaseNamespace,
+  DatabaseOperator,
+  DatabaseOperatorFamily,
   DatabasePolicy,
   DatabasePublication,
   DatabaseRule,
@@ -21,6 +37,8 @@ import type {
   DatabaseStatistics,
   DatabaseSubscription,
   DatabaseTable,
+  DatabaseTextSearchObject,
+  DatabaseTransform,
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
@@ -33,13 +51,20 @@ import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { identitySequenceOf, namedConstraints } from "../migration/names.ts";
+import { accessMethodSource } from "./access-methods.ts";
 import { aggregateSignatureOf } from "./aggregates.ts";
+import { commentStatements } from "./comment-statements.ts";
 import { hasOwnIndex } from "./constraints.ts";
+import { conversionSource } from "./conversions.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { castKey, existingCast } from "./declared-casts.ts";
 import { domainChecks, domainConstraintNames, notNullOf } from "./domains.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { defaultExtension, extensionSchema } from "./extensions/declarations.ts";
+import type { ExtensionScope } from "./extensions/types.ts";
+import { serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
+import { isForeignTable } from "./foreign-tables.ts";
 import {
   aggregateInputs,
   functionModel,
@@ -47,26 +72,40 @@ import {
   isProcedure,
   resolveRoutine,
   typeSyntax,
+  typeValue,
 } from "./functions.ts";
 import type { RoutineName } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { languageSource, routineLanguage } from "./languages.ts";
+import { findClass, findFamily } from "./operator-families.ts";
+import { operatorOperands, operatorSignature, operatorSource, operatorText } from "./operators.ts";
+import { transformId, typeText } from "./routine-transforms.ts";
+import { textSearchSource } from "./text-search.ts";
 import { viewColumns } from "./triggers.ts";
 import { isMaterialized, viewIndexesOption } from "./views.ts";
 
 /** The objects of a schema document that a comment can name, as read so far. */
 export interface CommentState {
+  readonly accessMethods: ReadonlyMap<string, DatabaseAccessMethod>;
+  readonly casts: ReadonlyMap<string, DatabaseCast>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
+  readonly conversions: ReadonlyMap<string, DatabaseConversion>;
   readonly domains: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
   readonly extensions: readonly DatabaseExtension[];
+  readonly extensionScope: ExtensionScope;
   readonly externalEnums: ReadonlyMap<string, DatabaseEnum>;
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly externalFunctions: readonly DatabaseFunction[];
   readonly externalTables: readonly DatabaseTable[];
+  readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
   readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly languages: ReadonlyMap<string, DatabaseLanguage>;
   readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly operatorFamilies: ReadonlyMap<string, DatabaseOperatorFamily>;
+  readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
   readonly publications: ReadonlyMap<string, DatabasePublication>;
   readonly rules: ReadonlyMap<string, DatabaseRule>;
@@ -76,6 +115,8 @@ export interface CommentState {
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
   readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tables: ReadonlyMap<string, DatabaseTable>;
+  readonly textSearch: ReadonlyMap<string, DatabaseTextSearchObject>;
+  readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   /** The composite and shell types, by table key. */
@@ -107,6 +148,7 @@ const primaryOrUnique = (table: DatabaseTable, name: string) =>
   namedConstraints(table).some((item) => item.name === name && hasOwnIndex(item.kind));
 
 type RelationKind =
+  | "a foreign table"
   | "a materialized view"
   | "a sequence"
   | "a table"
@@ -118,8 +160,9 @@ type RelationKind =
 /** What the relation name `identity` stands for, implicit relations included. */
 const relationKind = (identity: TableIdentity, state: CommentState): RelationKind | undefined => {
   const key = tableKey(identity);
-  if (state.tables.has(key)) {
-    return "a table";
+  const table = state.tables.get(key);
+  if (table !== undefined) {
+    return isForeignTable(table) ? "a foreign table" : "a table";
   }
   const view = state.views.get(key);
   if (view !== undefined) {
@@ -191,29 +234,16 @@ const targetFunction = (target: RoutineTarget) =>
 const kindText = (target: CommentTarget): string =>
   target.kind === "DOMAIN CONSTRAINT" ? "CONSTRAINT" : target.kind;
 
-/** The target of a later-roadmap kind as messages write it. */
-const laterLabel = (target: CommentTarget): string => {
-  const typed = (type: TypeName | undefined) => (type === undefined ? "NONE" : typeLabelOf(type));
-  switch (target.kind) {
-    case "CAST":
-      return `(${typeLabelOf(target.source)} AS ${typeLabelOf(target.target)})`;
-    case "LARGE OBJECT":
-      return target.oid;
-    case "OPERATOR":
-      return `${qualified(target.name, target.schema)}(${typed(target.left)}, ${typed(target.right)})`;
-    case "OPERATOR CLASS":
-    case "OPERATOR FAMILY":
-      return `${qualified(target.name, target.schema)} USING ${target.method}`;
-    case "TRANSFORM":
-      return `FOR ${typeLabelOf(target.type)} LANGUAGE ${target.language}`;
-    default:
-      return "schema" in target && target.schema !== undefined
-        ? `${target.schema}.${(target as { name: string }).name}`
-        : (target as { name: string }).name;
-  }
+const typeLabelOf = (type: TypeName): string => (type as { readonly name?: string }).name ?? "?";
+
+/** The kind words of a text search target and the kind of the object. */
+const textSearchKinds: Readonly<Record<string, DatabaseTextSearchObject["kind"]>> = {
+  "TEXT SEARCH CONFIGURATION": "configuration",
+  "TEXT SEARCH DICTIONARY": "dictionary",
+  "TEXT SEARCH PARSER": "parser",
+  "TEXT SEARCH TEMPLATE": "template",
 };
 
-const typeLabelOf = (type: TypeName): string => (type as { readonly name?: string }).name ?? "?";
 /** The object `target` names in `state` (ADR 0029 Decision 1, "Folding" and "Diagnostics"). */
 export const resolveComment = (target: CommentTarget, state: CommentState): CommentResolution => {
   let label: string;
@@ -243,6 +273,10 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     [...state.extensions, ...state.externalExtensions].some(
       (item) => item.name === extension && extensionSchema(item) === schema,
     );
+  const builtIn = () => invalid(`${label} is built in, which no schema file declares`);
+  /** Why a schema-qualified object is not found: its schema is unmanaged, or no declaration gives it. */
+  const missingIn = (schema: string, code: string, reason: string) =>
+    state.schemas.has(schema) ? fail(code, reason) : unmanaged(schema);
   /** Why no managed relation has the name: external, in an unmanaged schema or undeclared. */
   const missing = (identity: TableIdentity, code: string, creator: string) => {
     const key = tableKey(identity);
@@ -465,26 +499,223 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
             `constraint ${JSON.stringify(target.name)} for domain ${name} does not exist, or no earlier declaration gives it`,
           );
     }
-    case "CAST":
-    case "LARGE OBJECT":
-    case "OPERATOR":
-    case "OPERATOR CLASS":
-    case "OPERATOR FAMILY":
-    case "TRANSFORM":
-    case "ACCESS METHOD":
-    case "CONVERSION":
-    case "DATABASE":
-    case "FOREIGN DATA WRAPPER":
-    case "FOREIGN TABLE":
-    case "LANGUAGE":
-    case "ROLE":
-    case "SERVER":
-    case "TABLESPACE":
+    case "LANGUAGE": {
+      label = target.name;
+      const source = languageSource(target.name, {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        languages: state.languages,
+      });
+      if (source === undefined) {
+        return fail(
+          "UndeclaredLanguage",
+          `language ${JSON.stringify(target.name)} does not exist, or no earlier CREATE LANGUAGE declares it`,
+        );
+      }
+      return source.kind === "declared"
+        ? found("language", target.name)
+        : source.kind === "builtin"
+          ? builtIn()
+          : extensionOwned(source.extension);
+    }
+    case "ACCESS METHOD": {
+      label = target.name;
+      const source = accessMethodSource(target.name, {
+        accessMethods: state.accessMethods,
+        extensions: [...state.extensions, ...state.externalExtensions],
+      });
+      if (source === undefined) {
+        return fail(
+          "UndeclaredAccessMethod",
+          `access method ${JSON.stringify(target.name)} does not exist, or no earlier CREATE ACCESS METHOD declares it`,
+        );
+      }
+      return source.kind === "declared"
+        ? found("accessMethod", target.name)
+        : source.kind === "builtin"
+          ? builtIn()
+          : extensionOwned(source.extension);
+    }
+    case "CONVERSION": {
+      const identity = relationIdentity(target.schema, target.name);
+      label = qualified(target.name, target.schema);
+      const source = conversionSource(target, state.conversions);
+      if (source?.kind === "declared") {
+        return found("conversion", tableKey(source.conversion.identity));
+      }
+      return source?.kind === "builtin"
+        ? builtIn()
+        : missingIn(
+            identity.schema!,
+            "UndeclaredConversion",
+            `conversion ${JSON.stringify(target.schema === undefined ? target.name : label)} does not exist, or no earlier CREATE CONVERSION declares it`,
+          );
+    }
     case "TEXT SEARCH CONFIGURATION":
     case "TEXT SEARCH DICTIONARY":
     case "TEXT SEARCH PARSER":
     case "TEXT SEARCH TEMPLATE": {
-      label = laterLabel(target);
+      const kind = textSearchKinds[target.kind]!;
+      const identity = relationIdentity(target.schema, target.name);
+      label = qualified(target.name, target.schema);
+      const source = textSearchSource(kind, target, {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        objects: state.textSearch,
+      });
+      if (source?.kind === "declared") {
+        return found("textSearch", textSearchKey(source.item));
+      }
+      if (source !== undefined) {
+        return source.kind === "builtin" ? builtIn() : extensionOwned(source.extension);
+      }
+      return missingIn(
+        identity.schema!,
+        `UndeclaredTextSearch${kind[0]!.toUpperCase()}${kind.slice(1)}`,
+        `text search ${kind} ${JSON.stringify(target.schema === undefined ? target.name : label)} does not exist, or no earlier CREATE TEXT SEARCH ${kind.toUpperCase()} declares it`,
+      );
+    }
+    case "OPERATOR": {
+      const identity = relationIdentity(target.schema, target.name);
+      label = `${qualified(target.name, target.schema)}(${target.left === undefined ? "NONE" : typeLabelOf(target.left)}, ${typeLabelOf(target.right)})`;
+      const operands = operatorOperands({
+        ...(target.left === undefined
+          ? {}
+          : { left: typeValue(target.left as never, []) as SchemaValue }),
+        right: typeValue(target.right as never, []) as SchemaValue,
+      });
+      const source =
+        target.schema !== undefined &&
+        target.schema !== "pg_catalog" &&
+        !state.schemas.has(target.schema)
+          ? undefined
+          : operatorSource(target, operands, state.operators, state.extensionScope);
+      if (source?.kind === "declared") {
+        return found("operator", operatorKey(source.operator));
+      }
+      if (source !== undefined) {
+        return source.kind === "builtin" ? builtIn() : extensionOwned(source.extension);
+      }
+      return missingIn(
+        identity.schema!,
+        "UndeclaredOperator",
+        `operator does not exist: ${operatorSignature(operatorText(target), operands)}, or no earlier CREATE OPERATOR declares it`,
+      );
+    }
+    case "OPERATOR CLASS":
+    case "OPERATOR FAMILY": {
+      const identity = relationIdentity(target.schema, target.name);
+      const isFamily = target.kind === "OPERATOR FAMILY";
+      label = `${qualified(target.name, target.schema)} USING ${target.method}`;
+      if (
+        accessMethodSource(target.method, {
+          accessMethods: state.accessMethods,
+          extensions: [...state.extensions, ...state.externalExtensions],
+        }) === undefined
+      ) {
+        return fail(
+          "UndeclaredAccessMethod",
+          `access method ${JSON.stringify(target.method)} does not exist, or no earlier CREATE ACCESS METHOD declares it`,
+        );
+      }
+      const scope = {
+        extensions: state.extensionScope,
+        families: state.operatorFamilies,
+      };
+      const source = isFamily
+        ? findFamily(scope, target, target.method)
+        : findClass(scope, target, target.method);
+      if (source?.kind === "declared") {
+        if (isFamily) {
+          return found("operatorFamily", operatorFamilyKey(source.value as DatabaseOperatorFamily));
+        }
+        const { class: item, family } = source.value as {
+          readonly class: { readonly identity: TableIdentity };
+          readonly family: DatabaseOperatorFamily;
+        };
+        return found("operatorClass", operatorFamilyKey(family), tableKey(item.identity));
+      }
+      if (source !== undefined) {
+        return source.kind === "builtin" ? builtIn() : extensionOwned(source.extension);
+      }
+      const noun = isFamily ? "family" : "class";
+      return missingIn(
+        identity.schema!,
+        isFamily ? "UndeclaredOperatorFamily" : "UndeclaredOperatorClass",
+        `operator ${noun} ${JSON.stringify(target.name)} does not exist for access method ${JSON.stringify(target.method)}, or no earlier CREATE OPERATOR ${noun.toUpperCase()} declares it`,
+      );
+    }
+    case "CAST": {
+      const [from, to] = [
+        typeValue(target.source as never, []),
+        typeValue(target.target as never, []),
+      ];
+      label = `(${typeText(from)} AS ${typeText(to)})`;
+      const key = castKey({ source: from as SchemaValue, target: to as SchemaValue });
+      if (state.casts.has(key)) {
+        return found("cast", key);
+      }
+      const existing = existingCast(from, to, {
+        casts: state.casts,
+        extensions: [...state.extensions, ...state.externalExtensions].map((item) => item.name),
+      });
+      if (existing !== undefined) {
+        return existing.kind === "extension" ? extensionOwned(existing.extension) : builtIn();
+      }
+      return fail(
+        "UndeclaredCast",
+        `cast from type ${typeText(from)} to type ${typeText(to)} does not exist, or no earlier CREATE CAST declares it`,
+      );
+    }
+    case "TRANSFORM": {
+      const type = typeValue(target.type as never, []);
+      label = `FOR ${typeText(type)} LANGUAGE ${target.language}`;
+      const language = routineLanguage(target.language, {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        languages: state.languages,
+      });
+      if (language === "missing-extension" || language === "undeclared") {
+        return fail(
+          "UndeclaredLanguage",
+          `language ${JSON.stringify(target.language)} does not exist, or no earlier CREATE LANGUAGE declares it`,
+        );
+      }
+      const key = transformId(type, target.language);
+      return state.transforms.has(key)
+        ? found("transform", key)
+        : fail(
+            "UndeclaredTransform",
+            `transform for type ${typeText(type)} language ${JSON.stringify(target.language)} does not exist, or no earlier CREATE TRANSFORM declares it`,
+          );
+    }
+    case "FOREIGN DATA WRAPPER": {
+      label = target.name;
+      const source = wrapperSource(target.name, {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        foreignData: state.foreignData,
+      });
+      if (source === undefined) {
+        return fail(
+          "UndeclaredForeignDataWrapper",
+          `foreign-data wrapper ${JSON.stringify(target.name)} does not exist, or no earlier CREATE FOREIGN DATA WRAPPER declares it`,
+        );
+      }
+      return source.kind === "declared"
+        ? found("foreignDataWrapper", wrapperId(target.name))
+        : extensionOwned(source.extension);
+    }
+    case "SERVER": {
+      label = target.name;
+      return state.foreignData.get(serverId(target.name))?.kind === "server"
+        ? found("server", serverId(target.name))
+        : fail(
+            "UndeclaredServer",
+            `server ${JSON.stringify(target.name)} does not exist, or no earlier CREATE SERVER declares it`,
+          );
+    }
+    case "LARGE OBJECT":
+    case "DATABASE":
+    case "ROLE":
+    case "TABLESPACE": {
+      label = target.kind === "LARGE OBJECT" ? target.oid : target.name;
       return fail(
         NotModelledYet,
         `comments on ${target.kind.toLowerCase()} objects are not modelled yet; ${target.kind.toLowerCase()} is a later roadmap's object`,
@@ -573,6 +804,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       label = qualified(target.name, target.schema);
       const kind = relationKind(identity, state);
       const expected = {
+        "FOREIGN TABLE": ["a foreign table", "table", "UndeclaredTable", "CREATE FOREIGN TABLE"],
         INDEX: ["an index", "index", "UndeclaredCommentTarget", "CREATE INDEX"],
         "MATERIALIZED VIEW": [
           "a materialized view",
@@ -767,18 +999,15 @@ export const applyComments = (
 
 // From the model back to the AST.
 
-/** The `COMMENT ON` of an object, or none without a comment. */
-export const commentStatements = (
-  comment: string | undefined,
-  target: () => CommentTarget,
-): readonly CommentOn[] =>
-  comment === undefined ? [] : [{ _tag: "CommentOn", target: target(), text: comment }];
-
 /** The comments of a table's own parts: the table, its columns, then its constraints. */
 export const tableComments = (table: DatabaseTable): readonly CommentOn[] => {
   const schema = table.identity.schema!;
   return [
-    ...commentStatements(table.comment, () => ({ kind: "TABLE", name: table.name, schema })),
+    ...commentStatements(table.comment, () => ({
+      kind: isForeignTable(table) ? "FOREIGN TABLE" : "TABLE",
+      name: table.name,
+      schema,
+    })),
     ...table.columns.flatMap((column) =>
       commentStatements(column.comment, () => ({
         column: column.name,
@@ -971,6 +1200,30 @@ export const objectComments = (model: DatabaseSchema): readonly CommentOn[] => {
         source: typeSyntax(item.source) as TypeName,
         target: typeSyntax(item.target) as TypeName,
       })),
+    ),
+    ...list(model.operatorFamilies).flatMap((item) => [
+      ...commentStatements(item.comment, () => ({
+        kind: "OPERATOR FAMILY",
+        method: item.method,
+        name: item.identity.name,
+        ...(item.identity.schema === undefined ? {} : { schema: item.identity.schema }),
+      })),
+      ...(item.classes ?? []).flatMap((member) =>
+        commentStatements(member.comment, () => ({
+          kind: "OPERATOR CLASS",
+          method: item.method,
+          name: member.identity.name,
+          ...(member.identity.schema === undefined ? {} : { schema: member.identity.schema }),
+        })),
+      ),
+    ]),
+    ...list(model.foreignData).flatMap((item) =>
+      item.kind === "userMapping"
+        ? []
+        : commentStatements(item.comment, () => ({
+            kind: item.kind === "server" ? "SERVER" : "FOREIGN DATA WRAPPER",
+            name: item.name,
+          })),
     ),
   ];
 };

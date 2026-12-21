@@ -242,18 +242,22 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
 };
 
 /**
- * The `COMMENT ON` target kinds of one word; `MATERIALIZED VIEW` and `EVENT TRIGGER` are the two-word
- * ones. Every kind `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE) are not.
+ * The `COMMENT ON` target kinds of one word; {@link commentWords} are the multi-word ones. Every kind
+ * `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE, LARGE OBJECT) are not.
  */
 const commentKinds: ReadonlySet<string> = new Set([
   "aggregate",
+  "cast",
   "collation",
   "column",
   "constraint",
+  "conversion",
   "domain",
   "extension",
   "function",
   "index",
+  "language",
+  "operator",
   "policy",
   "procedure",
   "publication",
@@ -261,13 +265,31 @@ const commentKinds: ReadonlySet<string> = new Set([
   "rule",
   "schema",
   "sequence",
+  "server",
   "statistics",
   "subscription",
   "table",
+  "transform",
   "trigger",
   "type",
   "view",
 ]);
+
+/** The multi-word `COMMENT ON` target kinds, as their lowercase words (`generate` writes each). */
+const commentWords: readonly (readonly string[])[] = [
+  ["access", "method"],
+  ["event", "trigger"],
+  ["foreign", "data", "wrapper"],
+  ["foreign", "table"],
+  ["materialized", "view"],
+  ["operator", "class"],
+  ["operator", "family"],
+  ["procedural", "language"],
+  ["text", "search", "configuration"],
+  ["text", "search", "dictionary"],
+  ["text", "search", "parser"],
+  ["text", "search", "template"],
+];
 
 const isSymbol = (token: Token | undefined, value: string) =>
   token?.kind === "symbol" && token.value === value;
@@ -449,8 +471,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
       return (
         second === "on" &&
         (commentKinds.has(third ?? "") ||
-          (third === "materialized" && fourth === "view") ||
-          (third === "event" && fourth === "trigger"))
+          commentWords.some((words) =>
+            words.every((word, index) => wordAt(tokens, 2 + index) === word),
+          ))
       );
     default:
       return false;

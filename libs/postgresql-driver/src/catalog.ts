@@ -71,6 +71,7 @@ const queries = (scope: readonly string[]) => ({
     SELECT * FROM (
       SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view'
           WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence' WHEN 'i' THEN 'index'
+          WHEN 'f' THEN 'foreign table'
           ELSE 'relation' END AS kind,
         n.nspname::text AS schema, c.relname::text AS name, NULL::text AS sub,
         ${description("pg_class", "c.oid")} AS comment
@@ -149,6 +150,44 @@ const queries = (scope: readonly string[]) => ({
       FROM pg_ts_config o
       JOIN pg_namespace n ON n.oid = o.cfgnamespace
       WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
+      UNION ALL
+      SELECT 'access method', NULL::text, am.amname, NULL, ${description("pg_am", "am.oid")}
+      FROM pg_am am
+      WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
+      UNION ALL
+      SELECT 'cast', NULL::text, format_type(c.castsource, NULL), format_type(c.casttarget, NULL),
+        ${description("pg_cast", "c.oid")}
+      FROM pg_cast c
+      WHERE c.oid >= 16384 AND ${notExtensionOwned("pg_cast", "c.oid")}
+      UNION ALL
+      SELECT 'foreign data wrapper', NULL::text, w.fdwname, NULL,
+        ${description("pg_foreign_data_wrapper", "w.oid")}
+      FROM pg_foreign_data_wrapper w
+      WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+      UNION ALL
+      SELECT 'server', NULL::text, s.srvname, NULL, ${description("pg_foreign_server", "s.oid")}
+      FROM pg_foreign_server s
+      WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+      UNION ALL
+      SELECT 'transform', NULL::text, format_type(tr.trftype, NULL),
+        (SELECT l.lanname FROM pg_language l WHERE l.oid = tr.trflang),
+        ${description("pg_transform", "tr.oid")}
+      FROM pg_transform tr
+      WHERE ${notExtensionOwned("pg_transform", "tr.oid")}
+      UNION ALL
+      SELECT 'operator family', n.nspname, f.opfname,
+        (SELECT am.amname FROM pg_am am WHERE am.oid = f.opfmethod),
+        ${description("pg_opfamily", "f.oid")}
+      FROM pg_opfamily f
+      JOIN pg_namespace n ON n.oid = f.opfnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opfamily", "f.oid")}
+      UNION ALL
+      SELECT 'operator class', n.nspname, c.opcname,
+        (SELECT am.amname FROM pg_am am WHERE am.oid = c.opcmethod),
+        ${description("pg_opclass", "c.oid")}
+      FROM pg_opclass c
+      JOIN pg_namespace n ON n.oid = c.opcnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_opclass", "c.oid")}
       UNION ALL
       SELECT 'language', NULL::text, l.lanname, NULL, ${description("pg_language", "l.oid")}
       FROM pg_language l

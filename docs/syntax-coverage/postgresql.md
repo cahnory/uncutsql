@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **82.3%**. Of 1856 forms, 1526 are covered, 3 partial and 327 missing; 3096 of 3989 probes parse.
 
-Modelled: **77.0%**. Of 3989 probes, 2915 are modelled, 0 refused by design, 38 not modelled yet, 143 blocked by setup and 0 defects; 893 do not parse.
+Modelled: **77.8%**. Of 3989 probes, 2931 are modelled, 0 refused by design, 22 not modelled yet, 143 blocked by setup and 0 defects; 893 do not parse.
 
 Rejection probes: the dialect refuses 633 of 633.
 
@@ -69,7 +69,7 @@ Model defects: none.
 | [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 57.4% | 33 / 53 | 0 | 19 | 1 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 91.5% | 49 / 53 | 0 | 3 | 1 | 0 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 82.3% | 1856 | 1526 | 3 | 327 | 3096 / 3989 | 77.0% | 2915 / 3989 | 0 | 38 | 143 | 0 |
+| **All** | 82.3% | 1856 | 1526 | 3 | 327 | 3096 / 3989 | 77.8% | 2931 / 3989 | 0 | 22 | 143 | 0 |
 
 ## CREATE TABLE
 
@@ -2009,33 +2009,33 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ACCESS METHOD](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON AGGREGATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON CAST](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON COLLATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON CONVERSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON DOMAIN](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON FUNCTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON OPERATOR](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON PROCEDURE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON ROUTINE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SCHEMA](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SEQUENCE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON SERVER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON TABLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [COMMENT ON TRANSFORM](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON TYPE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON VIEW](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -2059,22 +2059,6 @@ Model defects: none.
 
 <details><summary>Probes not modelled yet</summary>
 
-- COMMENT ON ACCESS METHOD: `COMMENT ON ACCESS METHOD obj_am IS 'obj comment'` — NotModelledYet: COMMENT ON ACCESS METHOD obj_am: comments on access method objects are not modelled yet; access method is a later roadmap's object
-- COMMENT ON CAST: `COMMENT ON CAST (obj_enum AS int) IS 'obj comment'` — NotModelledYet: COMMENT ON CAST (obj_enum AS integer): comments on cast objects are not modelled yet; cast is a later roadmap's object
-- COMMENT ON CONVERSION: `COMMENT ON CONVERSION obj_conv IS 'obj comment'` — NotModelledYet: COMMENT ON CONVERSION obj_conv: comments on conversion objects are not modelled yet; conversion is a later roadmap's object
-- COMMENT ON FOREIGN DATA WRAPPER: `COMMENT ON FOREIGN DATA WRAPPER obj_fdw IS 'obj comment'` — NotModelledYet: COMMENT ON FOREIGN DATA WRAPPER obj_fdw: comments on foreign data wrapper objects are not modelled yet; foreign data wrapper is a later roadmap's object
-- COMMENT ON FOREIGN TABLE: `COMMENT ON FOREIGN TABLE obj_ft IS 'obj comment'` — NotModelledYet: COMMENT ON FOREIGN TABLE obj_ft: comments on foreign table objects are not modelled yet; foreign table is a later roadmap's object
-- COMMENT ON OPERATOR: `COMMENT ON OPERATOR ===(int, int) IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR public.===(integer, integer): comments on operator objects are not modelled yet; operator is a later roadmap's object
-- COMMENT ON OPERATOR CLASS: `COMMENT ON OPERATOR CLASS obj_opc USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR CLASS public.obj_opc USING btree: comments on operator class objects are not modelled yet; operator class is a later roadmap's object
-- COMMENT ON OPERATOR FAMILY: `COMMENT ON OPERATOR FAMILY obj_opf USING btree IS 'obj comment'` — NotModelledYet: COMMENT ON OPERATOR FAMILY public.obj_opf USING btree: comments on operator family objects are not modelled yet; operator family is a later roadmap's object
-- COMMENT ON LANGUAGE: `COMMENT ON LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
-- COMMENT ON PROCEDURAL LANGUAGE: `COMMENT ON PROCEDURAL LANGUAGE obj_lang IS 'obj comment'` — NotModelledYet: COMMENT ON LANGUAGE obj_lang: comments on language objects are not modelled yet; language is a later roadmap's object
-- COMMENT ON SERVER: `COMMENT ON SERVER obj_srv IS 'obj comment'` — NotModelledYet: COMMENT ON SERVER obj_srv: comments on server objects are not modelled yet; server is a later roadmap's object
-- COMMENT ON TEXT SEARCH CONFIGURATION: `COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH CONFIGURATION obj_cfg: comments on text search configuration objects are not modelled yet; text search configuration is a later roadmap's object
-- COMMENT ON TEXT SEARCH DICTIONARY: `COMMENT ON TEXT SEARCH DICTIONARY obj_dict IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH DICTIONARY obj_dict: comments on text search dictionary objects are not modelled yet; text search dictionary is a later roadmap's object
-- COMMENT ON TEXT SEARCH PARSER: `COMMENT ON TEXT SEARCH PARSER obj_prs IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH PARSER obj_prs: comments on text search parser objects are not modelled yet; text search parser is a later roadmap's object
-- COMMENT ON TEXT SEARCH TEMPLATE: `COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl IS 'obj comment'` — NotModelledYet: COMMENT ON TEXT SEARCH TEMPLATE obj_tmpl: comments on text search template objects are not modelled yet; text search template is a later roadmap's object
-- COMMENT ON TRANSFORM: `COMMENT ON TRANSFORM FOR int LANGUAGE plpgsql IS 'obj comment'` — NotModelledYet: COMMENT ON TRANSFORM FOR integer LANGUAGE plpgsql: comments on transform objects are not modelled yet; transform is a later roadmap's object
 - COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
 - COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
 - COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object

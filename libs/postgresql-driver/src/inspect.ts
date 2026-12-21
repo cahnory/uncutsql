@@ -316,7 +316,8 @@ const queries = (scope: readonly string[]) => ({
       CASE am.amtype WHEN 'i' THEN 'index' ELSE 'table' END AS kind,
       (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE p.oid = am.amhandler::oid) AS handler
+        WHERE p.oid = am.amhandler::oid) AS handler,
+      ${description("pg_am", "am.oid")} AS comment
     FROM pg_am am
     WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}
     ORDER BY am.amname COLLATE "C"`,
@@ -3713,7 +3714,9 @@ const buildModel = (
     );
     const accessMethods = rows.accessMethods
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
-      .map((row) => unitOf(collection, row, "access method", accessMethodModel(row), row["name"]));
+      .map((row) =>
+        unitOf(collection, row, "access method", withComment(accessMethodModel)(row), row["name"]),
+      );
     const conversions = rows.conversions
       .filter((row) => row["function"] !== null && !isOmitted(collection, row))
       .map((row) =>

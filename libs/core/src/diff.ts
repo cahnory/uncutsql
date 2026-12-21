@@ -2591,6 +2591,12 @@ export const diffComments = (
   for (const [old, item] of pairs(before.casts, after.casts, castKey)) {
     compare(old.comment, item.comment, { kind: "cast", source: item.source, target: item.target });
   }
+  for (const [old, item] of pairs(before.foreignData, after.foreignData, foreignDataKey)) {
+    // A user mapping has no comment.
+    if (old.kind !== "userMapping" && item.kind !== "userMapping") {
+      compare(old.comment, item.comment, { kind: item.kind, name: item.name });
+    }
+  }
   for (const [old, item] of pairs(before.textSearch, after.textSearch, textSearchKey)) {
     compare(old.comment, item.comment, {
       identity: item.identity,
