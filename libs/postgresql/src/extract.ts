@@ -1262,6 +1262,23 @@ const assignment = (
       case "DropRole":
       case "GrantRole":
       case "RevokeRole":
+      // The statements on databases, tablespaces and the server (PGP-04), likewise.
+      case "AlterDatabase":
+      case "AlterDatabaseOwner":
+      case "AlterDatabaseRefreshCollationVersion":
+      case "AlterDatabaseRename":
+      case "AlterDatabaseSetting":
+      case "AlterDatabaseTablespace":
+      case "AlterSystem":
+      case "AlterTablespaceOptions":
+      case "AlterTablespaceOwner":
+      case "AlterTablespaceRename":
+      case "CreateDatabase":
+      case "CreateTablespace":
+      case "DropDatabase":
+      case "DropTablespace":
+      case "GrantPrivileges":
+      case "RevokePrivileges":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":

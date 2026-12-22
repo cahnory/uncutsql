@@ -648,6 +648,22 @@ export const commonOptionCodecs = (names: PostgresNames) => {
       return parts.join(".");
     });
 
+  /** One value of a `SET`, as written. */
+  const encodeSettingValue = (value: FunctionSettingValue): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      if (value.kind === "string") {
+        return yield* stringValue.encode(value.value);
+      }
+      if (value.kind === "number") {
+        return settingNumberPattern.test(value.value)
+          ? value.value
+          : yield* encodeError(`Invalid SET value ${value.value}`);
+      }
+      return (valueWords as readonly string[]).includes(value.value)
+        ? value.value
+        : yield* names.columnId.encode(value.value);
+    });
+
   /** The text of a common option, or `undefined` for another. */
   const encode = (
     option: FunctionOption | SetDefaultOption,
@@ -676,21 +692,7 @@ export const commonOptionCodecs = (names: PostgresNames) => {
           }
           const values: string[] = [];
           for (const value of option.values) {
-            if (value.kind === "string") {
-              values.push(yield* stringValue.encode(value.value));
-            } else if (value.kind === "number") {
-              values.push(
-                settingNumberPattern.test(value.value)
-                  ? value.value
-                  : yield* encodeError(`Invalid SET value ${value.value}`),
-              );
-            } else {
-              values.push(
-                (valueWords as readonly string[]).includes(value.value)
-                  ? value.value
-                  : yield* names.columnId.encode(value.value),
-              );
-            }
+            values.push(yield* encodeSettingValue(value));
           }
           return `SET ${yield* encodeSettingName(option.name)} ${option.operator} ${values.join(", ")}`;
         }
@@ -724,7 +726,14 @@ export const commonOptionCodecs = (names: PostgresNames) => {
       }
     });
 
-  return { decode, decodeSettingName, encode, encodeSettingName };
+  return {
+    decode,
+    decodeSettingName,
+    decodeSettingValue,
+    encode,
+    encodeSettingName,
+    encodeSettingValue,
+  };
 };
 
 /**

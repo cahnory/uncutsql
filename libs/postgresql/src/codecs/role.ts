@@ -8,8 +8,6 @@ import { encodeError, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { encodeRole, roleSpec } from "./alter-table.ts";
-import { commonOptionCodecs } from "./create-function.ts";
-import type { CommonFunctionOption, SetDefaultOption } from "./create-function.ts";
 import {
   comma,
   finish,
@@ -25,6 +23,8 @@ import type { Reader } from "./create-table/clauses.ts";
 import { rejectAt } from "./expression/members.ts";
 import { keyword, numberValue, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import { settingCodecs } from "./settings.ts";
+import type { RoleSetting } from "./settings.ts";
 
 /** The word that names the statement: `CREATE USER` implies `LOGIN`, so the word is kept. */
 export type RoleKind = "GROUP" | "ROLE" | "USER";
@@ -97,17 +97,6 @@ export interface AlterRoleRename {
   readonly newName: string;
   readonly role: string;
 }
-
-/** The `SET` of a role setting, as the function `SET` reads and writes it. */
-export type RoleSet =
-  | Extract<CommonFunctionOption, { readonly _tag: "Set" | "SetFromCurrent" }>
-  | SetDefaultOption;
-
-/** `SET …`, `RESET name` or `RESET ALL`. */
-export type RoleSetting =
-  | RoleSet
-  | { readonly _tag: "Reset"; readonly name: string }
-  | { readonly _tag: "ResetAll" };
 
 /**
  * `ALTER ROLE | USER { role_spec | ALL } [IN DATABASE database] { SET … | RESET … }`. `role` is
@@ -389,38 +378,7 @@ export const createRoleRule = (names: PostgresNames): Codec<CreateRole> =>
 
 /** Builds the `ALTER ROLE | USER | GROUP` statements. */
 export const alterRoleRule = (names: PostgresNames): Codec<AlterRoleStatement> => {
-  const common = commonOptionCodecs(names);
-
-  const readSetting = (state: Reader): Effect.Effect<RoleSetting | undefined, ParseError> =>
-    Effect.gen(function* () {
-      if (yield* peek(state, words.set)) {
-        const option = yield* common.decode(state, true);
-        return option as RoleSet;
-      }
-      if ((yield* take(state, words.reset)) !== undefined) {
-        if ((yield* take(state, words.all)) !== undefined) {
-          return { _tag: "ResetAll" as const };
-        }
-        return { _tag: "Reset" as const, name: yield* common.decodeSettingName(state) };
-      }
-      return undefined;
-    });
-
-  const encodeSetting = (setting: RoleSetting): Effect.Effect<string, EncodeError> =>
-    Effect.gen(function* () {
-      switch (setting._tag) {
-        case "Reset":
-          return `RESET ${yield* common.encodeSettingName(setting.name)}`;
-        case "ResetAll":
-          return "RESET ALL";
-        case "Set":
-        case "SetDefault":
-        case "SetFromCurrent":
-          return (yield* common.encode(setting)) ?? (yield* encodeError("Unknown role setting"));
-        default:
-          return yield* encodeError("Unknown role setting");
-      }
-    });
+  const { encodeSetting, readSetting } = settingCodecs(names);
 
   return tagged(
     make<AlterRoleStatement>({

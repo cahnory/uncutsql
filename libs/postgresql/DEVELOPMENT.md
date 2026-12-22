@@ -5532,6 +5532,25 @@ E9. Stricter than PostgreSQL. `REVOKE … ON PARAMETER` of an unknown name and `
 
 E10. Parse scope and interim state. PGP-04-3 parses every PGP-04 form. The object privilege statements are `GrantPrivileges` and `RevokePrivileges`, whose target union holds DATABASE, TABLESPACE and PARAMETER in PGP-04; every other `ON` target stays a named rejection until PGP-05 extends the union. The `Grant` schema element of `CREATE SCHEMA` is unchanged until PGP-05. `ALTER DATABASE d [WITH] TABLESPACE t` is another spelling of `SET TABLESPACE` and reads to the same node. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-04 closes. The refusals of the driver (Decisions 8.5 and 9.2) are read from the parsed statement, as `subscriptionRefusal` does.
 
+### Parse (PGP-04-3)
+
+Codecs and nodes (keys):
+
+- `codecs/database.ts`: `CreateDatabase` (`DATABASE`); `AlterDatabase`, `AlterDatabaseRename | Owner | Tablespace | RefreshCollationVersion | Setting` (`ALTER_DATABASE`); `DropDatabase` (`DROP_DATABASE`).
+- `codecs/tablespace.ts`: `CreateTablespace` (`TABLESPACE`); `AlterTablespaceRename | Owner | Options` (`ALTER_TABLESPACE`); `DropTablespace` (`DROP_TABLESPACE`).
+- `codecs/alter-system.ts`: `AlterSystem` (`ALTER_SYSTEM`).
+- `codecs/grant.ts`: `GrantPrivileges`, `RevokePrivileges`, read under `STATEMENT_GRANT` and `STATEMENT_REVOKE` when `ON` follows the list, else role membership. `target` is `{ kind: DATABASE | TABLESPACE | PARAMETER, names }`.
+
+`codecs/settings.ts` holds the setting clause of `ALTER ROLE`, `ALTER DATABASE` and `ALTER SYSTEM`.
+
+Kept: database options in written order with repeats, each value as `number`, `string`, `identifier` (boolean words included) or `default`; `GROUP role`; every privilege word on any target. Dropped: `=` and `WITH` of database options, `WITH` and repeats of `(FORCE)`, `RESTRICT`; `TEMP` is `TEMPORARY`; `[WITH] TABLESPACE t` is `SET TABLESPACE t`.
+
+Rejected: an unknown database option, by name (`LOCATION` included, which PostgreSQL accepts and ignores with a warning); `ALTER SYSTEM SET … FROM CURRENT` and `TIME ZONE`; column privileges and every other `ON` target, by name. `ALTER DATABASE d SET tablespace = x`, which PostgreSQL reads as an unknown setting, is a parse error.
+
+Replay: `NotModelledYet` (`<statement> <name>: the statement is not modelled yet`), nothing changes.
+
+Breaking changes: these statements no longer fail to parse; the `CREATE`, `ALTER` and `DROP` "expected" lists name `DATABASE` and `TABLESPACE`, `ALTER` also `SYSTEM`; a `GRANT` or `REVOKE` with another `ON` target now names that target; `RoleSetting` moved to `codecs/settings.ts` (same export).
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

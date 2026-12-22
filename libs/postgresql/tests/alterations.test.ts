@@ -50,7 +50,7 @@ test("the new statements round-trip, keeping optional words", () => {
 });
 
 test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of ["DROP DATABASE s"]) {
+  for (const source of ["DROP OWNED BY s"]) {
     const result = Effect.runSync(Effect.result(dialect.parse(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), /is not supported yet/, source);

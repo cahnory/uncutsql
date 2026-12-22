@@ -20,6 +20,7 @@ import type {
   AllColumns,
   AlterCollation,
   AlterConversion,
+  AlterDatabaseStatement,
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
@@ -40,8 +41,10 @@ import type {
   AlterServerStatement,
   AlterStatistics,
   AlterSubscription,
+  AlterSystem,
   AlterTable,
   AlterTableMoveAll,
+  AlterTablespaceStatement,
   AlterTextSearch,
   AlterTrigger,
   AlterTypeAddValue,
@@ -68,6 +71,7 @@ import type {
   CreateCollationStatement,
   CreateCompositeType,
   CreateConversion,
+  CreateDatabase,
   CreateDomain,
   CreateEnumType,
   CreateEventTrigger,
@@ -93,6 +97,7 @@ import type {
   CreateSubscription,
   CreateTable,
   CreateTableAs,
+  CreateTablespace,
   CreateTemporaryTable,
   CreateTextSearch,
   CreateTransform,
@@ -115,6 +120,7 @@ import type {
   DropCast,
   DropCollation,
   DropConversion,
+  DropDatabase,
   DropDomain,
   DropEventTrigger,
   DropExtension,
@@ -135,6 +141,7 @@ import type {
   DropStatistics,
   DropSubscription,
   DropTable,
+  DropTablespace,
   DropTextSearch,
   DropTransform,
   DropTrigger,
@@ -145,6 +152,7 @@ import type {
   ExpressionColumn,
   FromItem,
   FromList,
+  GrantPrivileges,
   GrantRole,
   ImportForeignSchema,
   Insert,
@@ -161,6 +169,7 @@ import type {
   QueryStatement,
   RefreshMaterializedView,
   ResultColumn,
+  RevokePrivileges,
   RevokeRole,
   SecurityLabel,
   SelectCore,
@@ -219,6 +228,15 @@ assertType<
     | AlterRoleStatement
     | GrantRole
     | RevokeRole
+    | GrantPrivileges
+    | RevokePrivileges
+    | CreateDatabase
+    | AlterDatabaseStatement
+    | DropDatabase
+    | CreateTablespace
+    | AlterTablespaceStatement
+    | DropTablespace
+    | AlterSystem
     | CreateRole
     | DropRole
     | AlterMaterializedViewStatement

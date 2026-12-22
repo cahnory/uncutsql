@@ -11,6 +11,7 @@ import type { AlterIndexStatement } from "./alter-index.ts";
 import type { AlterMaterializedViewStatement } from "./alter-materialized-view.ts";
 import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
+import type { AlterSystem } from "./alter-system.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { AlterTrigger } from "./alter-trigger.ts";
@@ -38,6 +39,7 @@ import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import { doRefusal } from "./data-statements.ts";
 import type { Delete, Truncate, Update } from "./data-statements.ts";
+import type { AlterDatabaseStatement, CreateDatabase, DropDatabase } from "./database.ts";
 import type {
   DeclareExternalDatabase,
   DeclareExternalExtension,
@@ -73,7 +75,7 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./foreign-data.ts";
-import type { GrantRole, RevokeRole } from "./grant.ts";
+import type { GrantPrivileges, GrantRole, RevokePrivileges, RevokeRole } from "./grant.ts";
 import type { ImportForeignSchema } from "./import-foreign-schema.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
@@ -103,6 +105,7 @@ import type {
 } from "./session-data.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
 import type { AlterSubscription, CreateSubscription, DropSubscription } from "./subscription.ts";
+import type { AlterTablespaceStatement, CreateTablespace, DropTablespace } from "./tablespace.ts";
 import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./text-search.ts";
 import type { CreateTransform, DropTransform } from "./transform.ts";
 
@@ -155,6 +158,15 @@ export type Statement =
   | AlterUserMapping
   | AlterRoleStatement
   | GrantRole
+  | GrantPrivileges
+  | RevokePrivileges
+  | CreateDatabase
+  | AlterDatabaseStatement
+  | DropDatabase
+  | CreateTablespace
+  | AlterTablespaceStatement
+  | DropTablespace
+  | AlterSystem
   | RevokeRole
   | AlterMaterializedViewStatement
   | AlterSchema
@@ -276,6 +288,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_CONVERSION`, the key of the statements read after `ALTER CONVERSION`. */
   readonly ALTER_CONVERSION: StatementMember<AlterConversion>;
+  /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
+  readonly ALTER_DATABASE: StatementMember<AlterDatabaseStatement>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
@@ -320,8 +334,10 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_STATISTICS: StatementMember<AlterStatistics>;
   /** Under `ALTER_SUBSCRIPTION`, the key of the statements read after `ALTER SUBSCRIPTION`. */
   readonly ALTER_SUBSCRIPTION: StatementMember<AlterSubscription>;
+  readonly ALTER_SYSTEM: StatementMember<AlterSystem>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
+  readonly ALTER_TABLESPACE: StatementMember<AlterTablespaceStatement>;
   /** Under `ALTER_TEXT`, the key of the statements read after `ALTER TEXT`. */
   readonly ALTER_TEXT: StatementMember<AlterTextSearch>;
   /** Under `ALTER_TRIGGER`, the key of the statements read after `ALTER TRIGGER`. */
@@ -341,6 +357,7 @@ export interface PostgresqlStatementMembers {
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `CONVERSION`, the key of the statements read after `CREATE [DEFAULT] CONVERSION`. */
   readonly CONVERSION: StatementMember<CreateConversion>;
+  readonly DATABASE: StatementMember<CreateDatabase>;
   /** Under `DECLARE_DATABASE`, the key of the statements read after `DECLARE EXTERNAL DATABASE`. */
   readonly DECLARE_DATABASE: StatementMember<DeclareExternalDatabase>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
@@ -373,6 +390,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_COLLATION: StatementMember<DropCollation>;
   /** Under `DROP_CONVERSION`, the key of the statements read after `DROP CONVERSION`. */
   readonly DROP_CONVERSION: StatementMember<DropConversion>;
+  readonly DROP_DATABASE: StatementMember<DropDatabase>;
   /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
   readonly DROP_DOMAIN: StatementMember<DropDomain>;
   /** Under `DROP_EVENT`, the key of the statements read after `DROP EVENT`. */
@@ -413,6 +431,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_SUBSCRIPTION: StatementMember<DropSubscription>;
   /** Under `DROP_TABLE`, the key of the statements read after `DROP TABLE`. */
   readonly DROP_TABLE: StatementMember<DropTable>;
+  readonly DROP_TABLESPACE: StatementMember<DropTablespace>;
   /** Under `DROP_TEXT`, the key of the statements read after `DROP TEXT`. */
   readonly DROP_TEXT: StatementMember<DropTextSearch>;
   /** Under `DROP_TRANSFORM`, the key of the statements read after `DROP TRANSFORM`. */
@@ -448,16 +467,16 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_BEGIN: StatementMember<Begin>;
   readonly STATEMENT_COMMIT: StatementMember<Commit>;
   readonly STATEMENT_DELETE: StatementMember<Delete>;
-  /** `GRANT role, … TO …`: role membership; `GRANT … ON` is not read. */
-  readonly STATEMENT_GRANT: StatementMember<GrantRole>;
+  /** `GRANT`: role membership, or privileges `ON` a database, tablespace or parameter. */
+  readonly STATEMENT_GRANT: StatementMember<GrantPrivileges | GrantRole>;
   readonly STATEMENT_IMPORT: StatementMember<ImportForeignSchema>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
   readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
-  /** `REVOKE … role FROM …`: role membership; `REVOKE … ON` is not read. */
-  readonly STATEMENT_REVOKE: StatementMember<RevokeRole>;
+  /** `REVOKE`, as `GRANT`. */
+  readonly STATEMENT_REVOKE: StatementMember<RevokePrivileges | RevokeRole>;
   /** `SECURITY LABEL`, read under the leading word `SECURITY`. */
   readonly STATEMENT_SECURITY: StatementMember<SecurityLabel>;
   /**
@@ -471,6 +490,7 @@ export interface PostgresqlStatementMembers {
   readonly SUBSCRIPTION: StatementMember<CreateSubscription>;
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
+  readonly TABLESPACE: StatementMember<CreateTablespace>;
   /** Under `TEXT`, the key of the statements read after `CREATE TEXT SEARCH`. */
   readonly TEXT: StatementMember<CreateTextSearch>;
   readonly TRANSFORM: StatementMember<CreateTransform>;
@@ -696,6 +716,7 @@ const roleMembers = (codecs: {
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterConversion: Codec<AlterConversion>;
+  readonly alterDatabase: Codec<AlterDatabaseStatement>;
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
@@ -715,8 +736,10 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterServer: Codec<AlterServerStatement>;
   readonly alterStatistics: Codec<AlterStatistics>;
   readonly alterSubscription: Codec<AlterSubscription>;
+  readonly alterSystem: Codec<AlterSystem>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
+  readonly alterTablespace: Codec<AlterTablespaceStatement>;
   readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
@@ -730,6 +753,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createCast: Codec<CreateCast>;
   readonly createCollation: Codec<CreateCollationStatement>;
   readonly createConversion: Codec<CreateConversion>;
+  readonly createDatabase: Codec<CreateDatabase>;
   readonly createDomain: Codec<CreateDomain>;
   readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
@@ -750,6 +774,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSubscription: Codec<CreateSubscription>;
   readonly createTable: Codec<CreateTable>;
   readonly createTableAs: Codec<CreateTableAs>;
+  readonly createTablespace: Codec<CreateTablespace>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTextSearch: Codec<CreateTextSearch>;
   readonly createTransform: Codec<CreateTransform>;
@@ -772,6 +797,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropCast: Codec<DropCast>;
   readonly dropCollation: Codec<DropCollation>;
   readonly dropConversion: Codec<DropConversion>;
+  readonly dropDatabase: Codec<DropDatabase>;
   readonly dropDomain: Codec<DropDomain>;
   readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
@@ -791,12 +817,14 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropStatistics: Codec<DropStatistics>;
   readonly dropSubscription: Codec<DropSubscription>;
   readonly dropTable: Codec<DropTable>;
+  readonly dropTablespace: Codec<DropTablespace>;
   readonly dropTextSearch: Codec<DropTextSearch>;
   readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   readonly dropType: Codec<DropType>;
   readonly dropUserMapping: Codec<DropUserMapping>;
   readonly dropView: Codec<DropView>;
+  readonly grantPrivileges: Codec<GrantPrivileges>;
   readonly grantRole: Codec<GrantRole>;
   readonly importForeignSchema: Codec<ImportForeignSchema>;
   readonly insert: Codec<Insert>;
@@ -805,6 +833,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  readonly revokePrivileges: Codec<RevokePrivileges>;
   readonly revokeRole: Codec<RevokeRole>;
   readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
@@ -838,6 +867,18 @@ export const postgresqlStatementMembers = (codecs: {
         AlterConversionOwner: true,
         AlterConversionRename: true,
         AlterConversionSetSchema: true,
+      },
+    },
+    ALTER_DATABASE: {
+      codec: codecs.alterDatabase,
+      modifiers: [],
+      tags: {
+        AlterDatabase: true,
+        AlterDatabaseOwner: true,
+        AlterDatabaseRefreshCollationVersion: true,
+        AlterDatabaseRename: true,
+        AlterDatabaseSetting: true,
+        AlterDatabaseTablespace: true,
       },
     },
     ALTER_DOMAIN: {
@@ -1003,6 +1044,7 @@ export const postgresqlStatementMembers = (codecs: {
         AlterSubscriptionState: true,
       },
     },
+    ALTER_SYSTEM: { codec: codecs.alterSystem, modifiers: [], tags: { AlterSystem: true } },
     ALTER_TABLE: {
       codec: anyAlterTableRule(
         codecs.alterTable,
@@ -1011,6 +1053,15 @@ export const postgresqlStatementMembers = (codecs: {
       ),
       modifiers: [],
       tags: { AlterTable: true, AlterTableMoveAll: true },
+    },
+    ALTER_TABLESPACE: {
+      codec: codecs.alterTablespace,
+      modifiers: [],
+      tags: {
+        AlterTablespaceOptions: true,
+        AlterTablespaceOwner: true,
+        AlterTablespaceRename: true,
+      },
     },
     ALTER_TEXT: {
       codec: codecs.alterTextSearch,
@@ -1055,6 +1106,11 @@ export const postgresqlStatementMembers = (codecs: {
       codec: codecs.createConversion,
       modifiers: ["default"],
       tags: { CreateConversion: true },
+    },
+    DATABASE: {
+      codec: codecs.createDatabase,
+      modifiers: [],
+      tags: { CreateDatabase: true },
     },
     DECLARE_DATABASE: {
       codec: codecs.declareExternalDatabase,
@@ -1120,6 +1176,7 @@ export const postgresqlStatementMembers = (codecs: {
       modifiers: [],
       tags: { DropConversion: true },
     },
+    DROP_DATABASE: { codec: codecs.dropDatabase, modifiers: [], tags: { DropDatabase: true } },
     DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
     DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
     DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
@@ -1169,6 +1226,11 @@ export const postgresqlStatementMembers = (codecs: {
       tags: { DropSubscription: true },
     },
     DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+    DROP_TABLESPACE: {
+      codec: codecs.dropTablespace,
+      modifiers: [],
+      tags: { DropTablespace: true },
+    },
     DROP_TEXT: { codec: codecs.dropTextSearch, modifiers: [], tags: { DropTextSearch: true } },
     DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
     DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
@@ -1227,7 +1289,15 @@ export const postgresqlStatementMembers = (codecs: {
     STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
     STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
     STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
-    STATEMENT_GRANT: { codec: codecs.grantRole, modifiers: [], tags: { GrantRole: true } },
+    STATEMENT_GRANT: {
+      codec: eitherRule(
+        codecs.grantPrivileges,
+        codecs.grantRole,
+        (value): value is GrantPrivileges => value._tag === "GrantPrivileges",
+      ),
+      modifiers: [],
+      tags: { GrantPrivileges: true, GrantRole: true },
+    },
     STATEMENT_IMPORT: {
       codec: codecs.importForeignSchema,
       modifiers: [],
@@ -1242,7 +1312,15 @@ export const postgresqlStatementMembers = (codecs: {
       modifiers: [],
       tags: { RefreshMaterializedView: true },
     },
-    STATEMENT_REVOKE: { codec: codecs.revokeRole, modifiers: [], tags: { RevokeRole: true } },
+    STATEMENT_REVOKE: {
+      codec: eitherRule(
+        codecs.revokePrivileges,
+        codecs.revokeRole,
+        (value): value is RevokePrivileges => value._tag === "RevokePrivileges",
+      ),
+      modifiers: [],
+      tags: { RevokePrivileges: true, RevokeRole: true },
+    },
     STATEMENT_SECURITY: {
       codec: codecs.securityLabel,
       modifiers: [],
@@ -1274,6 +1352,11 @@ export const postgresqlStatementMembers = (codecs: {
       codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
       modifiers: ["global", "local", "temp", "temporary", "unlogged"],
       tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
+    },
+    TABLESPACE: {
+      codec: codecs.createTablespace,
+      modifiers: [],
+      tags: { CreateTablespace: true },
     },
     TEXT: {
       codec: codecs.createTextSearch,

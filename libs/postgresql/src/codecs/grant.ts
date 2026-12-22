@@ -1,9 +1,10 @@
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { encodeRole, roleSpec } from "./alter-table.ts";
+import { commonOptionCodecs } from "./create-function.ts";
 import {
   closeParen,
   comma,
@@ -20,16 +21,21 @@ import {
   takeDropBehavior,
   unsupported,
 } from "./create-table/clauses.ts";
+import type { Reader } from "./create-table/clauses.ts";
 import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import { encodeRoles, roleList } from "./role.ts";
 
-/** A privilege of a table or sequence, with the columns of a column privilege. */
+/** A privilege, with the columns of a column privilege. */
 export interface GrantPrivilege {
   /** At least one column when present; only `SELECT`, `INSERT`, `UPDATE` and `REFERENCES`. */
   readonly columns?: readonly string[];
-  /** Upper case: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN` or `USAGE`. */
+  /**
+   * Upper case: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`,
+   * `MAINTAIN` or `USAGE`; also `CREATE`, `CONNECT`, `TEMPORARY`, `EXECUTE`, `SET` or
+   * `ALTER SYSTEM` in `GrantPrivileges` and `RevokePrivileges`.
+   */
   readonly name: string;
 }
 
@@ -62,6 +68,7 @@ const words = {
   grant: keyword("GRANT"),
   grantedBy: phrase("GRANTED BY"),
   grantOption: phrase("WITH GRANT OPTION"),
+  grantOptionFor: phrase("GRANT OPTION FOR"),
   group: keyword("GROUP"),
   on: keyword("ON"),
   public: keyword("PUBLIC"),
@@ -75,6 +82,78 @@ const wholePrivileges = ["DELETE", "MAINTAIN", "TRIGGER", "TRUNCATE", "USAGE"];
 const privilegeWords = [...columnPrivileges, ...wholePrivileges].map(
   (word) => [word, keyword(word)] as const,
 );
+
+const privilegeEntry = (word: string, written: string = word) => [word, phrase(written)] as const;
+
+/** Every privilege word of PostgreSQL: which ones a target takes is a replay rule. */
+const objectPrivilegeWords = [
+  ...privilegeWords,
+  privilegeEntry("CREATE"),
+  privilegeEntry("CONNECT"),
+  privilegeEntry("TEMPORARY"),
+  privilegeEntry("TEMPORARY", "TEMP"),
+  privilegeEntry("EXECUTE"),
+  privilegeEntry("SET"),
+  privilegeEntry("ALTER SYSTEM"),
+];
+
+/** `ALL [PRIVILEGES]`, or `privilege [(column, …)] [, …]` of `known`. */
+const readPrivileges = (
+  names: PostgresNames,
+  state: Reader,
+  known: readonly (readonly [string, Codec<void>])[],
+  expected: string,
+): Effect.Effect<Grant["privileges"], ParseError> =>
+  Effect.gen(function* () {
+    if (
+      (yield* take(state, words.allPrivileges)) !== undefined ||
+      (yield* take(state, words.all)) !== undefined
+    ) {
+      return "ALL";
+    }
+    const list: GrantPrivilege[] = [];
+    do {
+      let name: string | undefined;
+      for (const [word, codec] of known) {
+        if ((yield* take(state, codec)) !== undefined) {
+          name = word;
+          break;
+        }
+      }
+      if (name === undefined) {
+        return yield* Effect.fail(parseError(state.cursor, expected));
+      }
+      let columns: string[] | undefined;
+      if (columnPrivileges.includes(name) && (yield* peek(state, openParen))) {
+        yield* need(state, openParen);
+        columns = [];
+        do {
+          columns.push(yield* need(state, names.columnId));
+        } while ((yield* take(state, comma)) !== undefined);
+        yield* need(state, closeParen);
+      }
+      list.push({ name, ...(columns === undefined ? {} : { columns }) });
+    } while ((yield* take(state, comma)) !== undefined);
+    return list;
+  });
+
+const encodePrivileges = (names: PostgresNames, privileges: Grant["privileges"]) =>
+  Effect.gen(function* () {
+    if (privileges === "ALL") {
+      return "ALL";
+    }
+    const written: string[] = [];
+    for (const privilege of privileges) {
+      const columns: string[] = [];
+      for (const column of privilege.columns ?? []) {
+        columns.push(yield* names.columnId.encode(column));
+      }
+      written.push(
+        columns.length === 0 ? privilege.name : `${privilege.name} (${columns.join(", ")})`,
+      );
+    }
+    return written.join(", ");
+  });
 
 /** The object kinds of `GRANT … ON` that are not tables and sequences. */
 const otherObjects: readonly (readonly [Codec<void>, string])[] = [
@@ -116,6 +195,50 @@ export const encodeGrantee = (names: PostgresNames, grantee: Grantee) =>
         (role) => `${grantee.group === true ? "GROUP " : ""}${role}`,
       );
 
+/**
+ * `grantee [, …]`, each `PUBLIC`, a role or `GROUP role`; `groupRole` reads the role after
+ * `GROUP`.
+ */
+const readGrantees = (
+  names: PostgresNames,
+  state: Reader,
+  groupRole: (state: Reader) => Effect.Effect<Grantee, ParseError>,
+) =>
+  Effect.gen(function* () {
+    const grantees: Grantee[] = [];
+    do {
+      if ((yield* take(state, words.group)) !== undefined) {
+        const grantee = yield* groupRole(state);
+        grantees.push(grantee._tag === "Public" ? grantee : { ...grantee, group: true });
+      } else {
+        grantees.push(yield* publicOrRole(names, state));
+      }
+    } while ((yield* take(state, comma)) !== undefined);
+    return grantees;
+  });
+
+const encodeGrantees = (names: PostgresNames, grantees: readonly Grantee[]) =>
+  Effect.gen(function* () {
+    const written: string[] = [];
+    for (const grantee of grantees) {
+      written.push(yield* encodeGrantee(names, grantee));
+    }
+    return written.join(", ");
+  });
+
+/** `GRANTED BY role_spec`, when written. */
+const readGrantedBy = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    return (yield* take(state, words.grantedBy)) === undefined
+      ? undefined
+      : yield* roleSpec(names, state);
+  });
+
+const encodeGrantedBy = (names: PostgresNames, role: string | undefined) =>
+  role === undefined
+    ? Effect.succeed([])
+    : Effect.map(encodeRole(names, role), (written) => [`GRANTED BY ${written}`]);
+
 /** Builds the `GRANT` of a schema element. It is not a statement of its own. */
 export const grantRule = (names: PostgresNames): Codec<Grant> =>
   located(
@@ -127,40 +250,12 @@ export const grantRule = (names: PostgresNames): Codec<Grant> =>
           if ((yield* take(state, words.grant)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "GRANT"));
           }
-          let privileges: Grant["privileges"];
-          if (
-            (yield* take(state, words.allPrivileges)) !== undefined ||
-            (yield* take(state, words.all)) !== undefined
-          ) {
-            privileges = "ALL";
-          } else {
-            const list: GrantPrivilege[] = [];
-            do {
-              let name: string | undefined;
-              for (const [word, codec] of privilegeWords) {
-                if ((yield* take(state, codec)) !== undefined) {
-                  name = word;
-                  break;
-                }
-              }
-              if (name === undefined) {
-                return yield* Effect.fail(
-                  parseError(state.cursor, "a table or sequence privilege"),
-                );
-              }
-              let columns: string[] | undefined;
-              if (columnPrivileges.includes(name) && (yield* peek(state, openParen))) {
-                yield* need(state, openParen);
-                columns = [];
-                do {
-                  columns.push(yield* need(state, names.columnId));
-                } while ((yield* take(state, comma)) !== undefined);
-                yield* need(state, closeParen);
-              }
-              list.push({ name, ...(columns === undefined ? {} : { columns }) });
-            } while ((yield* take(state, comma)) !== undefined);
-            privileges = list;
-          }
+          const privileges = yield* readPrivileges(
+            names,
+            state,
+            privilegeWords,
+            "a table or sequence privilege",
+          );
           yield* need(state, words.on);
           yield* rejectForms(state, otherObjects);
           const kind =
@@ -174,23 +269,11 @@ export const grantRule = (names: PostgresNames): Codec<Grant> =>
             objects.push(yield* decodeQualifiedName(names, state));
           } while ((yield* take(state, comma)) !== undefined);
           yield* need(state, words.to);
-          const grantees: Grantee[] = [];
-          do {
-            if ((yield* take(state, words.group)) !== undefined) {
-              grantees.push({
-                _tag: "Role",
-                group: true,
-                role: yield* need(state, names.columnId),
-              });
-            } else {
-              grantees.push(yield* publicOrRole(names, state));
-            }
-          } while ((yield* take(state, comma)) !== undefined);
+          const grantees = yield* readGrantees(names, state, (at) =>
+            Effect.map(need(at, names.columnId), (role) => ({ _tag: "Role" as const, role })),
+          );
           const grantOption = (yield* take(state, words.grantOption)) !== undefined;
-          const grantedBy =
-            (yield* take(state, words.grantedBy)) === undefined
-              ? undefined
-              : yield* roleSpec(names, state);
+          const grantedBy = yield* readGrantedBy(names, state);
           return finish(state, {
             _tag: "Grant" as const,
             ...(grantedBy === undefined ? {} : { grantedBy }),
@@ -213,34 +296,14 @@ export const grantRule = (names: PostgresNames): Codec<Grant> =>
           ) {
             return yield* encodeError("GRANT needs privileges, objects and grantees");
           }
-          const privileges: string[] = [];
-          if (value.privileges === "ALL") {
-            privileges.push("ALL");
-          } else {
-            for (const privilege of value.privileges) {
-              const columns: string[] = [];
-              for (const column of privilege.columns ?? []) {
-                columns.push(yield* names.columnId.encode(column));
-              }
-              privileges.push(
-                columns.length === 0 ? privilege.name : `${privilege.name} (${columns.join(", ")})`,
-              );
-            }
-          }
           const objects: string[] = [];
           for (const object of value.objects) {
             objects.push(yield* encodeQualifiedName(names, object));
           }
-          const grantees: string[] = [];
-          for (const grantee of value.grantees) {
-            grantees.push(yield* encodeGrantee(names, grantee));
-          }
           return [
-            `GRANT ${privileges.join(", ")} ON ${value.kind === undefined ? "" : `${value.kind} `}${objects.join(", ")} TO ${grantees.join(", ")}`,
+            `GRANT ${yield* encodePrivileges(names, value.privileges)} ON ${value.kind === undefined ? "" : `${value.kind} `}${objects.join(", ")} TO ${yield* encodeGrantees(names, value.grantees)}`,
             ...(value.grantOption === true ? ["WITH GRANT OPTION"] : []),
-            ...(value.grantedBy === undefined
-              ? []
-              : [`GRANTED BY ${yield* encodeRole(names, value.grantedBy)}`]),
+            ...(yield* encodeGrantedBy(names, value.grantedBy)),
           ].join(" ");
         }),
     }),
@@ -381,10 +444,7 @@ export const grantRoleRule = (names: PostgresNames): Codec<GrantRole> =>
               options.push({ name, value });
             } while ((yield* take(state, comma)) !== undefined);
           }
-          const grantedBy =
-            (yield* take(state, words.grantedBy)) === undefined
-              ? undefined
-              : yield* roleSpec(names, state);
+          const grantedBy = yield* readGrantedBy(names, state);
           return finish(state, {
             _tag: "GrantRole" as const,
             ...(grantedBy === undefined ? {} : { grantedBy }),
@@ -414,9 +474,7 @@ export const grantRoleRule = (names: PostgresNames): Codec<GrantRole> =>
             }
             parts.push(`WITH ${written.join(", ")}`);
           }
-          if (value.grantedBy !== undefined) {
-            parts.push(`GRANTED BY ${yield* encodeRole(names, value.grantedBy)}`);
-          }
+          parts.push(...(yield* encodeGrantedBy(names, value.grantedBy)));
           return parts.join(" ");
         }),
     }),
@@ -453,10 +511,7 @@ export const revokeRoleRule = (names: PostgresNames): Codec<RevokeRole> =>
           yield* rejectObjectForm(state, "REVOKE");
           yield* need(state, membershipWords.from);
           const grantees = yield* roleList(names, state);
-          const grantedBy =
-            (yield* take(state, words.grantedBy)) === undefined
-              ? undefined
-              : yield* roleSpec(names, state);
+          const grantedBy = yield* readGrantedBy(names, state);
           const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "RevokeRole" as const,
@@ -479,9 +534,202 @@ export const revokeRoleRule = (names: PostgresNames): Codec<RevokeRole> =>
             "REVOKE",
             ...(value.optionFor === undefined ? [] : [`${value.optionFor} OPTION FOR`]),
             `${yield* encodeRoles(names, value.roles, (role) => names.columnId.encode(role))} FROM ${yield* encodeRoles(names, value.grantees)}`,
-            ...(value.grantedBy === undefined
-              ? []
-              : [`GRANTED BY ${yield* encodeRole(names, value.grantedBy)}`]),
+            ...(yield* encodeGrantedBy(names, value.grantedBy)),
+            ...(value.cascade === true ? ["CASCADE"] : []),
+          ].join(" ");
+        }),
+    }),
+  );
+
+/** The targets of an object privilege statement; PGP-05 adds the objects of the database. */
+export interface PrivilegeTarget {
+  readonly kind: "DATABASE" | "PARAMETER" | "TABLESPACE";
+  /** Database or tablespace names, or the dotted names of parameters. */
+  readonly names: readonly string[];
+}
+
+/**
+ * `GRANT { privilege [, …] | ALL [PRIVILEGES] } ON target TO grantee [, …] [WITH GRANT OPTION]
+ * [GRANTED BY role_spec]`.
+ */
+export interface GrantPrivileges {
+  readonly _tag: "GrantPrivileges";
+  readonly grantedBy?: string;
+  readonly grantees: readonly Grantee[];
+  /** `WITH GRANT OPTION`. */
+  readonly grantOption?: true;
+  readonly privileges: Grant["privileges"];
+  readonly target: PrivilegeTarget;
+}
+
+/**
+ * `REVOKE [GRANT OPTION FOR] { … } ON target FROM grantee [, …] [GRANTED BY role_spec]
+ * [CASCADE | RESTRICT]`: `RESTRICT`, the default, is not kept.
+ */
+export interface RevokePrivileges {
+  readonly _tag: "RevokePrivileges";
+  readonly cascade?: true;
+  readonly grantedBy?: string;
+  readonly grantees: readonly Grantee[];
+  /** `GRANT OPTION FOR`. */
+  readonly grantOptionFor?: true;
+  readonly privileges: Grant["privileges"];
+  readonly target: PrivilegeTarget;
+}
+
+const targetWords = [
+  ["DATABASE", keyword("DATABASE")],
+  ["PARAMETER", keyword("PARAMETER")],
+  ["TABLESPACE", keyword("TABLESPACE")],
+] as const;
+
+/** The targets an object privilege statement does not read yet. */
+const unreadTargets = (verb: "GRANT" | "REVOKE") => [
+  ...otherObjects
+    .filter(([, what]) => !targetWords.some(([kind]) => what === `GRANT ON ${kind}`))
+    .map(([codec, what]) => [codec, what.replace("GRANT", verb)] as const),
+  [words.table, `${verb} ON TABLE`] as const,
+  [words.sequence, `${verb} ON SEQUENCE`] as const,
+];
+
+/**
+ * The privileges and target of a statement, after its verb. It fails uncommitted when no `ON`
+ * follows the list: the statement is then a role membership.
+ */
+const readPrivilegesOn = (names: PostgresNames, state: Reader, verb: "GRANT" | "REVOKE") =>
+  Effect.gen(function* () {
+    const privileges = yield* readPrivileges(names, state, objectPrivilegeWords, "a privilege");
+    if ((yield* take(state, words.on)) === undefined) {
+      return yield* Effect.fail(parseError(state.cursor, "ON"));
+    }
+    yield* rejectForms(state, unreadTargets(verb));
+    let kind: PrivilegeTarget["kind"] | undefined;
+    for (const [word, codec] of targetWords) {
+      if (kind === undefined && (yield* take(state, codec)) !== undefined) {
+        kind = word;
+      }
+    }
+    if (kind === undefined) {
+      return yield* rejectAt(state.cursor, unsupported(`${verb} ON a table`));
+    }
+    if (privileges !== "ALL" && privileges.some((privilege) => privilege.columns !== undefined)) {
+      return yield* rejectAt(state.cursor, unsupported(`column privileges ON ${kind}`));
+    }
+    const { decodeSettingName } = commonOptionCodecs(names);
+    const objects: string[] = [];
+    do {
+      objects.push(
+        kind === "PARAMETER" ? yield* decodeSettingName(state) : yield* need(state, names.columnId),
+      );
+    } while ((yield* take(state, comma)) !== undefined);
+    return { privileges, target: { kind, names: objects } };
+  });
+
+/** `{privileges} ON target`. */
+const encodePrivilegesOn = (
+  names: PostgresNames,
+  value: Pick<GrantPrivileges, "grantees" | "privileges" | "target">,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const { privileges, target } = value;
+    if (
+      (privileges !== "ALL" &&
+        (privileges.length === 0 ||
+          privileges.some(
+            (privilege) =>
+              privilege.columns !== undefined ||
+              !objectPrivilegeWords.some(([word]) => word === privilege.name),
+          ))) ||
+      !targetWords.some(([kind]) => kind === target.kind) ||
+      target.names.length === 0 ||
+      value.grantees.length === 0
+    ) {
+      return yield* encodeError("GRANT and REVOKE need privileges, objects and grantees");
+    }
+    const { encodeSettingName } = commonOptionCodecs(names);
+    const objects: string[] = [];
+    for (const name of target.names) {
+      objects.push(
+        yield* target.kind === "PARAMETER" ? encodeSettingName(name) : names.columnId.encode(name),
+      );
+    }
+    return `${yield* encodePrivileges(names, privileges)} ON ${target.kind} ${objects.join(", ")}`;
+  });
+
+/** A grantee of a statement: `GROUP` takes any `role_spec`, as PostgreSQL does. */
+const statementGrantees = (names: PostgresNames, state: Reader) =>
+  readGrantees(names, state, (at) => publicOrRole(names, at));
+
+/** Builds `GRANT … ON … TO …`. */
+export const grantPrivilegesRule = (names: PostgresNames): Codec<GrantPrivileges> =>
+  located(
+    "GrantPrivileges",
+    make<GrantPrivileges>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.grant)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "GRANT"));
+          }
+          const { privileges, target } = yield* readPrivilegesOn(names, state, "GRANT");
+          yield* need(state, words.to);
+          const grantees = yield* statementGrantees(names, state);
+          const grantOption = (yield* take(state, words.grantOption)) !== undefined;
+          const grantedBy = yield* readGrantedBy(names, state);
+          return finish(state, {
+            _tag: "GrantPrivileges" as const,
+            ...(grantedBy === undefined ? {} : { grantedBy }),
+            grantees,
+            ...(grantOption ? { grantOption: true as const } : {}),
+            privileges,
+            target,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          return [
+            `GRANT ${yield* encodePrivilegesOn(names, value)} TO ${yield* encodeGrantees(names, value.grantees)}`,
+            ...(value.grantOption === true ? ["WITH GRANT OPTION"] : []),
+            ...(yield* encodeGrantedBy(names, value.grantedBy)),
+          ].join(" ");
+        }),
+    }),
+  );
+
+/** Builds `REVOKE … ON … FROM …`. */
+export const revokePrivilegesRule = (names: PostgresNames): Codec<RevokePrivileges> =>
+  located(
+    "RevokePrivileges",
+    make<RevokePrivileges>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, membershipWords.revoke)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "REVOKE"));
+          }
+          const grantOptionFor = (yield* take(state, words.grantOptionFor)) !== undefined;
+          const { privileges, target } = yield* readPrivilegesOn(names, state, "REVOKE");
+          yield* need(state, membershipWords.from);
+          const grantees = yield* statementGrantees(names, state);
+          const grantedBy = yield* readGrantedBy(names, state);
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "RevokePrivileges" as const,
+            ...behavior,
+            ...(grantedBy === undefined ? {} : { grantedBy }),
+            grantees,
+            ...(grantOptionFor ? { grantOptionFor: true as const } : {}),
+            privileges,
+            target,
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          return [
+            "REVOKE",
+            ...(value.grantOptionFor === true ? ["GRANT OPTION FOR"] : []),
+            `${yield* encodePrivilegesOn(names, value)} FROM ${yield* encodeGrantees(names, value.grantees)}`,
+            ...(yield* encodeGrantedBy(names, value.grantedBy)),
             ...(value.cascade === true ? ["CASCADE"] : []),
           ].join(" ");
         }),

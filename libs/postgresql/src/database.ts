@@ -2310,6 +2310,25 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "GrantRole":
     case "RevokeRole":
       return { name: statement.roles[0]! };
+    case "CreateDatabase":
+    case "AlterDatabase":
+    case "AlterDatabaseOwner":
+    case "AlterDatabaseRefreshCollationVersion":
+    case "AlterDatabaseRename":
+    case "AlterDatabaseSetting":
+    case "AlterDatabaseTablespace":
+    case "DropDatabase":
+    case "CreateTablespace":
+    case "AlterTablespaceOptions":
+    case "AlterTablespaceOwner":
+    case "AlterTablespaceRename":
+    case "DropTablespace":
+      return { name: statement.name };
+    case "AlterSystem":
+      return { name: "name" in statement.setting ? statement.setting.name : "ALL" };
+    case "GrantPrivileges":
+    case "RevokePrivileges":
+      return { name: statement.target.names[0]! };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -10031,6 +10050,15 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
+    /** A statement on the cluster that replay does not model yet: it changes nothing. */
+    const clusterNotModelled = (statement: Statement, verb: string) => {
+      const identity = statementIdentity(statement);
+      report(
+        identity,
+        NotModelledYet,
+        `${verb} ${identity.name}: the statement is not modelled yet`,
+      );
+    };
     /** Runs a role statement on the cluster state and reports its refusal. */
     const roleStatement = <S extends Statement>(
       statement: S,
@@ -14753,6 +14781,41 @@ const replayWalk = (
           break;
         case "AlterRoleSetting":
           roleStatement(statement, alterRoleSetting);
+          break;
+        // Interim (PGP-04): each form is refused until the task that models it lands.
+        case "CreateDatabase":
+          clusterNotModelled(statement, "CREATE DATABASE");
+          break;
+        case "AlterDatabase":
+        case "AlterDatabaseOwner":
+        case "AlterDatabaseRefreshCollationVersion":
+        case "AlterDatabaseRename":
+        case "AlterDatabaseSetting":
+        case "AlterDatabaseTablespace":
+          clusterNotModelled(statement, "ALTER DATABASE");
+          break;
+        case "DropDatabase":
+          clusterNotModelled(statement, "DROP DATABASE");
+          break;
+        case "CreateTablespace":
+          clusterNotModelled(statement, "CREATE TABLESPACE");
+          break;
+        case "AlterTablespaceOptions":
+        case "AlterTablespaceOwner":
+        case "AlterTablespaceRename":
+          clusterNotModelled(statement, "ALTER TABLESPACE");
+          break;
+        case "DropTablespace":
+          clusterNotModelled(statement, "DROP TABLESPACE");
+          break;
+        case "AlterSystem":
+          clusterNotModelled(statement, "ALTER SYSTEM");
+          break;
+        case "GrantPrivileges":
+          clusterNotModelled(statement, `GRANT ON ${statement.target.kind}`);
+          break;
+        case "RevokePrivileges":
+          clusterNotModelled(statement, `REVOKE ON ${statement.target.kind}`);
           break;
         case "CreateView":
           createView(statement);

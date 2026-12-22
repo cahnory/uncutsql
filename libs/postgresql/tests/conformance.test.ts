@@ -885,6 +885,61 @@ const dropRole = {
     "DROP USER MAPPING FOR r SERVER s",
   ],
 };
+const alterDatabase = {
+  accepted: [
+    "ALTER DATABASE d",
+    "ALTER DATABASE d IS_TEMPLATE true",
+    "ALTER DATABASE d RENAME TO e",
+    "ALTER DATABASE d OWNER TO CURRENT_USER",
+    "ALTER DATABASE d SET TABLESPACE t",
+    "ALTER DATABASE d REFRESH COLLATION VERSION",
+    "ALTER DATABASE d SET work_mem TO DEFAULT",
+  ],
+  rejected: ["ALTER DATABASE", "ALTER DATABASE d OWNER o"],
+};
+const alterSystem = {
+  accepted: ["ALTER SYSTEM SET a.b = 1, 'c'", "ALTER SYSTEM RESET ALL"],
+  rejected: ["ALTER SYSTEM", "ALTER SYSTEM SET x FROM CURRENT"],
+};
+const alterTablespace = {
+  accepted: [
+    "ALTER TABLESPACE t RENAME TO u",
+    "ALTER TABLESPACE t OWNER TO o",
+    "ALTER TABLESPACE t SET (seq_page_cost = 2)",
+    "ALTER TABLESPACE t RESET (seq_page_cost)",
+  ],
+  rejected: ["ALTER TABLESPACE t", "ALTER TABLESPACE t SET ()"],
+};
+const createDatabase = {
+  accepted: ["CREATE DATABASE d", "CREATE DATABASE d OWNER o CONNECTION LIMIT -1"],
+  rejected: ["CREATE DATABASE", "CREATE DATABASE d colour 'red'"],
+};
+const createTablespace = {
+  accepted: ["CREATE TABLESPACE t OWNER o LOCATION '/d' WITH (seq_page_cost = 1)"],
+  rejected: ["CREATE TABLESPACE t", "CREATE TABLESPACE t LOCATION d"],
+};
+const dropDatabase = {
+  accepted: ["DROP DATABASE d", "DROP DATABASE IF EXISTS d WITH (FORCE)"],
+  rejected: ["DROP DATABASE", "DROP DATABASE d FORCE"],
+};
+const dropTablespace = {
+  accepted: ["DROP TABLESPACE t", "DROP TABLESPACE IF EXISTS t"],
+  rejected: ["DROP TABLESPACE", "DROP TABLESPACE t CASCADE"],
+};
+const grantPrivileges = {
+  accepted: [
+    "GRANT CONNECT, TEMP ON DATABASE d TO PUBLIC, GROUP g WITH GRANT OPTION",
+    "GRANT ALL ON PARAMETER a.b TO r GRANTED BY CURRENT_USER",
+  ],
+  rejected: ["GRANT CONNECT ON DATABASE d", "GRANT SELECT ON TABLE t TO r"],
+};
+const revokePrivileges = {
+  accepted: [
+    "REVOKE CREATE ON TABLESPACE t FROM r CASCADE",
+    "REVOKE GRANT OPTION FOR SET ON PARAMETER x FROM r",
+  ],
+  rejected: ["REVOKE CREATE ON TABLESPACE t", "REVOKE USAGE ON SCHEMA s FROM r"],
+};
 const grantRole = {
   accepted: [
     "GRANT a TO b",
@@ -1696,6 +1751,7 @@ const alterRoutine = (word: string) => ({
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterConversion,
+  alterDatabase,
   alterDomain,
   alterEventTrigger,
   alterExtension,
@@ -1738,6 +1794,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterServer,
   alterStatistics,
   alterSubscription,
+  alterSystem,
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -1813,6 +1870,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterTablespace,
   alterTextSearch,
   alterTrigger,
   alterType,
@@ -1969,6 +2027,7 @@ const postgresqlCorpus: RuleCorpus = {
   createCast,
   createCollation,
   createConversion,
+  createDatabase,
   createDomain,
   createEventTrigger,
   createExtension: {
@@ -2135,6 +2194,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE GLOBAL UNLOGGED TABLE t AS SELECT 1",
     ],
   },
+  createTablespace,
   createTemporaryTable,
   createTextSearch,
   createTransform,
@@ -2226,6 +2286,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropCast,
   dropCollation,
   dropConversion,
+  dropDatabase,
   dropDomain,
   dropEventTrigger,
   dropExtension,
@@ -2245,6 +2306,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropStatistics,
   dropSubscription,
   dropTable,
+  dropTablespace,
   dropTextSearch,
   dropTransform,
   dropTrigger,
@@ -2260,6 +2322,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  grantPrivileges,
   grantRole,
   importForeignSchema,
   insert,
@@ -2307,6 +2370,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   refreshMaterializedView,
+  revokePrivileges,
   revokeRole,
   schema: {
     accepted: [
@@ -2347,7 +2411,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
-      "DROP DATABASE s",
+      "DROP OWNED BY s",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
@@ -2376,6 +2440,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_CONVERSION.codec": alterConversion,
+  "statements.ALTER_DATABASE.codec": alterDatabase,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
@@ -2414,6 +2479,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_SERVER.codec": alterServer,
   "statements.ALTER_STATISTICS.codec": alterStatistics,
   "statements.ALTER_SUBSCRIPTION.codec": alterSubscription,
+  "statements.ALTER_SYSTEM.codec": alterSystem,
   "statements.ALTER_TABLE.codec": {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
@@ -2424,6 +2490,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
+  "statements.ALTER_TABLESPACE.codec": alterTablespace,
   "statements.ALTER_TEXT.codec": alterTextSearch,
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
@@ -2433,6 +2500,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.CONVERSION.codec": createConversion,
+  "statements.DATABASE.codec": createDatabase,
   "statements.DECLARE_DATABASE.codec": declareExternalDatabase,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
@@ -2470,6 +2538,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_CAST.codec": dropCast,
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_CONVERSION.codec": dropConversion,
+  "statements.DROP_DATABASE.codec": dropDatabase,
   "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,
@@ -2491,6 +2560,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_SUBSCRIPTION.codec": dropSubscription,
   "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TABLESPACE.codec": dropTablespace,
   "statements.DROP_TEXT.codec": dropTextSearch,
   "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
@@ -2575,6 +2645,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
   },
+  "statements.TABLESPACE.codec": createTablespace,
   "statements.TEXT.codec": createTextSearch,
   "statements.TRANSFORM.codec": createTransform,
   "statements.TRIGGER.codec": {

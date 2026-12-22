@@ -2,7 +2,7 @@
 // decision D6): which names and values PostgreSQL 18.7 refuses (`AlterSetting`, `GUCArrayAdd` and
 // `GUCArrayDelete`). `tests/native/roles.ts` checks each refusal on the engine. Values are recorded
 // as written, so a value PostgreSQL would refuse is a known limit.
-import type { RoleSetting } from "../codecs/role.ts";
+import type { RoleSetting } from "../codecs/settings.ts";
 import { builtinSettingContexts } from "./builtin-catalog.ts";
 import { resolveSetting, settingText } from "./function-settings.ts";
 

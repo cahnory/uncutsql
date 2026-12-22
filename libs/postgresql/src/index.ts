@@ -405,9 +405,12 @@ export type {
 } from "./codecs/foreign-data.ts";
 export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
 export type {
+  GrantPrivileges,
   GrantRole,
   MembershipOption,
   MembershipOptionName,
+  PrivilegeTarget,
+  RevokePrivileges,
   RevokeRole,
 } from "./codecs/grant.ts";
 export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
@@ -422,8 +425,31 @@ export type {
   RoleAttribute,
   RoleKind,
   RoleOption,
-  RoleSetting,
 } from "./codecs/role.ts";
+export type { RoleSetting } from "./codecs/settings.ts";
+export type { AlterSystem } from "./codecs/alter-system.ts";
+export type {
+  AlterDatabase,
+  AlterDatabaseOwner,
+  AlterDatabaseRefreshCollationVersion,
+  AlterDatabaseRename,
+  AlterDatabaseSetting,
+  AlterDatabaseStatement,
+  AlterDatabaseTablespace,
+  CreateDatabase,
+  DatabaseOption,
+  DatabaseOptionName,
+  DatabaseValue,
+  DropDatabase,
+} from "./codecs/database.ts";
+export type {
+  AlterTablespaceOptions,
+  AlterTablespaceOwner,
+  AlterTablespaceRename,
+  AlterTablespaceStatement,
+  CreateTablespace,
+  DropTablespace,
+} from "./codecs/tablespace.ts";
 export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
 export type {
   AlterLanguage,
