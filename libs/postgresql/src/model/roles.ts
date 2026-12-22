@@ -1,9 +1,24 @@
-// Role references (ADR 0074 Decision 3.2): the one resolver every role a statement names goes
-// through, and the list of the role references of each statement. What the model stores for an
-// owner, a policy role or a user mapping does not change; a reference only has to resolve.
+// Role references (ADR 0074 Decisions 3.2, 3.4 and 4.4): the one resolver every role a statement
+// names goes through, the list of the role references of each statement, and the references the
+// model holds, which a rename follows and a drop is refused for.
+import type {
+  DatabaseForeignData,
+  DatabasePolicy,
+  DatabasePublication,
+  DatabaseStatistics,
+  DatabaseSubscription,
+  SchemaValue,
+} from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { builtinRoles } from "./builtin-catalog.ts";
+import { labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
+import { bagName, mapOf, setItem } from "./extension-structure.ts";
+import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
+import { userMappingId } from "./foreign-data.ts";
+import { ownerOption } from "./identity.ts";
 
 /** One role a statement names, with the statement as its message words it. */
 export interface RoleReference {
@@ -261,5 +276,119 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
           ];
     default:
       return [];
+  }
+};
+
+/** The lists of a replay state that hold a role: the owners, the policies and the user mappings. */
+export interface RoleHolders extends ExtensionStructure {
+  readonly foreignData: Map<string, DatabaseForeignData>;
+  readonly policies: Map<string, DatabasePolicy>;
+  readonly publications: Map<string, DatabasePublication>;
+  readonly statistics: Map<string, DatabaseStatistics>;
+  readonly subscriptions: Map<string, DatabaseSubscription>;
+}
+
+interface Owned {
+  /** The key of the owner in the object's options or definition. */
+  readonly key: string;
+  readonly label: () => string;
+  readonly owner: unknown;
+  readonly replace: (owner: string) => void;
+}
+
+const owned = (
+  item: object,
+  key: string,
+  label: () => string,
+  set: (next: object) => void,
+): Owned => {
+  const name = bagName(item);
+  const bag = (item as Record<string, unknown>)[name];
+  return {
+    key,
+    label,
+    owner: isRecord(bag) ? bag[key] : undefined,
+    replace: (owner) => set({ ...item, [name]: { ...(bag as object), [key]: owner } }),
+  };
+};
+
+/** Every object of the state that may record an owner. */
+function* ownedObjects(state: RoleHolders): Generator<Owned> {
+  for (const slot of slots) {
+    for (const [key, item] of mapOf(state, slot) ?? []) {
+      yield owned(
+        item,
+        slot === "collations" ? "owner" : ownerOption,
+        () => labelOf(slot as Slot, item),
+        (next) => setItem(state, slot, key, next as Item),
+      );
+    }
+  }
+  const others = [
+    ["statistics object", state.statistics],
+    ["publication", state.publications],
+    ["subscription", state.subscriptions],
+  ] as const;
+  for (const [noun, map] of others) {
+    for (const [key, item] of map as ReadonlyMap<string, object>) {
+      const { identity, name } = item as Item;
+      yield owned(
+        item,
+        ownerOption,
+        () => `${noun} ${identity === undefined ? name : shown(qualifiedName(identity))}`,
+        (next) => (map as Map<string, object>).set(key, next),
+      );
+    }
+  }
+}
+
+const policyRolesOf = (policy: DatabasePolicy): readonly string[] =>
+  (policy.definition["roles"] as readonly string[] | undefined) ?? [];
+
+/**
+ * What depends on `role`, each as a detail line of PostgreSQL's `DROP ROLE` words it (ADR 0074
+ * Decision 4.4): the objects it owns, its user mappings and the policies that target it.
+ */
+export const roleDependents = (state: RoleHolders, role: string): readonly string[] => [
+  ...[...ownedObjects(state)].flatMap((item) =>
+    item.owner === role ? [`owner of ${item.label()}`] : [],
+  ),
+  ...[...state.foreignData.values()].flatMap((item) =>
+    item.kind === "userMapping" && item.role === role
+      ? [`owner of user mapping for ${role} on server ${item.server}`]
+      : [],
+  ),
+  ...[...state.policies.values()].flatMap((policy) =>
+    policyRolesOf(policy).includes(role)
+      ? [`target of policy ${policy.name} on table ${shown(qualifiedName(policy.target))}`]
+      : [],
+  ),
+];
+
+/** Renames every reference of the state to the role `from` (ADR 0074 Decision 3.4). */
+export const renameRoleReferences = (state: RoleHolders, from: string, to: string): void => {
+  for (const item of ownedObjects(state)) {
+    if (item.owner === from) {
+      item.replace(to);
+    }
+  }
+  for (const [key, item] of state.foreignData) {
+    if (item.kind === "userMapping" && item.role === from) {
+      state.foreignData.delete(key);
+      state.foreignData.set(userMappingId(to, item.server), { ...item, role: to });
+    }
+  }
+  for (const [key, policy] of state.policies) {
+    const roles = policyRolesOf(policy);
+    if (roles.includes(from)) {
+      const next = new Set(roles.map((role) => (role === from ? to : role)));
+      state.policies.set(key, {
+        ...policy,
+        definition: {
+          ...policy.definition,
+          roles: [...next].toSorted(compareCodePoints) as SchemaValue,
+        },
+      });
+    }
   }
 };

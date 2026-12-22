@@ -754,6 +754,16 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import {
+  alterRole,
+  clusterState,
+  createRole,
+  dropRole,
+  environmentOf,
+  renameRole,
+  roleScope,
+} from "./model/role-statements.ts";
+import type { ClusterState, RoleContext, RoleRefusal } from "./model/role-statements.ts";
 import { resolveRole, roleReferences } from "./model/roles.ts";
 import {
   transformId,
@@ -2583,6 +2593,8 @@ interface ReplayCopy {
   readonly adopting: ReadonlySet<string>;
   readonly anyEncoding: ReadonlySet<string>;
   readonly casts: ReadonlyMap<string, DatabaseCast>;
+  /** The cluster state (ADR 0074): roles, memberships and environment changes. */
+  readonly cluster: ClusterState;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly comments: ReadonlyMap<string, string>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
@@ -2805,8 +2817,7 @@ const replayWalk = (
     const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
     // External roles, databases and tablespaces, by name (ADR 0074 Decisions 3.1, 8.1, 8.2).
     const externalRoles: ExternalName[] = [...(from?.externalRoles ?? [])];
-    /** The roles of `environment.roles` at the statement; replay does not build them yet (PGP-03). */
-    const environmentRoles: readonly ExternalName[] = [];
+    const cluster = clusterState(from?.cluster);
     /** The external roles: seeded, and declared anywhere in the replayed statements. */
     const declaredRoles = statements.flatMap((item) =>
       item._tag === "DeclareExternalRole" ? [{ name: item.name }] : [],
@@ -2818,10 +2829,10 @@ const replayWalk = (
     const checkRoles = (statement: Statement): boolean => {
       let resolved = true;
       for (const reference of roleReferences(statement)) {
-        const found = resolveRole(reference, {
-          environment: environmentRoles,
-          externals: [...externalRoles, ...declaredRoles],
-        });
+        const found = resolveRole(
+          reference,
+          roleScope(cluster, [...externalRoles, ...declaredRoles]),
+        );
         if ("code" in found) {
           report(statementIdentity(statement), found.code, found.message);
           resolved = false;
@@ -10012,41 +10023,58 @@ const replayWalk = (
       shadow(statement.name);
     };
     /**
-     * A role or membership statement, until the PGP-03 task that models it lands (planner decision
-     * D10): refused as not modelled yet, and nothing changes.
+     * A membership or setting statement, until the PGP-03 task that models it lands (planner
+     * decision D10): refused as not modelled yet, and nothing changes.
      */
     const roleNotModelled = (
       statement: Extract<
         Statement,
         {
-          readonly _tag:
-            | "AlterGroupMembers"
-            | "AlterRole"
-            | "AlterRoleRename"
-            | "AlterRoleSetting"
-            | "CreateRole"
-            | "DropRole"
-            | "GrantRole"
-            | "RevokeRole";
+          readonly _tag: "AlterGroupMembers" | "AlterRoleSetting" | "GrantRole" | "RevokeRole";
         }
       >,
     ) => {
-      const kind = "kind" in statement ? ` ${statement.kind}` : "";
       const verb =
-        statement._tag === "CreateRole"
-          ? `CREATE${kind} ${statement.name}`
-          : statement._tag === "DropRole"
-            ? `DROP${kind} ${statement.roles.join(", ")}`
-            : statement._tag === "GrantRole" || statement._tag === "RevokeRole"
-              ? `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`
-              : statement._tag === "AlterGroupMembers"
-                ? `ALTER GROUP ${statement.group}`
-                : `ALTER${kind} ${statement._tag === "AlterRoleSetting" ? (statement.role ?? "ALL") : statement.role}`;
+        statement._tag === "GrantRole" || statement._tag === "RevokeRole"
+          ? `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`
+          : statement._tag === "AlterGroupMembers"
+            ? `ALTER GROUP ${statement.group}`
+            : `ALTER ${statement.kind} ${statement.role ?? "ALL"}`;
       report(
         statementIdentity(statement),
         NotModelledYet,
         `${verb}: role statements are not modelled yet`,
       );
+    };
+    /** Runs a role statement on the cluster state and reports its refusal. */
+    const roleStatement = <S extends Statement>(
+      statement: S,
+      run: (context: RoleContext, statement: S) => RoleRefusal | undefined,
+    ) => {
+      const problem = run(
+        {
+          cluster,
+          externals: [...externalRoles, ...declaredRoles],
+          holders: {
+            ...structure,
+            collations,
+            extensions,
+            externalExtensions,
+            foreignData,
+            languages,
+            namespaces,
+            policies,
+            publications,
+            statistics,
+            subscriptions,
+          },
+          use: (name) => uses.role(name),
+        },
+        statement,
+      );
+      if (problem !== undefined) {
+        report(statementIdentity(statement), problem.code, problem.message);
+      }
     };
     /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
     const wrapperFunctions = (
@@ -13716,6 +13744,7 @@ const replayWalk = (
     };
     /** The schema the replay holds, before the comments and the model form of the user types. */
     const declaredSchema = (): DatabaseSchema => ({
+      ...(cluster.changes.length ? { environment: environmentOf(cluster) } : {}),
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
@@ -14701,12 +14730,20 @@ const replayWalk = (
         case "DropUserMapping":
           dropUserMapping(statement);
           break;
-        case "AlterGroupMembers":
-        case "AlterRole":
-        case "AlterRoleRename":
-        case "AlterRoleSetting":
         case "CreateRole":
+          roleStatement(statement, createRole);
+          break;
+        case "AlterRole":
+          roleStatement(statement, alterRole);
+          break;
+        case "AlterRoleRename":
+          roleStatement(statement, renameRole);
+          break;
         case "DropRole":
+          roleStatement(statement, dropRole);
+          break;
+        case "AlterGroupMembers":
+        case "AlterRoleSetting":
         case "GrantRole":
         case "RevokeRole":
           roleNotModelled(statement);
@@ -14837,6 +14874,7 @@ const replayWalk = (
       adopting,
       anyEncoding,
       casts,
+      cluster,
       collations,
       comments,
       conversions,

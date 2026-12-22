@@ -829,6 +829,13 @@ otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `C
 `none` is refused (`role name "none" is reserved`). A role declared in another file of the project is
 not reported while you edit one file.
 
+Migrations can also `CREATE ROLE | USER | GROUP`, `ALTER` a role's attributes, `RENAME` it and
+`DROP` it; a role created this way needs no declaration, and a rename follows every owner, policy and
+user mapping. Refusals are PostgreSQL's, such as `DuplicateRole` or `DependentObject` for a role that
+still owns something. Passwords are never kept. A schema file cannot hold these statements
+(`UnmanagedClusterObject`). `ALTER ROLE … SET | RESET` and membership `GRANT` and `REVOKE` are not
+supported yet.
+
 A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
 MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
 with `DECLARE EXTERNAL TABLESPACE`; otherwise it is `UndeclaredTablespace` (`tablespace "x" does not

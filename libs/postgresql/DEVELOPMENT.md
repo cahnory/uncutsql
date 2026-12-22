@@ -5454,6 +5454,23 @@ D10. Parse scope and interim state. PGP-03-2 parses every PGP-03 form. Statement
 
 Codecs: `codecs/role.ts` (`CreateRole`, `AlterRole`, `AlterRoleRename`, `AlterRoleSetting`, `AlterGroupMembers`, `DropRole`) and `codecs/grant.ts` (`GrantRole`, `RevokeRole`). Keys: `ROLE`, `USER`, `GROUP` under `CREATE`, `ALTER` and `DROP`, and `STATEMENT_GRANT`, `STATEMENT_REVOKE`. `USER` is shared with the user mappings: one codec per verb reads the mapping when it reads, else the role. Kept fields: the written `kind` (`ROLE`, `USER`, `GROUP`), `WITH`, the options in written order (conflicting or repeated ones are read; replay refuses them), `ENCRYPTED`, `IN ROLE` vs `IN GROUP`, `ROLE` vs `USER`, `TO` vs `=` of `SET` (the function `SET` value type), the membership `WITH` options as written. `RESTRICT` is read and not kept. A password is kept as written in the AST and never in the model. `ALTER ROLE ALL` is `all: true` with no `role`. A membership role list reads `SELECT`, `REFERENCES` and `CREATE` as role names, as PostgreSQL's `privilege_list` does; grantees are `role_spec` and `PUBLIC` is the role `public`. Rejected: `ALTER ROLE IF EXISTS`, `SYSID`, `IN ROLE`, `ROLE`, `ADMIN` and `USER` options of `ALTER ROLE`, `ALTER ROLE ALL` and `IN DATABASE` without `SET` or `RESET`, `SET` and options of `ALTER GROUP`, `GRANT r TO GROUP g`, and every `GRANT` and `REVOKE` with `ON` (a named "not supported" parse error). Replay: `roleNotModelled` in `database.ts` reports `NotModelledYet` (`<statement>: role statements are not modelled yet`) and changes nothing. Breaking changes: the `CREATE`, `ALTER` and `DROP` "expected" lists name `GROUP` and `ROLE`; `ROLE` statements no longer fail to parse.
 
+### Role objects (PGP-03-3)
+
+`CREATE ROLE | USER | GROUP`, `ALTER` with attributes and `RENAME TO`, and `DROP … [IF EXISTS]` are modelled. `model/role-statements.ts` holds the cluster state (`ClusterState`, part of `ReplayCopy`: changes, memberships, removed external names, roles) and `createRole`, `alterRole`, `renameRole`, `dropRole`; `environmentOf` writes `environment.changes` and `environment.roles` (`postgresql:` keys; memberships of a created role, on either side, under `postgresql:memberships`). `roleScope` is what `resolveRole` reads. `model/roles.ts` holds `roleDependents` (D7) and `renameRoleReferences` (D8); user mappings are dependents, as on 18.7. `addMembership` (cycles, `pg_database_owner`) is shared with PGP-03-4. A refused statement changes nothing.
+
+Order of checks, as PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- `CREATE`: `public`, `none`; conflicting options; connection limit; `pg_` prefix; duplicate; `IN ROLE`, then `ADMIN`, then `ROLE` lists.
+- `ALTER`: `pg_` target; conflicting options; connection limit; missing role.
+- `RENAME TO`: role word, `public` or `none`; missing role; `pg_` old, then new name; duplicate.
+- `DROP`: per role, role word or missing role; then per role, predefined or first dependent.
+
+`CREATE ROLE … IN ROLE | ROLE pg_database_owner` is `IncompatibleChange` (0A000, `cannot have explicit members`, `cannot be a member of any role`). `VALID UNTIL` text is not checked. For PGP-03-4: PostgreSQL also holds back the drop of a role that is the grantor of a membership; `roleDependents` does not list it, no statement yet records a named grantor.
+
+The coverage report moved from 2986 to 3178 modelled probes and from 221 to 24 blocked by setup: 77 role probes, and 115 probes of earlier roadmaps (the rest is PGP-07's).
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`; `environment` is now written.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

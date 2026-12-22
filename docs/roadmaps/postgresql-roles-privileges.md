@@ -121,7 +121,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGP-03 — Roles, users, groups and membership
 
-- [ ] `CREATE ROLE | USER | GROUP` with every option; `ALTER ROLE | USER | GROUP` every form, `ALL` and the current-role targets; `DROP ROLE | USER | GROUP [IF EXISTS]` with lists and `DependentObject`; renames follow every reference (ADR 0074 Decisions 3.4, 4.1, 4.2, 4.4).
+- [x] `CREATE ROLE | USER | GROUP` with every option; `ALTER ROLE | USER | GROUP` every form, `ALL` and the current-role targets; `DROP ROLE | USER | GROUP [IF EXISTS]` with lists and `DependentObject`; renames follow every reference (ADR 0074 Decisions 3.4, 4.1, 4.2, 4.4). Done in PGP-03-3 ([record](../../libs/postgresql/DEVELOPMENT.md#role-objects-pgp-03-3)), except `ALTER … SET | RESET`, which lands in PGP-03-5.
 - [ ] Membership: `GRANT role … TO … WITH ADMIN | INHERIT | SET …`, `GRANTED BY`, `REVOKE [… OPTION FOR] role FROM … [CASCADE | RESTRICT]`, `ALTER GROUP … ADD | DROP USER`; cycles refused (Decision 4.3).
 - [ ] `ALTER ROLE … [IN DATABASE …] SET | RESET`: parameter names checked (`UndeclaredParameter`), values as written (Decision 4.2).
 - [ ] `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` in the environment state (Decision 4.5).

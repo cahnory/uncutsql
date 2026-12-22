@@ -307,12 +307,8 @@ test("CREATE, ALTER and DROP USER MAPPING still parse as user mappings", () => {
 
 test("replay answers NotModelledYet and changes nothing", () => {
   for (const sql of [
-    "CREATE ROLE r",
-    "ALTER USER r LOGIN",
-    "ALTER ROLE r RENAME TO s",
     "ALTER ROLE ALL SET work_mem TO 1",
     "ALTER GROUP g ADD USER r",
-    "DROP GROUP IF EXISTS g",
     "GRANT a TO b",
     "REVOKE a FROM b",
   ]) {
