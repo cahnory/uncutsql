@@ -754,6 +754,7 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import { resolveRole, roleReferences } from "./model/roles.ts";
 import {
   transformId,
   transformText,
@@ -2790,6 +2791,32 @@ const replayWalk = (
     const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
     // External roles, databases and tablespaces, by name (ADR 0074 Decisions 3.1, 8.1, 8.2).
     const externalRoles: ExternalName[] = [...(from?.externalRoles ?? [])];
+    /** The roles of `environment.roles` at the statement; replay does not build them yet (PGP-03). */
+    const environmentRoles: readonly ExternalName[] = [];
+    /** The external roles: seeded, and declared anywhere in the replayed statements. */
+    const declaredRoles = statements.flatMap((item) =>
+      item._tag === "DeclareExternalRole" ? [{ name: item.name }] : [],
+    );
+    /**
+     * Reports each role of the statement that does not resolve (ADR 0074 Decision 3.2) and records
+     * the external ones as uses; the model keeps what it kept. `false` when one was refused.
+     */
+    const checkRoles = (statement: Statement): boolean => {
+      let resolved = true;
+      for (const reference of roleReferences(statement)) {
+        const found = resolveRole(reference, {
+          environment: environmentRoles,
+          externals: [...externalRoles, ...declaredRoles],
+        });
+        if ("code" in found) {
+          report(statementIdentity(statement), found.code, found.message);
+          resolved = false;
+        } else if (found.kind === "external") {
+          uses.role(reference.role);
+        }
+      }
+      return resolved;
+    };
     const externalDatabases: ExternalName[] = [...(from?.externalDatabases ?? [])];
     const externalTablespaces: ExternalName[] = [...(from?.externalTablespaces ?? [])];
     /** The managed members of each external publication, by name (Decision 17.3). */
@@ -14204,6 +14231,15 @@ const replayWalk = (
         locate(before, position);
         continue;
       }
+      // A user mapping statement reads its role before its server (`foreigncmds.c`).
+      const userMapping =
+        statement._tag === "CreateUserMapping" ||
+        statement._tag === "AlterUserMapping" ||
+        statement._tag === "DropUserMapping";
+      if (userMapping && !checkRoles(statement)) {
+        locate(before, position);
+        continue;
+      }
       const applied = onStatement?.(position, statement, replayState);
       // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
       // the statement and checked after it.
@@ -14706,6 +14742,10 @@ const replayWalk = (
       }
       if (labelled) {
         pruneAttachedLabels();
+      }
+      // PostgreSQL looks the object up first, so a statement already refused is not checked.
+      if (diagnostics.length === before && !userMapping) {
+        checkRoles(statement);
       }
       applied?.();
       locate(before, position);

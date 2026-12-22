@@ -13,6 +13,7 @@ import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import { outcome } from "./function-languages.ts";
 import type { NativeServer } from "./server.ts";
@@ -465,7 +466,7 @@ const cases: readonly Case[] = [
 ];
 
 export const effects = (sql: string) => {
-  const parsed = Effect.runSync(Effect.result(schemaDocument.decode(sql)));
+  const parsed = Effect.runSync(Effect.result(schemaDocument.decode(withRoles(sql))));
   if (Result.isFailure(parsed)) {
     return { model: undefined, refusals: [["ParseError", String(parsed.failure)]] };
   }

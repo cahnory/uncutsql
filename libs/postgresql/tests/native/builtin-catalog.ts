@@ -24,6 +24,7 @@ const rowsOf = {
   languages: data.languagesRows,
   operatorFamilies: data.operatorFamiliesRows,
   operators: data.operatorsRows,
+  roles: data.rolesRows,
   settings: data.settingsRows,
   textSearchConfigurations: data.textSearchConfigurationsRows,
   textSearchDictionaries: data.textSearchDictionariesRows,

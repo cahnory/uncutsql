@@ -11,6 +11,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 import { createSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { CreateSchema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const schemaDocument = document(schema, trivia);
@@ -31,7 +32,7 @@ const failure = (source: string): string => {
   return String(result.failure);
 };
 
-const replay = (sql: string) => run(Effect.result(toDatabaseSchema(parse(sql))));
+const replay = (sql: string) => run(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
 const convert = (sql: string): DatabaseSchema => {
   const result = replay(sql);
   assert.ok(

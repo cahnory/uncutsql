@@ -57,6 +57,8 @@ const queries = {
     SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
       ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result
     FROM pg_operator WHERE oprnamespace = 'pg_catalog'::regnamespace`,
+  roles: `
+    SELECT rolname::text AS name FROM pg_authid WHERE rolname ~ '^pg_'`,
   settings: `
     SELECT name::text AS name FROM pg_settings WHERE name NOT LIKE '%.%'`,
   textSearchConfigurations: `

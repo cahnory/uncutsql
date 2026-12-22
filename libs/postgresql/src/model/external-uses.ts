@@ -55,6 +55,8 @@ export interface ExternalUses {
   readonly relation: (identity: TableIdentity, columns?: readonly string[]) => void;
   /** Calls the callback with the uses in the order they were found. */
   readonly report: () => void;
+  /** Records the external role of that name. */
+  readonly role: (name: string) => void;
 }
 
 const columnsOfKey = (item: DatabaseTable["constraints"][number]): readonly string[] =>
@@ -191,5 +193,6 @@ export const externalUses = (
         }
       }
     },
+    role: (name) => add(() => ({ roles: [{ name }] })),
   };
 };

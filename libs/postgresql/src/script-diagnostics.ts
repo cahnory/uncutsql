@@ -44,6 +44,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const casts = new Set<string>();
   const foreignDataWrappers = new Set<string>();
   const servers = new Set<string>();
+  const roles = new Set<string>();
   const userMappings = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
@@ -254,6 +255,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         foreignDataWrappers.add(statement.to);
         break;
       }
+      case "DeclareExternalRole": {
+        roles.add(statement.name);
+        break;
+      }
       case "CreateServer": {
         servers.add(statement.name);
         break;
@@ -312,6 +317,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     publications,
     qualified,
     relations,
+    roles,
     rules,
     servers,
     subscriptions,
@@ -401,6 +407,11 @@ const external = (statements: readonly Statement[]) => {
         named !== undefined &&
         !(code === "UndeclaredServer" ? names.servers : names.foreignDataWrappers).has(named)
       );
+    }
+    if (code === "UndeclaredRole") {
+      // The role may be declared by another document: `DECLARE EXTERNAL ROLE` there.
+      const named = /: role "(.*)" does not exist$/.exec(message)?.[1];
+      return named !== undefined && !names.roles.has(named);
     }
     if (code === "UndeclaredCast") {
       // The cast may be declared by another document.

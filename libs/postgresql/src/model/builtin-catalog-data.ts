@@ -3,7 +3,7 @@
  * One string array per table, a row per line, tab-separated fields; `builtin-catalog.ts` documents
  * their order and decodes them lazily. A native test asserts that the rows equal `pg_proc`,
  * `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`, `pg_language`, `pg_am`,
- * `pg_conversion`, the encoding names, `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`,
+ * `pg_conversion`, the predefined roles of `pg_authid`, the encoding names, `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`,
  * `pg_ts_config`, `pg_ts_config_map` and `ts_token_type('default')`.
  */
 
@@ -7750,6 +7750,25 @@ export const operatorsRows: readonly string[] = [
   "~~*\tbpchar\ttext\tbool",
   "~~*\tname\ttext\tbool",
   "~~*\ttext\ttext\tbool",
+];
+
+export const rolesRows: readonly string[] = [
+  "pg_checkpoint",
+  "pg_create_subscription",
+  "pg_database_owner",
+  "pg_execute_server_program",
+  "pg_maintain",
+  "pg_monitor",
+  "pg_read_all_data",
+  "pg_read_all_settings",
+  "pg_read_all_stats",
+  "pg_read_server_files",
+  "pg_signal_autovacuum_worker",
+  "pg_signal_backend",
+  "pg_stat_scan_tables",
+  "pg_use_reserved_connections",
+  "pg_write_all_data",
+  "pg_write_server_files",
 ];
 
 export const settingsRows: readonly string[] = [

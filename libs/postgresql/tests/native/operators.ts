@@ -11,6 +11,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 
 import { fromDatabaseSchema, schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import { values } from "./expand-contract.ts";
 import { diagnosticsOf, outcome } from "./function-languages.ts";
@@ -35,7 +36,7 @@ const schemaDocument = document(schema, trivia);
 /** The model of `sql`, or its refusals. */
 const modelOf = (sql: string): DatabaseSchema => {
   const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql)))),
+    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(withRoles(sql))))),
   );
   assert.ok(Result.isSuccess(result), `model accepts ${sql}`);
   return result.success;

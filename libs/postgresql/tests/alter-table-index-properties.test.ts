@@ -15,12 +15,13 @@ import type { AlterTable, AlterTableMoveAll } from "../src/index.ts";
 import { canonicalDatabaseSchema } from "../src/migration/canonical.ts";
 import { applicationOrder } from "../src/model/alter-order.ts";
 import { trivia } from "../src/tokens.ts";
+import { declarationCount, parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const optionsOf = (sql: string, table = "t") => {
@@ -150,10 +151,6 @@ test("OWNER TO records a named role, folded unless quoted; the three words leave
     assert.deepEqual(optionsOf(`${base}ALTER TABLE t OWNER TO ${word}`), {}, word);
     assert.deepEqual(optionsOf(`${base}ALTER TABLE t OWNER TO bob, OWNER TO ${word}`), {}, word);
   }
-  // A role is recorded, not checked.
-  assert.deepEqual(optionsOf(`${base}ALTER TABLE t OWNER TO no_such_role`), {
-    "postgresql:owner": "no_such_role",
-  });
 });
 
 test("CLUSTER ON and SET WITHOUT CLUSTER set and remove the clustering index", () => {
@@ -449,9 +446,10 @@ test("ALL IN TABLESPACE leaves external and temporary tables alone", () => {
 
 const costsOf = (before: string, sql: string): readonly (readonly string[])[] => {
   const flows = Effect.runSync(
-    Effect.flatMap(dialect.parse(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+    Effect.flatMap(parseWithRoles(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
   );
-  const skip = Effect.runSync(dialect.parse(before)).length;
+  const skip =
+    Effect.runSync(dialect.parse(before)).length + declarationCount(`${before};\n${sql}`);
   const label = (item: CostItem) => {
     const on = "table" in item && item.table ? item.table.name : "";
     return item._tag === "Lock" ? `lock ${item.mode} ${on}` : `${item._tag.toLowerCase()} ${on}`;
@@ -495,7 +493,7 @@ test("ALL IN TABLESPACE locks ACCESS EXCLUSIVE and rewrites each moved table", (
 test("the new actions and ALL IN TABLESPACE have no row flows", () => {
   const flows = Effect.runSync(
     Effect.flatMap(
-      dialect.parse(
+      parseWithRoles(
         `${base}ALTER TABLE t OWNER TO bob, CLUSTER ON i, REPLICA IDENTITY FULL;\nALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE x`,
       ),
       (ast) => dialect.toDataFlow!(ast),
@@ -509,7 +507,7 @@ test("the new actions and ALL IN TABLESPACE have no row flows", () => {
 
 test("the model writes the properties after the indexes and replays to the same model", () => {
   const sql = `${base}ALTER TABLE t OWNER TO bob, CLUSTER ON i, REPLICA IDENTITY USING INDEX i`;
-  const parsed = Effect.runSync(dialect.parse(sql));
+  const parsed = Effect.runSync(parseWithRoles(sql));
   const model = Effect.runSync(dialect.toDatabaseSchema(parsed));
   const text = Effect.runSync(Effect.flatMap(fromDatabaseSchema(model), documentCodec.encode));
   assert.ok(
@@ -518,7 +516,7 @@ test("the model writes the properties after the indexes and replays to the same 
     text,
   );
   assert.deepEqual(
-    Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(dialect.parse(text)))),
+    Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(parseWithRoles(text)))),
     model,
   );
   for (const [options, expected] of [
@@ -528,6 +526,7 @@ test("the model writes the properties after the indexes and replays to the same 
   ] as const) {
     const changed = {
       ...model,
+      externals: { roles: [{ name: "bob" }, { name: "Bob" }] },
       tables: model.tables.map((table) => ({ ...table, options })),
     };
     const out = Effect.runSync(Effect.flatMap(fromDatabaseSchema(changed), documentCodec.encode));
@@ -537,7 +536,7 @@ test("the model writes the properties after the indexes and replays to the same 
 
 test("the canonical model keeps the property keys", () => {
   const sql = `${base}ALTER TABLE t OWNER TO bob, CLUSTER ON i, REPLICA IDENTITY USING INDEX i`;
-  const model = Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(dialect.parse(sql))));
+  const model = Effect.runSync(dialect.toDatabaseSchema(Effect.runSync(parseWithRoles(sql))));
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));
   assert.deepEqual(canonical.tables.find((item) => item.name === "t")?.options, {
     "postgresql:clusterOn": "i",

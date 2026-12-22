@@ -821,6 +821,14 @@ migration; `apply` checks that each exists, by name. A declaration carries only 
 refused. A role cannot be named `public`, `none` or start with `pg_`, and a tablespace cannot start
 with `pg_`, as in PostgreSQL. Declaring a name twice is `DuplicateExternal`.
 
+A named role in `OWNER TO`, `CREATE SCHEMA … AUTHORIZATION`, `ALL IN TABLESPACE … OWNED BY`, a policy
+`TO` list or a user mapping `FOR` must be declared with `DECLARE EXTERNAL ROLE`, or be one of
+PostgreSQL 18.7's predefined roles (`pg_database_owner`, `pg_read_all_data`, `pg_monitor`, …);
+otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `CURRENT_ROLE` and
+`SESSION_USER` need no declaration. `PUBLIC` is accepted in a policy and a user mapping only, and
+`none` is refused (`role name "none" is reserved`). A role declared in another file of the project is
+not reported while you edit one file.
+
 ### Extensions
 
 ```sql

@@ -12,6 +12,7 @@ import type { DatabaseSchema, DatabaseView, SchemaDiffError } from "@uncutsql/co
 
 import { canonicalDatabaseSchema, dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -21,14 +22,18 @@ const base =
 
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(
-    Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+      dialect.toDatabaseSchema(ast),
+    ),
   );
 
 const diagnostics = (sql: string): readonly { code: string; message: string }[] =>
   (
     Effect.runSync(
       Effect.flip(
-        Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+        Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+          dialect.toDatabaseSchema(ast),
+        ),
       ),
     ) as SchemaDiffError
   ).diagnostics;

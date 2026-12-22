@@ -1,7 +1,7 @@
 /*
  * The built-in catalog: PostgreSQL 18.7's `pg_catalog` functions, aggregates, window functions,
  * operators, casts and types (ADR 0057 Decision 2.3), and the languages, access methods,
- * conversions and encodings (ADR 0073 Decision 14.1). The rows are generated in
+ * conversions and encodings (ADR 0073 Decision 14.1), and the predefined roles (ADR 0074 Decision 3.2). The rows are generated in
  * `builtin-catalog-data.ts` (DEVELOPMENT.md says how) and decoded on first use, so that loading
  * the dialect, and `toDatabaseSchema`, pay nothing for them. Types are `pg_type.typname`s, so
  * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`. The text search
@@ -17,6 +17,7 @@ import {
   languagesRows,
   operatorFamiliesRows,
   operatorsRows,
+  rolesRows,
   settingsRows,
   textSearchConfigurationsRows,
   textSearchDictionariesRows,
@@ -487,6 +488,9 @@ export const encodingName = (written: string): string | undefined => {
  * `TimeZone`), without the names of loadable modules, which contain a dot.
  */
 export const builtinSettings = lazy((): readonly string[] => settingsRows);
+
+/** The predefined roles of `pg_authid` (`pg_database_owner`, `pg_read_all_data`, …; ADR 0074 Decision 3.2). */
+export const builtinRoles = lazy((): readonly string[] => rolesRows);
 
 const namesOf = (rows: readonly string[], kinds: string): Set<string> =>
   new Set(

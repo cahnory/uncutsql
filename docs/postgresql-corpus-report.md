@@ -34,9 +34,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `model: UndeclaredType`           | 2       | 14          |
-| 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
-| 4    | `model: AmbiguousFunctionCall`    | 1       | 5           |
-| 5    | `model: SetReturningFunctionCall` | 1       | 4           |
+| 3    | `model: UndeclaredRole`           | 1       | 85          |
+| 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 5    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 6    | `model: SetReturningFunctionCall` | 1       | 4           |
 
 ## Blocking forms: Overall
 
@@ -47,14 +48,15 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `DO`                              | 4       | 115         |
 | 3    | `model: UndeclaredType`           | 4       | 31          |
-| 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
-| 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
-| 6    | `model: AmbiguousFunctionCall`    | 1       | 5           |
-| 7    | `model: SetReturningFunctionCall` | 1       | 4           |
-| 8    | `model: UndeclaredIndex`          | 1       | 2           |
-| 9    | `model: NameTooLong`              | 1       | 1           |
-| 10   | `model: UnboundSequenceReference` | 1       | 1           |
-| 11   | `model: UndeclaredTable`          | 1       | 1           |
+| 4    | `model: UndeclaredRole`           | 1       | 85          |
+| 5    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 6    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 7    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 8    | `model: SetReturningFunctionCall` | 1       | 4           |
+| 9    | `model: UndeclaredIndex`          | 1       | 2           |
+| 10   | `model: NameTooLong`              | 1       | 1           |
+| 11   | `model: UnboundSequenceReference` | 1       | 1           |
+| 12   | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Environment forms
 

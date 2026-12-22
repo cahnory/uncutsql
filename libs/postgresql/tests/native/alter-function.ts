@@ -11,6 +11,7 @@ import type { DatabaseFunction } from "@uncutsql/core";
 
 import { schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import { failure } from "./function-options.ts";
 import type { NativeServer } from "./server.ts";
@@ -18,7 +19,9 @@ import type { NativeServer } from "./server.ts";
 const schemaDocument = document(schema, trivia);
 
 const replay = (sql: string) =>
-  Effect.runSync(Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql)))));
+  Effect.runSync(
+    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(withRoles(sql))))),
+  );
 
 const modelOf = (sql: string) => {
   const result = replay(sql);

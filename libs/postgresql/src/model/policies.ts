@@ -29,7 +29,7 @@ import { queryRelations } from "./views.ts";
  * as written, folded, `CURRENT_ROLE` as `CURRENT_USER`, deduplicated and sorted; absent for
  * `PUBLIC`, which is the default) and `using` and `check` (resolved expressions, absent when the
  * policy has none). PostgreSQL's catalog keeps `polroles` as a set, so the order and repeats of the
- * list are not told apart; the model never checks a role (it does not know the roles that exist).
+ * list are not told apart; replay checks every role of the list with `resolveRole` (`model/roles.ts`), and the model keeps the words.
  */
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));

@@ -11,11 +11,13 @@ import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 import { fromDatabaseSchema, grammar, schema, toDatabaseSchema } from "../src/index.ts";
 import { schemaDependencies } from "../src/schema-dependencies.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const schemaDocument = document(schema, trivia);
 const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
 const format = (sql: string) => Effect.runSync(schemaDocument.encode(parse(sql)));
-const model = (sql: string): DatabaseSchema => Effect.runSync(toDatabaseSchema(parse(sql)));
+const model = (sql: string): DatabaseSchema =>
+  Effect.runSync(toDatabaseSchema(parse(withRoles(sql))));
 const write = (value: DatabaseSchema): string =>
   Effect.runSync(
     Effect.flatMap(fromDatabaseSchema(value), (statements) => schemaDocument.encode(statements)),
@@ -23,7 +25,7 @@ const write = (value: DatabaseSchema): string =>
 
 /** The diagnostics of `sql`, as `[code, message]`. */
 const refusals = (sql: string): readonly (readonly [string, string])[] => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   return Result.isFailure(result)
     ? (result.failure as SchemaDiffError).diagnostics.map((item) => [item.code, item.message])
     : [];

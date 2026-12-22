@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import { dialect } from "../../src/index.ts";
+import { withRoles } from "../declared-roles.ts";
 import { values } from "./expand-contract.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -110,7 +111,9 @@ const refusals: readonly (readonly [string, string, string, string, string, stri
 ];
 
 const replay = (sql: string) =>
-  Effect.flatMap(dialect.parse(`${setup}${sql}`), (ast) => dialect.toDatabaseSchema(ast));
+  Effect.flatMap(dialect.parse(withRoles(`${setup}${sql}`)), (ast) =>
+    dialect.toDatabaseSchema(ast),
+  );
 
 const modelled = (sql: string): Promise<DatabaseSchema> => Effect.runPromise(replay(sql));
 

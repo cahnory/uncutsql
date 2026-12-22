@@ -23,12 +23,15 @@ import {
   toDatabaseSchema,
 } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const schemaDocument = document(schema, trivia);
 
 /** The model of a schema document. */
 export const modelOf = (sql: string): DatabaseSchema =>
-  Effect.runSync(Effect.flatMap(schemaDocument.decode(sql), (items) => toDatabaseSchema(items)));
+  Effect.runSync(
+    Effect.flatMap(schemaDocument.decode(withRoles(sql)), (items) => toDatabaseSchema(items)),
+  );
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 

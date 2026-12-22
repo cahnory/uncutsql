@@ -12,6 +12,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 
 import { schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import { diagnosticsOf, outcome } from "./function-languages.ts";
 import type { NativeServer } from "./server.ts";
@@ -505,7 +506,7 @@ const catalogRows = async (
 /** The same rows from the model of `sql`. */
 const modelRows = (sql: string) => {
   const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql)))),
+    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(withRoles(sql))))),
   );
   assert.ok(Result.isSuccess(result), `model accepts ${sql}`);
   const model: DatabaseSchema = result.success;

@@ -13,6 +13,7 @@ import type { SchemaDiffError } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withoutDeclarations, withRoles } from "../declared-roles.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -20,14 +21,14 @@ import type { NativeServer } from "./server.ts";
 const documentCodec = document(schema, trivia);
 
 export const replay = (sql: string) =>
-  Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after"));
+  Effect.flatMap(dialect.parse(withRoles(sql)), (ast) => dialect.toDatabaseSchema(ast, "after"));
 
 /** The SQL the model of `sql` writes back. */
 export const throughModel = (sql: string): Promise<string> =>
   Effect.runPromise(
     Effect.flatMap(replay(sql), (model) =>
       Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
-    ),
+    ).pipe(Effect.map(withoutDeclarations)),
   );
 
 const source = "CREATE TABLE s (a integer, b text);\n";
