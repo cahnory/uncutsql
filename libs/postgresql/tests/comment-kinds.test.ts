@@ -501,8 +501,8 @@ CREATE SERVER later FOREIGN DATA WRAPPER w;`);
   assert.ok(found[0]!.message.endsWith("later is declared later"), found[0]!.message);
 });
 
-test("the kinds of the roles roadmap are not modelled yet", () => {
-  for (const target of ["DATABASE db", "LARGE OBJECT 1", "ROLE r", "TABLESPACE ts"]) {
+test("comments on databases, tablespaces and large objects are not modelled yet", () => {
+  for (const target of ["DATABASE db", "LARGE OBJECT 1", "TABLESPACE ts"]) {
     const found = diagnosticsOf(`COMMENT ON ${target} IS 'x';`);
     assert.deepEqual(
       found.map((item) => item.code),

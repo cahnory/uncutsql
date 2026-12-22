@@ -126,3 +126,35 @@ native("apply refuses a migration that leaves a rule, and rolls it back", () =>
     }
   }),
 );
+
+native("apply runs role statements, membership, comments and drops, and leaves no role", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // Roles belong to the cluster: the names are this test's.
+    const statements = [
+      "CREATE ROLE allow_group NOLOGIN",
+      "CREATE USER allow_user",
+      "CREATE GROUP allow_other",
+      "ALTER ROLE allow_user CONNECTION LIMIT 2 NOCREATEDB",
+      "ALTER ROLE allow_user SET work_mem = '8MB'",
+      "ALTER USER allow_user RESET work_mem",
+      "GRANT allow_group TO allow_user WITH INHERIT TRUE",
+      "ALTER GROUP allow_other ADD USER allow_user",
+      "REVOKE allow_group FROM allow_user",
+      "ALTER GROUP allow_other DROP USER allow_user",
+      "COMMENT ON ROLE allow_user IS 'a user'",
+      "ALTER ROLE allow_user RENAME TO allow_renamed",
+      "DROP ROLE allow_renamed, allow_group",
+      "DROP GROUP allow_other",
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const roles = await client.query("SELECT rolname FROM pg_roles WHERE rolname LIKE 'allow\\_%'");
+    assert.deepEqual(roles.rows, []);
+    const applied = await client.query("SELECT id FROM public.__uncutsql_migrations ORDER BY id");
+    assert.deepEqual(
+      applied.rows.map((row: { id: number }) => row.id),
+      [1],
+    );
+  }),
+);

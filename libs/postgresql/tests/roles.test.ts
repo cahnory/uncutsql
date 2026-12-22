@@ -238,3 +238,46 @@ test("the language service reads a created role", () => {
   const source = "CREATE ROLE a; CREATE SCHEMA s AUTHORIZATION a;";
   assert.deepEqual(languageService.analyze(source).diagnostics, []);
 });
+
+test("COMMENT and SECURITY LABEL ON ROLE are kept by a created role (Decision 4.5)", () => {
+  const sql = `${bob} CREATE ROLE a; COMMENT ON ROLE a IS 'one';
+    SECURITY LABEL FOR p ON ROLE a IS 'x'; SECURITY LABEL ON ROLE a IS '';
+    COMMENT ON ROLE bob IS 'b'; COMMENT ON ROLE pg_monitor IS 'm';
+    SECURITY LABEL ON ROLE bob IS 'b'`;
+  assert.equal(definitions(sql)["a"]?.["postgresql:comment"], "one");
+  assert.deepEqual(definitions(sql)["a"]?.["postgresql:securityLabels"], [
+    { label: "" },
+    { label: "x", provider: "p" },
+  ]);
+  assert.equal(definitions(sql)["bob"], undefined);
+  assert.deepEqual(changes(sql), [
+    "create a",
+    "alter a",
+    "alter a",
+    "alter a",
+    "alter bob",
+    "alter pg_monitor",
+    "alter bob",
+  ]);
+  assert.equal(model(sql).securityLabels, undefined);
+  const renamed = `${sql}; ALTER ROLE a RENAME TO c`;
+  assert.equal(definitions(renamed)["c"]?.["postgresql:comment"], "one");
+  for (const removal of ["NULL", "''"]) {
+    const removed = `${sql}; COMMENT ON ROLE a IS ${removal};
+      SECURITY LABEL FOR p ON ROLE a IS NULL; SECURITY LABEL ON ROLE a IS NULL`;
+    assert.equal(definitions(removed)["a"]?.["postgresql:comment"], undefined);
+    assert.equal(definitions(removed)["a"]?.["postgresql:securityLabels"], undefined);
+  }
+});
+
+test("COMMENT and SECURITY LABEL ON ROLE refuse a missing role", () => {
+  assert.deepEqual(
+    refused(`COMMENT ON ROLE a IS 'x'; SECURITY LABEL ON ROLE public IS 'x';
+      COMMENT ON ROLE "CURRENT_USER" IS 'x'; CREATE ROLE a`),
+    [
+      ["UndeclaredRole", 'COMMENT ON ROLE a: role "a" does not exist; a is declared later'],
+      ["UndeclaredRole", 'SECURITY LABEL ON ROLE public: role "public" does not exist'],
+      ["UndeclaredRole", 'COMMENT ON ROLE CURRENT_USER: role "CURRENT_USER" does not exist'],
+    ],
+  );
+});

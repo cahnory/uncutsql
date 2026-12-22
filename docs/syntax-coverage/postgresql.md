@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **85.6%**. Of 1856 forms, 1588 are covered, 3 partial and 265 missing; 3251 of 3989 probes parse.
 
-Modelled: **84.7%**. Of 3989 probes, 3229 are modelled, 0 refused by design, 13 not modelled yet, 9 blocked by setup and 0 defects; 738 do not parse.
+Modelled: **84.8%**. Of 3989 probes, 3231 are modelled, 0 refused by design, 11 not modelled yet, 9 blocked by setup and 0 defects; 738 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -69,8 +69,8 @@ Model defects: none.
 | [GRANT](#grant) | 12.5% | 24 | 3 | 0 | 21 | 15 / 94 | 12.5% | 15 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 10.0% | 20 | 2 | 0 | 18 | 8 / 64 | 10.0% | 8 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 91.5% | 49 / 53 | 0 | 4 | 0 | 0 |
-| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 84.0% | 23 / 27 | 0 | 4 | 0 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 93.6% | 50 / 53 | 0 | 3 | 0 | 0 |
+| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 88.0% | 24 / 27 | 0 | 3 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 85.6% | 1856 | 1588 | 3 | 265 | 3251 / 3989 | 84.7% | 3229 / 3989 | 0 | 13 | 9 | 0 |
+| **All** | 85.6% | 1856 | 1588 | 3 | 265 | 3251 / 3989 | 84.8% | 3231 / 3989 | 0 | 11 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1634,7 +1634,7 @@ Model defects: none.
 | [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -1646,7 +1646,6 @@ Model defects: none.
 
 - COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
 - COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
-- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — NotModelledYet: COMMENT ON ROLE cov_obj_role: comments on role objects are not modelled yet; role is a later roadmap's object
 - COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
 
 </details>
@@ -1669,7 +1668,7 @@ Model defects: none.
 | [SECURITY LABEL ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON PROCEDURE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON PUBLICATION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON ROUTINE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SCHEMA](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SEQUENCE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -1685,7 +1684,6 @@ Model defects: none.
 
 - SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON DATABASE cov_obj_db: a label on a database is not modelled yet; database is a later roadmap's object
 - SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON LARGE OBJECT 424242: a label on a large object is not modelled yet; large object is a later roadmap's object
-- SECURITY LABEL ON ROLE: `SECURITY LABEL ON ROLE cov_obj_role IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON ROLE cov_obj_role: a label on a role is not modelled yet; role is a later roadmap's object
 - SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON TABLESPACE cov_obj_ts: a label on a tablespace is not modelled yet; tablespace is a later roadmap's object
 
 </details>

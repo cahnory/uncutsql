@@ -432,10 +432,41 @@ test("the allowlist accepts aggregates, event triggers, rules, policies, OR REPL
   );
 });
 
+test("the allowlist accepts role statements, GRANT, REVOKE and role comments and labels", () => {
+  const statements = [
+    "CREATE ROLE a",
+    "CREATE USER b",
+    "CREATE GROUP c",
+    "ALTER ROLE a RENAME TO d",
+    "ALTER ROLE ALL IN DATABASE x SET work_mem = 1",
+    "ALTER USER b NOLOGIN",
+    "ALTER GROUP c ADD USER b",
+    "DROP ROLE a",
+    "DROP USER IF EXISTS b",
+    "DROP GROUP c",
+    "GRANT a TO b WITH ADMIN OPTION",
+    "REVOKE a FROM b CASCADE",
+    // The object forms reach the parse, which is the full check.
+    "GRANT ALL ON app.account TO PUBLIC",
+    "COMMENT ON ROLE a IS 'x'",
+    "SECURITY LABEL ON ROLE a IS 'x'",
+    "SECURITY LABEL FOR p ON ROLE a IS NULL",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
     "COMMENT ON DATABASE other IS 'x'",
-    "COMMENT ON ROLE someone IS 'x'",
+    "COMMENT ON DATABASE role IS 'x'",
+    "SECURITY LABEL ON DATABASE other IS 'x'",
+    "SECURITY LABEL FOR p ON TABLESPACE s IS 'x'",
+    "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
+    "ALTER DATABASE other SET work_mem = 1",
+    "CREATE TABLESPACE s LOCATION '/x'",
     "COMMENT ON TABLESPACE s IS 'x'",
     "COMMENT ON LARGE OBJECT 1 IS 'x'",
     "COMMENT ON FOREIGN app.t IS 'x'",
@@ -455,7 +486,6 @@ test("the allowlist refuses every other statement", () => {
     "DO $$ BEGIN END $$",
     "COPY app.account FROM STDIN",
     "CALL app.proc()",
-    "GRANT ALL ON app.account TO PUBLIC",
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
@@ -468,7 +498,6 @@ test("the allowlist refuses every other statement", () => {
     "CREATE OR REPLACE SEQUENCE app.s",
     "CREATE DATABASE other",
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
-    "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
     "DO $ BEGIN DELETE FROM app.account; END $",
@@ -1064,7 +1093,7 @@ test("the allowlist takes one statement of every catalog-object form family and 
     // Replay refuses it with `OpaqueStatement`; the allowlist does not take it.
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
     // Shared objects, which replay leaves `NotModelledYet`.
-    ...["DATABASE d", "ROLE r", "TABLESPACE t", "LARGE OBJECT 1"].flatMap((target) => [
+    ...["DATABASE d", "TABLESPACE t", "LARGE OBJECT 1"].flatMap((target) => [
       `SECURITY LABEL ON ${target} IS 'x'`,
       `SECURITY LABEL FOR p ON ${target} IS 'x'`,
       `COMMENT ON ${target} IS 'x'`,

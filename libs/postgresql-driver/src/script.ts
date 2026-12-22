@@ -243,7 +243,8 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
 
 /**
  * The `COMMENT ON` target kinds of one word; {@link commentWords} are the multi-word ones. Every kind
- * `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE, LARGE OBJECT) are not.
+ * `generate` writes is here, and `ROLE` (ADR 0074 Decision 11.1); the other shared objects
+ * (DATABASE, TABLESPACE, LARGE OBJECT) are not.
  */
 const commentKinds: ReadonlySet<string> = new Set([
   "aggregate",
@@ -261,6 +262,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "policy",
   "procedure",
   "publication",
+  "role",
   "routine",
   "rule",
   "schema",
@@ -277,8 +279,8 @@ const commentKinds: ReadonlySet<string> = new Set([
 
 /**
  * The kinds `SECURITY LABEL ON` accepts that replay models (ADR 0073 Decision 13): the one-word
- * kinds of {@link commentKinds} that can be labelled. Shared objects (DATABASE, ROLE, TABLESPACE,
- * LARGE OBJECT) are not here: replay refuses them as not modelled yet.
+ * kinds of {@link commentKinds} that can be labelled, `ROLE` included. The other shared objects
+ * (DATABASE, TABLESPACE, LARGE OBJECT) are not here: replay refuses them as not modelled yet.
  */
 const labelKinds: ReadonlySet<string> = new Set([
   "aggregate",
@@ -288,6 +290,7 @@ const labelKinds: ReadonlySet<string> = new Set([
   "language",
   "procedure",
   "publication",
+  "role",
   "routine",
   "schema",
   "sequence",
@@ -325,6 +328,10 @@ const commentWords: readonly (readonly string[])[] = [
 const isSymbol = (token: Token | undefined, value: string) =>
   token?.kind === "symbol" && token.value === value;
 
+/** `CREATE`, `ALTER` or `DROP` `ROLE | USER | GROUP`, `USER MAPPING` included. */
+const isRoleStatement = (tokens: readonly Token[]): boolean =>
+  ["role", "user", "group"].includes(wordAt(tokens, 1) ?? "");
+
 /**
  * Whether the leading key words are allowed (Decision 3, step 3). The allowlist only checks those
  * key words: finalize's parse is the full check of the rest of the statement.
@@ -337,6 +344,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
   switch (first) {
     case "create":
       return (
+        isRoleStatement(tokens) ||
         // ADR 0026 Decision 6: extensions are created, updated and dropped.
         second === "extension" ||
         second === "schema" ||
@@ -393,6 +401,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "drop":
       return (
+        isRoleStatement(tokens) ||
         second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
@@ -430,6 +439,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "alter":
       return (
+        isRoleStatement(tokens) ||
         second === "extension" ||
         second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
@@ -496,9 +506,13 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "values":
     case "with":
       return true;
+    // ADR 0074 Decision 11.1: `finalize`'s parse is the full check of the form.
+    case "grant":
+    case "revoke":
+      return true;
     case "comment":
       // ADR 0029 Decision 3 and ADR 0061 Decision 14.1: the target kinds of its Decision 1 and the
-      // kinds `generate` writes, never a shared object.
+      // kinds `generate` writes. Of the shared objects, only roles.
       return (
         second === "on" &&
         (commentKinds.has(third ?? "") ||
@@ -507,7 +521,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
           ))
       );
     case "security": {
-      // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`, never a shared object.
+      // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`; of the shared objects,
+      // only roles.
       const on = third === "for" ? 4 : 2;
       return (
         second === "label" &&

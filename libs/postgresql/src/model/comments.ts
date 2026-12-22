@@ -47,6 +47,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -79,6 +80,8 @@ import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { languageSource, routineLanguage } from "./languages.ts";
 import { findClass, findFamily } from "./operator-families.ts";
 import { operatorOperands, operatorSignature, operatorSource, operatorText } from "./operators.ts";
+import { resolveRole } from "./roles.ts";
+import type { RoleScope } from "./roles.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
 import { textSearchSource } from "./text-search.ts";
 import { viewColumns } from "./triggers.ts";
@@ -110,6 +113,8 @@ export interface CommentState {
   readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
   readonly publications: ReadonlyMap<string, DatabasePublication>;
+  /** The roles that exist at the statement. */
+  readonly roles: RoleScope;
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   /** Every schema the whole document creates, with the predefined ones. */
   readonly schemas: ReadonlySet<string>;
@@ -743,9 +748,18 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
             `server ${JSON.stringify(target.name)} does not exist, or no earlier CREATE SERVER declares it`,
           );
     }
+    case "ROLE": {
+      label = target.name;
+      // PostgreSQL reads a plain name here, not a role specification: a word for a role is only a
+      // role that does not exist. The comment or label is kept in the cluster state, not in a slot.
+      const word = isOwnerWord(target.name) || target.name === "USER" || target.name === "none";
+      return word ||
+        "code" in resolveRole({ allowsPublic: false, role: target.name, verb: "" }, state.roles)
+        ? fail("UndeclaredRole", `role ${JSON.stringify(target.name)} does not exist`)
+        : found("role", target.name);
+    }
     case "LARGE OBJECT":
     case "DATABASE":
-    case "ROLE":
     case "TABLESPACE": {
       label = target.kind === "LARGE OBJECT" ? target.oid : target.name;
       return fail(

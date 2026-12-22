@@ -840,6 +840,9 @@ still owns something. Passwords are never kept. A schema file cannot hold these 
 are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1` and databases declared with
 `DECLARE EXTERNAL DATABASE`, including the one you migrate; otherwise it is `UndeclaredDatabase`.
 
+`COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
+`UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.
+
 A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
 MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
 with `DECLARE EXTERNAL TABLESPACE`; otherwise it is `UndeclaredTablespace` (`tablespace "x" does not
@@ -1023,8 +1026,8 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS ''` (write `IS NULL`), `NOT NULL` constraints of tables, and the shared
-  objects `DATABASE`, `ROLE` and `TABLESPACE` (they wait for the roles roadmap).
+- Not supported yet: `IS ''` (write `IS NULL`; on a role `''` is accepted), `NOT NULL` constraints
+  of tables, and comments on `DATABASE` and `TABLESPACE` (they wait for the roles roadmap).
 - Migrations write the comments of every kind above. The driver accepts them, but a database that
   holds aggregates, event triggers, rules or policies is not managed by it (see
   [Known limits](#known-limits)).
@@ -1232,8 +1235,8 @@ SECURITY LABEL FOR selinux ON TABLE users IS 'system_u:object_r:sepgsql_table_t:
 `SECURITY LABEL [FOR provider] ON … IS 'label' | NULL` is recorded per object and provider, and the
 object must exist. The label and the provider are not checked: no provider ships with PostgreSQL.
 A label follows its object through renames and is written again when the object is recreated.
-`generate` writes labels after the comments; a removed label is `IS NULL`. Labels on roles,
-databases, tablespaces and large objects wait for the roles roadmap.
+`generate` writes labels after the comments; a removed label is `IS NULL`. Labels on databases,
+tablespaces and large objects wait for the roles roadmap.
 
 #### Comments and extension members
 
@@ -1254,8 +1257,7 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
   subscriptions, and user mappings for a named role, are recorded as written. Security labels on
-  roles, databases, tablespaces and large objects are `NotModelledYet`. They wait for the roles
-  roadmap.
+  databases, tablespaces and large objects are `NotModelledYet`. They wait for the roles roadmap.
 - **Options and providers are recorded, not checked.** Wrapper, server, user mapping and foreign
   table options (the wrapper's validator is not run), dictionary options and files, subscription
   connection strings and remote publications, and security label providers and labels. Operator

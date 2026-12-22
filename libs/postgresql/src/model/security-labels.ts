@@ -21,13 +21,8 @@ import { namespaceIdentity, relationIdentity } from "./identity.ts";
 import { providedSlot, readLabelSlot } from "./label-slots.ts";
 import { isMaterialized } from "./views.ts";
 
-/** The kinds of shared objects: their labels wait for the roles roadmap (Decision 13.4). */
-const sharedKinds: ReadonlySet<string> = new Set([
-  "DATABASE",
-  "LARGE OBJECT",
-  "ROLE",
-  "TABLESPACE",
-]);
+/** The shared objects whose labels are not modelled yet (ADR 0074 Decision 4.5 models roles). */
+const sharedKinds: ReadonlySet<string> = new Set(["DATABASE", "LARGE OBJECT", "TABLESPACE"]);
 
 /**
  * The object a `SECURITY LABEL` names: the slot of its object. A target resolves as a `COMMENT ON`

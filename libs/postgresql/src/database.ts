@@ -760,9 +760,11 @@ import {
   alterRoleSetting,
   changeRoleMembership,
   clusterState,
+  commentOnRole,
   createRole,
   dropRole,
   environmentOf,
+  labelRole,
   renameRole,
   roleScope,
 } from "./model/role-statements.ts";
@@ -13192,6 +13194,7 @@ const replayWalk = (
       operators,
       policies,
       publications,
+      roles: roleScope(cluster, [...externalRoles, ...declaredRoles]),
       rules,
       schemas: enumTypes.namespaces,
       sequences,
@@ -13244,6 +13247,14 @@ const replayWalk = (
         );
         return;
       }
+      const { target } = statement;
+      if (target.kind === "ROLE") {
+        roleStatement(statement, (context) => {
+          labelRole(context, target.name, statement.provider, statement.label);
+          return undefined;
+        });
+        return;
+      }
       const slot = labelSlot(statement.provider, resolution.slot);
       if (statement.label === undefined) {
         comments.delete(slot);
@@ -13268,6 +13279,12 @@ const replayWalk = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
+      } else if (statement.target.kind === "ROLE") {
+        const { name } = statement.target;
+        roleStatement(statement, (context) => {
+          commentOnRole(context, name, statement.text);
+          return undefined;
+        });
       } else if (!attachComment(resolution.slot, statement.text)) {
         if (statement.text === undefined) {
           comments.delete(resolution.slot);

@@ -60,6 +60,12 @@ const refusals: readonly Refusal[] = [
     "22023",
     "invalid connection limit: -2",
   ],
+  ...["pgr_no", "public", "none"].map((name): Refusal => [
+    `COMMENT ON ROLE ${name} IS 'x'`,
+    "UndeclaredRole",
+    "42704",
+    `role "${name}" does not exist`,
+  ]),
   ["CREATE ROLE public", "IncompatibleChange", "42939", 'role name "public" is reserved'],
   ['CREATE ROLE "none" LOGIN LOGIN', "IncompatibleChange", "42939", 'role name "none" is reserved'],
   [

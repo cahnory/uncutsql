@@ -226,8 +226,8 @@ test("a target that is not found is refused with the comment codes", () => {
   assert.ok(code("SECURITY LABEL ON TYPE int4 IS 'x';")[1].startsWith("SECURITY LABEL ON TYPE"));
 });
 
-test("labels on shared objects wait for the roles roadmap", () => {
-  for (const target of ["ROLE r", "DATABASE db", "TABLESPACE ts", "LARGE OBJECT 42"]) {
+test("labels on databases, tablespaces and large objects are not modelled yet", () => {
+  for (const target of ["DATABASE db", "TABLESPACE ts", "LARGE OBJECT 42"]) {
     const [first] = diagnosticsOf(`SECURITY LABEL ON ${target} IS 'x';`);
     assert.equal(first!.code, "NotModelledYet", target);
     assert.ok(first!.message.startsWith(`SECURITY LABEL ON ${target}:`), first!.message);

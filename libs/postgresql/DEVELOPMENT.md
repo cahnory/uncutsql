@@ -5496,6 +5496,18 @@ The coverage report moved from 2986 to 3178 modelled probes and from 221 to 24 b
 
 **Breaking changes.** These statements no longer answer `NotModelledYet`. `settingsRows` holds `name\tcontext`.
 
+### Comments, labels and driver (PGP-03-6)
+
+`COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` are modelled (D9): `resolveComment` resolves the role, and `commentOnRole` and `labelRole` (`model/role-statements.ts`) write `postgresql:comment` and `postgresql:securityLabels` (`{ provider?, label }` sorted by provider) on a created role. PostgreSQL reads a plain name there, so `none`, `public` and a quoted word for the running role are missing roles. The driver allowlist takes `CREATE|ALTER|DROP ROLE|USER|GROUP`, `GRANT`, `REVOKE` and both statements on roles (`tests/allowlist-forms.native.test.ts`).
+
+**Breaking changes of PGP-03.**
+
+- Role and membership statements parse, and are replayed instead of failing to parse; `CREATE`, `ALTER` and `DROP` "expected" lists name `GROUP` and `ROLE`.
+- Replay writes `environment.changes` and `environment.roles`.
+- `settingsRows` of the built-in catalog holds `name\tcontext`.
+- `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` no longer answer `NotModelledYet`, and `COMMENT ON ROLE … IS ''` parses, encoding as `IS NULL`.
+- The driver runs the role statements, leading `GRANT` and `REVOKE`, and comments and labels on roles, which it refused.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

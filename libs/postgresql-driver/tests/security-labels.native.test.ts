@@ -125,7 +125,7 @@ test("the allowlist accepts SECURITY LABEL of the kinds replay models, not share
   }
   Effect.runSync(parseScript(wrap("SECURITY LABEL FOR 'dummy' ON EVENT TRIGGER et IS 'l'")));
   Effect.runSync(parseScript(wrap("SECURITY LABEL ON MATERIALIZED VIEW m IS 'l'")));
-  for (const target of ["ROLE r", "DATABASE d", "TABLESPACE s", "LARGE OBJECT 1"]) {
+  for (const target of ["DATABASE d", "TABLESPACE s", "LARGE OBJECT 1"]) {
     assert.throws(() => Effect.runSync(parseScript(wrap(`SECURITY LABEL ON ${target} IS 'l'`))));
   }
 });

@@ -533,7 +533,10 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
           }
           const text = yield* need(state, stringValue);
           if (text === "") {
-            return yield* rejectAt(at, emptyComment);
+            // ADR 0074 Decision 4.5: on a role, `''` removes the comment, as `NULL` does.
+            return target.kind === "ROLE"
+              ? finish(state, { _tag: "CommentOn" as const, target })
+              : yield* rejectAt(at, emptyComment);
           }
           return finish(state, { _tag: "CommentOn" as const, target, text });
         }),
