@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done    |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ⏳ Pending |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ⏳ Pending |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status         |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | -------------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done        |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done        |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done        |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | 🚧 In progress |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ⏳ Pending     |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending     |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending     |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending     |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -80,6 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class P1,P2,P3 done
+    class P4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -140,6 +141,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `GRANT` and `REVOKE ON DATABASE`, `ON TABLESPACE`, `ON PARAMETER`; `COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` (Decision 8.4).
 - [ ] `ALTER SYSTEM SET | RESET` (Decision 9.1).
 - [ ] Driver: refuses before running `CREATE DATABASE`, `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`, `CREATE TABLESPACE`, `DROP TABLESPACE` and `ALTER SYSTEM`, naming the statement; the other forms join the allowlist (Decisions 8.5, 9.2, 11.1).
+
+**Status (2026-12-22): in progress.** Planner decisions E1 to E10 recorded in [the record](../../libs/postgresql/DEVELOPMENT.md#databases-tablespaces-alter-system-and-cluster-privileges-adr-0074-decisions-8-and-9-pgp-04).
 
 **Acceptance:** the coverage report shows `DATABASE` and `TABLESPACE` covered and modelled, the three `ALTER SYSTEM` forms of `OWNED, ALTER SYSTEM, LARGE OBJECT` covered and modelled, the `ON DATABASE`, `ON TABLESPACE` and `ON PARAMETER` forms of `GRANT` and `REVOKE` covered and modelled, `COMMENT ON DATABASE | TABLESPACE` and `SECURITY LABEL ON DATABASE | TABLESPACE` modelled. A driver test per refused form.
 **Depends on:** PGP-03
