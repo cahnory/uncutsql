@@ -19,6 +19,7 @@ import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
 import { userMappingId } from "./foreign-data.ts";
 import { ownerOption } from "./identity.ts";
+import type { RoleMembership } from "./role-statements.ts";
 
 /** One role a statement names, with the statement as its message words it. */
 export interface RoleReference {
@@ -347,9 +348,14 @@ const policyRolesOf = (policy: DatabasePolicy): readonly string[] =>
 
 /**
  * What depends on `role`, each as a detail line of PostgreSQL's `DROP ROLE` words it (ADR 0074
- * Decision 4.4): the objects it owns, its user mappings and the policies that target it.
+ * Decision 4.4): the objects it owns, its user mappings, the policies that target it and the
+ * memberships of `memberships` it is the grantor of.
  */
-export const roleDependents = (state: RoleHolders, role: string): readonly string[] => [
+export const roleDependents = (
+  state: RoleHolders,
+  role: string,
+  memberships: readonly Pick<RoleMembership, "grantor" | "member" | "role">[],
+): readonly string[] => [
   ...[...ownedObjects(state)].flatMap((item) =>
     item.owner === role ? [`owner of ${item.label()}`] : [],
   ),
@@ -361,6 +367,11 @@ export const roleDependents = (state: RoleHolders, role: string): readonly strin
   ...[...state.policies.values()].flatMap((policy) =>
     policyRolesOf(policy).includes(role)
       ? [`target of policy ${policy.name} on table ${shown(qualifiedName(policy.target))}`]
+      : [],
+  ),
+  ...memberships.flatMap((item) =>
+    item.grantor === role
+      ? [`privileges for membership of role ${item.member} in role ${item.role}`]
       : [],
   ),
 ];

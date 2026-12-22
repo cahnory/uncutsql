@@ -1,13 +1,16 @@
-// The role statements of replay (ADR 0074 Decisions 4.1, 4.2 and 4.4) and the cluster state they
+// The role statements of replay (ADR 0074 Decisions 4.1 to 4.4) and the cluster state they
 // keep: the roles replay created, the memberships, the external names dropped or renamed away and
 // the environment changes. Messages and the order of the checks are those of PostgreSQL 18.7
-// (`CreateRole`, `AlterRole`, `RenameRole`, `DropRole` and `AddRoleMems` of `user.c`, and the
-// `RoleId` rules of `gram.y`). A refused statement changes nothing.
+// (`CreateRole`, `AlterRole`, `RenameRole`, `DropRole`, `GrantRole`, `AddRoleMems` and
+// `DelRoleMems` of `user.c`, and the `RoleId` rules of `gram.y`). A refused statement changes
+// nothing.
 import type { DatabaseEnvironment, EnvironmentChange, SchemaValue } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
+import type { GrantRole, RevokeRole } from "../codecs/grant.ts";
 import type {
+  AlterGroupMembers,
   AlterRole,
   AlterRoleRename,
   CreateRole,
@@ -189,6 +192,13 @@ const createdDefaults = (user: boolean): RoleDefinition => ({
   "postgresql:superuser": false,
 });
 
+/** The memberships a new cluster has between predefined roles, which cycle checks see. */
+const predefinedMemberships = [
+  "pg_read_all_settings",
+  "pg_read_all_stats",
+  "pg_stat_scan_tables",
+].map((role) => ({ member: "pg_monitor", role }));
+
 /** Whether `member` is `role` or a member of it, directly or through other roles. */
 const isMemberOf = (
   memberships: readonly RoleMembership[],
@@ -197,7 +207,7 @@ const isMemberOf = (
 ): boolean => {
   const seen = new Set([member]);
   for (const current of seen) {
-    for (const item of memberships) {
+    for (const item of [...memberships, ...predefinedMemberships]) {
       if (item.member === current) {
         seen.add(item.role);
       }
@@ -206,16 +216,27 @@ const isMemberOf = (
   return seen.has(role);
 };
 
+/** The options a statement writes for a membership. */
+type MembershipOptions = { -readonly [K in "admin" | "inherit" | "set"]?: boolean };
+
+type MembershipKey = Pick<RoleMembership, "grantor" | "member" | "role">;
+
+const sameMembership = (left: MembershipKey, right: MembershipKey): boolean =>
+  left.role === right.role && left.member === right.member && left.grantor === right.grantor;
+
 /**
- * `memberships` with `next`, or why PostgreSQL refuses it (`AddRoleMems`). A membership of the
- * same role, member and grantor keeps its admin option.
+ * `memberships` with `key`, or why PostgreSQL refuses it (`AddRoleMems`). An existing membership
+ * of the same role, member and grantor changes only the options written. A new one is without
+ * admin option, with set option, and inherits as the `INHERIT` attribute of its member says.
  */
 const addMembership = (
   memberships: readonly RoleMembership[],
-  next: RoleMembership,
+  roles: ClusterState["roles"],
+  key: MembershipKey,
+  options: MembershipOptions,
   verb: string,
 ): readonly RoleMembership[] | RoleRefusal => {
-  const { member, role } = next;
+  const { member, role } = key;
   if (role === "pg_database_owner") {
     return refusal("IncompatibleChange", verb, `role "${role}" cannot have explicit members`);
   }
@@ -225,13 +246,52 @@ const addMembership = (
   if (isMemberOf(memberships, role, member)) {
     return refusal("IncompatibleChange", verb, `role "${role}" is a member of role "${member}"`);
   }
-  const same = (item: RoleMembership) =>
-    item.role === role && item.member === member && item.grantor === next.grantor;
-  const existing = memberships.find(same);
+  const existing = memberships.find((item) => sameMembership(item, key));
+  if (existing !== undefined) {
+    return memberships.map((item) => (item === existing ? { ...existing, ...options } : item));
+  }
+  const inherit = roles.get(member)?.["postgresql:inherit"] as boolean | undefined;
   return [
-    ...memberships.filter((item) => !same(item)),
-    existing?.admin === true ? { ...next, admin: true } : next,
+    ...memberships,
+    { ...key, admin: false, ...(inherit === undefined ? {} : { inherit }), set: true, ...options },
   ];
+};
+
+/** The role a statement names, as the model records it; `used` gets an external one. */
+const namedRole = (
+  context: RoleContext,
+  verb: string,
+  written: string,
+  used: Set<string>,
+  scope?: RoleScope,
+): string | RoleRefusal => {
+  const found = resolve(context, verb, written, scope);
+  if ("code" in found) {
+    return found;
+  }
+  if (found.kind === "external") {
+    used.add(written);
+  }
+  return recorded(written);
+};
+
+/** `namedRole` of every role of a list: PostgreSQL looks them all up before it changes one. */
+const namedRoles = (
+  context: RoleContext,
+  verb: string,
+  written: readonly string[],
+  used: Set<string>,
+  scope?: RoleScope,
+): readonly string[] | RoleRefusal => {
+  const names: string[] = [];
+  for (const role of written) {
+    const name = namedRole(context, verb, role, used, scope);
+    if (typeof name !== "string") {
+      return name;
+    }
+    names.push(name);
+  }
+  return names;
 };
 
 /** The memberships `CREATE ROLE`'s lists create, the new role already being in `roles`. */
@@ -244,28 +304,12 @@ const createdMemberships = (
 ): readonly RoleMembership[] | RoleRefusal => {
   const scope = roleScope({ ...context.cluster, roles }, context.externals);
   let memberships = context.cluster.memberships;
-  const named = (written: string): string | RoleRefusal => {
-    const found = resolve(context, verb, written, scope);
-    if ("code" in found) {
-      return found;
-    }
-    if (found.kind === "external") {
-      used.add(written);
-    }
-    return recorded(written);
-  };
   const add = (role: string, member: string, admin: boolean): RoleRefusal | undefined => {
-    const inherit = roles.get(member)?.["postgresql:inherit"] as boolean | undefined;
     const next = addMembership(
       memberships,
-      {
-        admin,
-        grantor: "CURRENT_USER",
-        ...(inherit === undefined ? {} : { inherit }),
-        member,
-        role,
-        set: true,
-      },
+      roles,
+      { grantor: "CURRENT_USER", member, role },
+      admin ? { admin } : {},
       verb,
     );
     if ("code" in next) {
@@ -279,7 +323,7 @@ const createdMemberships = (
       continue;
     }
     for (const written of option.roles) {
-      const role = named(written);
+      const role = namedRole(context, verb, written, used, scope);
       const problem = typeof role === "string" ? add(role, statement.name, false) : role;
       if (problem !== undefined) {
         return problem;
@@ -291,14 +335,9 @@ const createdMemberships = (
       if (option._tag !== tag) {
         continue;
       }
-      // PostgreSQL looks up every role of a list before it adds one.
-      const members: string[] = [];
-      for (const written of option.roles) {
-        const member = named(written);
-        if (typeof member !== "string") {
-          return member;
-        }
-        members.push(member);
+      const members = namedRoles(context, verb, option.roles, used, scope);
+      if ("code" in members) {
+        return members;
       }
       for (const member of members) {
         const problem = add(statement.name, member, tag === "Admin");
@@ -309,6 +348,213 @@ const createdMemberships = (
     }
   }
   return memberships;
+};
+
+/** What a membership `GRANT`, `REVOKE` or `ALTER GROUP` does to each of its roles. */
+interface MembershipChange {
+  /** `REVOKE … CASCADE`. */
+  readonly cascade: boolean;
+  readonly grant: boolean;
+  readonly grantor: string;
+  readonly members: readonly string[];
+  /** `REVOKE … OPTION FOR`: the option revoked, the membership staying. */
+  readonly optionFor?: "ADMIN" | "INHERIT" | "SET";
+  /** The options a grant writes. */
+  readonly options: MembershipOptions;
+}
+
+/**
+ * `memberships` without what `REVOKE` takes of `role` (`DelRoleMems`). Removing a membership or its
+ * admin option reaches the grants its member made (`plan_recursive_revoke`), unless the member
+ * keeps the admin option by another grant. A grant that does not exist is left alone.
+ */
+const revokeMemberships = (
+  memberships: readonly RoleMembership[],
+  role: string,
+  { cascade, grantor, members, optionFor }: MembershipChange,
+  verb: string,
+): readonly RoleMembership[] | RoleRefusal => {
+  const ofRole = memberships.filter((item) => item.role === role);
+  const actions = new Map<RoleMembership, "admin" | "delete">();
+  const plan = (item: RoleMembership, adminOnly: boolean): RoleRefusal | undefined => {
+    const planned = actions.get(item);
+    if (planned === "delete" || (planned === "admin" && adminOnly)) {
+      return undefined;
+    }
+    actions.set(item, adminOnly ? "admin" : "delete");
+    if (
+      ofRole.some((other) => other.member === item.member && other.admin && !actions.has(other))
+    ) {
+      return undefined;
+    }
+    for (const other of ofRole) {
+      if (other === item || other.grantor !== item.member || actions.get(other) === "delete") {
+        continue;
+      }
+      if (!cascade) {
+        return refusal("DependentObject", verb, "dependent privileges exist");
+      }
+      const problem = plan(other, false);
+      if (problem !== undefined) {
+        return problem;
+      }
+    }
+    return undefined;
+  };
+  const cleared = new Set<RoleMembership>();
+  for (const member of members) {
+    const item = ofRole.find((found) => sameMembership(found, { grantor, member, role }));
+    if (item === undefined) {
+      continue;
+    }
+    if (optionFor === "INHERIT" || optionFor === "SET") {
+      cleared.add(item);
+      continue;
+    }
+    const problem = plan(item, optionFor === "ADMIN");
+    if (problem !== undefined) {
+      return problem;
+    }
+  }
+  const option = optionFor === "SET" ? "set" : "inherit";
+  return memberships.flatMap((item) => {
+    if (cleared.has(item)) {
+      return [{ ...item, [option]: false }];
+    }
+    const action = actions.get(item);
+    return action === "delete" ? [] : [action === "admin" ? { ...item, admin: false } : item];
+  });
+};
+
+/** `memberships` with `role` granted to each member of the change. */
+const grantMemberships = (
+  memberships: readonly RoleMembership[],
+  roles: ClusterState["roles"],
+  role: string,
+  { grantor, members, options }: MembershipChange,
+  verb: string,
+): readonly RoleMembership[] | RoleRefusal => {
+  let next = memberships;
+  for (const member of members) {
+    const added = addMembership(next, roles, { grantor, member, role }, options, verb);
+    if ("code" in added) {
+      return added;
+    }
+    next = added;
+  }
+  return next;
+};
+
+/** Changes the memberships of each of `roles` in turn, all or none. */
+const changeMemberships = (
+  context: RoleContext,
+  roles: readonly string[],
+  wanted: MembershipChange,
+  verb: string,
+  used: Set<string>,
+): RoleRefusal | undefined => {
+  const { cluster } = context;
+  let memberships = cluster.memberships;
+  for (const role of roles) {
+    const next = wanted.grant
+      ? grantMemberships(memberships, cluster.roles, role, wanted, verb)
+      : revokeMemberships(memberships, role, wanted, verb);
+    if ("code" in next) {
+      return next;
+    }
+    memberships = next;
+  }
+  cluster.memberships = memberships;
+  used.forEach(context.use);
+  roles.forEach((role) => change(cluster, "alter", role));
+  return undefined;
+};
+
+/** Membership `GRANT` and `REVOKE`: the grantor, then the members, then each role resolves. */
+export const changeRoleMembership = (
+  context: RoleContext,
+  statement: GrantRole | RevokeRole,
+): RoleRefusal | undefined => {
+  const verb = `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`;
+  const used = new Set<string>();
+  const grantor =
+    statement.grantedBy === undefined
+      ? "CURRENT_USER"
+      : namedRole(context, verb, statement.grantedBy, used);
+  if (typeof grantor !== "string") {
+    return grantor;
+  }
+  const members = namedRoles(context, verb, statement.grantees, used);
+  if ("code" in members) {
+    return members;
+  }
+  const roles: string[] = [];
+  for (const written of statement.roles) {
+    // A granted role is a plain name to PostgreSQL: `none` is only missing.
+    if (written === "none") {
+      return refusal("UndeclaredRole", verb, 'role "none" does not exist');
+    }
+    const role = namedRole(context, verb, written, used);
+    if (typeof role !== "string") {
+      return role;
+    }
+    roles.push(role);
+  }
+  const options: MembershipOptions = {};
+  if (statement._tag === "GrantRole") {
+    for (const { name, value } of statement.options ?? []) {
+      options[name.toLowerCase() as keyof MembershipOptions] = value !== "FALSE";
+    }
+  }
+  const revoke = statement._tag === "RevokeRole" ? statement : undefined;
+  return changeMemberships(
+    context,
+    roles,
+    {
+      cascade: revoke?.cascade === true,
+      grant: revoke === undefined,
+      grantor,
+      members,
+      ...(revoke?.optionFor === undefined ? {} : { optionFor: revoke.optionFor }),
+      options,
+    },
+    verb,
+    used,
+  );
+};
+
+/** `ALTER GROUP … ADD | DROP USER`: the group resolves first, as an `ALTER ROLE` target does. */
+export const alterGroupMembers = (
+  context: RoleContext,
+  statement: AlterGroupMembers,
+): RoleRefusal | undefined => {
+  const { group } = statement;
+  const verb = `ALTER GROUP ${group}`;
+  if (!isOwnerWord(group) && isPredefinedName(group)) {
+    return reserved(verb, group, "Cannot alter reserved roles.");
+  }
+  const used = new Set<string>();
+  const role = namedRole(context, verb, group, used);
+  if (typeof role !== "string") {
+    return role;
+  }
+  const members = namedRoles(context, verb, statement.roles, used);
+  if ("code" in members) {
+    return members;
+  }
+  return changeMemberships(
+    context,
+    [role],
+    {
+      cascade: false,
+      grant: statement.action === "ADD",
+      grantor: "CURRENT_USER",
+      members,
+      options: {},
+    },
+    verb,
+    used,
+  );
 };
 
 /** `CREATE ROLE | USER | GROUP`. */
@@ -443,6 +689,10 @@ export const dropRole = (context: RoleContext, statement: DropRole): RoleRefusal
     }
     targets.set(role, found.kind as "environment" | "external" | "predefined");
   }
+  // The memberships of the dropped roles go with them; those they granted to others stay.
+  const remaining = cluster.memberships.filter(
+    (item) => !targets.has(item.role) && !targets.has(item.member),
+  );
   for (const [role, kind] of targets) {
     if (kind === "predefined") {
       return refusal(
@@ -451,7 +701,7 @@ export const dropRole = (context: RoleContext, statement: DropRole): RoleRefusal
         `cannot drop role ${role} because it is required by the database system`,
       );
     }
-    const [dependent] = roleDependents(context.holders, role);
+    const [dependent] = roleDependents(context.holders, role, remaining);
     if (dependent !== undefined) {
       return refusal(
         "DependentObject",
@@ -467,9 +717,7 @@ export const dropRole = (context: RoleContext, statement: DropRole): RoleRefusal
     cluster.roles.delete(role);
     cluster.removed.add(role);
   }
-  cluster.memberships = cluster.memberships.filter(
-    (item) => !targets.has(item.role) && !targets.has(item.member),
-  );
+  cluster.memberships = remaining;
   // A role skipped under IF EXISTS is still a change the statement asks for.
   statement.roles.forEach((role) => change(cluster, "drop", role));
   return undefined;

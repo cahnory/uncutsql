@@ -158,6 +158,53 @@ const refusals: readonly Refusal[] = [
     "cannot drop role pg_monitor because it is required by the database system",
   ],
   ["DROP ROLE pg_monitor, pgr_no", "UndeclaredRole", "42704", 'role "pgr_no" does not exist'],
+  // Membership (Decision 4.3).
+  [
+    `${two} GRANT pgr_a TO pgr_b; GRANT pgr_b TO pgr_a`,
+    "IncompatibleChange",
+    "0LP01",
+    'role "pgr_b" is a member of role "pgr_a"',
+  ],
+  [
+    `${one} GRANT pgr_a TO pgr_a`,
+    "IncompatibleChange",
+    "0LP01",
+    'role "pgr_a" is a member of role "pgr_a"',
+  ],
+  [
+    "GRANT pg_monitor TO pg_read_all_settings",
+    "IncompatibleChange",
+    "0LP01",
+    'role "pg_monitor" is a member of role "pg_read_all_settings"',
+  ],
+  [`${one} GRANT pgr_a TO PUBLIC`, "UndeclaredRole", "42704", 'role "public" does not exist'],
+  [`${one} GRANT pgr_no TO pgr_a`, "UndeclaredRole", "42704", 'role "pgr_no" does not exist'],
+  [`${one} GRANT pgr_a TO pgr_no`, "UndeclaredRole", "42704", 'role "pgr_no" does not exist'],
+  [
+    `${two} GRANT pgr_a TO pgr_b GRANTED BY pgr_no`,
+    "UndeclaredRole",
+    "42704",
+    'role "pgr_no" does not exist',
+  ],
+  [`${one} GRANT none TO pgr_a`, "UndeclaredRole", "42704", 'role "none" does not exist'],
+  [
+    "ALTER GROUP pg_monitor ADD USER pg_no",
+    "IncompatibleChange",
+    "42939",
+    'role name "pg_monitor" is reserved',
+    "Cannot alter reserved roles.",
+  ],
+  ...[
+    "REVOKE pgr_g FROM pgr_a",
+    "REVOKE ADMIN OPTION FOR pgr_g FROM pgr_a RESTRICT",
+    "ALTER GROUP pgr_g DROP USER pgr_a",
+  ].map((revoke): Refusal => [
+    `${two} CREATE ROLE pgr_g; GRANT pgr_g TO pgr_a WITH ADMIN OPTION;
+      GRANT pgr_g TO pgr_b GRANTED BY pgr_a; ${revoke}`,
+    "DependentObject",
+    "2BP01",
+    "dependent privileges exist",
+  ]),
 ];
 
 /** What makes `pgr_a` impossible to drop, and the detail line PostgreSQL gives for it. */
@@ -192,6 +239,10 @@ const dependents: readonly (readonly [sql: string, line: string])[] = [
   ],
   ["CREATE PUBLICATION pu; ALTER PUBLICATION pu OWNER TO pgr_a", "owner of publication pu"],
   ["CREATE TABLE t (a int); CREATE POLICY p ON t TO pgr_a", "target of policy p on table t"],
+  [
+    "CREATE ROLE pgr_g; CREATE ROLE pgr_m; GRANT pgr_g TO pgr_a WITH ADMIN OPTION; GRANT pgr_g TO pgr_m GRANTED BY pgr_a",
+    "privileges for membership of role pgr_m in role pgr_g",
+  ],
 ];
 
 const attributes = `SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin,
@@ -211,6 +262,17 @@ const script = `CREATE ROLE pgr_g NOINHERIT;
   ALTER GROUP pgr_h RENAME TO pgr_i;
   CREATE ROLE pgr_d IN ROLE pgr_i;
   DROP ROLE pgr_d, pgr_e;
+  CREATE ROLE pgr_j; CREATE ROLE pgr_k NOINHERIT; CREATE ROLE pgr_l; CREATE ROLE pgr_m;
+  GRANT pgr_j TO pgr_k;
+  GRANT pgr_j TO pgr_l WITH ADMIN OPTION, INHERIT FALSE, SET FALSE;
+  GRANT pgr_j TO pgr_l WITH SET TRUE;
+  GRANT pgr_j TO pgr_m GRANTED BY pgr_l;
+  REVOKE ADMIN OPTION FOR pgr_j FROM pgr_l CASCADE;
+  REVOKE INHERIT OPTION FOR pgr_j FROM pgr_k;
+  REVOKE SET OPTION FOR pgr_j FROM pgr_k;
+  REVOKE pgr_j FROM pgr_m;
+  ALTER GROUP pgr_l ADD USER pgr_k, pgr_m;
+  ALTER GROUP pgr_l DROP USER pgr_m, pgr_j;
   DROP ROLE IF EXISTS pgr_no`;
 
 interface Stored {

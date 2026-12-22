@@ -755,7 +755,9 @@ import {
   rangeOfMultirange,
 } from "./model/range-types.ts";
 import {
+  alterGroupMembers,
   alterRole,
+  changeRoleMembership,
   clusterState,
   createRole,
   dropRole,
@@ -10023,27 +10025,16 @@ const replayWalk = (
       shadow(statement.name);
     };
     /**
-     * A membership or setting statement, until the PGP-03 task that models it lands (planner
-     * decision D10): refused as not modelled yet, and nothing changes.
+     * A setting statement, until PGP-03-5 models it (planner decision D10): refused as not
+     * modelled yet, and nothing changes.
      */
     const roleNotModelled = (
-      statement: Extract<
-        Statement,
-        {
-          readonly _tag: "AlterGroupMembers" | "AlterRoleSetting" | "GrantRole" | "RevokeRole";
-        }
-      >,
+      statement: Extract<Statement, { readonly _tag: "AlterRoleSetting" }>,
     ) => {
-      const verb =
-        statement._tag === "GrantRole" || statement._tag === "RevokeRole"
-          ? `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`
-          : statement._tag === "AlterGroupMembers"
-            ? `ALTER GROUP ${statement.group}`
-            : `ALTER ${statement.kind} ${statement.role ?? "ALL"}`;
       report(
         statementIdentity(statement),
         NotModelledYet,
-        `${verb}: role statements are not modelled yet`,
+        `ALTER ${statement.kind} ${statement.role ?? "ALL"}: role statements are not modelled yet`,
       );
     };
     /** Runs a role statement on the cluster state and reports its refusal. */
@@ -14743,9 +14734,13 @@ const replayWalk = (
           roleStatement(statement, dropRole);
           break;
         case "AlterGroupMembers":
-        case "AlterRoleSetting":
+          roleStatement(statement, alterGroupMembers);
+          break;
         case "GrantRole":
         case "RevokeRole":
+          roleStatement(statement, changeRoleMembership);
+          break;
+        case "AlterRoleSetting":
           roleNotModelled(statement);
           break;
         case "CreateView":

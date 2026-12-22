@@ -5465,11 +5465,24 @@ Order of checks, as PostgreSQL 18.7 (`tests/native/roles.ts`):
 - `RENAME TO`: role word, `public` or `none`; missing role; `pg_` old, then new name; duplicate.
 - `DROP`: per role, role word or missing role; then per role, predefined or first dependent.
 
-`CREATE ROLE … IN ROLE | ROLE pg_database_owner` is `IncompatibleChange` (0A000, `cannot have explicit members`, `cannot be a member of any role`). `VALID UNTIL` text is not checked. For PGP-03-4: PostgreSQL also holds back the drop of a role that is the grantor of a membership; `roleDependents` does not list it, no statement yet records a named grantor.
-
+`CREATE ROLE … IN ROLE | ROLE pg_database_owner` is `IncompatibleChange` (0A000, `cannot have explicit members`, `cannot be a member of any role`). `VALID UNTIL` text is not checked.
 The coverage report moved from 2986 to 3178 modelled probes and from 221 to 24 blocked by setup: 77 role probes, and 115 probes of earlier roadmaps (the rest is PGP-07's).
 
 **Breaking changes.** These statements no longer answer `NotModelledYet`; `environment` is now written.
+
+### Membership (PGP-03-4)
+
+`GRANT`, `REVOKE` and `ALTER GROUP … ADD | DROP USER` are modelled (`changeRoleMembership` and `alterGroupMembers` in `model/role-statements.ts`), all or none. As on PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- Resolution order: `GRANTED BY`, members, then each granted role. `ALTER GROUP` resolves the group first and refuses a predefined one, as `ALTER ROLE` does.
+- A re-grant changes only the options written; a repeated option takes its last value.
+- A cycle check also sees the built-in memberships of `pg_monitor`.
+- `REVOKE` and `DROP USER` without `CASCADE` answer `dependent privileges exist` when the member, left without admin option, is the grantor of other grants of the role.
+- A role that is the grantor of a membership between other roles cannot be dropped (`privileges for membership of role m in role r`).
+
+**Known limits.** The grantor's right to grant or revoke is not checked (`permission denied to grant privileges as role`, `ADMIN option cannot be granted back to your own grantor`): it depends on superuser status, which replay does not know. A grant without `GRANTED BY` records the migration role as grantor (D3), while PostgreSQL records the bootstrap superuser for a superuser; so revoking the migration role's own admin membership can be `DependentObject` here and accepted there.
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

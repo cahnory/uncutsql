@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **85.6%**. Of 1856 forms, 1588 are covered, 3 partial and 265 missing; 3251 of 3989 probes parse.
 
-Modelled: **84.1%**. Of 3989 probes, 3178 are modelled, 0 refused by design, 49 not modelled yet, 24 blocked by setup and 0 defects; 738 do not parse.
+Modelled: **84.4%**. Of 3989 probes, 3208 are modelled, 0 refused by design, 34 not modelled yet, 9 blocked by setup and 0 defects; 738 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -63,11 +63,11 @@ Model defects: none.
 | [PUBLICATION](#publication) | 100.0% | 15 | 15 | 0 | 0 | 48 / 48 | 100.0% | 48 / 48 | 0 | 0 | 0 | 0 |
 | [SUBSCRIPTION](#subscription) | 100.0% | 26 | 26 | 0 | 0 | 49 / 49 | 100.0% | 49 / 49 | 0 | 0 | 0 | 0 |
 | [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 100.0% | 23 / 23 | 0 | 0 | 0 | 0 |
-| [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 79.5% | 77 / 105 | 0 | 21 | 7 | 0 |
+| [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 82.6% | 84 / 105 | 0 | 21 | 0 | 0 |
 | [DATABASE](#database) | 0.0% | 28 | 0 | 0 | 28 | 0 / 57 | 0.0% | 0 / 57 | 0 | 0 | 0 | 0 |
 | [TABLESPACE](#tablespace) | 0.0% | 8 | 0 | 0 | 8 | 0 / 17 | 0.0% | 0 / 17 | 0 | 0 | 0 | 0 |
-| [GRANT](#grant) | 12.5% | 24 | 3 | 0 | 21 | 15 / 94 | 0.0% | 0 / 94 | 0 | 15 | 0 | 0 |
-| [REVOKE](#revoke) | 10.0% | 20 | 2 | 0 | 18 | 8 / 64 | 0.0% | 0 / 64 | 0 | 0 | 8 | 0 |
+| [GRANT](#grant) | 12.5% | 24 | 3 | 0 | 21 | 15 / 94 | 12.5% | 15 / 94 | 0 | 0 | 0 | 0 |
+| [REVOKE](#revoke) | 10.0% | 20 | 2 | 0 | 18 | 8 / 64 | 10.0% | 8 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 91.5% | 49 / 53 | 0 | 4 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 84.0% | 23 / 27 | 0 | 4 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 85.6% | 1856 | 1588 | 3 | 265 | 3251 / 3989 | 84.1% | 3178 / 3989 | 0 | 49 | 24 | 0 |
+| **All** | 85.6% | 1856 | 1588 | 3 | 265 | 3251 / 3989 | 84.4% | 3208 / 3989 | 0 | 34 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1194,7 +1194,7 @@ Model defects: none.
 | [ALTER ROLE … IN DATABASE database_name { SET \| RESET } …](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-DATABASE-NAME) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ALTER ROLE { role_specification \| ALL } … SET](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
 | [ALTER USER](https://www.postgresql.org/docs/18/sql-alteruser.html) | covered | 9 / 9 | partial | 4 / 9 |
-| [ALTER GROUP … { ADD \| DROP } USER user_name [, ...]](https://www.postgresql.org/docs/18/sql-altergroup.html) | covered | 7 / 7 | not modelled | 0 / 7 |
+| [ALTER GROUP … { ADD \| DROP } USER user_name [, ...]](https://www.postgresql.org/docs/18/sql-altergroup.html) | covered | 7 / 7 | modelled | 7 / 7 |
 | [ALTER GROUP … RENAME TO](https://www.postgresql.org/docs/18/sql-altergroup.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP ROLE](https://www.postgresql.org/docs/18/sql-droprole.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DROP USER](https://www.postgresql.org/docs/18/sql-dropuser.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -1223,18 +1223,6 @@ Model defects: none.
 - ALTER USER: `ALTER USER cov_obj_role RESET work_mem` — NotModelledYet: ALTER USER cov_obj_role: role statements are not modelled yet
 - ALTER USER: `ALTER USER cov_obj_role RESET ALL` — NotModelledYet: ALTER USER cov_obj_role: role statements are not modelled yet
 - ALTER USER: `ALTER USER ALL IN DATABASE template1 RESET ALL` — NotModelledYet: ALTER USER ALL: role statements are not modelled yet
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role ADD USER cov_obj_m1` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role ADD USER cov_obj_m1, cov_obj_m2` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role DROP USER cov_obj_m1` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role DROP USER cov_obj_m1, cov_obj_m2` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP CURRENT_USER ADD USER cov_obj_m1` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP CURRENT_ROLE DROP USER cov_obj_m1` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP SESSION_USER DROP USER cov_obj_m2` — setup statement 4: GRANT cov_obj_role: role statements are not modelled yet
 
 </details>
 
@@ -1393,9 +1381,9 @@ Model defects: none.
 | [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | not modelled | 0 / 9 |
-| [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | modelled | 4 / 4 |
+| [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | modelled | 9 / 9 |
+| [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -1481,26 +1469,6 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes not modelled yet</summary>
-
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO cov_obj_g` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1, cov_obj_m2 TO cov_obj_g, CURRENT_ROLE` — NotModelledYet: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO CURRENT_USER` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO SESSION_USER` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN OPTION` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN TRUE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN FALSE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT OPTION` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT TRUE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT FALSE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET OPTION` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET TRUE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET FALSE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … GRANTED BY role_specification: `GRANT cov_obj_m1 TO cov_obj_g GRANTED BY CURRENT_USER` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-- GRANT role_name … GRANTED BY role_specification: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN OPTION GRANTED BY CURRENT_ROLE` — NotModelledYet: GRANT cov_obj_m1: role statements are not modelled yet
-
-</details>
-
 ## REVOKE
 
 | Form | Status | Parsed | Model | Modelled |
@@ -1523,8 +1491,8 @@ Model defects: none.
 | [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | not modelled | 0 / 5 |
-| [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -1584,19 +1552,6 @@ Model defects: none.
 - REVOKE … ON TABLESPACE: `REVOKE ALL ON TABLESPACE pg_default FROM cov_obj_g`
 - REVOKE … ON TYPE: `REVOKE USAGE ON TYPE obj_typ FROM cov_obj_g`
 - REVOKE … ON TYPE: `REVOKE ALL ON TYPE obj_typ FROM cov_obj_g`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1, cov_obj_m2 FROM cov_obj_g, CURRENT_USER` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g GRANTED BY CURRENT_USER` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g CASCADE` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g RESTRICT` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE ADMIN OPTION FOR cov_obj_m1 FROM cov_obj_g` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE INHERIT OPTION FOR cov_obj_m1 FROM cov_obj_g` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE SET OPTION FOR cov_obj_m1, cov_obj_m2 FROM cov_obj_g CASCADE` — setup statement 4: GRANT cov_obj_m1, cov_obj_m2: role statements are not modelled yet
 
 </details>
 

@@ -306,12 +306,7 @@ test("CREATE, ALTER and DROP USER MAPPING still parse as user mappings", () => {
 });
 
 test("replay answers NotModelledYet and changes nothing", () => {
-  for (const sql of [
-    "ALTER ROLE ALL SET work_mem TO 1",
-    "ALTER GROUP g ADD USER r",
-    "GRANT a TO b",
-    "REVOKE a FROM b",
-  ]) {
+  for (const sql of ["ALTER ROLE ALL SET work_mem TO 1", "ALTER ROLE r RESET ALL"]) {
     const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
     assert.ok(Result.isFailure(result), sql);
     const diagnostics = result.failure.diagnostics.map((item) => [item.code, item.message]);
