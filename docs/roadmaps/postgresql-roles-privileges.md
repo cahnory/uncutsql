@@ -135,14 +135,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGP-04 — Databases, tablespaces and `ALTER SYSTEM`
 
-- [ ] Harness, as ADR 0074 settled question 1 (a) settles: the native check runs each setup and cleanup statement by statement in one session, split as `splitScript` splits, with `allow_in_place_tablespaces = on` as a connection option; the setups that use `outside(…)` or `SET allow_in_place_tablespaces` write their statements plainly. `pnpm coverage:syntax --native` passes; `apps/syntax-coverage/DEVELOPMENT.md` says so.
+- [x] Harness, as ADR 0074 settled question 1 (a) settles: the native check runs each setup and cleanup statement by statement in one session, split as `splitScript` splits, with `allow_in_place_tablespaces = on` as a connection option; the setups that use `outside(…)` or `SET allow_in_place_tablespaces` write their statements plainly. `pnpm coverage:syntax --native` passes; `apps/syntax-coverage/DEVELOPMENT.md` says so.
 - [ ] `CREATE DATABASE` with every option, `ALTER DATABASE` every form, `DROP DATABASE [IF EXISTS] … (FORCE)`: names, encodings and options checked, locales as written (Decision 8.1).
 - [ ] `CREATE`, `ALTER`, `DROP TABLESPACE`: options checked, location as written, `DROP` of a used tablespace refused; renames follow (Decisions 8.2, 8.3).
 - [ ] `GRANT` and `REVOKE ON DATABASE`, `ON TABLESPACE`, `ON PARAMETER`; `COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` (Decision 8.4).
 - [ ] `ALTER SYSTEM SET | RESET` (Decision 9.1).
 - [ ] Driver: refuses before running `CREATE DATABASE`, `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`, `CREATE TABLESPACE`, `DROP TABLESPACE` and `ALTER SYSTEM`, naming the statement; the other forms join the allowlist (Decisions 8.5, 9.2, 11.1).
 
-**Status (2026-12-22): in progress.** Planner decisions E1 to E10 recorded in [the record](../../libs/postgresql/DEVELOPMENT.md#databases-tablespaces-alter-system-and-cluster-privileges-adr-0074-decisions-8-and-9-pgp-04).
+**Status (2026-12-22): in progress.** Planner decisions E1 to E10 recorded in [the record](../../libs/postgresql/DEVELOPMENT.md#databases-tablespaces-alter-system-and-cluster-privileges-adr-0074-decisions-8-and-9-pgp-04). The harness item is done: probes on a database or tablespace read `blocked by setup` until those statements parse.
 
 **Acceptance:** the coverage report shows `DATABASE` and `TABLESPACE` covered and modelled, the three `ALTER SYSTEM` forms of `OWNED, ALTER SYSTEM, LARGE OBJECT` covered and modelled, the `ON DATABASE`, `ON TABLESPACE` and `ON PARAMETER` forms of `GRANT` and `REVOKE` covered and modelled, `COMMENT ON DATABASE | TABLESPACE` and `SECURITY LABEL ON DATABASE | TABLESPACE` modelled. A driver test per refused form.
 **Depends on:** PGP-03

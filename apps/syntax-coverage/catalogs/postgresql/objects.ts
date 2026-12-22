@@ -15,21 +15,6 @@ const item = (
   extra: Omit<Item, "form" | "reference" | "probes"> = {},
 ): Item => ({ form, probes, reference, ...extra });
 
-const literal = (sql: string) => `'${sql.replaceAll("'", "''")}'`;
-
-/**
- * Runs statements in their own sessions through dblink, outside the transaction of a setup or a
- * cleanup: CREATE DATABASE, CREATE TABLESPACE and their drops refuse transaction blocks.
- */
-const outside = (...statements: readonly string[]) =>
-  [
-    "CREATE EXTENSION IF NOT EXISTS dblink",
-    ...statements.map(
-      (statement) =>
-        `SELECT dblink_exec(format('host=%s port=%s dbname=%s user=%s options=''-c allow_in_place_tablespaces=on''', current_setting('unix_socket_directories'), current_setting('port'), current_database(), current_user), ${literal(statement)})`,
-    ),
-  ].join(";\n");
-
 /** Cluster-wide roles: created by a setup, dropped by the cleanup. */
 const roles = (...names: readonly string[]) => ({
   cleanup: names.map((name) => `DROP ROLE IF EXISTS ${name}`).join("; "),
@@ -4698,8 +4683,8 @@ const rolesSection: Section = {
 
 const db = (anchor?: string) => doc("createdatabase", anchor);
 const altDb = doc("alterdatabase");
-const dbDrop = outside("DROP DATABASE IF EXISTS cov_obj_db");
-const dbExisting = { cleanup: dbDrop, setup: outside("CREATE DATABASE cov_obj_db") };
+const dbDrop = "DROP DATABASE IF EXISTS cov_obj_db";
+const dbExisting = { cleanup: dbDrop, setup: "CREATE DATABASE cov_obj_db" };
 const tsCreate = "CREATE TABLESPACE cov_obj_ts LOCATION ''";
 const tsDrop = "DROP TABLESPACE IF EXISTS cov_obj_ts";
 const dbItem = (form: string, anchor: string, probes: readonly string[]) =>
@@ -4769,7 +4754,7 @@ const databases: Section = {
         "CREATE DATABASE cov_obj_db TABLESPACE cov_obj_ts",
         "CREATE DATABASE cov_obj_db TABLESPACE = cov_obj_ts",
       ],
-      { cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", tsDrop), setup: outside(tsCreate) },
+      { cleanup: join(dbDrop, tsDrop), setup: tsCreate },
     ),
     dbItem("ALLOW_CONNECTIONS [=] allowconn", "CREATE-DATABASE-ALLOWCONN", [
       "CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS false",
@@ -4802,7 +4787,7 @@ const databases: Section = {
       dbExisting,
     ),
     item("ALTER DATABASE … RENAME TO", altDb, ["ALTER DATABASE cov_obj_db RENAME TO cov_obj_db2"], {
-      cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", "DROP DATABASE IF EXISTS cov_obj_db2"),
+      cleanup: join(dbDrop, "DROP DATABASE IF EXISTS cov_obj_db2"),
       setup: dbExisting.setup,
     }),
     item(
@@ -4821,8 +4806,8 @@ const databases: Section = {
       altDb,
       ["ALTER DATABASE cov_obj_db SET TABLESPACE cov_obj_ts"],
       {
-        cleanup: outside("DROP DATABASE IF EXISTS cov_obj_db", tsDrop),
-        setup: outside("CREATE DATABASE cov_obj_db", tsCreate),
+        cleanup: join(dbDrop, tsDrop),
+        setup: join(dbExisting.setup, tsCreate),
       },
     ),
     item(
@@ -4870,12 +4855,11 @@ const databases: Section = {
 };
 
 // ---------------------------------------------------------------------------------------------
-// Tablespaces (in place: allow_in_place_tablespaces with LOCATION '')
+// Tablespaces (in place: LOCATION '', which the native check's connections allow)
 
 const ts = doc("createtablespace");
 const altTs = doc("altertablespace");
-const inPlace = "SET allow_in_place_tablespaces = on";
-const tsExisting = { cleanup: outside(tsDrop), setup: outside(tsCreate) };
+const tsExisting = { cleanup: tsDrop, setup: tsCreate };
 
 const tablespaces: Section = {
   items: [
@@ -4883,7 +4867,7 @@ const tablespaces: Section = {
       "CREATE TABLESPACE … LOCATION 'directory'",
       ts,
       ["CREATE TABLESPACE cov_obj_ts LOCATION ''"],
-      { cleanup: tsDrop, setup: inPlace },
+      { cleanup: tsDrop },
     ),
     item(
       "CREATE TABLESPACE … OWNER { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }",
@@ -4894,7 +4878,7 @@ const tablespaces: Section = {
         "CREATE TABLESPACE cov_obj_ts OWNER CURRENT_USER LOCATION ''",
         "CREATE TABLESPACE cov_obj_ts OWNER SESSION_USER LOCATION ''",
       ],
-      { cleanup: join(outside(tsDrop), owner.cleanup), setup: join(inPlace, owner.setup) },
+      { cleanup: join(tsDrop, owner.cleanup), setup: owner.setup },
     ),
     item(
       "CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )",
@@ -4903,14 +4887,14 @@ const tablespaces: Section = {
         "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5)",
         "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5, random_page_cost = 2)",
       ],
-      { cleanup: tsDrop, setup: inPlace },
+      { cleanup: tsDrop },
     ),
     item(
       "ALTER TABLESPACE … RENAME TO",
       altTs,
       ["ALTER TABLESPACE cov_obj_ts RENAME TO cov_obj_ts2"],
       {
-        cleanup: outside(tsDrop, "DROP TABLESPACE IF EXISTS cov_obj_ts2"),
+        cleanup: join(tsDrop, "DROP TABLESPACE IF EXISTS cov_obj_ts2"),
         setup: tsExisting.setup,
       },
     ),
@@ -4922,7 +4906,7 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts OWNER TO CURRENT_USER",
         "ALTER TABLESPACE cov_obj_ts OWNER TO SESSION_USER",
       ],
-      { cleanup: join(outside(tsDrop), owner.cleanup), setup: join(tsExisting.setup, owner.setup) },
+      { cleanup: join(tsDrop, owner.cleanup), setup: join(tsExisting.setup, owner.setup) },
     ),
     item(
       "ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )",
@@ -4979,7 +4963,7 @@ const privilegeObjects = join(
 const onGrantee = { cleanup: grantee.cleanup, setup: privilegeObjects };
 const onDatabase = {
   cleanup: join(dbDrop, grantee.cleanup),
-  setup: join(privilegeObjects, outside("CREATE DATABASE cov_obj_db")),
+  setup: join(privilegeObjects, dbExisting.setup),
 };
 const onParameter = {
   cleanup: join("REVOKE ALL ON PARAMETER work_mem, search_path FROM cov_obj_g", grantee.cleanup),
