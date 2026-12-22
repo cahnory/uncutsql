@@ -757,6 +757,7 @@ import {
 import {
   alterGroupMembers,
   alterRole,
+  alterRoleSetting,
   changeRoleMembership,
   clusterState,
   createRole,
@@ -2846,6 +2847,10 @@ const replayWalk = (
     };
     const externalDatabases: ExternalName[] = [...(from?.externalDatabases ?? [])];
     const externalTablespaces: ExternalName[] = [...(from?.externalTablespaces ?? [])];
+    /** The external databases: seeded, and declared anywhere in the replayed statements. */
+    const declaredDatabases = statements.flatMap((item) =>
+      item._tag === "DeclareExternalDatabase" ? [{ name: item.name }] : [],
+    );
     /** The external tablespaces: seeded, and declared anywhere in the replayed statements. */
     const declaredTablespaces = statements.flatMap((item) =>
       item._tag === "DeclareExternalTablespace" ? [{ name: item.name }] : [],
@@ -10024,19 +10029,6 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
-    /**
-     * A setting statement, until PGP-03-5 models it (planner decision D10): refused as not
-     * modelled yet, and nothing changes.
-     */
-    const roleNotModelled = (
-      statement: Extract<Statement, { readonly _tag: "AlterRoleSetting" }>,
-    ) => {
-      report(
-        statementIdentity(statement),
-        NotModelledYet,
-        `ALTER ${statement.kind} ${statement.role ?? "ALL"}: role statements are not modelled yet`,
-      );
-    };
     /** Runs a role statement on the cluster state and reports its refusal. */
     const roleStatement = <S extends Statement>(
       statement: S,
@@ -10045,6 +10037,7 @@ const replayWalk = (
       const problem = run(
         {
           cluster,
+          databases: { environment: [], externals: [...externalDatabases, ...declaredDatabases] },
           externals: [...externalRoles, ...declaredRoles],
           holders: {
             ...structure,
@@ -10060,6 +10053,7 @@ const replayWalk = (
             subscriptions,
           },
           use: (name) => uses.role(name),
+          useDatabase: (name) => uses.database(name),
         },
         statement,
       );
@@ -14741,7 +14735,7 @@ const replayWalk = (
           roleStatement(statement, changeRoleMembership);
           break;
         case "AlterRoleSetting":
-          roleNotModelled(statement);
+          roleStatement(statement, alterRoleSetting);
           break;
         case "CreateView":
           createView(statement);

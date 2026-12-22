@@ -13,10 +13,15 @@ import type {
   AlterGroupMembers,
   AlterRole,
   AlterRoleRename,
+  AlterRoleSetting,
   CreateRole,
   DropRole,
   RoleOption,
 } from "../codecs/role.ts";
+import { resolveDatabase } from "./databases.ts";
+import type { DatabaseScope } from "./databases.ts";
+import { roleSetting } from "./role-settings.ts";
+import type { RoleSettingValue } from "./role-settings.ts";
 import { renameRoleReferences, resolveRole, roleDependents } from "./roles.ts";
 import type { RoleHolders, RoleResolution, RoleScope } from "./roles.ts";
 
@@ -31,7 +36,14 @@ export interface RoleMembership {
   readonly set: boolean;
 }
 
-/** The attributes of a role replay created, as the keys of its definition. */
+/** A setting of a created role, for one database or all of them. */
+interface StoredRoleSetting {
+  readonly database?: string;
+  readonly name: string;
+  readonly value: RoleSettingValue;
+}
+
+/** The attributes and settings of a role replay created, as the keys of its definition. */
 type RoleDefinition = { readonly [key: string]: SchemaValue };
 
 /** The cluster state of replay (planner decisions D2 and D3). */
@@ -63,15 +75,25 @@ export const roleScope = (
 /** What a role statement reads and writes. */
 export interface RoleContext {
   readonly cluster: ClusterState;
+  /** The databases an `IN DATABASE` can name. */
+  readonly databases: DatabaseScope;
   /** The external roles, seeded or declared, the removed ones included. */
   readonly externals: readonly { readonly name: string }[];
   readonly holders: RoleHolders;
   /** Told each external role the statement resolved. */
   readonly use: (name: string) => void;
+  /** Told each external database the statement resolved. */
+  readonly useDatabase: (name: string) => void;
 }
 
 export interface RoleRefusal {
-  readonly code: "DependentObject" | "DuplicateRole" | "IncompatibleChange" | "UndeclaredRole";
+  readonly code:
+    | "DependentObject"
+    | "DuplicateRole"
+    | "IncompatibleChange"
+    | "UndeclaredDatabase"
+    | "UndeclaredParameter"
+    | "UndeclaredRole";
   readonly message: string;
 }
 
@@ -618,6 +640,92 @@ export const alterRole = (context: RoleContext, statement: AlterRole): RoleRefus
     cluster.roles.set(role, withOptions(definition, options));
   }
   change(cluster, "alter", role);
+  return undefined;
+};
+
+const settingsKey = "postgresql:settings";
+
+const settingSortKey = (item: StoredRoleSetting): string =>
+  JSON.stringify([item.database ?? "", item.name.toLowerCase()]);
+
+/** `definition` holding `settings`; a role without any has no key. */
+const withSettings = (
+  definition: RoleDefinition,
+  settings: readonly StoredRoleSetting[],
+): RoleDefinition => {
+  const { [settingsKey]: _, ...rest } = definition;
+  return settings.length === 0
+    ? rest
+    : {
+        ...rest,
+        [settingsKey]: settings.toSorted((left, right) =>
+          compareCodePoints(settingSortKey(left), settingSortKey(right)),
+        ) as unknown as SchemaValue,
+      };
+};
+
+/**
+ * `ALTER ROLE | USER { role | ALL } [IN DATABASE d] SET | RESET`: the role, then the database, then
+ * the parameter. Only a role replay created keeps its settings (planner decision D6).
+ */
+export const alterRoleSetting = (
+  context: RoleContext,
+  statement: AlterRoleSetting,
+): RoleRefusal | undefined => {
+  const { cluster } = context;
+  const { database, role, setting } = statement;
+  const verb = `ALTER ${statement.kind} ${role ?? "ALL"}`;
+  const used = new Set<string>();
+  if (role !== undefined) {
+    if (!isOwnerWord(role) && isPredefinedName(role)) {
+      return reserved(verb, role, "Cannot alter reserved roles.");
+    }
+    const found = namedRole(context, verb, role, used);
+    if (typeof found !== "string") {
+      return found;
+    }
+  }
+  const resolution =
+    database === undefined ? undefined : resolveDatabase(database, verb, context.databases);
+  if (resolution !== undefined && "code" in resolution) {
+    return resolution;
+  }
+  const definition = role === undefined ? undefined : cluster.roles.get(role);
+  const stored = (definition?.[settingsKey] ?? []) as unknown as readonly StoredRoleSetting[];
+  const inScope = (item: StoredRoleSetting) => item.database === database;
+  let name = "ALL";
+  let next: readonly StoredRoleSetting[];
+  if (setting._tag === "ResetAll") {
+    next = stored.filter((item) => !inScope(item));
+  } else {
+    const result = roleSetting(setting, stored.some(inScope));
+    if ("code" in result) {
+      return refusal(result.code, verb, result.message);
+    }
+    name = result.name;
+    const others = stored.filter(
+      (item) => !inScope(item) || item.name.toLowerCase() !== name.toLowerCase(),
+    );
+    next =
+      result.value === undefined
+        ? others
+        : [
+            ...others,
+            { ...(database === undefined ? {} : { database }), name, value: result.value },
+          ];
+  }
+  if (definition !== undefined) {
+    cluster.roles.set(role!, withSettings(definition, next));
+  }
+  used.forEach(context.use);
+  if (resolution?.kind === "external") {
+    context.useDatabase(database!);
+  }
+  if (role === undefined) {
+    cluster.changes.push({ action: "alter", kind: "parameter", name });
+  } else {
+    change(cluster, "alter", role);
+  }
   return undefined;
 };
 

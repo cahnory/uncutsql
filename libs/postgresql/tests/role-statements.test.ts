@@ -1,6 +1,5 @@
 // ADR 0074 Decision 4 (PGP-03-2): CREATE, ALTER and DROP ROLE | USER | GROUP, ALTER GROUP … ADD |
-// DROP USER and role membership GRANT and REVOKE parse, are written back canonically, and replay
-// answers NotModelledYet until PGP-03's later tasks model them.
+// DROP USER and role membership GRANT and REVOKE parse and are written back canonically.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -8,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { schema, toDatabaseSchema } from "../src/index.ts";
+import { schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const documents = document(schema, trivia);
@@ -303,20 +302,4 @@ test("CREATE, ALTER and DROP USER MAPPING still parse as user mappings", () => {
     assert.match(statement!._tag, /UserMapping$/, sql);
     assert.equal(encode(sql), `${sql};`);
   }
-});
-
-test("replay answers NotModelledYet and changes nothing", () => {
-  for (const sql of ["ALTER ROLE ALL SET work_mem TO 1", "ALTER ROLE r RESET ALL"]) {
-    const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
-    assert.ok(Result.isFailure(result), sql);
-    const diagnostics = result.failure.diagnostics.map((item) => [item.code, item.message]);
-    assert.equal(diagnostics.length, 1, sql);
-    assert.equal(diagnostics[0]![0], "NotModelledYet", sql);
-    assert.match(diagnostics[0]![1]!, /: role statements are not modelled yet$/, sql);
-  }
-  const tables = Effect.runSync(toDatabaseSchema(parse("CREATE TABLE t (a int)")));
-  assert.deepEqual(
-    tables.tables.map((table) => table.name),
-    ["t"],
-  );
 });

@@ -40,6 +40,8 @@ export interface ExternalUseState {
 export interface ExternalUses {
   /** Sets the statement being read; `undefined` when what it names is not a use. */
   readonly at: (position: number | undefined) => void;
+  /** Records the external database of that name. */
+  readonly database: (name: string) => void;
   readonly enum: (item: DatabaseEnum) => void;
   /** Records the extension when it is external. */
   readonly extension: (item: DatabaseExtension) => void;
@@ -138,6 +140,7 @@ export const externalUses = (
     at: (position) => {
       current = position;
     },
+    database: (name) => add(() => ({ databases: [{ name }] })),
     enum: (item) => add(() => ({ enums: [item] })),
     extension: (item) => {
       if (state.extensions.includes(item)) {

@@ -487,7 +487,15 @@ export const encodingName = (written: string): string | undefined => {
  * The names of the configuration parameters of `pg_settings`, in PostgreSQL's spelling (`DateStyle`,
  * `TimeZone`), without the names of loadable modules, which contain a dot.
  */
-export const builtinSettings = lazy((): readonly string[] => settingsRows);
+export const builtinSettings = lazy((): readonly string[] =>
+  settingsRows.map((row) => row.split("\t")[0]!),
+);
+
+let settingContexts: ReadonlyMap<string, string> | undefined;
+
+/** The `pg_settings.context` of each name of `builtinSettings`, decoded once. */
+export const builtinSettingContexts = (): ReadonlyMap<string, string> =>
+  (settingContexts ??= new Map(settingsRows.map((row) => row.split("\t") as [string, string])));
 
 /** The predefined roles of `pg_authid` (`pg_database_owner`, `pg_read_all_data`, …; ADR 0074 Decision 3.2). */
 export const builtinRoles = lazy((): readonly string[] => rolesRows);

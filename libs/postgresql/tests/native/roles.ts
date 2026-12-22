@@ -23,7 +23,7 @@ type Refusal = readonly [
   code: string,
   sqlstate: string,
   message: string,
-  detail?: string,
+  detail?: string | undefined,
 ];
 
 const reservedDetail = 'Role names starting with "pg_" are reserved.';
@@ -207,6 +207,76 @@ const refusals: readonly Refusal[] = [
   ]),
 ];
 
+/** Refused settings (Decision 4.2): the clause after `ALTER ROLE pgr_a` and what it answers. */
+const settingRefusals: readonly Refusal[] = [
+  ...(
+    [
+      ["SET nosuch = 1", "UndeclaredParameter", "42704", 'configuration parameter "nosuch"'],
+      ["SET nosuch FROM CURRENT", "UndeclaredParameter", "42704", "unrecognized"],
+      ['SET "a-b.c" = 1', "IncompatibleChange", "42602", 'parameter name "a-b.c"'],
+      ["SET work_mem = 1, 2", "IncompatibleChange", "22023", "takes only one argument"],
+      ["SET block_size = 1", "IncompatibleChange", "55P02", '"block_size" cannot be changed'],
+      ["SET is_superuser = on", "IncompatibleChange", "55P02", '"is_superuser" cannot be changed'],
+      ["SET max_connections = 1", "IncompatibleChange", "55P02", "without restarting the server"],
+      ["SET autovacuum FROM CURRENT", "IncompatibleChange", "55P02", "cannot be changed now"],
+      ["SET log_connections = 'all'", "IncompatibleChange", "55P02", "after connection start"],
+      ["SET post_auth_delay = 1", "IncompatibleChange", "55P02", "after connection start"],
+      ["SET transaction_deferrable = on", "IncompatibleChange", "25001", "before any query"],
+    ] as const
+  ).map(([clause, code, sqlstate, message]): Refusal => [
+    `${one} ALTER ROLE pgr_a ${clause}`,
+    code,
+    sqlstate,
+    message,
+    sqlstate === "42602"
+      ? "Custom parameter names must be two or more simple identifiers separated by dots."
+      : undefined,
+  ]),
+  // A RESET is checked once the role has settings in that scope.
+  ...(
+    [
+      ["RESET nosuch", "UndeclaredParameter", "42704", 'configuration parameter "nosuch"'],
+      ["RESET block_size", "IncompatibleChange", "55P02", '"block_size" cannot be changed'],
+      ["RESET autovacuum", "IncompatibleChange", "55P02", "cannot be changed now"],
+      ["SET seed TO DEFAULT", "IncompatibleChange", "0A000", '"seed" cannot be reset'],
+      ["RESET transaction_deferrable", "IncompatibleChange", "0A000", "cannot be reset"],
+      ["RESET transaction_isolation", "IncompatibleChange", "0A000", "cannot be reset"],
+      ["RESET transaction_read_only", "IncompatibleChange", "0A000", "cannot be reset"],
+    ] as const
+  ).map(([clause, code, sqlstate, message]): Refusal => [
+    `${one} ALTER ROLE pgr_a SET work_mem = '4MB'; ALTER ROLE pgr_a ${clause}`,
+    code,
+    sqlstate,
+    message,
+  ]),
+  [
+    `${one} ALTER ROLE pgr_a IN DATABASE pgr_no SET nosuch = 1`,
+    "UndeclaredDatabase",
+    "3D000",
+    'database "pgr_no" does not exist',
+  ],
+];
+
+/** Accepted settings, compared with `pg_db_role_setting`. */
+const settingScript = `CREATE ROLE pgr_a;
+  ALTER ROLE pgr_a RESET block_size;
+  ALTER ROLE pgr_a SET WORK_MEM = '4MB';
+  ALTER ROLE pgr_a SET search_path TO x, "Y z";
+  ALTER ROLE pgr_a SET a.B = 'on';
+  ALTER ROLE pgr_a SET nosuch.thing = 1;
+  ALTER ROLE pgr_a SET seed = 0.5;
+  ALTER ROLE pgr_a SET role = pgr_a;
+  ALTER ROLE pgr_a SET session_authorization = pgr_a;
+  ALTER ROLE pgr_a SET lc_messages = 'C';
+  ALTER ROLE pgr_a IN DATABASE template1 SET work_mem = '8MB';
+  ALTER ROLE pgr_a IN DATABASE template0 RESET seed;
+  ALTER ROLE pgr_a SET A.b TO DEFAULT;
+  ALTER ROLE pgr_a RESET lc_messages`;
+
+const storedSettings = `SELECT COALESCE(d.datname, '') AS database, unnest(s.setconfig) AS setting
+  FROM pg_db_role_setting s JOIN pg_authid r ON r.oid = s.setrole
+  LEFT JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'pgr_a'`;
+
 /** What makes `pgr_a` impossible to drop, and the detail line PostgreSQL gives for it. */
 const dependents: readonly (readonly [sql: string, line: string])[] = [
   ["CREATE TABLE t (a int); ALTER TABLE t OWNER TO pgr_a", "owner of table t"],
@@ -286,7 +356,7 @@ interface Stored {
 export const roleTests = (native: Native, server: NativeServer): void => {
   native("roles: each refusal is PostgreSQL's", () =>
     server.withDatabase(async (client) => {
-      for (const [sql, code, sqlstate, message, detail] of refusals) {
+      for (const [sql, code, sqlstate, message, detail] of [...refusals, ...settingRefusals]) {
         const error = await client.query(sql).then(
           () => undefined,
           (failure: unknown) => failure,
@@ -341,6 +411,28 @@ export const roleTests = (native: Native, server: NativeServer): void => {
             diagnostics[0]!.message,
           );
         }
+      }
+    }),
+  );
+
+  native("roles: the settings of a role match pg_db_role_setting", () =>
+    server.withDatabase(async (client) => {
+      await client.query("BEGIN");
+      try {
+        await client.query(settingScript);
+        const model = await Effect.runPromise(replay(settingScript));
+        const settings = (model.environment?.roles?.[0]?.definition["postgresql:settings"] ??
+          []) as unknown as { database?: string; name: string; value: string }[];
+        assert.deepEqual(
+          settings
+            .map(({ database = "", name, value }) => `${database} ${name}=${value}`)
+            .toSorted(),
+          (await client.query<{ database: string; setting: string }>(storedSettings)).rows
+            .map(({ database, setting }) => `${database} ${setting}`)
+            .toSorted(),
+        );
+      } finally {
+        await client.query("ROLLBACK");
       }
     }),
   );

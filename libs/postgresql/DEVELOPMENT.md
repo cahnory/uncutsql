@@ -4243,7 +4243,7 @@ it was taken from the 18.7 binary's strings and checked natively, name by name (
 
 `model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
-- settings: the names of `pg_settings` without a dot (`builtinSettings()`, PGO-06-1; see CREATE FUNCTION options).
+- settings: the names of `pg_settings` without a dot (`builtinSettings()`, PGO-06-1; see CREATE FUNCTION options) and their `context` (`builtinSettingContexts()`, PGP-03-5).
 
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
 `UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`, `pg_language`, `pg_am`, `pg_conversion` and the encoding names) and that every encoding alias reads as its canonical name; `tests/builtin-catalog.test.ts` checks the decoders and `encodingName`. Rows are sorted by code point, so the file is deterministic.
@@ -5483,6 +5483,18 @@ The coverage report moved from 2986 to 3178 modelled probes and from 221 to 24 b
 **Known limits.** The grantor's right to grant or revoke is not checked (`permission denied to grant privileges as role`, `ADMIN option cannot be granted back to your own grantor`): it depends on superuser status, which replay does not know. A grant without `GRANTED BY` records the migration role as grantor (D3), while PostgreSQL records the bootstrap superuser for a superuser; so revoking the migration role's own admin membership can be `DependentObject` here and accepted there.
 
 **Breaking changes.** These statements no longer answer `NotModelledYet`.
+
+### Role settings (PGP-03-5)
+
+`ALTER ROLE | USER … SET | RESET` is modelled: `alterRoleSetting` (`model/role-statements.ts`), with the parameter rules in `model/role-settings.ts` and `IN DATABASE` through `model/databases.ts`. A created role keeps `postgresql:settings`, a list of `{ database?, name, value }` sorted by database and name; a value is the text `pg_db_role_setting` holds or `{ fromCurrent: true }`. As on PostgreSQL 18.7 (`tests/native/roles.ts`):
+
+- Order: role, database, value count, name, context.
+- `RESET` and `TO DEFAULT` are checked by context, and `seed`, `transaction_deferrable`, `transaction_isolation` and `transaction_read_only` "cannot be reset", only when the role has settings in that scope. For other targets replay does not know, and accepts.
+- `seed`, `ssl_renegotiation_limit` and `is_superuser` are hidden from `pg_settings` and known here only; a function `SET` is unchanged.
+
+**Known limits.** An unknown name in `RESET` is refused (ADR 0074's refusal table), while PostgreSQL accepts it when the role has no setting in that scope. Values are not checked.
+
+**Breaking changes.** These statements no longer answer `NotModelledYet`. `settingsRows` holds `name\tcontext`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

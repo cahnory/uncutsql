@@ -60,7 +60,7 @@ const queries = {
   roles: `
     SELECT rolname::text AS name FROM pg_authid WHERE rolname ~ '^pg_'`,
   settings: `
-    SELECT name::text AS name FROM pg_settings WHERE name NOT LIKE '%.%'`,
+    SELECT name::text AS name, context::text AS context FROM pg_settings WHERE name NOT LIKE '%.%'`,
   textSearchConfigurations: `
     SELECT cfgname::text AS name, (SELECT prsname::text FROM pg_ts_parser WHERE pg_ts_parser.oid = cfgparser) AS parser
     FROM pg_ts_config WHERE cfgnamespace = 'pg_catalog'::regnamespace`,

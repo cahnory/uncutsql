@@ -833,8 +833,12 @@ Migrations can also `CREATE ROLE | USER | GROUP`, `ALTER` a role's attributes, `
 `DROP` it; a role created this way needs no declaration, and a rename follows every owner, policy and
 user mapping. Refusals are PostgreSQL's, such as `DuplicateRole` or `DependentObject` for a role that
 still owns something. Passwords are never kept. A schema file cannot hold these statements
-(`UnmanagedClusterObject`). `ALTER ROLE … SET | RESET` and membership `GRANT` and `REVOKE` are not
-supported yet.
+(`UnmanagedClusterObject`). Membership `GRANT`, `REVOKE` and `ALTER GROUP` are supported.
+
+`ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
+`UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
+are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1` and databases declared with
+`DECLARE EXTERNAL DATABASE`, including the one you migrate; otherwise it is `UndeclaredDatabase`.
 
 A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
 MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
