@@ -404,7 +404,26 @@ export type {
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
 export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type {
+  GrantRole,
+  MembershipOption,
+  MembershipOptionName,
+  RevokeRole,
+} from "./codecs/grant.ts";
 export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+export type {
+  AlterGroupMembers,
+  AlterRole,
+  AlterRoleRename,
+  AlterRoleSetting,
+  AlterRoleStatement,
+  CreateRole,
+  DropRole,
+  RoleAttribute,
+  RoleKind,
+  RoleOption,
+  RoleSetting,
+} from "./codecs/role.ts";
 export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
 export type {
   AlterLanguage,

@@ -826,6 +826,118 @@ const dropUserMapping = {
     "DROP USER bob",
   ],
 };
+const createRole = {
+  accepted: [
+    "CREATE ROLE r",
+    "create user r with login nocreatedb connection limit -1",
+    "CREATE GROUP g IN ROLE a, b ADMIN c USER d SYSID 1",
+    "CREATE ROLE r IN GROUP a ROLE b",
+    "CREATE ROLE r ENCRYPTED PASSWORD 'p' VALID UNTIL 'infinity'",
+    "CREATE ROLE r PASSWORD NULL",
+    "CREATE ROLE r LOGIN NOLOGIN",
+  ],
+  rejected: [
+    "CREATE ROLE",
+    "CREATE ROLE r IN",
+    "CREATE ROLE r CONNECTION LIMIT",
+    "CREATE ROLE r ENCRYPTED PASSWORD NULL",
+    "CREATE ROLE r NO LOGIN",
+    "CREATE ROLE r SYSID x",
+    "CREATE ROLE CURRENT_USER",
+    "CREATE USER MAPPING FOR r SERVER s",
+  ],
+};
+const alterRole = {
+  accepted: [
+    "ALTER ROLE r",
+    "alter user current_user with nologin connection limit 2 valid until 'infinity'",
+    "ALTER ROLE r RENAME TO s",
+    "ALTER GROUP g RENAME TO h",
+    "ALTER ROLE r SET work_mem = '4MB'",
+    "ALTER ROLE ALL IN DATABASE d SET work_mem TO DEFAULT",
+    "ALTER ROLE r SET p FROM CURRENT",
+    "ALTER USER session_user RESET ALL",
+    "ALTER ROLE ALL RESET work_mem",
+    "ALTER GROUP g ADD USER a, b",
+    "ALTER GROUP current_role DROP USER a",
+  ],
+  rejected: [
+    "ALTER ROLE",
+    "ALTER ROLE IF EXISTS r",
+    "ALTER ROLE r SYSID 1",
+    "ALTER ROLE r IN ROLE a",
+    "ALTER ROLE r ADMIN a",
+    "ALTER ROLE ALL LOGIN",
+    "ALTER ROLE ALL RENAME TO s",
+    "ALTER ROLE r IN DATABASE d LOGIN",
+    "ALTER GROUP g LOGIN",
+    "ALTER GROUP g SET p TO 1",
+    "ALTER GROUP g ADD",
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS (a '1')",
+  ],
+};
+const dropRole = {
+  accepted: ["DROP ROLE r", "drop user if exists a, b", "DROP GROUP current_user"],
+  rejected: [
+    "DROP ROLE",
+    "DROP ROLE IF EXISTS",
+    "DROP ROLE r CASCADE",
+    "DROP USER MAPPING FOR r SERVER s",
+  ],
+};
+const grantRole = {
+  accepted: [
+    "GRANT a TO b",
+    "grant a, select TO public, current_user",
+    "GRANT a TO b WITH ADMIN OPTION, INHERIT FALSE, SET TRUE GRANTED BY c",
+  ],
+  rejected: [
+    "GRANT a",
+    "GRANT a TO",
+    "GRANT a TO GROUP g",
+    "GRANT a TO b WITH",
+    "GRANT a TO b WITH GRANT OPTION",
+    "GRANT a TO b WITH CREATEDB OPTION",
+    "GRANT SELECT ON t TO r",
+    "GRANT ALL ON t TO r",
+  ],
+};
+const revokeRole = {
+  accepted: [
+    "REVOKE a FROM b",
+    "revoke admin option for a, b from c, current_user granted by d cascade",
+    "REVOKE SET OPTION FOR a FROM b",
+  ],
+  rejected: [
+    "REVOKE a",
+    "REVOKE a FROM",
+    "REVOKE a FROM GROUP g",
+    "REVOKE CREATEDB OPTION FOR a FROM b",
+    "REVOKE GRANT OPTION FOR a FROM b",
+    "REVOKE SELECT ON t FROM r",
+  ],
+};
+/** A key shared with the user mappings accepts both. */
+const sharedKey = (
+  mapping: typeof createUserMapping,
+  role: typeof createRole,
+  rejected: string[],
+) => ({
+  accepted: [...mapping.accepted, ...role.accepted],
+  rejected,
+});
+const sharedCreate = sharedKey(createUserMapping, createRole, [
+  "CREATE ROLE",
+  "CREATE USER MAPPING FOR r",
+]);
+const sharedAlter = {
+  accepted: [...alterUserMapping.accepted, ...alterRole.accepted],
+  rejected: ["ALTER ROLE", "ALTER USER MAPPING FOR r SERVER s"],
+};
+const sharedDrop = {
+  accepted: [...dropUserMapping.accepted, ...dropRole.accepted],
+  rejected: ["DROP ROLE", "DROP USER MAPPING FOR r"],
+};
 const createForeignTable = {
   accepted: [
     "CREATE FOREIGN TABLE ft () SERVER s",
@@ -1594,6 +1706,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterOperator,
   alterPolicy,
   alterPublication,
+  alterRole,
   alterRule,
   alterSchema,
   alterSequence: {
@@ -1937,6 +2050,7 @@ const postgresqlCorpus: RuleCorpus = {
   createOperator,
   createPolicy,
   createPublication,
+  createRole,
   createRule,
   createSchema: {
     accepted: [
@@ -2123,6 +2237,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropOperator,
   dropPolicy,
   dropPublication,
+  dropRole,
   dropRule,
   dropSchema,
   dropSequence,
@@ -2145,6 +2260,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  grantRole,
   importForeignSchema,
   insert,
   lockTable,
@@ -2191,6 +2307,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   refreshMaterializedView,
+  revokeRole,
   schema: {
     accepted: [
       "",
@@ -2230,7 +2347,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
-      "DROP ROLE s",
+      "DROP DATABASE s",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
@@ -2264,6 +2381,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_FOREIGN.codec": alterForeignDataWrapper,
   "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
+  "statements.ALTER_GROUP.codec": sharedAlter,
   "statements.ALTER_INDEX.codec": {
     accepted: [
       "ALTER INDEX i RENAME TO j",
@@ -2285,6 +2403,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_PROCEDURAL.codec": alterLanguage,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_PUBLICATION.codec": alterPublication,
+  "statements.ALTER_ROLE.codec": sharedAlter,
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_RULE.codec": alterRule,
   "statements.ALTER_SCHEMA.codec": alterSchema,
@@ -2308,7 +2427,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_TEXT.codec": alterTextSearch,
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
-  "statements.ALTER_USER.codec": alterUserMapping,
+  "statements.ALTER_USER.codec": sharedAlter,
   "statements.ALTER_VIEW.codec": alterView,
   "statements.CAST.codec": createCast,
   "statements.COLLATION.codec": createCollation,
@@ -2356,12 +2475,14 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FOREIGN.codec": dropForeignDataWrapper,
   "statements.DROP_FUNCTION.codec": dropFunction,
+  "statements.DROP_GROUP.codec": sharedDrop,
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_LANGUAGE.codec": dropLanguage,
   "statements.DROP_OPERATOR.codec": dropOperator,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_PUBLICATION.codec": dropPublication,
+  "statements.DROP_ROLE.codec": sharedDrop,
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
   "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
@@ -2374,7 +2495,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
-  "statements.DROP_USER.codec": dropUserMapping,
+  "statements.DROP_USER.codec": sharedDrop,
   "statements.DROP_VIEW.codec": dropView,
   "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
@@ -2390,6 +2511,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int AS 'x'"],
   },
+  "statements.GROUP.codec": sharedCreate,
   "statements.INDEX.codec": {
     accepted: [
       "CREATE INDEX i ON t (a)",
@@ -2409,6 +2531,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
   },
   "statements.PUBLICATION.codec": createPublication,
+  "statements.ROLE.codec": sharedCreate,
   "statements.RULE.codec": createRule,
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
@@ -2422,12 +2545,14 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
   "statements.STATEMENT_DELETE.codec": deleteStatement,
+  "statements.STATEMENT_GRANT.codec": grantRole,
   "statements.STATEMENT_IMPORT.codec": importForeignSchema,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
   "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
+  "statements.STATEMENT_REVOKE.codec": revokeRole,
   "statements.STATEMENT_SECURITY.codec": securityLabel,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
@@ -2457,7 +2582,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
   "statements.TYPE.codec": createType,
-  "statements.USER.codec": createUserMapping,
+  "statements.USER.codec": sharedCreate,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH NO CHECK OPTION"],

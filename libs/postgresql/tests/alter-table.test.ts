@@ -213,7 +213,7 @@ test("every other action, form and statement is a committed error that names it"
 });
 
 test("other ALTER and leading verbs keep their generic messages", () => {
-  for (const source of ["ALTER ROLE s RENAME TO q"]) {
+  for (const source of ["ALTER DATABASE s RENAME TO q"]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),
       /\(other statements are not supported\)/,
@@ -230,12 +230,12 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     /The ROLLBACK statement at 1:1 is not supported yet/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP ROLE s"),
-    /The DROP ROLE statement at 2:1 is not supported yet/,
+    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP DATABASE s"),
+    /The DROP DATABASE statement at 2:1 is not supported yet/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE ROLE x"),
-    /INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW \(other statements are not supported\)/,
+    failure(documents as unknown as typeof statements, "CREATE DATABASE x"),
+    /GROUP, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, ROLE, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.
   assert.ok(

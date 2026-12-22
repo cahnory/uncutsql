@@ -1253,6 +1253,15 @@ const assignment = (
       case "AlterFunctionOwner":
       case "AlterFunctionRename":
       case "AlterFunctionSetSchema":
+      // Role statements: cluster objects, written by no model yet (PGP-03 models them).
+      case "AlterGroupMembers":
+      case "AlterRole":
+      case "AlterRoleRename":
+      case "AlterRoleSetting":
+      case "CreateRole":
+      case "DropRole":
+      case "GrantRole":
+      case "RevokeRole":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":

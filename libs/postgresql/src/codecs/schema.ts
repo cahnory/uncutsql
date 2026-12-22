@@ -73,6 +73,7 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./foreign-data.ts";
+import type { GrantRole, RevokeRole } from "./grant.ts";
 import type { ImportForeignSchema } from "./import-foreign-schema.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
 import type { Merge } from "./merge.ts";
@@ -87,6 +88,7 @@ import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { AlterPublication, CreatePublication, DropPublication } from "./publication.ts";
 import type { WithClause } from "./query/types.ts";
 import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
+import type { AlterRoleStatement, CreateRole, DropRole } from "./role.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./rule.ts";
 import type { SecurityLabel } from "./security-label.ts";
 import type {
@@ -151,6 +153,9 @@ export type Statement =
   | AlterLanguage
   | AlterServerStatement
   | AlterUserMapping
+  | AlterRoleStatement
+  | GrantRole
+  | RevokeRole
   | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
@@ -185,6 +190,7 @@ export type Statement =
   | CreateLanguage
   | CreateServer
   | CreateUserMapping
+  | CreateRole
   | CreateSchema
   | CreateSequence
   | CreateTable
@@ -225,6 +231,7 @@ export type Statement =
   | DropRule
   | DropSchema
   | DropSequence
+  | DropRole
   | DropTable
   | DropTextSearch
   | DropTransform
@@ -253,6 +260,11 @@ export interface StatementMember<A extends { readonly _tag: string }> {
   readonly tags: { readonly [Tag in A["_tag"]]: true };
 }
 
+/** `USER` is also a role: one codec reads and writes both, told apart by the word after it. */
+type CreateRoleOrUserMapping = CreateRole | CreateUserMapping;
+type AlterRoleOrUserMapping = AlterRoleStatement | AlterUserMapping;
+type DropRoleOrUserMapping = DropRole | DropUserMapping;
+
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
   /** Under `ACCESS`, the key of the statements read after `CREATE ACCESS METHOD`. */
@@ -274,6 +286,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_FOREIGN: StatementMember<AlterForeignDataWrapperStatement>;
   /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
   readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
+  /** Under `ALTER_GROUP`, the key of the statements read after `ALTER GROUP`. */
+  readonly ALTER_GROUP: StatementMember<AlterRoleOrUserMapping>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
   /** Under `ALTER_LANGUAGE`, the key of the statements read after `ALTER LANGUAGE`. */
@@ -290,6 +304,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_PUBLICATION`, the key of the statements read after `ALTER PUBLICATION`. */
   readonly ALTER_PUBLICATION: StatementMember<AlterPublication>;
+  /** Under `ALTER_ROLE`, the key of the statements read after `ALTER ROLE`. */
+  readonly ALTER_ROLE: StatementMember<AlterRoleOrUserMapping>;
   /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
   readonly ALTER_ROUTINE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_RULE`, the key of the statements read after `ALTER RULE`. */
@@ -313,7 +329,8 @@ export interface PostgresqlStatementMembers {
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `ALTER_USER`, the key of the statements read after `ALTER USER`. */
-  readonly ALTER_USER: StatementMember<AlterUserMapping>;
+  /** Also reads `ALTER ROLE | USER` and `ALTER GROUP`, which share its writer. */
+  readonly ALTER_USER: StatementMember<AlterRoleOrUserMapping>;
   /** Under `ALTER_VIEW`, the key of the statements read after `ALTER VIEW`. */
   readonly ALTER_VIEW: StatementMember<AlterView>;
   /** Under `CAST`, the key of the statements read after `CREATE CAST`. */
@@ -366,6 +383,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_FOREIGN: StatementMember<DropForeignDataWrapper | DropForeignTable>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
+  readonly DROP_GROUP: StatementMember<DropRoleOrUserMapping>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
   /** Under `DROP_LANGUAGE`, the key of the statements read after `DROP [PROCEDURAL] LANGUAGE`. */
@@ -378,6 +396,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_PROCEDURE: StatementMember<DropFunction>;
   /** Under `DROP_PUBLICATION`, the key of the statements read after `DROP PUBLICATION`. */
   readonly DROP_PUBLICATION: StatementMember<DropPublication>;
+  readonly DROP_ROLE: StatementMember<DropRoleOrUserMapping>;
   /** Under `DROP_ROUTINE`, the key of the statements read after `DROP ROUTINE`. */
   readonly DROP_ROUTINE: StatementMember<DropFunction>;
   /** Under `DROP_RULE`, the key of the statements read after `DROP RULE`. */
@@ -402,7 +421,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_TRIGGER: StatementMember<DropTrigger>;
   readonly DROP_TYPE: StatementMember<DropType>;
   /** Under `DROP_USER`, the key of the statements read after `DROP USER`. */
-  readonly DROP_USER: StatementMember<DropUserMapping>;
+  /** Also reads `DROP ROLE | USER | GROUP`, which share its writer. */
+  readonly DROP_USER: StatementMember<DropRoleOrUserMapping>;
   /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
   readonly DROP_VIEW: StatementMember<DropView>;
   readonly EVENT: StatementMember<CreateEventTrigger>;
@@ -410,6 +430,7 @@ export interface PostgresqlStatementMembers {
   /** Under `FOREIGN`, the key of the statements read after `CREATE FOREIGN`. */
   readonly FOREIGN: StatementMember<CreateForeignDataWrapper | CreateForeignTable>;
   readonly FUNCTION: StatementMember<CreateFunction>;
+  readonly GROUP: StatementMember<CreateRoleOrUserMapping>;
   readonly INDEX: StatementMember<CreateIndex>;
   readonly LANGUAGE: StatementMember<CreateLanguage>;
   /** Under `OPERATOR`, the key of the statements read after `CREATE OPERATOR`. */
@@ -418,6 +439,7 @@ export interface PostgresqlStatementMembers {
   /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
   readonly PROCEDURE: StatementMember<CreateFunction>;
   readonly PUBLICATION: StatementMember<CreatePublication>;
+  readonly ROLE: StatementMember<CreateRoleOrUserMapping>;
   readonly RULE: StatementMember<CreateRule>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
@@ -426,12 +448,16 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_BEGIN: StatementMember<Begin>;
   readonly STATEMENT_COMMIT: StatementMember<Commit>;
   readonly STATEMENT_DELETE: StatementMember<Delete>;
+  /** `GRANT role, … TO …`: role membership; `GRANT … ON` is not read. */
+  readonly STATEMENT_GRANT: StatementMember<GrantRole>;
   readonly STATEMENT_IMPORT: StatementMember<ImportForeignSchema>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
   readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
+  /** `REVOKE … role FROM …`: role membership; `REVOKE … ON` is not read. */
+  readonly STATEMENT_REVOKE: StatementMember<RevokeRole>;
   /** `SECURITY LABEL`, read under the leading word `SECURITY`. */
   readonly STATEMENT_SECURITY: StatementMember<SecurityLabel>;
   /**
@@ -451,7 +477,8 @@ export interface PostgresqlStatementMembers {
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateType>;
   /** Under `USER`, the key of the statements read after `CREATE USER`. */
-  readonly USER: StatementMember<CreateUserMapping>;
+  /** Also reads `CREATE ROLE | USER | GROUP`, which share its writer. */
+  readonly USER: StatementMember<CreateRoleOrUserMapping>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -615,6 +642,57 @@ const alterFunctionMember = (
 });
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
+/**
+ * `ROLE`, `USER` and `GROUP` of `CREATE`, `ALTER` and `DROP`. `USER` also starts `USER MAPPING`,
+ * so each key reads both through one codec: the user mapping when it reads, else the role.
+ */
+const roleMembers = (codecs: {
+  readonly alterRole: Codec<AlterRoleStatement>;
+  readonly alterUserMapping: Codec<AlterUserMapping>;
+  readonly createRole: Codec<CreateRole>;
+  readonly createUserMapping: Codec<CreateUserMapping>;
+  readonly dropRole: Codec<DropRole>;
+  readonly dropUserMapping: Codec<DropUserMapping>;
+}) => {
+  const createRoleOrMapping = eitherRule(
+    codecs.createUserMapping,
+    codecs.createRole,
+    (value): value is CreateUserMapping => value._tag === "CreateUserMapping",
+  );
+  const alterRoleOrMapping = eitherRule(
+    codecs.alterUserMapping,
+    codecs.alterRole,
+    (value): value is AlterUserMapping => value._tag === "AlterUserMapping",
+  );
+  const dropRoleOrMapping = eitherRule(
+    codecs.dropUserMapping,
+    codecs.dropRole,
+    (value): value is DropUserMapping => value._tag === "DropUserMapping",
+  );
+  const create: StatementMember<CreateRoleOrUserMapping> = {
+    codec: createRoleOrMapping,
+    modifiers: [],
+    tags: { CreateRole: true, CreateUserMapping: true },
+  };
+  const alter: StatementMember<AlterRoleOrUserMapping> = {
+    codec: alterRoleOrMapping,
+    modifiers: [],
+    tags: {
+      AlterGroupMembers: true,
+      AlterRole: true,
+      AlterRoleRename: true,
+      AlterRoleSetting: true,
+      AlterUserMapping: true,
+    },
+  };
+  const drop: StatementMember<DropRoleOrUserMapping> = {
+    codec: dropRoleOrMapping,
+    modifiers: [],
+    tags: { DropRole: true, DropUserMapping: true },
+  };
+  return { alter, create, drop };
+};
+
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterConversion: Codec<AlterConversion>;
@@ -630,6 +708,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterPublication: Codec<AlterPublication>;
+  readonly alterRole: Codec<AlterRoleStatement>;
   readonly alterRule: Codec<AlterRuleRename>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -662,6 +741,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createOperator: Codec<CreateOperator | CreateOperatorClass | CreateOperatorFamily>;
   readonly createPolicy: Codec<CreatePolicy>;
   readonly createPublication: Codec<CreatePublication>;
+  readonly createRole: Codec<CreateRole>;
   readonly createRule: Codec<CreateRule>;
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
@@ -703,6 +783,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropPublication: Codec<DropPublication>;
+  readonly dropRole: Codec<DropRole>;
   readonly dropRule: Codec<DropRule>;
   readonly dropSchema: Codec<DropSchema>;
   readonly dropSequence: Codec<DropSequence>;
@@ -716,6 +797,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropType: Codec<DropType>;
   readonly dropUserMapping: Codec<DropUserMapping>;
   readonly dropView: Codec<DropView>;
+  readonly grantRole: Codec<GrantRole>;
   readonly importForeignSchema: Codec<ImportForeignSchema>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
@@ -723,496 +805,516 @@ export const postgresqlStatementMembers = (codecs: {
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  readonly revokeRole: Codec<RevokeRole>;
   readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
-}): PostgresqlStatementMembers => ({
-  ACCESS: { codec: codecs.createAccessMethod, modifiers: [], tags: { CreateAccessMethod: true } },
-  AGGREGATE: {
-    codec: codecs.createAggregate,
-    modifiers: ["or", "replace"],
-    tags: { CreateAggregate: true },
-  },
-  ALTER_AGGREGATE: alterFunctionMember(codecs.alterFunction),
-  ALTER_COLLATION: {
-    codec: codecs.alterCollation,
-    modifiers: [],
-    tags: {
-      AlterCollationOwner: true,
-      AlterCollationRefreshVersion: true,
-      AlterCollationRename: true,
-      AlterCollationSetSchema: true,
+}): PostgresqlStatementMembers => {
+  const roles = roleMembers(codecs);
+  return {
+    ACCESS: { codec: codecs.createAccessMethod, modifiers: [], tags: { CreateAccessMethod: true } },
+    AGGREGATE: {
+      codec: codecs.createAggregate,
+      modifiers: ["or", "replace"],
+      tags: { CreateAggregate: true },
     },
-  },
-  ALTER_CONVERSION: {
-    codec: codecs.alterConversion,
-    modifiers: [],
-    tags: {
-      AlterConversionOwner: true,
-      AlterConversionRename: true,
-      AlterConversionSetSchema: true,
+    ALTER_AGGREGATE: alterFunctionMember(codecs.alterFunction),
+    ALTER_COLLATION: {
+      codec: codecs.alterCollation,
+      modifiers: [],
+      tags: {
+        AlterCollationOwner: true,
+        AlterCollationRefreshVersion: true,
+        AlterCollationRename: true,
+        AlterCollationSetSchema: true,
+      },
     },
-  },
-  ALTER_DOMAIN: {
-    codec: codecs.alterDomain,
-    modifiers: [],
-    tags: {
-      AlterDomainAddConstraint: true,
-      AlterDomainDropConstraint: true,
-      AlterDomainDropDefault: true,
-      AlterDomainDropNotNull: true,
-      AlterDomainOwner: true,
-      AlterDomainRename: true,
-      AlterDomainRenameConstraint: true,
-      AlterDomainSetDefault: true,
-      AlterDomainSetNotNull: true,
-      AlterDomainSetSchema: true,
-      AlterDomainValidateConstraint: true,
+    ALTER_CONVERSION: {
+      codec: codecs.alterConversion,
+      modifiers: [],
+      tags: {
+        AlterConversionOwner: true,
+        AlterConversionRename: true,
+        AlterConversionSetSchema: true,
+      },
     },
-  },
-  ALTER_EVENT: {
-    codec: codecs.alterEventTrigger,
-    modifiers: [],
-    tags: {
-      AlterEventTriggerOwner: true,
-      AlterEventTriggerRename: true,
-      AlterEventTriggerState: true,
+    ALTER_DOMAIN: {
+      codec: codecs.alterDomain,
+      modifiers: [],
+      tags: {
+        AlterDomainAddConstraint: true,
+        AlterDomainDropConstraint: true,
+        AlterDomainDropDefault: true,
+        AlterDomainDropNotNull: true,
+        AlterDomainOwner: true,
+        AlterDomainRename: true,
+        AlterDomainRenameConstraint: true,
+        AlterDomainSetDefault: true,
+        AlterDomainSetNotNull: true,
+        AlterDomainSetSchema: true,
+        AlterDomainValidateConstraint: true,
+      },
     },
-  },
-  ALTER_EXTENSION: {
-    codec: codecs.alterExtension,
-    modifiers: [],
-    tags: {
-      AlterExtensionMember: true,
-      AlterExtensionSetSchema: true,
-      AlterExtensionUpdate: true,
+    ALTER_EVENT: {
+      codec: codecs.alterEventTrigger,
+      modifiers: [],
+      tags: {
+        AlterEventTriggerOwner: true,
+        AlterEventTriggerRename: true,
+        AlterEventTriggerState: true,
+      },
     },
-  },
-  ALTER_FOREIGN: {
-    // `ALTER FOREIGN TABLE` reads as an `AlterTable`, which `ALTER_TABLE` writes: its tag is not
-    // listed here, so the encoder's table keeps one writer per tag.
-    codec: eitherRule(
-      codecs.alterForeignTable,
-      codecs.alterForeignDataWrapper,
-      (value): value is AlterTable => value._tag === "AlterTable",
-    ) as Codec<AlterForeignDataWrapperStatement>,
-    modifiers: [],
-    tags: {
-      AlterForeignDataWrapper: true,
-      AlterForeignDataWrapperOwner: true,
-      AlterForeignDataWrapperRename: true,
+    ALTER_EXTENSION: {
+      codec: codecs.alterExtension,
+      modifiers: [],
+      tags: {
+        AlterExtensionMember: true,
+        AlterExtensionSetSchema: true,
+        AlterExtensionUpdate: true,
+      },
     },
-  },
-  ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
-  ALTER_INDEX: {
-    codec: codecs.alterIndex,
-    modifiers: [],
-    tags: {
-      AlterIndex: true,
-      AlterIndexAttach: true,
-      AlterIndexDependsOn: true,
-      AlterIndexMoveAll: true,
-      AlterIndexRename: true,
+    ALTER_FOREIGN: {
+      // `ALTER FOREIGN TABLE` reads as an `AlterTable`, which `ALTER_TABLE` writes: its tag is not
+      // listed here, so the encoder's table keeps one writer per tag.
+      codec: eitherRule(
+        codecs.alterForeignTable,
+        codecs.alterForeignDataWrapper,
+        (value): value is AlterTable => value._tag === "AlterTable",
+      ) as Codec<AlterForeignDataWrapperStatement>,
+      modifiers: [],
+      tags: {
+        AlterForeignDataWrapper: true,
+        AlterForeignDataWrapperOwner: true,
+        AlterForeignDataWrapperRename: true,
+      },
     },
-  },
-  ALTER_LANGUAGE: {
-    codec: codecs.alterLanguage,
-    modifiers: [],
-    tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
-  },
-  ALTER_MATERIALIZED: {
-    codec: codecs.alterMaterializedView,
-    modifiers: [],
-    tags: {
-      AlterMaterializedView: true,
-      AlterMaterializedViewDependsOn: true,
-      AlterMaterializedViewMoveAll: true,
+    ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
+    ALTER_GROUP: roles.alter,
+    ALTER_INDEX: {
+      codec: codecs.alterIndex,
+      modifiers: [],
+      tags: {
+        AlterIndex: true,
+        AlterIndexAttach: true,
+        AlterIndexDependsOn: true,
+        AlterIndexMoveAll: true,
+        AlterIndexRename: true,
+      },
     },
-  },
-  ALTER_OPERATOR: {
-    codec: codecs.alterOperator,
-    modifiers: [],
-    tags: {
-      AlterOperatorClassOwner: true,
-      AlterOperatorClassRename: true,
-      AlterOperatorClassSetSchema: true,
-      AlterOperatorFamilyAdd: true,
-      AlterOperatorFamilyDrop: true,
-      AlterOperatorFamilyOwner: true,
-      AlterOperatorFamilyRename: true,
-      AlterOperatorFamilySetSchema: true,
-      AlterOperatorOwner: true,
-      AlterOperatorSet: true,
-      AlterOperatorSetSchema: true,
+    ALTER_LANGUAGE: {
+      codec: codecs.alterLanguage,
+      modifiers: [],
+      tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
     },
-  },
-  ALTER_POLICY: {
-    codec: codecs.alterPolicy,
-    modifiers: [],
-    tags: { AlterPolicyChange: true, AlterPolicyRename: true },
-  },
-  ALTER_PROCEDURAL: {
-    codec: codecs.alterLanguage,
-    modifiers: [],
-    tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
-  },
-  ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
-  ALTER_PUBLICATION: {
-    codec: codecs.alterPublication,
-    modifiers: [],
-    tags: {
-      AlterPublicationObjects: true,
-      AlterPublicationOwner: true,
-      AlterPublicationParameters: true,
-      AlterPublicationRename: true,
+    ALTER_MATERIALIZED: {
+      codec: codecs.alterMaterializedView,
+      modifiers: [],
+      tags: {
+        AlterMaterializedView: true,
+        AlterMaterializedViewDependsOn: true,
+        AlterMaterializedViewMoveAll: true,
+      },
     },
-  },
-  ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
-  ALTER_RULE: { codec: codecs.alterRule, modifiers: [], tags: { AlterRuleRename: true } },
-  ALTER_SCHEMA: {
-    codec: codecs.alterSchema,
-    modifiers: [],
-    tags: { AlterSchemaOwner: true, AlterSchemaRename: true },
-  },
-  ALTER_SEQUENCE: {
-    codec: codecs.alterSequence,
-    modifiers: [],
-    tags: {
-      AlterSequenceOptions: true,
-      AlterSequenceOwner: true,
-      AlterSequenceRename: true,
-      AlterSequenceSetPersistence: true,
-      AlterSequenceSetSchema: true,
+    ALTER_OPERATOR: {
+      codec: codecs.alterOperator,
+      modifiers: [],
+      tags: {
+        AlterOperatorClassOwner: true,
+        AlterOperatorClassRename: true,
+        AlterOperatorClassSetSchema: true,
+        AlterOperatorFamilyAdd: true,
+        AlterOperatorFamilyDrop: true,
+        AlterOperatorFamilyOwner: true,
+        AlterOperatorFamilyRename: true,
+        AlterOperatorFamilySetSchema: true,
+        AlterOperatorOwner: true,
+        AlterOperatorSet: true,
+        AlterOperatorSetSchema: true,
+      },
     },
-  },
-  ALTER_SERVER: {
-    codec: codecs.alterServer,
-    modifiers: [],
-    tags: { AlterServer: true, AlterServerOwner: true, AlterServerRename: true },
-  },
-  ALTER_STATISTICS: {
-    codec: codecs.alterStatistics,
-    modifiers: [],
-    tags: {
-      AlterStatisticsOwner: true,
-      AlterStatisticsRename: true,
-      AlterStatisticsSetSchema: true,
-      AlterStatisticsSetTarget: true,
+    ALTER_POLICY: {
+      codec: codecs.alterPolicy,
+      modifiers: [],
+      tags: { AlterPolicyChange: true, AlterPolicyRename: true },
     },
-  },
-  ALTER_SUBSCRIPTION: {
-    codec: codecs.alterSubscription,
-    modifiers: [],
-    tags: {
-      AlterSubscriptionConnection: true,
-      AlterSubscriptionOwner: true,
-      AlterSubscriptionParameters: true,
-      AlterSubscriptionPublications: true,
-      AlterSubscriptionRefresh: true,
-      AlterSubscriptionRename: true,
-      AlterSubscriptionSkip: true,
-      AlterSubscriptionState: true,
+    ALTER_PROCEDURAL: {
+      codec: codecs.alterLanguage,
+      modifiers: [],
+      tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
     },
-  },
-  ALTER_TABLE: {
-    codec: anyAlterTableRule(codecs.alterTable, codecs.alterForeignTable, codecs.alterTableMoveAll),
-    modifiers: [],
-    tags: { AlterTable: true, AlterTableMoveAll: true },
-  },
-  ALTER_TEXT: {
-    codec: codecs.alterTextSearch,
-    modifiers: [],
-    tags: {
-      AlterTextSearchDictionary: true,
-      AlterTextSearchMapping: true,
-      AlterTextSearchOwner: true,
-      AlterTextSearchRename: true,
-      AlterTextSearchSetSchema: true,
+    ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
+    ALTER_PUBLICATION: {
+      codec: codecs.alterPublication,
+      modifiers: [],
+      tags: {
+        AlterPublicationObjects: true,
+        AlterPublicationOwner: true,
+        AlterPublicationParameters: true,
+        AlterPublicationRename: true,
+      },
     },
-  },
-  ALTER_TRIGGER: {
-    codec: codecs.alterTrigger,
-    modifiers: [],
-    tags: { AlterTriggerDependsOn: true, AlterTriggerRename: true },
-  },
-  ALTER_TYPE: {
-    codec: codecs.alterType,
-    modifiers: [],
-    tags: {
-      AlterTypeAddValue: true,
-      AlterTypeAttributes: true,
-      AlterTypeOwner: true,
-      AlterTypeRename: true,
-      AlterTypeRenameAttribute: true,
-      AlterTypeRenameValue: true,
-      AlterTypeSet: true,
-      AlterTypeSetSchema: true,
+    ALTER_ROLE: roles.alter,
+    ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
+    ALTER_RULE: { codec: codecs.alterRule, modifiers: [], tags: { AlterRuleRename: true } },
+    ALTER_SCHEMA: {
+      codec: codecs.alterSchema,
+      modifiers: [],
+      tags: { AlterSchemaOwner: true, AlterSchemaRename: true },
     },
-  },
-  ALTER_USER: {
-    codec: codecs.alterUserMapping,
-    modifiers: [],
-    tags: { AlterUserMapping: true },
-  },
-  ALTER_VIEW: { codec: codecs.alterView, modifiers: [], tags: { AlterView: true } },
-  CAST: { codec: codecs.createCast, modifiers: [], tags: { CreateCast: true } },
-  COLLATION: {
-    codec: codecs.createCollation,
-    modifiers: [],
-    tags: { CreateCollation: true, CreateCollationFrom: true },
-  },
-  COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
-  CONVERSION: {
-    codec: codecs.createConversion,
-    modifiers: ["default"],
-    tags: { CreateConversion: true },
-  },
-  DECLARE_DATABASE: {
-    codec: codecs.declareExternalDatabase,
-    modifiers: [],
-    tags: { DeclareExternalDatabase: true },
-  },
-  DECLARE_EXTENSION: {
-    codec: codecs.declareExternalExtension,
-    modifiers: [],
-    tags: { DeclareExternalExtension: true },
-  },
-  DECLARE_FOREIGN: {
-    codec: codecs.declareExternalForeignDataWrapper,
-    modifiers: [],
-    tags: { DeclareExternalForeignDataWrapper: true },
-  },
-  DECLARE_FUNCTION: {
-    codec: codecs.declareExternalFunction,
-    modifiers: [],
-    tags: { DeclareExternalFunction: true },
-  },
-  DECLARE_PUBLICATION: {
-    codec: codecs.declareExternalPublication,
-    modifiers: [],
-    tags: { DeclareExternalPublication: true },
-  },
-  DECLARE_ROLE: {
-    codec: codecs.declareExternalRole,
-    modifiers: [],
-    tags: { DeclareExternalRole: true },
-  },
-  DECLARE_SERVER: {
-    codec: codecs.declareExternalServer,
-    modifiers: [],
-    tags: { DeclareExternalServer: true },
-  },
-  DECLARE_TABLE: {
-    codec: codecs.declareExternalTable,
-    modifiers: [],
-    tags: { DeclareExternalTable: true },
-  },
-  DECLARE_TABLESPACE: {
-    codec: codecs.declareExternalTablespace,
-    modifiers: [],
-    tags: { DeclareExternalTablespace: true },
-  },
-  DECLARE_TYPE: {
-    codec: codecs.declareExternalType,
-    modifiers: [],
-    tags: { DeclareExternalType: true },
-  },
-  DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
-  DROP_ACCESS: { codec: codecs.dropAccessMethod, modifiers: [], tags: { DropAccessMethod: true } },
-  DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
-  DROP_CAST: { codec: codecs.dropCast, modifiers: [], tags: { DropCast: true } },
-  DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
-  DROP_CONVERSION: { codec: codecs.dropConversion, modifiers: [], tags: { DropConversion: true } },
-  DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
-  DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
-  DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
-  DROP_FOREIGN: {
-    codec: eitherRule(
-      codecs.dropForeignTable,
-      codecs.dropForeignDataWrapper,
-      (value): value is DropForeignTable => value._tag === "DropForeignTable",
-    ),
-    modifiers: [],
-    tags: { DropForeignDataWrapper: true, DropForeignTable: true },
-  },
-  DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
-  DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
-  DROP_LANGUAGE: {
-    codec: codecs.dropLanguage,
-    modifiers: ["procedural"],
-    tags: { DropLanguage: true },
-  },
-  DROP_OPERATOR: {
-    codec: codecs.dropOperator,
-    modifiers: [],
-    tags: { DropOperator: true, DropOperatorClass: true, DropOperatorFamily: true },
-  },
-  DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
-  DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
-  DROP_PUBLICATION: {
-    codec: codecs.dropPublication,
-    modifiers: [],
-    tags: { DropPublication: true },
-  },
-  DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
-  DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
-  DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
-  DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
-  DROP_SERVER: { codec: codecs.dropServer, modifiers: [], tags: { DropServer: true } },
-  DROP_STATISTICS: {
-    codec: codecs.dropStatistics,
-    modifiers: [],
-    tags: { DropStatistics: true },
-  },
-  DROP_SUBSCRIPTION: {
-    codec: codecs.dropSubscription,
-    modifiers: [],
-    tags: { DropSubscription: true },
-  },
-  DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
-  DROP_TEXT: { codec: codecs.dropTextSearch, modifiers: [], tags: { DropTextSearch: true } },
-  DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
-  DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
-  DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
-  DROP_USER: { codec: codecs.dropUserMapping, modifiers: [], tags: { DropUserMapping: true } },
-  DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
-  EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
-  EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
-  FOREIGN: {
-    codec: eitherRule(
-      codecs.createForeignTable,
-      codecs.createForeignDataWrapper,
-      (value): value is CreateForeignTable => value._tag === "CreateForeignTable",
-    ),
-    modifiers: [],
-    tags: { CreateForeignDataWrapper: true, CreateForeignTable: true },
-  },
-  FUNCTION: {
-    codec: codecs.createFunction,
-    modifiers: ["or", "replace"],
-    tags: { CreateFunction: true },
-  },
-  INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
-  LANGUAGE: {
-    codec: codecs.createLanguage,
-    modifiers: ["or", "replace", "trusted", "procedural"],
-    tags: { CreateLanguage: true },
-  },
-  OPERATOR: {
-    codec: codecs.createOperator,
-    modifiers: [],
-    tags: { CreateOperator: true, CreateOperatorClass: true, CreateOperatorFamily: true },
-  },
-  POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
-  PROCEDURE: {
-    codec: codecs.createFunction,
-    modifiers: ["or", "replace"],
-    tags: { CreateFunction: true },
-  },
-  PUBLICATION: {
-    codec: codecs.createPublication,
-    modifiers: [],
-    tags: { CreatePublication: true },
-  },
-  RULE: { codec: codecs.createRule, modifiers: ["or", "replace"], tags: { CreateRule: true } },
-  SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
-  SEQUENCE: {
-    codec: codecs.createSequence,
-    // Rejected by the CREATE SEQUENCE codec with a message naming them.
-    modifiers: ["temp", "temporary", "unlogged"],
-    tags: { CreateSequence: true },
-  },
-  SERVER: { codec: codecs.createServer, modifiers: [], tags: { CreateServer: true } },
-  STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
-  STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
-  STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
-  STATEMENT_IMPORT: {
-    codec: codecs.importForeignSchema,
-    modifiers: [],
-    tags: { ImportForeignSchema: true },
-  },
-  STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
-  STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
-  STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
-  STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
-  STATEMENT_REFRESH: {
-    codec: codecs.refreshMaterializedView,
-    modifiers: [],
-    tags: { RefreshMaterializedView: true },
-  },
-  STATEMENT_SECURITY: {
-    codec: codecs.securityLabel,
-    modifiers: [],
-    tags: { SecurityLabel: true },
-  },
-  STATEMENT_SELECT: {
-    codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
-      delete: codecs.deleteStatement,
-      insert: codecs.insert,
-      merge: codecs.merge,
-      update: codecs.update,
-    }),
-    modifiers: [],
-    tags: { QueryStatement: true, SequencePositionCopy: true },
-  },
-  STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
-  STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
-  STATISTICS: {
-    codec: codecs.createStatistics,
-    modifiers: [],
-    tags: { CreateStatistics: true },
-  },
-  SUBSCRIPTION: {
-    codec: codecs.createSubscription,
-    modifiers: [],
-    tags: { CreateSubscription: true },
-  },
-  TABLE: {
-    codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
-    modifiers: ["global", "local", "temp", "temporary", "unlogged"],
-    tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
-  },
-  TEXT: {
-    codec: codecs.createTextSearch,
-    modifiers: [],
-    tags: {
-      CreateTextSearchConfiguration: true,
-      CreateTextSearchDictionary: true,
-      CreateTextSearchParser: true,
-      CreateTextSearchTemplate: true,
+    ALTER_SEQUENCE: {
+      codec: codecs.alterSequence,
+      modifiers: [],
+      tags: {
+        AlterSequenceOptions: true,
+        AlterSequenceOwner: true,
+        AlterSequenceRename: true,
+        AlterSequenceSetPersistence: true,
+        AlterSequenceSetSchema: true,
+      },
     },
-  },
-  TRANSFORM: {
-    codec: codecs.createTransform,
-    modifiers: ["or", "replace"],
-    tags: { CreateTransform: true },
-  },
-  TRIGGER: {
-    codec: codecs.createTrigger,
-    modifiers: ["constraint", "or", "replace"],
-    tags: { CreateTrigger: true },
-  },
-  TYPE: {
-    codec: codecs.createType,
-    modifiers: [],
-    tags: {
-      CreateBaseType: true,
-      CreateCompositeType: true,
-      CreateEnumType: true,
-      CreateRangeType: true,
-      CreateShellType: true,
+    ALTER_SERVER: {
+      codec: codecs.alterServer,
+      modifiers: [],
+      tags: { AlterServer: true, AlterServerOwner: true, AlterServerRename: true },
     },
-  },
-  USER: { codec: codecs.createUserMapping, modifiers: [], tags: { CreateUserMapping: true } },
-  VIEW: {
-    codec: codecs.createView,
-    // Rejected by the CREATE VIEW codec with a message naming them.
-    modifiers: createViewModifiers,
-    tags: { CreateView: true },
-  },
-});
+    ALTER_STATISTICS: {
+      codec: codecs.alterStatistics,
+      modifiers: [],
+      tags: {
+        AlterStatisticsOwner: true,
+        AlterStatisticsRename: true,
+        AlterStatisticsSetSchema: true,
+        AlterStatisticsSetTarget: true,
+      },
+    },
+    ALTER_SUBSCRIPTION: {
+      codec: codecs.alterSubscription,
+      modifiers: [],
+      tags: {
+        AlterSubscriptionConnection: true,
+        AlterSubscriptionOwner: true,
+        AlterSubscriptionParameters: true,
+        AlterSubscriptionPublications: true,
+        AlterSubscriptionRefresh: true,
+        AlterSubscriptionRename: true,
+        AlterSubscriptionSkip: true,
+        AlterSubscriptionState: true,
+      },
+    },
+    ALTER_TABLE: {
+      codec: anyAlterTableRule(
+        codecs.alterTable,
+        codecs.alterForeignTable,
+        codecs.alterTableMoveAll,
+      ),
+      modifiers: [],
+      tags: { AlterTable: true, AlterTableMoveAll: true },
+    },
+    ALTER_TEXT: {
+      codec: codecs.alterTextSearch,
+      modifiers: [],
+      tags: {
+        AlterTextSearchDictionary: true,
+        AlterTextSearchMapping: true,
+        AlterTextSearchOwner: true,
+        AlterTextSearchRename: true,
+        AlterTextSearchSetSchema: true,
+      },
+    },
+    ALTER_TRIGGER: {
+      codec: codecs.alterTrigger,
+      modifiers: [],
+      tags: { AlterTriggerDependsOn: true, AlterTriggerRename: true },
+    },
+    ALTER_TYPE: {
+      codec: codecs.alterType,
+      modifiers: [],
+      tags: {
+        AlterTypeAddValue: true,
+        AlterTypeAttributes: true,
+        AlterTypeOwner: true,
+        AlterTypeRename: true,
+        AlterTypeRenameAttribute: true,
+        AlterTypeRenameValue: true,
+        AlterTypeSet: true,
+        AlterTypeSetSchema: true,
+      },
+    },
+    ALTER_USER: roles.alter,
+    ALTER_VIEW: { codec: codecs.alterView, modifiers: [], tags: { AlterView: true } },
+    CAST: { codec: codecs.createCast, modifiers: [], tags: { CreateCast: true } },
+    COLLATION: {
+      codec: codecs.createCollation,
+      modifiers: [],
+      tags: { CreateCollation: true, CreateCollationFrom: true },
+    },
+    COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
+    CONVERSION: {
+      codec: codecs.createConversion,
+      modifiers: ["default"],
+      tags: { CreateConversion: true },
+    },
+    DECLARE_DATABASE: {
+      codec: codecs.declareExternalDatabase,
+      modifiers: [],
+      tags: { DeclareExternalDatabase: true },
+    },
+    DECLARE_EXTENSION: {
+      codec: codecs.declareExternalExtension,
+      modifiers: [],
+      tags: { DeclareExternalExtension: true },
+    },
+    DECLARE_FOREIGN: {
+      codec: codecs.declareExternalForeignDataWrapper,
+      modifiers: [],
+      tags: { DeclareExternalForeignDataWrapper: true },
+    },
+    DECLARE_FUNCTION: {
+      codec: codecs.declareExternalFunction,
+      modifiers: [],
+      tags: { DeclareExternalFunction: true },
+    },
+    DECLARE_PUBLICATION: {
+      codec: codecs.declareExternalPublication,
+      modifiers: [],
+      tags: { DeclareExternalPublication: true },
+    },
+    DECLARE_ROLE: {
+      codec: codecs.declareExternalRole,
+      modifiers: [],
+      tags: { DeclareExternalRole: true },
+    },
+    DECLARE_SERVER: {
+      codec: codecs.declareExternalServer,
+      modifiers: [],
+      tags: { DeclareExternalServer: true },
+    },
+    DECLARE_TABLE: {
+      codec: codecs.declareExternalTable,
+      modifiers: [],
+      tags: { DeclareExternalTable: true },
+    },
+    DECLARE_TABLESPACE: {
+      codec: codecs.declareExternalTablespace,
+      modifiers: [],
+      tags: { DeclareExternalTablespace: true },
+    },
+    DECLARE_TYPE: {
+      codec: codecs.declareExternalType,
+      modifiers: [],
+      tags: { DeclareExternalType: true },
+    },
+    DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
+    DROP_ACCESS: {
+      codec: codecs.dropAccessMethod,
+      modifiers: [],
+      tags: { DropAccessMethod: true },
+    },
+    DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+    DROP_CAST: { codec: codecs.dropCast, modifiers: [], tags: { DropCast: true } },
+    DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
+    DROP_CONVERSION: {
+      codec: codecs.dropConversion,
+      modifiers: [],
+      tags: { DropConversion: true },
+    },
+    DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
+    DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
+    DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
+    DROP_FOREIGN: {
+      codec: eitherRule(
+        codecs.dropForeignTable,
+        codecs.dropForeignDataWrapper,
+        (value): value is DropForeignTable => value._tag === "DropForeignTable",
+      ),
+      modifiers: [],
+      tags: { DropForeignDataWrapper: true, DropForeignTable: true },
+    },
+    DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+    DROP_GROUP: roles.drop,
+    DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+    DROP_LANGUAGE: {
+      codec: codecs.dropLanguage,
+      modifiers: ["procedural"],
+      tags: { DropLanguage: true },
+    },
+    DROP_OPERATOR: {
+      codec: codecs.dropOperator,
+      modifiers: [],
+      tags: { DropOperator: true, DropOperatorClass: true, DropOperatorFamily: true },
+    },
+    DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
+    DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+    DROP_PUBLICATION: {
+      codec: codecs.dropPublication,
+      modifiers: [],
+      tags: { DropPublication: true },
+    },
+    DROP_ROLE: roles.drop,
+    DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+    DROP_RULE: { codec: codecs.dropRule, modifiers: [], tags: { DropRule: true } },
+    DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
+    DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
+    DROP_SERVER: { codec: codecs.dropServer, modifiers: [], tags: { DropServer: true } },
+    DROP_STATISTICS: {
+      codec: codecs.dropStatistics,
+      modifiers: [],
+      tags: { DropStatistics: true },
+    },
+    DROP_SUBSCRIPTION: {
+      codec: codecs.dropSubscription,
+      modifiers: [],
+      tags: { DropSubscription: true },
+    },
+    DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },
+    DROP_TEXT: { codec: codecs.dropTextSearch, modifiers: [], tags: { DropTextSearch: true } },
+    DROP_TRANSFORM: { codec: codecs.dropTransform, modifiers: [], tags: { DropTransform: true } },
+    DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
+    DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
+    DROP_USER: roles.drop,
+    DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
+    EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
+    EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
+    FOREIGN: {
+      codec: eitherRule(
+        codecs.createForeignTable,
+        codecs.createForeignDataWrapper,
+        (value): value is CreateForeignTable => value._tag === "CreateForeignTable",
+      ),
+      modifiers: [],
+      tags: { CreateForeignDataWrapper: true, CreateForeignTable: true },
+    },
+    FUNCTION: {
+      codec: codecs.createFunction,
+      modifiers: ["or", "replace"],
+      tags: { CreateFunction: true },
+    },
+    GROUP: roles.create,
+    INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
+    LANGUAGE: {
+      codec: codecs.createLanguage,
+      modifiers: ["or", "replace", "trusted", "procedural"],
+      tags: { CreateLanguage: true },
+    },
+    OPERATOR: {
+      codec: codecs.createOperator,
+      modifiers: [],
+      tags: { CreateOperator: true, CreateOperatorClass: true, CreateOperatorFamily: true },
+    },
+    POLICY: { codec: codecs.createPolicy, modifiers: [], tags: { CreatePolicy: true } },
+    PROCEDURE: {
+      codec: codecs.createFunction,
+      modifiers: ["or", "replace"],
+      tags: { CreateFunction: true },
+    },
+    PUBLICATION: {
+      codec: codecs.createPublication,
+      modifiers: [],
+      tags: { CreatePublication: true },
+    },
+    ROLE: roles.create,
+    RULE: { codec: codecs.createRule, modifiers: ["or", "replace"], tags: { CreateRule: true } },
+    SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
+    SEQUENCE: {
+      codec: codecs.createSequence,
+      // Rejected by the CREATE SEQUENCE codec with a message naming them.
+      modifiers: ["temp", "temporary", "unlogged"],
+      tags: { CreateSequence: true },
+    },
+    SERVER: { codec: codecs.createServer, modifiers: [], tags: { CreateServer: true } },
+    STATEMENT_BEGIN: { codec: codecs.begin, modifiers: [], tags: { Begin: true } },
+    STATEMENT_COMMIT: { codec: codecs.commit, modifiers: [], tags: { Commit: true } },
+    STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
+    STATEMENT_GRANT: { codec: codecs.grantRole, modifiers: [], tags: { GrantRole: true } },
+    STATEMENT_IMPORT: {
+      codec: codecs.importForeignSchema,
+      modifiers: [],
+      tags: { ImportForeignSchema: true },
+    },
+    STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
+    STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
+    STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
+    STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
+    STATEMENT_REFRESH: {
+      codec: codecs.refreshMaterializedView,
+      modifiers: [],
+      tags: { RefreshMaterializedView: true },
+    },
+    STATEMENT_REVOKE: { codec: codecs.revokeRole, modifiers: [], tags: { RevokeRole: true } },
+    STATEMENT_SECURITY: {
+      codec: codecs.securityLabel,
+      modifiers: [],
+      tags: { SecurityLabel: true },
+    },
+    STATEMENT_SELECT: {
+      codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
+        delete: codecs.deleteStatement,
+        insert: codecs.insert,
+        merge: codecs.merge,
+        update: codecs.update,
+      }),
+      modifiers: [],
+      tags: { QueryStatement: true, SequencePositionCopy: true },
+    },
+    STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
+    STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
+    STATISTICS: {
+      codec: codecs.createStatistics,
+      modifiers: [],
+      tags: { CreateStatistics: true },
+    },
+    SUBSCRIPTION: {
+      codec: codecs.createSubscription,
+      modifiers: [],
+      tags: { CreateSubscription: true },
+    },
+    TABLE: {
+      codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
+      modifiers: ["global", "local", "temp", "temporary", "unlogged"],
+      tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
+    },
+    TEXT: {
+      codec: codecs.createTextSearch,
+      modifiers: [],
+      tags: {
+        CreateTextSearchConfiguration: true,
+        CreateTextSearchDictionary: true,
+        CreateTextSearchParser: true,
+        CreateTextSearchTemplate: true,
+      },
+    },
+    TRANSFORM: {
+      codec: codecs.createTransform,
+      modifiers: ["or", "replace"],
+      tags: { CreateTransform: true },
+    },
+    TRIGGER: {
+      codec: codecs.createTrigger,
+      modifiers: ["constraint", "or", "replace"],
+      tags: { CreateTrigger: true },
+    },
+    TYPE: {
+      codec: codecs.createType,
+      modifiers: [],
+      tags: {
+        CreateBaseType: true,
+        CreateCompositeType: true,
+        CreateEnumType: true,
+        CreateRangeType: true,
+        CreateShellType: true,
+      },
+    },
+    USER: roles.create,
+    VIEW: {
+      codec: codecs.createView,
+      // Rejected by the CREATE VIEW codec with a message naming them.
+      modifiers: createViewModifiers,
+      tags: { CreateView: true },
+    },
+  };
+};
 
 /**
  * A member of any statement type. Its codec's `encode` is a method, compared bivariantly, so

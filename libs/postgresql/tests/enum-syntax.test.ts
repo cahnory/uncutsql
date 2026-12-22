@@ -160,5 +160,5 @@ test("rejected enum forms are named and located", () => {
       at === "DROP" || at === "OR" || at === "IF" ? sql.indexOf(at) : sql.lastIndexOf(at);
     assert.deepEqual([error.offset, error.expected], [offset, [expected]], sql);
   }
-  assert.match(String(failure("CREATE ROLE d")), /other statements are not supported/);
+  assert.match(String(failure("CREATE DATABASE d")), /other statements are not supported/);
 });

@@ -33,6 +33,7 @@ import type {
   AlterPolicyChange,
   AlterPolicyRename,
   AlterPublication,
+  AlterRoleStatement,
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
@@ -82,6 +83,7 @@ import type {
   CreatePolicy,
   CreatePublication,
   CreateRangeType,
+  CreateRole,
   CreateRule,
   CreateSchema,
   CreateSequence,
@@ -125,6 +127,7 @@ import type {
   DropOperatorClass,
   DropPolicy,
   DropPublication,
+  DropRole,
   DropRule,
   DropSchema,
   DropSequence,
@@ -142,6 +145,7 @@ import type {
   ExpressionColumn,
   FromItem,
   FromList,
+  GrantRole,
   ImportForeignSchema,
   Insert,
   Join,
@@ -157,6 +161,7 @@ import type {
   QueryStatement,
   RefreshMaterializedView,
   ResultColumn,
+  RevokeRole,
   SecurityLabel,
   SelectCore,
   SequencePositionCopy,
@@ -211,6 +216,11 @@ assertType<
     | AlterLanguage
     | AlterServerStatement
     | AlterUserMapping
+    | AlterRoleStatement
+    | GrantRole
+    | RevokeRole
+    | CreateRole
+    | DropRole
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence

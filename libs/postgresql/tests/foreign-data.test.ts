@@ -545,7 +545,6 @@ test("every user mapping statement parses and is written back", () => {
     "ALTER USER MAPPING FOR r SERVER s OPTIONS ()",
     "DROP USER MAPPING FOR r",
     "DROP USER MAPPING FOR r SERVER s CASCADE",
-    "CREATE USER bob",
   ]) {
     assert.ok(Result.isFailure(Effect.runSync(Effect.result(schemaDocument.decode(sql)))), sql);
   }

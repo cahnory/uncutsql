@@ -2282,6 +2282,19 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateUserMapping":
     case "DropUserMapping":
       return { name: statement.server };
+    case "CreateRole":
+      return { name: statement.name };
+    case "AlterRole":
+    case "AlterRoleRename":
+      return { name: statement.role };
+    case "AlterRoleSetting":
+      return { name: statement.role ?? "ALL" };
+    case "AlterGroupMembers":
+      return { name: statement.group };
+    case "DropRole":
+    case "GrantRole":
+    case "RevokeRole":
+      return { name: statement.roles[0]! };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -9998,6 +10011,43 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
+    /**
+     * A role or membership statement, until the PGP-03 task that models it lands (planner decision
+     * D10): refused as not modelled yet, and nothing changes.
+     */
+    const roleNotModelled = (
+      statement: Extract<
+        Statement,
+        {
+          readonly _tag:
+            | "AlterGroupMembers"
+            | "AlterRole"
+            | "AlterRoleRename"
+            | "AlterRoleSetting"
+            | "CreateRole"
+            | "DropRole"
+            | "GrantRole"
+            | "RevokeRole";
+        }
+      >,
+    ) => {
+      const kind = "kind" in statement ? ` ${statement.kind}` : "";
+      const verb =
+        statement._tag === "CreateRole"
+          ? `CREATE${kind} ${statement.name}`
+          : statement._tag === "DropRole"
+            ? `DROP${kind} ${statement.roles.join(", ")}`
+            : statement._tag === "GrantRole" || statement._tag === "RevokeRole"
+              ? `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`
+              : statement._tag === "AlterGroupMembers"
+                ? `ALTER GROUP ${statement.group}`
+                : `ALTER${kind} ${statement._tag === "AlterRoleSetting" ? (statement.role ?? "ALL") : statement.role}`;
+      report(
+        statementIdentity(statement),
+        NotModelledYet,
+        `${verb}: role statements are not modelled yet`,
+      );
+    };
     /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
     const wrapperFunctions = (
       statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
@@ -14650,6 +14700,16 @@ const replayWalk = (
           break;
         case "DropUserMapping":
           dropUserMapping(statement);
+          break;
+        case "AlterGroupMembers":
+        case "AlterRole":
+        case "AlterRoleRename":
+        case "AlterRoleSetting":
+        case "CreateRole":
+        case "DropRole":
+        case "GrantRole":
+        case "RevokeRole":
+          roleNotModelled(statement);
           break;
         case "CreateView":
           createView(statement);

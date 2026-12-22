@@ -127,7 +127,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` in the environment state (Decision 4.5).
 - [ ] Driver: these forms join the allowlist (Decision 11.1).
 
-**Status (2026-12-22): in progress.** Planner decisions D1–D10 (external, predefined and migration-role targets; cluster state; memberships; settings; interim parse state) are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Roles and membership".
+**Status (2026-12-22): in progress.** Planner decisions D1–D10 (external, predefined and migration-role targets; cluster state; memberships; settings; interim parse state) are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md), "Roles and membership". Parse (PGP-03-2) done: every role and membership form parses and round-trips ("Parse (PGP-03-2)" there); replay answers `NotModelledYet` until PGP-03-3 to PGP-03-6 model them, and the report shows them covered, not modelled.
 
 **Acceptance:** the coverage report shows `ROLE, USER, GROUP` covered and modelled, the three role-membership forms of `GRANT` and the two of `REVOKE` covered and modelled, `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` modelled. The earlier-roadmap forms whose setups create a role replay their setups. A native test per membership refusal.
 **Depends on:** PGP-02

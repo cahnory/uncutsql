@@ -173,6 +173,8 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
+import { grantRoleRule, revokeRoleRule } from "./codecs/grant.ts";
+import type { GrantRole, RevokeRole } from "./codecs/grant.ts";
 import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
 import { importForeignSchemaRule } from "./codecs/import-foreign-schema.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
@@ -213,6 +215,8 @@ import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
 import { refreshMaterializedViewRule } from "./codecs/refresh-materialized-view.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import { alterRoleRule, createRoleRule, dropRoleRule } from "./codecs/role.ts";
+import type { AlterRoleStatement, CreateRole, DropRole } from "./codecs/role.ts";
 import { alterRuleRule, createRuleRule, dropRuleRule } from "./codecs/rule.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./codecs/rule.ts";
 import {
@@ -294,6 +298,9 @@ export interface PostgresqlGrammar {
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterPublication: Codec<AlterPublication>;
+  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
+  /** `ALTER ROLE | USER | GROUP`. */
+  readonly alterRole: Codec<AlterRoleStatement>;
   /** `ALTER RULE name ON table RENAME TO new`. */
   readonly alterRule: Codec<AlterRuleRename>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
@@ -311,7 +318,6 @@ export interface PostgresqlGrammar {
   readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
-  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
   readonly alterUserMapping: Codec<AlterUserMapping>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
   readonly alterView: Codec<AlterView>;
@@ -360,6 +366,9 @@ export interface PostgresqlGrammar {
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
   readonly createPublication: Codec<CreatePublication>;
+  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
+  /** `CREATE ROLE | USER | GROUP name [[WITH] option …]`. */
+  readonly createRole: Codec<CreateRole>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
   readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
@@ -383,7 +392,6 @@ export interface PostgresqlGrammar {
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
-  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
   readonly createUserMapping: Codec<CreateUserMapping>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
@@ -439,6 +447,9 @@ export interface PostgresqlGrammar {
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropPublication: Codec<DropPublication>;
+  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
+  /** `DROP ROLE | USER | GROUP [IF EXISTS] name, …`. */
+  readonly dropRole: Codec<DropRole>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
@@ -458,12 +469,13 @@ export interface PostgresqlGrammar {
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
-  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
   readonly dropUserMapping: Codec<DropUserMapping>;
   /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  /** `GRANT role, … TO role_spec, … [WITH …] [GRANTED BY …]`. */
+  readonly grantRole: Codec<GrantRole>;
   readonly importForeignSchema: Codec<ImportForeignSchema>;
   /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
@@ -482,6 +494,8 @@ export interface PostgresqlGrammar {
   readonly query: Codec<Query>;
   /** `REFRESH MATERIALIZED VIEW [CONCURRENTLY] [schema.]name [WITH [NO] DATA]`. */
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  /** `REVOKE [… OPTION FOR] role, … FROM role_spec, … [GRANTED BY …] [CASCADE | RESTRICT]`. */
+  readonly revokeRole: Codec<RevokeRole>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
@@ -756,6 +770,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterServer = alterServerRule(names);
   const createServer = createServerRule(names);
   const dropServer = dropServerRule(names);
+  const alterRole = alterRoleRule(names);
+  const createRole = createRoleRule(names);
+  const dropRole = dropRoleRule(names);
+  const grantRole = grantRoleRule(names);
+  const revokeRole = revokeRoleRule(names);
   const alterUserMapping = alterUserMappingRule(names);
   const createUserMapping = createUserMappingRule(names);
   const dropUserMapping = dropUserMappingRule(names);
@@ -873,6 +892,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterOperator,
       alterPolicy,
       alterPublication,
+      alterRole,
       alterRule,
       alterSchema,
       alterSequence,
@@ -905,6 +925,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createOperator,
       createPolicy,
       createPublication,
+      createRole,
       createRule,
       createSchema,
       createSequence,
@@ -946,6 +967,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropOperator,
       dropPolicy,
       dropPublication,
+      dropRole,
       dropRule,
       dropSchema,
       dropSequence,
@@ -959,6 +981,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropType,
       dropUserMapping,
       dropView,
+      grantRole,
       importForeignSchema,
       insert,
       lockTable,
@@ -966,6 +989,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       prepare,
       queryStatement,
       refreshMaterializedView,
+      revokeRole,
       securityLabel,
       sequencePositionCopy,
       truncate,
@@ -987,6 +1011,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterOperator,
     alterPolicy,
     alterPublication,
+    alterRole,
     alterRule,
     alterSchema,
     alterSequence,
@@ -1021,6 +1046,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createOperator,
     createPolicy,
     createPublication,
+    createRole,
     createRule,
     createSchema,
     createSequence,
@@ -1063,6 +1089,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropOperator,
     dropPolicy,
     dropPublication,
+    dropRole,
     dropRule,
     dropSchema,
     dropSequence,
@@ -1077,6 +1104,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropUserMapping,
     dropView,
     expression,
+    grantRole,
     importForeignSchema,
     insert,
     lexicon: freezeLexicon(lexicon),
@@ -1086,6 +1114,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     prepare,
     query,
     refreshMaterializedView,
+    revokeRole,
     schema: schemaRule(statement),
     securityLabel,
     sequencePositionCopy,
