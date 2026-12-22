@@ -97,12 +97,15 @@ import type {
   CreateTrigger,
   CreateUserMapping,
   CreateView,
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   Delete,
   DerivedTable,
@@ -286,7 +289,10 @@ assertType<
     | CreateView
     | DeclareExternalExtension
     | DeclareExternalForeignDataWrapper
+    | DeclareExternalDatabase
     | DeclareExternalPublication
+    | DeclareExternalRole
+    | DeclareExternalTablespace
     | DeclareExternalServer
     | DeclareExternalFunction
     | DeclareExternalTable

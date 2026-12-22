@@ -135,12 +135,15 @@ import type { CreateView } from "./codecs/create-view.ts";
 import { assignedColumns } from "./codecs/data-statements.ts";
 import type { Delete, SetClause, Update } from "./codecs/data-statements.ts";
 import type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import type {
@@ -2156,8 +2159,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterServerRename":
     case "CreateServer":
     case "DeclareExternalForeignDataWrapper":
+    case "DeclareExternalDatabase":
     case "DeclareExternalPublication":
+    case "DeclareExternalRole":
     case "DeclareExternalServer":
+    case "DeclareExternalTablespace":
       return { name: statement.name };
     case "DropForeignDataWrapper":
     case "DropPublication":
@@ -2491,8 +2497,11 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
       case "DeclareExternalExtension":
       case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalDatabase":
       case "DeclareExternalPublication":
+      case "DeclareExternalRole":
       case "DeclareExternalServer":
+      case "DeclareExternalTablespace":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return undefined;
@@ -2543,6 +2552,9 @@ export interface ReplayOptions {
 /** `onStatement` sees each statement before it applies, and returns what to run after it. */
 type OnStatement = (position: number, statement: Statement, state: ReplayState) => () => void;
 
+/** An external role, database or tablespace: only its name is known (ADR 0074). */
+type ExternalName = { readonly name: string };
+
 type DataFact = { facts: DataFacts; position: number; statement: Statement };
 
 /**
@@ -2567,13 +2579,16 @@ interface ReplayCopy {
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
   readonly extensions: readonly DatabaseExtension[];
+  readonly externalDatabases: readonly ExternalName[];
   readonly externalEnums: readonly DatabaseEnum[];
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
   readonly externalPublicationMembers: ReadonlyMap<string, DatabasePublication>;
   readonly externalPublications: readonly DatabasePublication[];
+  readonly externalRoles: readonly ExternalName[];
   readonly externalTables: readonly DatabaseTable[];
+  readonly externalTablespaces: readonly ExternalName[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
   readonly failed: ReadonlySet<string>;
   readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
@@ -2773,6 +2788,10 @@ const replayWalk = (
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
     // External publications, wrappers and servers, by name (ADR 0073 Decision 17.2).
     const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
+    // External roles, databases and tablespaces, by name (ADR 0074 Decisions 3.1, 8.1, 8.2).
+    const externalRoles: ExternalName[] = [...(from?.externalRoles ?? [])];
+    const externalDatabases: ExternalName[] = [...(from?.externalDatabases ?? [])];
+    const externalTablespaces: ExternalName[] = [...(from?.externalTablespaces ?? [])];
     /** The managed members of each external publication, by name (Decision 17.3). */
     const externalPublicationMembers = new Map<string, DatabasePublication>(
       from?.externalPublicationMembers,
@@ -9882,6 +9901,55 @@ const replayWalk = (
       externalPublications.push({ definition: {}, name: statement.name });
       seed.shadowPublication(statement.name);
     };
+    /**
+     * `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE`. PostgreSQL 18.7 refuses to create a role
+     * named `public`, `none` or `pg_…` and a tablespace named `pg_…` (42939), so no environment
+     * can provide them as external; every declaration is kept, and `validateDatabase` reports a
+     * name declared twice.
+     */
+    const declareExternalCluster = (
+      statement: DeclareExternalRole | DeclareExternalDatabase | DeclareExternalTablespace,
+    ) => {
+      const identity = { name: statement.name };
+      const noun =
+        statement._tag === "DeclareExternalRole"
+          ? "ROLE"
+          : statement._tag === "DeclareExternalDatabase"
+            ? "DATABASE"
+            : "TABLESPACE";
+      const verb = `DECLARE EXTERNAL ${noun} ${statement.name}`;
+      tooLong(identity, `${noun.toLowerCase()} ${statement.name}`, [statement.name]);
+      const pgPrefix = statement.name.startsWith("pg_");
+      if (
+        statement._tag === "DeclareExternalRole" &&
+        (statement.name === "public" || statement.name === "none" || pgPrefix)
+      ) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: role name ${JSON.stringify(statement.name)} is reserved${
+            pgPrefix ? '. Role names starting with "pg_" are reserved.' : ""
+          }`,
+        );
+        return;
+      }
+      if (statement._tag === "DeclareExternalTablespace" && pgPrefix) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: unacceptable tablespace name ${JSON.stringify(statement.name)}. The prefix "pg_" is reserved for system tablespaces.`,
+        );
+        return;
+      }
+      const [list, shadow] =
+        statement._tag === "DeclareExternalRole"
+          ? ([externalRoles, seed.shadowRole] as const)
+          : statement._tag === "DeclareExternalDatabase"
+            ? ([externalDatabases, seed.shadowDatabase] as const)
+            : ([externalTablespaces, seed.shadowTablespace] as const);
+      list.push({ name: statement.name });
+      shadow(statement.name);
+    };
     /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
     const wrapperFunctions = (
       statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
@@ -13616,7 +13684,10 @@ const replayWalk = (
       externalFunctions.length ||
       externalExtensions.length ||
       externalForeignData.length ||
-      externalPublications.length
+      externalPublications.length ||
+      externalRoles.length ||
+      externalDatabases.length ||
+      externalTablespaces.length
         ? {
             externals: {
               ...(externalEnums.length ? { enums: externalEnums } : {}),
@@ -13631,6 +13702,9 @@ const replayWalk = (
                 : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
               ...(externalPublications.length ? { publications: externalPublications } : {}),
+              ...(externalRoles.length ? { roles: externalRoles } : {}),
+              ...(externalDatabases.length ? { databases: externalDatabases } : {}),
+              ...(externalTablespaces.length ? { tablespaces: externalTablespaces } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
@@ -13844,13 +13918,16 @@ const replayWalk = (
       statements,
       { extensions, foreignData, namespaces, publications },
       {
+        databases: externalDatabases,
         enums: [externalEnums, documentEnums],
         enumTypes: externalTypes,
         extensions: externalExtensions,
         foreignData: externalForeignData,
         functions: externalFunctions,
         publications: externalPublications,
+        roles: externalRoles,
         tables: [externalTables, documentTables],
+        tablespaces: externalTablespaces,
       },
     );
     const structure: TypeStructure = {
@@ -14526,6 +14603,11 @@ const replayWalk = (
         case "DeclareExternalPublication":
           declareExternalPublication(statement);
           break;
+        case "DeclareExternalRole":
+        case "DeclareExternalDatabase":
+        case "DeclareExternalTablespace":
+          declareExternalCluster(statement);
+          break;
         case "DeclareExternalForeignDataWrapper":
         case "DeclareExternalServer":
           declareExternalForeignData(statement);
@@ -14645,13 +14727,16 @@ const replayWalk = (
       enums,
       eventTriggers,
       extensions,
+      externalDatabases,
       externalEnums,
       externalExtensions,
       externalForeignData,
       externalFunctions,
       externalPublicationMembers,
       externalPublications,
+      externalRoles,
       externalTables,
+      externalTablespaces,
       externalTypes,
       failed,
       foreignData,

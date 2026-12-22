@@ -349,6 +349,24 @@ export interface DeclareExternalServer {
   readonly name: string;
 }
 
+/** `DECLARE EXTERNAL ROLE name` (ADR 0074 Decision 3.1). */
+export interface DeclareExternalRole {
+  readonly _tag: "DeclareExternalRole";
+  readonly name: string;
+}
+
+/** `DECLARE EXTERNAL DATABASE name` (ADR 0074 Decision 8.1). */
+export interface DeclareExternalDatabase {
+  readonly _tag: "DeclareExternalDatabase";
+  readonly name: string;
+}
+
+/** `DECLARE EXTERNAL TABLESPACE name` (ADR 0074 Decision 8.2). */
+export interface DeclareExternalTablespace {
+  readonly _tag: "DeclareExternalTablespace";
+  readonly name: string;
+}
+
 const ifNotExists: Forms = [[phrase("IF NOT EXISTS"), "IF NOT EXISTS"]];
 
 /** The clauses of each database-wide kind that a declaration cannot carry (Decision 17.2). */
@@ -414,6 +432,38 @@ export const declareExternalForeignDataWrapperRule = (names: PostgresNames) =>
 /** Builds `DECLARE EXTERNAL SERVER`. */
 export const declareExternalServerRule = (names: PostgresNames) =>
   nameDeclarationRule(names, "DeclareExternalServer", "SERVER", rejectedServer);
+
+/** The clauses of a cluster-wide declaration that it cannot carry (ADR 0074 Decisions 3.1, 8.1, 8.2). */
+const rejectedRole: Forms = [
+  [keyword("WITH"), "WITH"],
+  [phrase("IN ROLE"), "IN ROLE"],
+  [phrase("IN GROUP"), "IN GROUP"],
+  [keyword("LOGIN"), "LOGIN"],
+  [keyword("PASSWORD"), "PASSWORD"],
+];
+const rejectedDatabase: Forms = [
+  [keyword("WITH"), "WITH"],
+  [keyword("OWNER"), "OWNER"],
+  [keyword("TEMPLATE"), "TEMPLATE"],
+  [keyword("ENCODING"), "ENCODING"],
+];
+const rejectedTablespace: Forms = [
+  [keyword("OWNER"), "OWNER"],
+  [keyword("LOCATION"), "LOCATION"],
+  [keyword("WITH"), "WITH"],
+];
+
+/** Builds `DECLARE EXTERNAL ROLE`. */
+export const declareExternalRoleRule = (names: PostgresNames) =>
+  nameDeclarationRule(names, "DeclareExternalRole", "ROLE", rejectedRole);
+
+/** Builds `DECLARE EXTERNAL DATABASE`. */
+export const declareExternalDatabaseRule = (names: PostgresNames) =>
+  nameDeclarationRule(names, "DeclareExternalDatabase", "DATABASE", rejectedDatabase);
+
+/** Builds `DECLARE EXTERNAL TABLESPACE`. */
+export const declareExternalTablespaceRule = (names: PostgresNames) =>
+  nameDeclarationRule(names, "DeclareExternalTablespace", "TABLESPACE", rejectedTablespace);
 
 const unqualifiedType = "a schema-qualified name (an external type must be qualified)";
 

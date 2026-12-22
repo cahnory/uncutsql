@@ -1314,7 +1314,10 @@ const assignment = (
       case "DeclareExternalExtension":
       case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalDatabase":
       case "DeclareExternalPublication":
+      case "DeclareExternalRole":
+      case "DeclareExternalTablespace":
       case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":

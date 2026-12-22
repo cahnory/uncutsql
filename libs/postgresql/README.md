@@ -807,6 +807,20 @@ column that is not an enum was accepted and is now an error.
 An index on a column that its table does not have was accepted and is now an error
 (`UndeclaredColumn`), as in PostgreSQL.
 
+### External roles, databases and tablespaces
+
+```sql
+DECLARE EXTERNAL ROLE app_owner;
+DECLARE EXTERNAL DATABASE app;
+DECLARE EXTERNAL TABLESPACE fast_disk;
+```
+
+These declare a role, a database or a tablespace that each environment provides before the first
+migration; `apply` checks that each exists, by name. A declaration carries only the name: `WITH`,
+`LOGIN`, `PASSWORD`, `IN ROLE`, `OWNER`, `TEMPLATE`, `ENCODING`, `LOCATION` and `IF NOT EXISTS` are
+refused. A role cannot be named `public`, `none` or start with `pg_`, and a tablespace cannot start
+with `pg_`, as in PostgreSQL. Declaring a name twice is `DuplicateExternal`.
+
 ### Extensions
 
 ```sql

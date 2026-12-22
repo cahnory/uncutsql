@@ -1537,6 +1537,26 @@ const declareExternalServer = {
   accepted: ["DECLARE EXTERNAL SERVER s"],
   rejected: ["DECLARE EXTERNAL SERVER", "DECLARE EXTERNAL SERVER s TYPE 'x'", "CREATE SERVER s"],
 };
+const declareExternalRole = {
+  accepted: ["DECLARE EXTERNAL ROLE r"],
+  rejected: ["DECLARE EXTERNAL ROLE", "DECLARE EXTERNAL ROLE r LOGIN", "CREATE ROLE r"],
+};
+const declareExternalDatabase = {
+  accepted: ["DECLARE EXTERNAL DATABASE d"],
+  rejected: [
+    "DECLARE EXTERNAL DATABASE",
+    "DECLARE EXTERNAL DATABASE d OWNER o",
+    "CREATE DATABASE d",
+  ],
+};
+const declareExternalTablespace = {
+  accepted: ["DECLARE EXTERNAL TABLESPACE t"],
+  rejected: [
+    "DECLARE EXTERNAL TABLESPACE",
+    "DECLARE EXTERNAL TABLESPACE t LOCATION '/x'",
+    "CREATE TABLESPACE t",
+  ],
+};
 const declareExternalType = {
   accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
   rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
@@ -2045,6 +2065,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalDatabase,
   declareExternalExtension: {
     accepted: [
       "DECLARE EXTERNAL EXTENSION citext SCHEMA extensions",
@@ -2066,6 +2087,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   declareExternalPublication,
+  declareExternalRole,
   declareExternalServer,
   declareExternalTable: {
     accepted: [
@@ -2079,6 +2101,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalTablespace,
   declareExternalType,
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
@@ -2291,6 +2314,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.CONVERSION.codec": createConversion,
+  "statements.DECLARE_DATABASE.codec": declareExternalDatabase,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
@@ -2301,11 +2325,13 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
   },
   "statements.DECLARE_PUBLICATION.codec": declareExternalPublication,
+  "statements.DECLARE_ROLE.codec": declareExternalRole,
   "statements.DECLARE_SERVER.codec": declareExternalServer,
   "statements.DECLARE_TABLE.codec": {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
+  "statements.DECLARE_TABLESPACE.codec": declareExternalTablespace,
   "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.DOMAIN.codec": createDomain,
   "statements.DROP_ACCESS.codec": dropAccessMethod,

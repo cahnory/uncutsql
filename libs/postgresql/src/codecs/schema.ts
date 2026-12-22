@@ -39,12 +39,15 @@ import type { CreateView } from "./create-view.ts";
 import { doRefusal } from "./data-statements.ts";
 import type { Delete, Truncate, Update } from "./data-statements.ts";
 import type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
 } from "./declare-external.ts";
 import type {
@@ -198,7 +201,10 @@ export type Statement =
   | DeclareExternalExtension
   | DeclareExternalForeignDataWrapper
   | DeclareExternalFunction
+  | DeclareExternalDatabase
   | DeclareExternalPublication
+  | DeclareExternalRole
+  | DeclareExternalTablespace
   | DeclareExternalServer
   | DeclareExternalTable
   | DeclareExternalType
@@ -318,6 +324,8 @@ export interface PostgresqlStatementMembers {
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `CONVERSION`, the key of the statements read after `CREATE [DEFAULT] CONVERSION`. */
   readonly CONVERSION: StatementMember<CreateConversion>;
+  /** Under `DECLARE_DATABASE`, the key of the statements read after `DECLARE EXTERNAL DATABASE`. */
+  readonly DECLARE_DATABASE: StatementMember<DeclareExternalDatabase>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
   readonly DECLARE_EXTENSION: StatementMember<DeclareExternalExtension>;
   /** Under `DECLARE_FOREIGN`, the key of the statements read after `DECLARE EXTERNAL FOREIGN DATA WRAPPER`. */
@@ -326,10 +334,14 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_FUNCTION: StatementMember<DeclareExternalFunction>;
   /** Under `DECLARE_PUBLICATION`, the key of the statements read after `DECLARE EXTERNAL PUBLICATION`. */
   readonly DECLARE_PUBLICATION: StatementMember<DeclareExternalPublication>;
+  /** Under `DECLARE_ROLE`, the key of the statements read after `DECLARE EXTERNAL ROLE`. */
+  readonly DECLARE_ROLE: StatementMember<DeclareExternalRole>;
   /** Under `DECLARE_SERVER`, the key of the statements read after `DECLARE EXTERNAL SERVER`. */
   readonly DECLARE_SERVER: StatementMember<DeclareExternalServer>;
   /** Under `DECLARE_TABLE`, the key of the statements read after `DECLARE EXTERNAL TABLE`. */
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
+  /** Under `DECLARE_TABLESPACE`, the key of the statements read after `DECLARE EXTERNAL TABLESPACE`. */
+  readonly DECLARE_TABLESPACE: StatementMember<DeclareExternalTablespace>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
   /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
@@ -665,12 +677,15 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createType: Codec<CreateType>;
   readonly createUserMapping: Codec<CreateUserMapping>;
   readonly createView: Codec<CreateView>;
+  readonly declareExternalDatabase: Codec<DeclareExternalDatabase>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalPublication: Codec<DeclareExternalPublication>;
+  readonly declareExternalRole: Codec<DeclareExternalRole>;
   readonly declareExternalServer: Codec<DeclareExternalServer>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
+  readonly declareExternalTablespace: Codec<DeclareExternalTablespace>;
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
   readonly dropAccessMethod: Codec<DropAccessMethod>;
@@ -954,6 +969,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["default"],
     tags: { CreateConversion: true },
   },
+  DECLARE_DATABASE: {
+    codec: codecs.declareExternalDatabase,
+    modifiers: [],
+    tags: { DeclareExternalDatabase: true },
+  },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
     modifiers: [],
@@ -974,6 +994,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalPublication: true },
   },
+  DECLARE_ROLE: {
+    codec: codecs.declareExternalRole,
+    modifiers: [],
+    tags: { DeclareExternalRole: true },
+  },
   DECLARE_SERVER: {
     codec: codecs.declareExternalServer,
     modifiers: [],
@@ -983,6 +1008,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.declareExternalTable,
     modifiers: [],
     tags: { DeclareExternalTable: true },
+  },
+  DECLARE_TABLESPACE: {
+    codec: codecs.declareExternalTablespace,
+    modifiers: [],
+    tags: { DeclareExternalTablespace: true },
   },
   DECLARE_TYPE: {
     codec: codecs.declareExternalType,
