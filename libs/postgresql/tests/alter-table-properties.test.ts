@@ -13,12 +13,13 @@ import { dialect, schema } from "../src/index.ts";
 import type { AlterTable } from "../src/index.ts";
 import { applicationOrder } from "../src/model/alter-order.ts";
 import { trivia } from "../src/tokens.ts";
+import { declarationCount, parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const optionsOf = (sql: string, table = "t") => {
@@ -341,9 +342,10 @@ test("a refusal of the statement applies none of its actions, and a temporary ta
 
 const costsOf = (before: string, sql: string): readonly (readonly string[])[] => {
   const flows = Effect.runSync(
-    Effect.flatMap(dialect.parse(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+    Effect.flatMap(parseWithRoles(`${before};\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
   );
-  const skip = Effect.runSync(dialect.parse(before)).length;
+  const skip =
+    Effect.runSync(dialect.parse(before)).length + declarationCount(`${before};\n${sql}`);
   const label = (item: CostItem) => {
     const on = "table" in item && item.table ? item.table.name : "";
     return item._tag === "Lock" ? `lock ${item.mode} ${on}` : `${item._tag.toLowerCase()} ${on}`;
@@ -408,15 +410,15 @@ test("SET (…) and RESET (…) lock ACCESS EXCLUSIVE only for the parameters th
 test("the table-level actions have no row flows", () => {
   const flows = Effect.runSync(
     Effect.flatMap(
-      dialect.parse(`${base}ALTER TABLE t SET UNLOGGED, SET (fillfactor = 70), SET TABLESPACE x`),
+      parseWithRoles(`${base}ALTER TABLE t SET UNLOGGED, SET (fillfactor = 70), SET TABLESPACE x`),
       (ast) => dialect.toDataFlow!(ast),
     ),
   );
   assert.deepEqual(
     flows.map((flow) => flow._tag),
-    ["StructureFlow", "StructureFlow"],
+    ["StructureFlow", "StructureFlow", "StructureFlow"],
   );
-  const alter = flows[1];
+  const alter = flows[2];
   assert.ok(alter?._tag === "StructureFlow");
   assert.deepEqual(alter.steps, []);
 });

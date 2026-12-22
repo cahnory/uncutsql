@@ -453,8 +453,8 @@ To apply those migrations, also install
   suffixes), and it is written back named. `NULLS NOT DISTINCT` is kept and written back; `WITH (…)`
   storage parameters are checked against the access method as PostgreSQL does (`fillfactor`,
   `deduplicate_items`, `buffering`, `fastupdate`, `pages_per_range`, …) and those of an extension
-  method are recorded as written. A tablespace is recorded as written, never checked (`pg_default`
-  is the default and is not kept), and so are the parameters of an operator class. `ALTER INDEX`
+  method are recorded as written. A tablespace must be `pg_default` or declared (see "External roles, databases and
+  tablespaces"; `pg_default` is the default and is not kept), and the parameters of an operator class are recorded as written. `ALTER INDEX`
   forms are listed above.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
   `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
@@ -828,6 +828,14 @@ otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `C
 `SESSION_USER` need no declaration. `PUBLIC` is accepted in a policy and a user mapping only, and
 `none` is refused (`role name "none" is reserved`). A role declared in another file of the project is
 not reported while you edit one file.
+
+A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
+MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
+with `DECLARE EXTERNAL TABLESPACE`; otherwise it is `UndeclaredTablespace` (`tablespace "x" does not
+exist`), not reported while you edit one file when another file may declare it. `pg_global` is refused
+for a table, an index or a materialized view (`only shared relations can be placed in pg_global
+tablespace`) and for `ALL IN TABLESPACE`, in or out (`cannot move relations in to or out of pg_global
+tablespace`).
 
 ### Extensions
 

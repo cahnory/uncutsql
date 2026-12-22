@@ -45,6 +45,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const foreignDataWrappers = new Set<string>();
   const servers = new Set<string>();
   const roles = new Set<string>();
+  const tablespaces = new Set<string>();
   const userMappings = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
@@ -259,6 +260,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         roles.add(statement.name);
         break;
       }
+      case "DeclareExternalTablespace": {
+        tablespaces.add(statement.name);
+        break;
+      }
       case "CreateServer": {
         servers.add(statement.name);
         break;
@@ -321,6 +326,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
     rules,
     servers,
     subscriptions,
+    tablespaces,
     textSearch,
     triggers,
     userMappings,
@@ -412,6 +418,11 @@ const external = (statements: readonly Statement[]) => {
       // The role may be declared by another document: `DECLARE EXTERNAL ROLE` there.
       const named = /: role "(.*)" does not exist$/.exec(message)?.[1];
       return named !== undefined && !names.roles.has(named);
+    }
+    if (code === "UndeclaredTablespace") {
+      // The tablespace may be declared by another document: `DECLARE EXTERNAL TABLESPACE` there.
+      const named = /: tablespace "(.*)" does not exist$/.exec(message)?.[1];
+      return named !== undefined && !names.tablespaces.has(named);
     }
     if (code === "UndeclaredCast") {
       // The cast may be declared by another document.

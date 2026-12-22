@@ -315,8 +315,9 @@ test("WITH, TABLESPACE and operator class parameters round-trip in PostgreSQL's 
 
 test("index storage parameters and tablespace are the postgresql:parameters and postgresql:tablespace options", () => {
   const options = (clause: string) =>
-    modelOfDocument(`CREATE TABLE t (a integer, b text); CREATE INDEX i ON t (a) ${clause};`)
-      .tables[0]!.indexes![0]!.options;
+    modelOfDocument(
+      `DECLARE EXTERNAL TABLESPACE fast; CREATE TABLE t (a integer, b text); CREATE INDEX i ON t (a) ${clause};`,
+    ).tables[0]!.indexes![0]!.options;
   assert.deepEqual(options("WITH (fillfactor = '70', deduplicate_items)"), {
     "postgresql:parameters": ["deduplicate_items=true", "fillfactor=70"],
   });
@@ -324,7 +325,7 @@ test("index storage parameters and tablespace are the postgresql:parameters and 
   // `pg_default` is the default and is absent.
   assert.equal(options("TABLESPACE pg_default"), undefined);
   const model = modelOfDocument(
-    "CREATE TABLE t (a integer); CREATE INDEX i ON t USING brin (a int4_minmax_multi_ops(values_per_range = 0100)) WITH (pages_per_range = 8) TABLESPACE fast;",
+    "DECLARE EXTERNAL TABLESPACE fast; CREATE TABLE t (a integer); CREATE INDEX i ON t USING brin (a int4_minmax_multi_ops(values_per_range = 0100)) WITH (pages_per_range = 8) TABLESPACE fast;",
   );
   assert.deepEqual(model.tables[0]!.indexes![0]!.terms, [
     {

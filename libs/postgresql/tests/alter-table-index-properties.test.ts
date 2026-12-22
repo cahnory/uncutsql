@@ -499,7 +499,7 @@ test("the new actions and ALL IN TABLESPACE have no row flows", () => {
       (ast) => dialect.toDataFlow!(ast),
     ),
   );
-  for (const flow of flows.slice(2)) {
+  for (const flow of flows.slice(3)) {
     assert.ok(flow._tag === "StructureFlow");
     assert.deepEqual(flow.steps, []);
   }

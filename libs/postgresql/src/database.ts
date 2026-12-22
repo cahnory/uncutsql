@@ -831,6 +831,7 @@ import {
   tablePropertyStatements,
   tableStatements,
 } from "./model/tables.ts";
+import { resolveTablespaces, tablespaceReferences } from "./model/tablespaces.ts";
 import {
   periodActionProblem,
   periodReferenceProblem,
@@ -2819,6 +2820,26 @@ const replayWalk = (
     };
     const externalDatabases: ExternalName[] = [...(from?.externalDatabases ?? [])];
     const externalTablespaces: ExternalName[] = [...(from?.externalTablespaces ?? [])];
+    /** The external tablespaces: seeded, and declared anywhere in the replayed statements. */
+    const declaredTablespaces = statements.flatMap((item) =>
+      item._tag === "DeclareExternalTablespace" ? [{ name: item.name }] : [],
+    );
+    /**
+     * Reports the first tablespace of the statement that does not resolve (ADR 0074 Decision 8.3)
+     * and records the external ones as uses; the model keeps what it kept. `false` when refused.
+     */
+    const checkTablespaces = (statement: Statement): boolean => {
+      const found = resolveTablespaces(tablespaceReferences(statement), {
+        environment: [],
+        externals: [...externalTablespaces, ...declaredTablespaces],
+      });
+      if ("code" in found) {
+        report(statementIdentity(statement), found.code, found.message);
+        return false;
+      }
+      found.externals.forEach((name) => uses.tablespace(name));
+      return true;
+    };
     /** The managed members of each external publication, by name (Decision 17.3). */
     const externalPublicationMembers = new Map<string, DatabasePublication>(
       from?.externalPublicationMembers,
@@ -14744,7 +14765,7 @@ const replayWalk = (
         pruneAttachedLabels();
       }
       // PostgreSQL looks the object up first, so a statement already refused is not checked.
-      if (diagnostics.length === before && !userMapping) {
+      if (diagnostics.length === before && !userMapping && checkTablespaces(statement)) {
         checkRoles(statement);
       }
       applied?.();

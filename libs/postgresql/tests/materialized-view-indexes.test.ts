@@ -12,6 +12,7 @@ import type { DatabaseSchema, DatabaseView, SchemaDiffError } from "@uncutsql/co
 
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -20,14 +21,14 @@ const base =
 
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(
-    Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(parseWithRoles(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
   );
 
 const diagnostics = (sql: string): readonly { code: string; message: string }[] =>
   (
     Effect.runSync(
       Effect.flip(
-        Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+        Effect.flatMap(parseWithRoles(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
       ),
     ) as SchemaDiffError
   ).diagnostics;
@@ -154,7 +155,7 @@ test("a view whose columns are not known has no index yet", () => {
   const result = Effect.runSync(
     Effect.flip(
       Effect.flatMap(
-        dialect.parse(
+        parseWithRoles(
           "CREATE MATERIALIZED VIEW w AS SELECT a FROM later; CREATE INDEX w_a ON w (a); CREATE TABLE later (a integer);",
         ),
         (ast) => dialect.toDatabaseSchema(ast),

@@ -36,6 +36,7 @@ const refused = (
 const table = "CREATE TABLE t (a integer);";
 const view = `${table} CREATE VIEW v AS SELECT a FROM t;`;
 const wrapper = "CREATE FOREIGN DATA WRAPPER w;";
+const spaces = "DECLARE EXTERNAL TABLESPACE x; DECLARE EXTERNAL TABLESPACE y;";
 const server = `${wrapper} CREATE SERVER s FOREIGN DATA WRAPPER w;`;
 
 test("the predefined roles are those of PostgreSQL 18.7", () => {
@@ -159,17 +160,17 @@ const sites: readonly (readonly [string, string, string])[] = [
   ],
   [
     "table tablespace owners",
-    `${table} ALTER TABLE ALL IN TABLESPACE x OWNED BY ghost SET TABLESPACE y;`,
+    `${spaces} ${table} ALTER TABLE ALL IN TABLESPACE x OWNED BY ghost SET TABLESPACE y;`,
     "ALTER TABLE ALL IN TABLESPACE x OWNED BY",
   ],
   [
     "index tablespace owners",
-    `${table} ALTER INDEX ALL IN TABLESPACE x OWNED BY CURRENT_USER, ghost SET TABLESPACE y;`,
+    `${spaces} ${table} ALTER INDEX ALL IN TABLESPACE x OWNED BY CURRENT_USER, ghost SET TABLESPACE y;`,
     "ALTER INDEX ALL IN TABLESPACE x OWNED BY",
   ],
   [
     "materialized view tablespace owners",
-    `ALTER MATERIALIZED VIEW ALL IN TABLESPACE x OWNED BY ghost SET TABLESPACE y;`,
+    `${spaces} ALTER MATERIALIZED VIEW ALL IN TABLESPACE x OWNED BY ghost SET TABLESPACE y;`,
     "ALTER MATERIALIZED VIEW ALL IN TABLESPACE x OWNED BY",
   ],
   ["policy", `${table} CREATE POLICY p ON t TO CURRENT_USER, ghost;`, "CREATE POLICY p ON t"],

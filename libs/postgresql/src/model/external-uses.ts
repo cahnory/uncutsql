@@ -57,6 +57,8 @@ export interface ExternalUses {
   readonly report: () => void;
   /** Records the external role of that name. */
   readonly role: (name: string) => void;
+  /** Records the external tablespace of that name. */
+  readonly tablespace: (name: string) => void;
 }
 
 const columnsOfKey = (item: DatabaseTable["constraints"][number]): readonly string[] =>
@@ -194,5 +196,6 @@ export const externalUses = (
       }
     },
     role: (name) => add(() => ({ roles: [{ name }] })),
+    tablespace: (name) => add(() => ({ tablespaces: [{ name }] })),
   };
 };

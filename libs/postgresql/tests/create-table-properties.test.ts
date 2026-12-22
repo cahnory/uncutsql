@@ -11,12 +11,13 @@ import { document } from "@uncutsql/codec";
 import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { canonicalDatabaseSchema } from "../src/migration/canonical.ts";
 import { trivia } from "../src/tokens.ts";
+import { parseWithRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
 const replay = (sql: string) =>
   Effect.runSync(
-    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+    Effect.result(Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast))),
   );
 
 const optionsOf = (sql: string, table = "t") => {
@@ -218,7 +219,7 @@ test("the model writes its properties back and the canonical model keeps them", 
   const sql =
     "CREATE EXTENSION unlisted_ext;\nCREATE UNLOGGED TABLE public.t (\n  a integer\n) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false, vacuum_index_cleanup = 'ON') TABLESPACE fast;\n";
   const model = Effect.runSync(
-    Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(parseWithRoles(sql), (ast) => dialect.toDatabaseSchema(ast)),
   );
   const written = Effect.runSync(
     Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
@@ -231,7 +232,7 @@ test("the model writes its properties back and the canonical model keeps them", 
     written,
   );
   const again = Effect.runSync(
-    Effect.flatMap(dialect.parse(written), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(parseWithRoles(written), (ast) => dialect.toDatabaseSchema(ast)),
   );
   assert.deepEqual(again.tables[0]?.options, model.tables[0]?.options);
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));

@@ -5414,6 +5414,12 @@ One resolver, `resolveRole` in `model/roles.ts`, and one list of the references 
 
 **Breaking changes.** An undeclared named role in the places above was recorded as written and is now `UndeclaredRole`; `builtinCatalog` has `rolesRows`. The real-world corpus report counts 85 more statements as `UndeclaredRole`: dumps name their owners and declare none.
 
+## Tablespace references (ADR 0074 Decision 8.3, PGP-02-4)
+
+One resolver, `resolveTablespaces` in `model/tablespaces.ts`, and one list of the references of each statement, `tablespaceReferences` (same file): the `TABLESPACE` of `CREATE TABLE` (temporary, `AS` and partition forms included), `CREATE INDEX` and `CREATE MATERIALIZED VIEW`; the `USING INDEX TABLESPACE` of column and table `PRIMARY KEY`, `UNIQUE` and `EXCLUDE` constraints, in `CREATE TABLE` and `ALTER TABLE ADD`; `SET TABLESPACE` of `ALTER TABLE | INDEX | MATERIALIZED VIEW`; and both names of `ALL IN TABLESPACE`. `checkTablespaces` in `database.ts` runs after each statement, before `checkRoles`, and reports the first reference that fails. Order: every name is looked up (`pg_default` and `pg_global`, an external tablespace seeded or declared anywhere in the replayed statements, then `environment.tablespaces`, empty until PGP-04), `UndeclaredTablespace` is `<verb>: tablespace "x" does not exist`; then `pg_global` is `IncompatibleChange`: `only shared relations can be placed in pg_global tablespace`, or `cannot move relations in to or out of pg_global tablespace` for `ALL IN TABLESPACE` (both without a verb, as PostgreSQL words them). A statement already refused is not checked. The model keeps what it kept (`pg_default` absent), so generated migrations do not change. An external tablespace is a use (`uses.tablespace`, `ExternalUse.externals.tablespaces`); `pg_default` and `pg_global` are not. The language service hides an `UndeclaredTablespace` whose tablespace the document does not declare (`declaredNames().tablespaces`). Tests: `tests/tablespace-references.test.ts`; `tests/declared-roles.ts` (`withRoles`) declares the tablespaces of a replay test's statements.
+
+**Breaking changes.** A tablespace other than `pg_default` was recorded as written and is now `UndeclaredTablespace` unless declared; `pg_global` is `IncompatibleChange`.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

@@ -67,7 +67,7 @@ export const resolveRole = (reference: RoleReference, scope: RoleScope): RoleRes
   return { code: "UndeclaredRole", message: `${reference.verb}: role "${role}" does not exist` };
 };
 
-const label = (name: string, schema: string | undefined) =>
+export const schemaQualified = (name: string, schema: string | undefined) =>
   schema === undefined ? name : `${schema}.${name}`;
 
 const owner = (verb: string, role: string): RoleReference => ({
@@ -98,17 +98,22 @@ const routineNoun = (word: string): string => word.toUpperCase();
 export const roleReferences = (statement: Statement): readonly RoleReference[] => {
   switch (statement._tag) {
     case "AlterTable": {
-      const verb = `ALTER ${statement.foreign === true ? "FOREIGN TABLE" : "TABLE"} ${label(statement.table, statement.schema)}`;
+      const verb = `ALTER ${statement.foreign === true ? "FOREIGN TABLE" : "TABLE"} ${schemaQualified(statement.table, statement.schema)}`;
       return statement.actions.flatMap((action) =>
         action._tag === "OwnerTo" ? [owner(verb, action.role)] : [],
       );
     }
     case "AlterView":
       return statement.action._tag === "OwnerTo"
-        ? [owner(`ALTER VIEW ${label(statement.name, statement.schema)}`, statement.action.role)]
+        ? [
+            owner(
+              `ALTER VIEW ${schemaQualified(statement.name, statement.schema)}`,
+              statement.action.role,
+            ),
+          ]
         : [];
     case "AlterMaterializedView": {
-      const verb = `ALTER MATERIALIZED VIEW ${label(statement.name, statement.schema)}`;
+      const verb = `ALTER MATERIALIZED VIEW ${schemaQualified(statement.name, statement.schema)}`;
       return statement.actions.flatMap((action) =>
         action._tag === "OwnerTo" ? [owner(verb, action.role)] : [],
       );
@@ -129,44 +134,73 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
       }));
     }
     case "AlterSequenceOwner":
-      return [owner(`ALTER SEQUENCE ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(
+          `ALTER SEQUENCE ${schemaQualified(statement.name, statement.schema)}`,
+          statement.role,
+        ),
+      ];
     case "AlterSchemaOwner":
       return [owner(`ALTER SCHEMA ${statement.name}`, statement.role)];
     case "AlterFunctionOwner":
       return [
         owner(
-          `ALTER ${routineNoun(statement.routine)} ${label(statement.name, statement.schema)}`,
+          `ALTER ${routineNoun(statement.routine)} ${schemaQualified(statement.name, statement.schema)}`,
           statement.role,
         ),
       ];
     case "AlterTypeOwner":
-      return [owner(`ALTER TYPE ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(`ALTER TYPE ${schemaQualified(statement.name, statement.schema)}`, statement.role),
+      ];
     case "AlterDomainOwner":
-      return [owner(`ALTER DOMAIN ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(`ALTER DOMAIN ${schemaQualified(statement.name, statement.schema)}`, statement.role),
+      ];
     case "AlterCollationOwner":
-      return [owner(`ALTER COLLATION ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(
+          `ALTER COLLATION ${schemaQualified(statement.name, statement.schema)}`,
+          statement.role,
+        ),
+      ];
     case "AlterEventTriggerOwner":
       return [owner(`ALTER EVENT TRIGGER ${statement.name}`, statement.role)];
     case "AlterStatisticsOwner":
-      return [owner(`ALTER STATISTICS ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(
+          `ALTER STATISTICS ${schemaQualified(statement.name, statement.schema)}`,
+          statement.role,
+        ),
+      ];
     case "AlterOperatorOwner":
-      return [owner(`ALTER OPERATOR ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(
+          `ALTER OPERATOR ${schemaQualified(statement.name, statement.schema)}`,
+          statement.role,
+        ),
+      ];
     case "AlterOperatorClassOwner":
     case "AlterOperatorFamilyOwner":
       return [
         owner(
-          `ALTER OPERATOR ${statement._tag === "AlterOperatorClassOwner" ? "CLASS" : "FAMILY"} ${label(statement.name, statement.schema)} USING ${statement.method}`,
+          `ALTER OPERATOR ${statement._tag === "AlterOperatorClassOwner" ? "CLASS" : "FAMILY"} ${schemaQualified(statement.name, statement.schema)} USING ${statement.method}`,
           statement.role,
         ),
       ];
     case "AlterConversionOwner":
-      return [owner(`ALTER CONVERSION ${label(statement.name, statement.schema)}`, statement.role)];
+      return [
+        owner(
+          `ALTER CONVERSION ${schemaQualified(statement.name, statement.schema)}`,
+          statement.role,
+        ),
+      ];
     case "AlterLanguageOwner":
       return [owner(`ALTER LANGUAGE ${statement.name}`, statement.role)];
     case "AlterTextSearchOwner":
       return [
         owner(
-          `ALTER TEXT SEARCH ${statement.kind.toUpperCase()} ${label(statement.name, statement.schema)}`,
+          `ALTER TEXT SEARCH ${statement.kind.toUpperCase()} ${schemaQualified(statement.name, statement.schema)}`,
           statement.role,
         ),
       ];
@@ -190,12 +224,12 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
           ];
     case "CreatePolicy":
       return grantees(
-        `CREATE POLICY ${statement.name} ON ${label(statement.table, statement.schema)}`,
+        `CREATE POLICY ${statement.name} ON ${schemaQualified(statement.table, statement.schema)}`,
         statement.roles ?? [],
       );
     case "AlterPolicyChange":
       return grantees(
-        `ALTER POLICY ${statement.name} ON ${label(statement.table, statement.schema)}`,
+        `ALTER POLICY ${statement.name} ON ${schemaQualified(statement.table, statement.schema)}`,
         statement.roles ?? [],
       );
     case "CreateUserMapping":

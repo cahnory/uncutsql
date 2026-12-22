@@ -239,11 +239,16 @@ export const tablePropertiesTests = (native: Native, server: NativeServer): void
   );
 
   native(
-    "table properties: tablespace names are recorded, not checked; access methods are checked (ADR 0073 Decision 6.3)",
+    "table properties: a missing tablespace is refused unless declared; access methods are checked (ADR 0073 Decision 6.3, ADR 0074 Decision 8.3)",
     () =>
       server.withDatabase(async (client) => {
         const sql = "CREATE TABLE t (a integer) TABLESPACE nope";
         await assert.rejects(client.query(sql), { code: "42704" });
+        await assert.rejects(
+          Effect.runPromise(
+            Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)),
+          ),
+        );
         const model = await Effect.runPromise(replay(sql));
         assert.equal(Object.keys(model.tables[0]!.options ?? {}).length, 1);
         const unknown = "CREATE TABLE t (a integer) USING nope";

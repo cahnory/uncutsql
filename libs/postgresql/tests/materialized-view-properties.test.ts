@@ -94,7 +94,7 @@ test("the properties of CREATE MATERIALIZED VIEW are keys, and table defaults ar
     Effect.runSync(
       Effect.flatMap(
         dialect.parse(
-          `CREATE EXTENSION unlisted_ext; CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`,
+          `DECLARE EXTERNAL TABLESPACE ts; CREATE EXTENSION unlisted_ext; CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`,
         ),
         (ast) => dialect.toDatabaseSchema(ast),
       ),
