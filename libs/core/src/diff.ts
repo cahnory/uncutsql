@@ -1449,6 +1449,24 @@ export const validateDatabase = (
       });
     }
   }
+  for (const [kind, items] of [
+    ["role", database.externals?.roles],
+    ["database", database.externals?.databases],
+    ["tablespace", database.externals?.tablespaces],
+  ] as const) {
+    const seen = new Set<string>();
+    for (const item of items ?? []) {
+      if (seen.has(item.name)) {
+        diagnostics.push({
+          code: "DuplicateExternal",
+          message: `Duplicate ${kind} ${item.name}`,
+          side,
+          table: { name: item.name },
+        });
+      }
+      seen.add(item.name);
+    }
+  }
   if (database.namespaces) {
     const undeclared = (identity: TableIdentity, owner: TableIdentity, role: string) => {
       const namespace = namespaceOf(identity);
@@ -1486,15 +1504,47 @@ export const validateDatabase = (
   }
   return diagnostics;
 };
+const clusterKinds = {
+  database: "Database",
+  role: "Role",
+  tablespace: "Tablespace",
+} as const;
+
+/** ADR 0074 Decision 2.4: one diagnostic per distinct environment change of the schema files. */
+const unmanagedClusterObjects = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
+  const seen = new Set<string>();
+  return (model.environment?.changes ?? []).flatMap(({ action, kind, name }) => {
+    const key = JSON.stringify([kind, name, action]);
+    if (seen.has(key)) {
+      return [];
+    }
+    seen.add(key);
+    let message: string;
+    if (kind === "parameter") {
+      message = `Parameter ${name} is altered by the schema files; cluster settings are not managed: alter it in a migration`;
+    } else if (action === "create") {
+      message = `${clusterKinds[kind]} ${name} is created by the schema files; roles, databases and tablespaces are not managed: declare it with DECLARE EXTERNAL ${kind.toUpperCase()}, or create it in a migration`;
+    } else {
+      const verb = action === "alter" ? "altered" : "dropped";
+      message = `${clusterKinds[kind]} ${name} is ${verb} by the schema files; roles, databases and tablespaces are not managed: ${action} it in a migration`;
+    }
+    return [{ code: "UnmanagedClusterObject", message, side: "after" as const, table: { name } }];
+  });
+};
+
 /**
- * Checks an explicit list of managed schemas against the namespaces of a model built from schema
- * files. Names are compared as catalog names, case-sensitively. The shape of the list (non-empty,
- * unique, including `public`) is the caller's to validate.
+ * Checks the model built from schema files against the managed scope. With an explicit list of
+ * managed schemas, compares it with the namespaces: names are compared as catalog names,
+ * case-sensitively, and the shape of the list (non-empty, unique, including `public`) is the
+ * caller's to validate. The cluster check (ADR 0074 Decision 2.4) always runs.
  */
 export const checkManagedScope = (
   model: DatabaseSchema,
-  managedSchemas: readonly string[],
+  managedSchemas?: readonly string[],
 ): readonly DiffDiagnostic[] => {
+  if (managedSchemas === undefined) {
+    return unmanagedClusterObjects(model);
+  }
   const managed = new Set(managedSchemas);
   const created = new Set((model.namespaces ?? []).map((namespace) => namespace.identity.name));
   const diagnostic = (code: string, name: string, message: string): DiffDiagnostic => ({
@@ -1522,6 +1572,7 @@ export const checkManagedScope = (
           `Schema ${name} is in managedSchemas but no schema file creates it`,
         ),
       ),
+    ...unmanagedClusterObjects(model),
   ];
 };
 

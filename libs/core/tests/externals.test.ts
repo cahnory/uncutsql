@@ -125,3 +125,73 @@ test("checkManagedScope compares catalog names", () => {
     ],
   );
 });
+
+test("validateDatabase reports duplicate external roles, databases and tablespaces", () => {
+  const model: DatabaseSchema = {
+    externals: {
+      databases: [{ name: "d" }, { name: "d" }],
+      roles: [{ name: "r" }, { name: "r" }, { name: "s" }],
+      tablespaces: [{ name: "t" }, { name: "t" }],
+    },
+    tables: [],
+  };
+  assert.deepEqual(
+    validateDatabase(model, "after").map(({ code, message, table }) => [code, message, table]),
+    [
+      ["DuplicateExternal", "Duplicate role r", { name: "r" }],
+      ["DuplicateExternal", "Duplicate database d", { name: "d" }],
+      ["DuplicateExternal", "Duplicate tablespace t", { name: "t" }],
+    ],
+  );
+});
+
+test("diffDatabases ignores the environment", () => {
+  const before: DatabaseSchema = { tables: [] };
+  const after: DatabaseSchema = {
+    environment: {
+      changes: [{ action: "create", kind: "role", name: "r" }],
+      roles: [{ definition: { login: true }, name: "r" }],
+    },
+    tables: [],
+  };
+  assert.deepEqual(Effect.runSync(diffDatabases(before, after)).changes, []);
+  assert.deepEqual(Effect.runSync(diffDatabases(after, before)).changes, []);
+});
+
+test("checkManagedScope reports unmanaged cluster objects with or without managedSchemas", () => {
+  const model: DatabaseSchema = {
+    environment: {
+      changes: [
+        { action: "create", kind: "role", name: "r" },
+        { action: "create", kind: "role", name: "r" },
+        { action: "create", kind: "database", name: "d" },
+        { action: "create", kind: "tablespace", name: "t" },
+        { action: "alter", kind: "role", name: "r" },
+        { action: "drop", kind: "tablespace", name: "t" },
+        { action: "alter", kind: "database", name: "d" },
+        { action: "alter", kind: "parameter", name: "work_mem" },
+      ],
+    },
+    namespaces: namespaces("public"),
+    tables: [],
+  };
+  const expected = [
+    "Role r is created by the schema files; roles, databases and tablespaces are not managed: declare it with DECLARE EXTERNAL ROLE, or create it in a migration",
+    "Database d is created by the schema files; roles, databases and tablespaces are not managed: declare it with DECLARE EXTERNAL DATABASE, or create it in a migration",
+    "Tablespace t is created by the schema files; roles, databases and tablespaces are not managed: declare it with DECLARE EXTERNAL TABLESPACE, or create it in a migration",
+    "Role r is altered by the schema files; roles, databases and tablespaces are not managed: alter it in a migration",
+    "Tablespace t is dropped by the schema files; roles, databases and tablespaces are not managed: drop it in a migration",
+    "Database d is altered by the schema files; roles, databases and tablespaces are not managed: alter it in a migration",
+    "Parameter work_mem is altered by the schema files; cluster settings are not managed: alter it in a migration",
+  ];
+  for (const managed of [undefined, ["public"]]) {
+    const found = checkManagedScope(model, managed);
+    assert.deepEqual(
+      found.map((item) => item.message),
+      expected,
+    );
+    assert.ok(found.every((item) => item.code === "UnmanagedClusterObject"));
+    assert.ok(found.every((item) => item.side === "after"));
+  }
+  assert.deepEqual(checkManagedScope(model)[0]?.table, { name: "r" });
+});

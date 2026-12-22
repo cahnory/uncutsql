@@ -494,7 +494,32 @@ export interface DatabaseCollation {
   readonly name: string;
 }
 
+/** A cluster object replay knows (ADR 0074 Decision 2.3). */
+export interface EnvironmentObject {
+  /** Dialect-normalized definition. Core never interprets its keys. */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly name: string;
+}
+
+/** One environment-class statement replay applied, for `checkManagedScope`. */
+export interface EnvironmentChange {
+  readonly action: "alter" | "create" | "drop";
+  readonly kind: "database" | "parameter" | "role" | "tablespace";
+  readonly name: string;
+}
+
+/** Absent and `[]` are the same value for each list. */
+export interface DatabaseEnvironment {
+  readonly changes?: readonly EnvironmentChange[];
+  readonly databases?: readonly EnvironmentObject[];
+  readonly parameters?: readonly EnvironmentObject[];
+  readonly roles?: readonly EnvironmentObject[];
+  readonly tablespaces?: readonly EnvironmentObject[];
+}
+
 export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly databases?: readonly { readonly name: string }[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -509,7 +534,11 @@ export interface DatabaseExternals {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly publications?: readonly DatabasePublication[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly roles?: readonly { readonly name: string }[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly tables?: readonly DatabaseTable[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly tablespaces?: readonly { readonly name: string }[];
 }
 
 export interface DatabaseSchema {
@@ -525,6 +554,11 @@ export interface DatabaseSchema {
   readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
+  /**
+   * Cluster state of replay (ADR 0074 Decision 2.3). Diff, procedures and lowering never read or
+   * write it; canonical models drop it. Absent and `{}` are the same value.
+   */
+  readonly environment?: DatabaseEnvironment;
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly eventTriggers?: readonly DatabaseEventTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */

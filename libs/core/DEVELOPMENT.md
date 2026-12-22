@@ -1232,6 +1232,23 @@ Decided by [ADR 0025](../../docs/adr/0025-language-service-completion.md).
   One candidate per key, from the first analysis declaring it (`source` is its index).
 - Keys and scopes are compared with `===`. Services that do not set `complete` offer nothing.
 
+## Cluster environment and external roles (ADR 0074, PGP-02-1)
+
+- `DatabaseSchema.environment` (`DatabaseEnvironment`: `changes`, `databases`, `parameters`, `roles`,
+  `tablespaces`) is the cluster state of replay. Objects are `{ name, definition }` with a
+  dialect-normalized definition core never interprets. Diff, procedures and lowering never read or
+  write it, canonical models drop it, and absent and `{}` are the same value.
+- `DatabaseExternals` gains `roles`, `databases` and `tablespaces` (`{ name }` each).
+  `validateDatabase` reports `DuplicateExternal` (`Duplicate role|database|tablespace <name>`).
+  `changedExternals` lists them after the other kinds (`role`, `database`, `tablespace`, keyed by
+  name); `decodeDatabaseSchema` validates them and `$database.environment`.
+- `checkManagedScope(model, managedSchemas?)`: the schema checks run only with the list; the
+  `UnmanagedClusterObject` check always runs, one diagnostic per distinct (kind, name, action) of
+  `environment.changes`, because Decision 2.4 must hold whether or not `managedSchemas` is set.
+  `toDesiredSchema` therefore always calls it.
+- SQLite refuses a model with a non-empty environment or external roles, databases or tablespaces
+  (`Database model declares <...> unsupported by SQLite`).
+
 ## Roadmap
 
 - [x] Semantic schema and versioned mapper/generator contracts. See the [code generation milestones](../../docs/roadmaps/codegen.md).

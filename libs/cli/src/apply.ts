@@ -140,6 +140,13 @@ const unionExternals = (parts: readonly DatabaseExternals[]): DatabaseExternals 
     parts.flatMap((part) => part.functions ?? []),
     functionKey,
   );
+  const [roles, databases, tablespaces] = (["roles", "databases", "tablespaces"] as const).map(
+    (key) =>
+      distinct(
+        parts.flatMap((part) => part[key] ?? []),
+        (item) => item.name,
+      ),
+  ) as [{ name: string }[], { name: string }[], { name: string }[]];
   const tables = distinct(
     parts.flatMap((part) => part.tables ?? []),
     (table) => tableKey(table.identity),
@@ -156,6 +163,9 @@ const unionExternals = (parts: readonly DatabaseExternals[]): DatabaseExternals 
     ...(extensions.length && { extensions }),
     ...(functions.length && { functions }),
     ...(tables.length && { tables }),
+    ...(roles.length && { roles }),
+    ...(databases.length && { databases }),
+    ...(tablespaces.length && { tablespaces }),
   };
 };
 

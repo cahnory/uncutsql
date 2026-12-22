@@ -2213,6 +2213,25 @@ const tablesFromDatabaseSchema = (
         new EncodeError({ message: "Database model declares namespaces unsupported by SQLite" }),
       );
     }
+    const environment = database.environment;
+    const externals = database.externals;
+    const unsupported = externals?.roles?.length
+      ? "external roles"
+      : externals?.databases?.length
+        ? "external databases"
+        : externals?.tablespaces?.length
+          ? "external tablespaces"
+          : environment !== undefined &&
+              Object.values(environment).some((list: readonly unknown[]) => list.length > 0)
+            ? "cluster state"
+            : undefined;
+    if (unsupported !== undefined) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `Database model declares ${unsupported} unsupported by SQLite`,
+        }),
+      );
+    }
     if (database.types?.length || database.domains?.length || database.collations?.length) {
       return yield* Effect.fail(
         new EncodeError({
