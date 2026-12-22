@@ -81,12 +81,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   intermediate migrations create are not checked. The check also runs when nothing is pending, but
   not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external type, table, function, extension, publication, foreign data wrapper or server is missing
+  external type, table, function, extension, publication, foreign data wrapper, server, role, database or tablespace is missing
   or incompatible: enums need exactly the
   declared labels, in order (a label added by the type's owner fails until you declare it); columns
   need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
   argument types, result and any declared volatility; extensions need the declared schema and any
-  pinned version; publications, wrappers and servers need only exist. Extra columns and keys are
+  pinned version; publications, wrappers, servers, roles, databases and tablespaces need only exist (`role r is missing`). Extra columns and keys are
   accepted. The check also runs when nothing is pending.
   Privileges on external objects are not checked.
 - **Checked before anything runs.** On a mismatch, no migration runs and the history table is not

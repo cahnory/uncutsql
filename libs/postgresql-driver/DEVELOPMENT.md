@@ -494,6 +494,8 @@ the query keeps only those. A non-superuser role can therefore apply to a databa
 subscriptions. `extract` and its omissions keep reading every object. Tests: `tests/database-wide-scope.native.test.ts`
 (`tests/whole-scope.ts` gives the others the whole-database scope).
 
+External roles, databases and tablespaces (ADR 0074 Decision 11.2, PGP-02-5; `tests/external-cluster-objects.native.test.ts`): checked by name against `pg_roles`, `pg_database` and `pg_tablespace` (`role r is missing`), after publications in `inOrder`, through the same preflight attribution.
+
 External publications, wrappers and servers (ADR 0073 Decision 17.2 and 17.3, PGC-11-7;
 `tests/external-publications.native.test.ts`): `externals.ts` checks that they exist by name
 (`foreign data wrapper w is missing`, `server s is missing`, `publication p is missing`), after the

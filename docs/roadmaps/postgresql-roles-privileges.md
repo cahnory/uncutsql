@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status         |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | -------------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done        |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | 🔄 In progress |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ⏳ Pending     |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ⏳ Pending     |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ⏳ Pending     |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending     |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending     |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending     |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ⏳ Pending |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ⏳ Pending |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ⏳ Pending |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -79,8 +79,7 @@ flowchart TD
     P8 --> P9[PGP-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1 done
-    class P2 active
+    class P1,P2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -110,8 +109,10 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE name`: codecs, seeded externals, language service (highlight, outline, completion) (Decisions 3.1, 8.1, 8.2, 13.3). Replay refuses reserved names; decisions in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] Role specifications (`name`, `PUBLIC`, `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`, `USER`) resolve as Decision 3.2; the predefined roles generated from PostgreSQL 18.7 and checked by a native test. Every owner, `AUTHORIZATION`, policy role, user mapping role and `OWNED BY` of the earlier roadmaps is checked (`UndeclaredRole`). One resolver in `model/roles.ts`; the corpus report gains 85 `UndeclaredRole` statements; decisions in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] Tablespace names resolve in tables, indexes, constraint indexes, materialized views and `ALL IN TABLESPACE` (`UndeclaredTablespace`; `pg_global` refused for a relation) (Decision 8.3). One resolver in `model/tablespaces.ts`; the report is unchanged; decisions in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] Driver: the externals preflight checks roles, databases and tablespaces exist, naming the migrations that rely on each (Decision 11.2).
-- [ ] The new codes of Decision 13.1 in `MigrationDiagnosticCode` and replay.
+- [x] Driver: the externals preflight checks roles, databases and tablespaces exist, naming the migrations that rely on each (Decision 11.2). By name against `pg_roles`, `pg_database` and `pg_tablespace`; native test `tests/external-cluster-objects.native.test.ts`.
+- [x] The new codes of Decision 13.1 in `MigrationDiagnosticCode` and replay. Replay diagnostics, not lowering codes: `MigrationDiagnosticCode` is unchanged; each code arrives with the statement that raises it (decision recorded in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md)).
+
+**Status (2026-12-22): done.** Core environment and externals, `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE`, role and tablespace resolution, and the driver preflight (roles, databases and tablespaces by name, with the relying migrations) are in. Codes: only `UndeclaredRole`, `UndeclaredTablespace` and `UnmanagedClusterObject` exist, the rest arrive with their statements; the coverage report is unchanged.
 
 **Acceptance:** unit tests for each resolution and refusal; probes that name `pg_default` stay modelled; a native preflight test with a missing external role and tablespace. The report does not change yet: every probe of this scope needs a role, database or tablespace statement in its setup or form.
 **Depends on:** PGP-01
