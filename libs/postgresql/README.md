@@ -848,6 +848,15 @@ owner, so that revoking that option needs `CASCADE`; it is also the grantor of t
 writes, and the admin member of the roles it creates. `generate` cannot write a list with such a
 grantor.
 
+`REASSIGN OWNED BY role, … TO role` gives the new role everything the listed roles own, with the
+owned sequences, extensions and access lists following; privileges granted to the old roles, default
+privileges, policies, user mappings and memberships stay. `CURRENT_USER` also takes the objects
+without a written owner (not the `public` schema). `generate` writes the resulting `OWNER TO`
+statements; `apply` does not run `REASSIGN OWNED` itself. Limits: it acts on the files loaded before
+it, and objects outside the managed scope (external and temporary objects, members of extensions,
+large objects, databases and tablespaces the migrations did not create) are not seen. A schema file
+where it reaches a database or tablespace is `UnmanagedClusterObject`.
+
 `ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
 `UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
 are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created databases and those

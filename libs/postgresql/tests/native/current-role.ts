@@ -28,13 +28,13 @@ const declared = roles.map((role) => `DECLARE EXTERNAL ROLE ${role}`);
 const ownerKey = "postgresql:owner";
 
 /** Each object's owner column, by the name of the object. */
-const owner = (catalog: string, column: string, name: string, object: string): string =>
+export const owner = (catalog: string, column: string, name: string, object: string): string =>
   `SELECT pg_get_userbyid(${column}) AS owner FROM ${catalog} WHERE ${name} = '${object}'`;
 
-const relationOwner = (name: string) => owner("pg_class", "relowner", "relname", name);
+export const relationOwner = (name: string) => owner("pg_class", "relowner", "relname", name);
 
 /** The recorded owner of every object of the model, by name. */
-const recorded = (model: DatabaseSchema) => {
+export const recorded = (model: DatabaseSchema) => {
   const found = new Map<string, unknown>();
   const lists = [
     ...Object.values(model),
@@ -83,7 +83,7 @@ const sameOwners = async (
 };
 
 /** One object of each kind that has an owner and is created inside a transaction. */
-const kinds: readonly string[] = [
+export const kinds: readonly string[] = [
   "CREATE SCHEMA app",
   "CREATE TABLE t1 (a serial, b int GENERATED ALWAYS AS IDENTITY)",
   "CREATE VIEW v1 AS SELECT 1 AS a",
@@ -111,7 +111,7 @@ const kinds: readonly string[] = [
   "CREATE EVENT TRIGGER ev1 ON ddl_command_start EXECUTE FUNCTION et()",
 ];
 
-const kindProbes: Readonly<Record<string, string>> = {
+export const kindProbes: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
     ["t1", "v1", "m1", "cta", "s1", "ft1"].map((name) => [name, relationOwner(name)]),
   ),

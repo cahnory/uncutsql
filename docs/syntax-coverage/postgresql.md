@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **90.9%**. Of 1856 forms, 1686 are covered, 3 partial and 167 missing; 3542 of 3989 probes parse.
 
-Modelled: **90.4%**. Of 3989 probes, 3501 are modelled, 15 refused by design, 17 not modelled yet, 9 blocked by setup and 0 defects; 447 do not parse.
+Modelled: **90.5%**. Of 3989 probes, 3509 are modelled, 15 refused by design, 9 not modelled yet, 9 blocked by setup and 0 defects; 447 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -71,7 +71,7 @@ Model defects: none.
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 100.0% | 11 | 11 | 0 | 0 | 40 / 40 | 100.0% | 40 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
-| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 100.0% | 6 | 6 | 0 | 0 | 27 / 27 | 66.7% | 12 / 27 | 4 | 15 | 0 | 0 |
+| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 100.0% | 6 | 6 | 0 | 0 | 27 / 27 | 83.3% | 20 / 27 | 4 | 7 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
 | [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 90.9% | 1856 | 1686 | 3 | 167 | 3542 / 3989 | 90.4% | 3516 / 3989 | 15 | 17 | 9 | 0 |
+| **All** | 90.9% | 1856 | 1686 | 3 | 167 | 3542 / 3989 | 90.5% | 3524 / 3989 | 15 | 9 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1430,7 +1430,7 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }](https://www.postgresql.org/docs/18/sql-reassign-owned.html) | covered | 8 / 8 | not modelled | 0 / 8 |
+| [REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }](https://www.postgresql.org/docs/18/sql-reassign-owned.html) | covered | 8 / 8 | modelled | 8 / 8 |
 | [DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-drop-owned.html) | covered | 7 / 7 | not modelled | 0 / 7 |
 | [ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER SYSTEM SET configuration_parameter = value [, ...] (list)](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -1439,14 +1439,6 @@ Model defects: none.
 
 <details><summary>Probes not modelled yet</summary>
 
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO cov_obj_a` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_a, cov_obj_b TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_ROLE TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_USER TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY SESSION_USER TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_ROLE` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_USER` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO SESSION_USER` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
 - DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b` — NotModelledYet: DROP OWNED: the statement is not modelled yet
 - DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_a, cov_obj_b` — NotModelledYet: DROP OWNED: the statement is not modelled yet
 - DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_ROLE` — NotModelledYet: DROP OWNED: the statement is not modelled yet

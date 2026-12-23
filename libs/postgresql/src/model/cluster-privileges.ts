@@ -4,6 +4,7 @@
 // granted are known.
 import type { SchemaValue } from "@uncutsql/core";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
 import { defaultAccess, isDefaultAccess, replaceAccessRole } from "./access-lists.ts";
 import type { AccessItem, AccessKind } from "./access-lists.ts";
 import { ownerOption } from "./identity.ts";
@@ -57,15 +58,18 @@ export const writeAccess = (
   return withAccess(definition, absent ? undefined : items);
 };
 
+/** `definition` owned by `owner` as the model records it: no key for the running role. */
+export const withOwner = (definition: Definition, owner: string): Definition => {
+  const { [ownerOption]: _, ...rest } = definition;
+  return isOwnerWord(owner) ? rest : { ...rest, [ownerOption]: owner };
+};
+
 /**
- * The definition of a created object `OWNER TO` made of `next`, its list following the old owner
+ * The definition of a created object after `OWNER TO`, its list following the old owner
  * (`aclnewowner`).
  */
-export const followOwner = (
-  kind: AccessKind,
-  previous: Definition,
-  next: Definition,
-): Definition => {
+export const changeOwner = (kind: AccessKind, previous: Definition, owner: string): Definition => {
+  const next = withOwner(previous, owner);
   const items = recordedAccess(previous);
   return items === undefined
     ? next

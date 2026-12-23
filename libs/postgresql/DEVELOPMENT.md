@@ -5970,7 +5970,7 @@ changed.
 
 Limits:
 
-- `REASSIGN OWNED` and `DROP OWNED` are `NotModelledYet` (H12).
+- `DROP OWNED` is `NotModelledYet` (H12).
 - `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
   after `OWNER TO`.
 - `DROP ROLE` names extensions after the other owned objects.
@@ -6009,6 +6009,32 @@ Limits:
 
 Breaking changes: `GRANTED BY` the switched role is accepted, and `GRANTED BY` the migration role's
 words is refused after a switch.
+
+### REASSIGN OWNED (PGP-07-5)
+
+`model/owned.ts` (H7, H9), for `DROP OWNED` too: role resolution, the predefined-role refusal and
+the objects a set of roles owns (`ownedObjects` of `model/roles.ts`). Checked natively by
+`tests/native/owned.ts`.
+
+- Follows: the recorded and default owner of every object that has one, recorded sequence owners (as
+  `ALTER TABLE … OWNER TO`), managed extensions, the access lists of these objects (F10), and the
+  owner and list of the databases and tablespaces replay created, each changed one with an
+  `environment.changes` entry.
+- Stays: user mappings, policy roles, items granted to the old role on others' objects, default
+  privileges, memberships and the default `plpgsql`.
+- `diff` and `generate` are unchanged: they write the `OWNER TO` statements.
+
+Limits:
+
+- Objects the model does not hold are not seen: members of extensions (their lists keep their
+  grantor), temporary and external objects, large objects, and databases and tablespaces replay did
+  not create.
+- The `public` schema given to the migration role records no owner, which reads as
+  `pg_database_owner`, as after `ALTER SCHEMA public OWNER TO CURRENT_USER`.
+- The bootstrap superuser is not refused (ADR 0074 Decision 7.5).
+- The driver allowlist still refuses the statement in a migration (H11).
+
+Breaking changes: `REASSIGN OWNED` no longer answers `NotModelledYet`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

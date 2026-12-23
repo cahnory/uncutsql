@@ -120,19 +120,16 @@ test("other forms and every other SET and RESET are refused by name", () => {
   }
 });
 
-test("replay does not model the statements yet and changes nothing", () => {
-  const before = "CREATE TABLE t (a int)";
-  const cases: readonly (readonly [string, string, string])[] = [
-    ["REASSIGN OWNED BY a TO b", "REASSIGN OWNED", "REASSIGN OWNED"],
-    ["DROP OWNED BY a CASCADE", "DROP OWNED", "DROP OWNED"],
-  ];
-  for (const [sql, verb, tag] of cases) {
-    assert.equal(commandTag(parse(sql)[0]!), tag);
-    const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(`${before}; ${sql}`))));
-    assert.ok(Result.isFailure(result));
-    assert.deepEqual(
-      result.failure.diagnostics.map((item) => [item.code, item.message]),
-      [["NotModelledYet", `${verb}: the statement is not modelled yet`]],
-    );
-  }
+test("replay does not model DROP OWNED yet and changes nothing", () => {
+  assert.equal(commandTag(parse("REASSIGN OWNED BY a TO b")[0]!), "REASSIGN OWNED");
+  const sql = "DROP OWNED BY a CASCADE";
+  assert.equal(commandTag(parse(sql)[0]!), "DROP OWNED");
+  const result = Effect.runSync(
+    Effect.result(toDatabaseSchema(parse(`CREATE TABLE t (a int); ${sql}`))),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => [item.code, item.message]),
+    [["NotModelledYet", "DROP OWNED: the statement is not modelled yet"]],
+  );
 });

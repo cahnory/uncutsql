@@ -2,7 +2,6 @@
 // and the order of the checks are those of PostgreSQL 18.7 (`CreateTableSpace`, `RenameTableSpace`,
 // `AlterTableSpaceOptions`, `DropTableSpace` and `ExecAlterOwnerStmt`). The location is not
 // checked. A refused statement changes nothing.
-import { isOwnerWord } from "../codecs/alter-table.ts";
 import type {
   AlterTablespaceOptions,
   AlterTablespaceOwner,
@@ -10,8 +9,7 @@ import type {
   CreateTablespace,
   DropTablespace,
 } from "../codecs/tablespace.ts";
-import { followOwner } from "./cluster-privileges.ts";
-import { ownerOption } from "./identity.ts";
+import { changeOwner, withOwner } from "./cluster-privileges.ts";
 import { namedRole, recordChange, refusal } from "./role-statements.ts";
 import type {
   ClusterDefinition,
@@ -65,12 +63,6 @@ const withOptions = (
 ): ClusterDefinition => {
   const { [optionsKey]: _, ...rest } = definition;
   return options.length === 0 ? rest : { ...rest, [optionsKey]: [...options] };
-};
-
-/** `definition` owned by `owner` as the model records it: no key for the running role. */
-export const withOwner = (definition: ClusterDefinition, owner: string): ClusterDefinition => {
-  const { [ownerOption]: _, ...rest } = definition;
-  return isOwnerWord(owner) ? rest : { ...rest, [ownerOption]: owner };
 };
 
 /** Whether the definition is that of a tablespace replay created (planner decision E1). */
@@ -140,10 +132,7 @@ export const alterTablespaceOwner = (
   const definition = cluster.tablespaces.get(name);
   // Only a tablespace replay created keeps its owner (planner decision E1).
   if (definition !== undefined && isCreatedTablespace(definition)) {
-    cluster.tablespaces.set(
-      name,
-      followOwner("TABLESPACE", definition, withOwner(definition, owner)),
-    );
+    cluster.tablespaces.set(name, changeOwner("TABLESPACE", definition, owner));
   }
   used.forEach(context.use);
   altered(context, name);

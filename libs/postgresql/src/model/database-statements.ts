@@ -17,14 +17,14 @@ import type {
   DropDatabase,
 } from "../codecs/database.ts";
 import { encodingName } from "./builtin-catalog.ts";
-import { followOwner } from "./cluster-privileges.ts";
+import { changeOwner, withOwner } from "./cluster-privileges.ts";
 import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import { alterSettings, followDatabaseSettings, namedRole } from "./role-statements.ts";
 import { recordChange, refusal, roleScope } from "./role-statements.ts";
 import type { ClusterDefinition, ClusterRefusal } from "./role-statements.ts";
 import { resolvePlainRole } from "./roles.ts";
 import { tablespaceOption } from "./table-options.ts";
-import { clusterTablespaceScope, withOwner } from "./tablespace-statements.ts";
+import { clusterTablespaceScope } from "./tablespace-statements.ts";
 import type { TablespaceContext } from "./tablespace-statements.ts";
 import { tablespaceKind } from "./tablespaces.ts";
 
@@ -467,7 +467,7 @@ export const alterDatabaseOwner = (
   }
   const definition = cluster.databases.get(name);
   if (isCreatedDatabase(definition)) {
-    cluster.databases.set(name, followOwner("DATABASE", definition, withOwner(definition, owner)));
+    cluster.databases.set(name, changeOwner("DATABASE", definition, owner));
   }
   used.forEach(context.use);
   altered(context, name, found.kind);

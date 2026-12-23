@@ -405,8 +405,8 @@ export const namedRole = (
 };
 
 /** `namedRole` of every role of a list: PostgreSQL looks them all up before it changes one. */
-const namedRoles = (
-  context: RoleContext,
+export const namedRoles = (
+  context: Pick<RoleContext, "cluster" | "externals">,
   verb: string,
   written: readonly string[],
   used: Set<string>,

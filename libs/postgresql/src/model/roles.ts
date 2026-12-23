@@ -21,7 +21,7 @@ import { identitySequenceNameOf } from "../migration/names.ts";
 import { namesRole, replaceAccessRole } from "./access-lists.ts";
 import type { AccessItem } from "./access-lists.ts";
 import { builtinRoles } from "./builtin-catalog.ts";
-import { recordedAccess, renameAccessRole } from "./cluster-privileges.ts";
+import { changeOwner, recordedAccess, renameAccessRole } from "./cluster-privileges.ts";
 import {
   defaultPrivilegeDependents,
   renameRoleDefaultPrivileges,
@@ -347,12 +347,16 @@ export interface RoleHolders extends ExtensionStructure {
   readonly subscriptions: Map<string, DatabaseSubscription>;
 }
 
-interface Owned {
+export interface Owned {
   /** Tells the object from every other one of the state. */
   readonly id: string;
   /** The key of the owner in the object's options or definition. */
   readonly key: string;
+  /** The list of the state that holds the object, or `database` and `tablespace`. */
+  readonly kind: string;
   readonly label: () => string;
+  /** The key of the object in that list. */
+  readonly name: string;
   /**
    * Whether PostgreSQL gives the object its creator as owner: casts, transforms, access methods,
    * text search parsers and templates and user mappings have none, and a sequence a column owns
@@ -360,6 +364,7 @@ interface Owned {
    */
   readonly ownable: boolean;
   readonly owner: unknown;
+  /** Records `owner`, or none for the migration role; a cluster object's list follows. */
   readonly replace: (owner: string) => void;
 }
 
@@ -375,7 +380,17 @@ const owned = (
     key,
     label,
     owner: isRecord(bag) ? bag[key] : undefined,
-    replace: (owner) => set({ ...item, [name]: { ...(bag as object), [key]: owner } }),
+    replace: (owner) => {
+      const { [key]: _was, ...rest } = isRecord(bag) ? bag : {};
+      const next = isOwnerWord(owner) ? rest : { ...rest, [key]: owner };
+      // An `options` bag without a key is absent; a `definition` stays.
+      if (name === "options" && Object.keys(next).length === 0) {
+        const { [name]: _bag, ...without } = item as Record<string, unknown>;
+        set(without);
+      } else {
+        set({ ...item, [name]: next });
+      }
+    },
   };
 };
 
@@ -399,7 +414,7 @@ const isOwnable = (slot: Slot, item: object): boolean => {
 };
 
 /** Every object of the state that may record an owner. */
-function* ownedObjects(state: RoleHolders): Generator<Owned> {
+export function* ownedObjects(state: RoleHolders): Generator<Owned> {
   for (const slot of slots) {
     for (const [key, item] of mapOf(state, slot) ?? []) {
       yield {
@@ -410,6 +425,8 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
           (next) => setItem(state, slot, key, next as Item),
         ),
         id: `${slot}\u0000${key}`,
+        kind: slot,
+        name: key,
         ownable: isOwnable(slot, item),
       };
     }
@@ -430,24 +447,28 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
           (next) => (map as Map<string, object>).set(key, next),
         ),
         id: `${noun}\u0000${key}`,
+        kind: noun,
+        name: key,
         ownable: true,
       };
     }
   }
   const cluster = [
-    ["database", state.clusterDatabases],
-    ["tablespace", state.clusterTablespaces],
+    ["database", "DATABASE", state.clusterDatabases],
+    ["tablespace", "TABLESPACE", state.clusterTablespaces],
   ] as const;
-  for (const [noun, definitions] of cluster) {
+  for (const [noun, access, definitions] of cluster) {
     for (const [name, definition] of definitions) {
       if (definition !== undefined) {
         yield {
           id: `${noun}\u0000${name}`,
           key: ownerOption,
+          kind: noun,
           label: () => `${noun} ${name}`,
+          name,
           ownable: true,
           owner: definition[ownerOption],
-          replace: (owner) => definitions.set(name, { ...definition, [ownerOption]: owner }),
+          replace: (owner) => definitions.set(name, changeOwner(access, definition, owner)),
         };
       }
     }

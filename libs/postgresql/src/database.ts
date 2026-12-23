@@ -732,6 +732,7 @@ import {
   withOperatorOwner,
 } from "./model/operators.ts";
 import type { OperatorProblem, OperatorReference } from "./model/operators.ts";
+import { reassignOwned } from "./model/owned.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -15122,10 +15123,12 @@ const replayWalk = (
         case "AlterLargeObject":
           largeObject(statement, `ALTER LARGE OBJECT ${statement.oid}`);
           break;
-        // Interim (PGP-07): each form is refused until the task that models it lands.
         case "ReassignOwned":
-          notModelled(statement, "REASSIGN OWNED");
+          clusterStatement(statement, (context, reassign) =>
+            reassignOwned({ ...context, followTableOwner }, reassign),
+          );
           break;
+        // Interim (PGP-07): refused until the task that models it lands.
         case "DropOwned":
           notModelled(statement, "DROP OWNED");
           break;
