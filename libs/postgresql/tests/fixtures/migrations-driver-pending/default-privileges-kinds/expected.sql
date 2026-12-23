@@ -1,0 +1,54 @@
+-- WARNING: Materialized view plain.m is created: its contents are computed by its query inside the migration transaction
+-- WARNING: Materialized view given.m is created: its contents are computed by its query inside the migration transaction
+BEGIN;
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO uncutsql_def_r WITH GRANT OPTION;
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM PUBLIC;
+CREATE SCHEMA plain;
+CREATE SCHEMA given;
+CREATE TYPE given.e AS ENUM ('a');
+CREATE TYPE plain.e AS ENUM ('a');
+CREATE TYPE given.c AS (a INTEGER);
+CREATE TYPE plain.c AS (a INTEGER);
+CREATE DOMAIN given.d AS INTEGER;
+CREATE DOMAIN plain.d AS INTEGER;
+CREATE SEQUENCE plain.t_b_seq AS INTEGER;
+CREATE SEQUENCE plain.s AS BIGINT;
+CREATE SEQUENCE given.t_b_seq AS INTEGER;
+CREATE SEQUENCE given.s AS BIGINT;
+CREATE FUNCTION plain.f() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;
+CREATE PROCEDURE plain.q() LANGUAGE sql AS $$ SELECT 1 $$;
+CREATE FUNCTION given.f() RETURNS INTEGER LANGUAGE sql AS $$ SELECT 1 $$;
+CREATE PROCEDURE given.q() LANGUAGE sql AS $$ SELECT 1 $$;
+CREATE TABLE plain.t (
+  a INTEGER GENERATED ALWAYS AS IDENTITY CONSTRAINT t_a_not_null NOT NULL,
+  b INTEGER CONSTRAINT t_b_not_null NOT NULL DEFAULT nextval('plain.t_b_seq'::regclass)
+);
+CREATE TABLE given.t (
+  a INTEGER GENERATED ALWAYS AS IDENTITY CONSTRAINT t_a_not_null NOT NULL,
+  b INTEGER CONSTRAINT t_b_not_null NOT NULL DEFAULT nextval('given.t_b_seq'::regclass)
+);
+ALTER SEQUENCE plain.t_b_seq OWNED BY plain.t.b;
+ALTER SEQUENCE given.t_b_seq OWNED BY given.t.b;
+CREATE VIEW plain.v AS SELECT a FROM plain.t;
+CREATE MATERIALIZED VIEW plain.m AS SELECT a FROM plain.t;
+CREATE VIEW given.v AS SELECT a FROM given.t;
+CREATE MATERIALIZED VIEW given.m AS SELECT a FROM given.t;
+GRANT USAGE ON DOMAIN plain.d TO PUBLIC;
+GRANT USAGE ON TYPE plain.e TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION plain.f() FROM uncutsql_def_r;
+GRANT EXECUTE ON FUNCTION plain.f() TO PUBLIC;
+REVOKE EXECUTE ON PROCEDURE plain.q() FROM uncutsql_def_r;
+GRANT EXECUTE ON PROCEDURE plain.q() TO PUBLIC;
+REVOKE USAGE ON SCHEMA plain FROM uncutsql_def_r;
+REVOKE USAGE ON SEQUENCE plain.s FROM uncutsql_def_r;
+REVOKE USAGE ON SEQUENCE plain.t_a_seq FROM uncutsql_def_r;
+REVOKE USAGE ON SEQUENCE plain.t_b_seq FROM uncutsql_def_r;
+REVOKE SELECT ON TABLE plain.t FROM uncutsql_def_r;
+GRANT USAGE ON TYPE plain.c TO PUBLIC;
+REVOKE SELECT ON TABLE plain.m FROM uncutsql_def_r;
+REVOKE SELECT ON TABLE plain.v FROM uncutsql_def_r;
+COMMIT;

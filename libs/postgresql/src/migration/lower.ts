@@ -2,7 +2,6 @@ import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
-  declaresDefaultPrivileges,
   functionKey,
   operatorClassKey,
   operatorKey,
@@ -259,7 +258,7 @@ import type {
   MigrationWarning,
 } from "./plan.ts";
 import { policyOperations } from "./policies.ts";
-import { privilegeOperations } from "./privileges.ts";
+import { defaultPrivilegeOperations, privilegeOperations } from "./privileges.ts";
 import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
@@ -291,9 +290,6 @@ import type { ViewInPlace } from "./view-changes.ts";
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
-/** The refusal of a migration with default privileges, until PGP-06 writes them. */
-const defaultPrivilegesNotWritten =
-  "Database model declares default privileges, which PostgreSQL migrations do not write yet";
 
 const reservedPrefix = "__uncutsql_";
 
@@ -1602,9 +1598,6 @@ export const lowerMigration = (
   givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
-    if (declaresDefaultPrivileges([givenBefore, givenAfter], givenMigration.procedures)) {
-      return yield* Effect.fail(new EncodeError({ message: defaultPrivilegesNotWritten }));
-    }
     // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
     const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
     const declaredMigration = members.migration;
@@ -5332,6 +5325,12 @@ export const lowerMigration = (
     for (const guard of guards) {
       early.push({ _tag: "CheckEmpty", ...guard });
     }
+    // Default privileges change before every creation they affect (ADR 0074 Decision 6.4).
+    const defaults = defaultPrivilegeOperations(originalModel, afterModel, procedures);
+    if (defaults instanceof EncodeError) {
+      return yield* Effect.fail(defaults);
+    }
+    early.push(...defaults.global);
     // Phase 2: create namespaces, then give them their owner (Decision 2.3).
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
@@ -5355,6 +5354,8 @@ export const lowerMigration = (
         }
       }
     }
+    // The entries of a schema, once the schemas exist.
+    early.push(...defaults.local);
     // Phase 2a: create collations, before anything that may name them.
     early.push(...collations.create);
     // Phase 2b: create and update extensions, before anything that may use their objects.

@@ -1,0 +1,11 @@
+DECLARE EXTERNAL ROLE uncutsql_def_r;
+DECLARE EXTERNAL ROLE uncutsql_def_o;
+CREATE TABLE plain (a serial);
+ALTER TABLE plain OWNER TO uncutsql_def_o;
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES FOR ROLE uncutsql_def_o GRANT DELETE ON TABLES TO uncutsql_def_r;
+CREATE TABLE given (a serial);
+ALTER TABLE given OWNER TO uncutsql_def_o;
+CREATE SCHEMA app;
+ALTER SCHEMA app OWNER TO uncutsql_def_o;

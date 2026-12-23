@@ -5847,7 +5847,6 @@ G9. Load order and driver. `ALTER DEFAULT PRIVILEGES` needs only the schemas it 
 
 Limits:
 
-- Lowering refuses the list (PGP-06-5).
 - A `DROP ROLE` detail line names the migration role `CURRENT_USER`.
 
 Breaking changes: `ALTER DEFAULT PRIVILEGES` parses; `ALTER` expected lists name `DEFAULT`;
@@ -5871,6 +5870,33 @@ Limits:
 - The constructor functions of a range type take the entries for functions, but the model has no
   object for them.
 - Without entries, a `GRANT` on a shell type stays after the type is completed; PostgreSQL drops it.
+
+### Generate (PGP-06-5)
+
+- `MigrationOperation` gains `AlterDefaultPrivileges`. `defaultPrivilegeOperations`
+  (`migration/privileges.ts`) writes it from the two models, ordered by `defaultPrivilegesKey`:
+  entries without schema after the drop guards, before `CREATE SCHEMA`, those of a schema right after.
+  A renamed schema keeps its entries; a dropped one takes them along.
+- Phase 12e starts each created object from `creationAccess` of the after entries, moved to its
+  owner, and visits every such object when the after model has entries. Row and shell types and
+  extension objects are left as before.
+- Fixtures `migrations-driver-pending/default-privileges-*` apply up and down natively; the catalog
+  snapshot compares `pg_default_acl` (`defaultAccessLists`).
+
+Limit: an entry `IN SCHEMA` of a schema that only `CREATE EXTENSION` creates is written before the
+extension.
+
+Coverage at close: 90.5%, modelled 90.0%. `ALTER DEFAULT PRIVILEGES` 40 of 40 probes modelled.
+
+**Breaking changes of PGP-06.**
+
+- Core has the `defaultPrivileges` list, its changes and `SetDefaultPrivileges`; other dialects refuse
+  them.
+- `ALTER DEFAULT PRIVILEGES` parses (`ALTER` expected lists name `DEFAULT`), and `AccessKind` gains
+  `LARGE OBJECT`.
+- `fromDatabaseSchema` writes the entries, `schemaParts` has a `99-default-privileges` part, and
+  migrations write them (`MigrationOperation` gains `AlterDefaultPrivileges`); they were refused.
+- The driver allowlist accepts `ALTER DEFAULT PRIVILEGES`, which older drivers refuse.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

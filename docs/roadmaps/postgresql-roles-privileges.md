@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status         |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | -------------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done        |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done        |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done        |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done        |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done        |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | 🚧 In progress |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending     |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending     |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done    |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done    |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done    |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ✅ Done    |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -79,8 +79,7 @@ flowchart TD
     P8 --> P9[PGP-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4,P5 done
-    class P6 active
+    class P1,P2,P3,P4,P5,P6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -167,9 +166,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Core: the `defaultPrivileges` list; `diff` compares it (ADR 0074 Decision 6.1). Every dialect refuses it, PostgreSQL until it writes it ([record](../../libs/core/DEVELOPMENT.md#default-privileges)).
 - [x] `ALTER DEFAULT PRIVILEGES [FOR ROLE | USER …] [IN SCHEMA …] GRANT | REVOKE … ON` every kind, with grant options, `CASCADE` and `RESTRICT`; `IN SCHEMA` with `ON SCHEMAS` refused (Decision 6.1). Parsed, replayed and written back; not yet applied to created objects or migrated ([record](../../libs/postgresql/DEVELOPMENT.md#alter-default-privileges-pgp-06-3)).
 - [x] Replay applies the entries of the migration role at each creation (Decisions 6.2, 6.3): those of the owner at creation, checked natively per object kind ([record](../../libs/postgresql/DEVELOPMENT.md#applied-at-creation-pgp-06-4)).
-- [ ] `generate`: changed entries before the creations they affect; new objects' access lists computed from the entries in effect (Decision 6.4). Migration fixtures applied natively, compared on `pg_default_acl` and the created objects' access lists.
+- [x] `generate`: changed entries before the creations they affect; new objects' access lists computed from the entries in effect (Decision 6.4). Migration fixtures applied natively, compared on `pg_default_acl` and the created objects' access lists.
 
-**Status (2026-12-23): in progress.** Planner decisions G1 to G9 are recorded and Decisions 6.1 to 6.3 clarified ([record](../../libs/postgresql/DEVELOPMENT.md#planner-decisions-pgp-06-1)).
+**Status (2026-12-23): done.** `ALTER DEFAULT PRIVILEGES` 100% covered and modelled (40 / 40); overall 90.5% of forms covered, 90.0% of probes modelled ([record](../../libs/postgresql/DEVELOPMENT.md#generate-pgp-06-5)).
 
 **Acceptance:** the coverage report shows `ALTER DEFAULT PRIVILEGES` covered and modelled. A native test creates a table after `ALTER DEFAULT PRIVILEGES` and compares its access list with replay's.
 **Depends on:** PGP-05

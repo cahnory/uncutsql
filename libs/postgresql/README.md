@@ -860,13 +860,14 @@ and those of a declared extension are accepted; an external or unmanaged object 
 `ExternalObjectPrivilege`. `ALL … IN SCHEMA` covers what the schema holds at that statement: with
 several documents, those loaded before it. `GRANT` as a `CREATE SCHEMA` element is applied after the
 other elements. Owner changes and role renames move the privileges, and `DROP ROLE` is refused for a
-role they name. A schema model with privileges is written back to SQL, but a migration that would
-change them is not generated yet.
+role they name. A schema model with privileges is written back to SQL, and migrations write the
+`GRANT` and `REVOKE` that reach it.
 
 `ALTER DEFAULT PRIVILEGES` is checked, with PostgreSQL's refusals, and recorded: the model holds one
 entry per role, schema and object kind, as `pg_default_acl` does, and a schema model writes them back
 last. Objects created afterwards get these privileges, those of the role that owns them at their
-creation; a migration that would change the entries is refused. In a schema split over several
+creation. A migration writes `ALTER DEFAULT PRIVILEGES` before the objects it affects, then the
+`GRANT` and `REVOKE` a new object needs to reach its declared privileges. In a schema split over several
 documents, the statement applies to the objects of the documents loaded after it. The name of the
 role that runs the migrations is not known, so entries for a named role do not apply to what it
 creates: write `FOR ROLE CURRENT_USER`, or no `FOR ROLE`. Objects of extensions keep their own

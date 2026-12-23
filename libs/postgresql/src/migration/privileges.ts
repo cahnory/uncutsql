@@ -1,11 +1,15 @@
+// Default privileges and access lists of a migration (ADR 0074 Decision 6.4, planner decision G7,
+// and Decision 5.6). The changed default privileges entries are written before every creation.
+//
 // Phase 12e of ADR 0074 Decision 5.6 (planner decision F11), after the security labels of phase 12d:
 // the `GRANT` and `REVOKE` statements of a migration. For each access list of either model, the
 // statements turn the list that the migration leaves into the wanted one:
 // - a kept object has its before list, under its after name, moved by a change of its owner;
-// - an object that the plan creates, or drops and creates again, has the default of its after owner;
+// - an object that the plan creates, or drops and creates again, has the list the after default
+//   privileges entries give it, moved to its after owner, or the default of its after owner;
 // - an object that the plan drops, or whose extension it drops, gets nothing.
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, privilegesKey, tableKey } from "@uncutsql/core";
+import { defaultPrivilegesKey, functionKey, privilegesKey, tableKey } from "@uncutsql/core";
 import type {
   CommentTarget,
   DatabaseSchema,
@@ -13,14 +17,22 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import type { AlterDefaultPrivileges } from "../codecs/default-privileges.ts";
 import type { GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
-import type { AccessItem } from "../model/access-lists.ts";
+import type { AccessItem, AccessKind } from "../model/access-lists.ts";
 import { replaceAccessRole } from "../model/access-lists.ts";
+import { orderDefaultPrivileges } from "../model/default-privilege-entries.ts";
+import { creationAccess } from "../model/default-privileges.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { extensionByName, extensionRelation } from "../model/extensions/catalog.ts";
 import { extensionSchema } from "../model/extensions/declarations.ts";
 import { defaultNamespace, predefinedNamespaces } from "../model/identity.ts";
-import { accessOwner, accessStatements, orderPrivileges } from "../model/privilege-writing.ts";
+import {
+  accessOwner,
+  accessStatements,
+  defaultPrivilegeEntryStatements,
+  orderPrivileges,
+} from "../model/privilege-writing.ts";
 import { applyRenames } from "./canonical.ts";
 import { columnSlot, commentSlots } from "./comments.ts";
 import type { CommentPhase } from "./comments.ts";
@@ -38,6 +50,102 @@ export interface PrivilegePhase extends CommentPhase {
 }
 
 type Statement = GrantPrivileges | RevokePrivileges;
+
+/**
+ * The statements that turn the before entries into the after ones: `global` for the entries without
+ * schema, `local` for those of a schema, which run once the schema exists. An entry of a schema that
+ * the plan drops goes with it.
+ */
+export const defaultPrivilegeOperations = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  procedures: readonly MigrationProcedure[],
+):
+  | EncodeError
+  | {
+      readonly global: readonly AlterDefaultPrivileges[];
+      readonly local: readonly AlterDefaultPrivileges[];
+    } => {
+  const keyedEntries = ({ defaultPrivileges }: DatabaseSchema) =>
+    new Map((defaultPrivileges ?? []).map((entry) => [defaultPrivilegesKey(entry), entry]));
+  const old = keyedEntries(before);
+  const wanted = keyedEntries(after);
+  const droppedSchemas = new Set(
+    procedures.flatMap((procedure) =>
+      procedure._tag === "DropNamespace" ? [procedure.namespace.name] : [],
+    ),
+  );
+  const global: AlterDefaultPrivileges[] = [];
+  const local: AlterDefaultPrivileges[] = [];
+  for (const entry of orderDefaultPrivileges([...new Map([...old, ...wanted]).values()])) {
+    if (entry.schema !== undefined && droppedSchemas.has(entry.schema)) {
+      continue;
+    }
+    const key = defaultPrivilegesKey(entry);
+    const statements = defaultPrivilegeEntryStatements(
+      entry,
+      old.get(key)?.items,
+      wanted.get(key)?.items,
+    );
+    if (statements instanceof EncodeError) {
+      return statements;
+    }
+    (entry.schema === undefined ? global : local).push(...statements);
+  }
+  return { global, local };
+};
+
+/** An object that takes default privileges (planner decision G6). */
+interface Creatable {
+  readonly kind: AccessKind;
+  readonly schema?: string;
+  readonly target: CommentTarget;
+}
+
+/** The objects of `model` that take default privileges: no row type and no shell type. */
+const creatableObjects = (model: DatabaseSchema): readonly Creatable[] => {
+  const inSchema = <T extends { readonly identity: TableIdentity }>(
+    kind: AccessKind,
+    items: readonly T[] | undefined,
+    target: (item: T) => CommentTarget,
+  ): readonly Creatable[] =>
+    (items ?? []).map((item) => ({
+      kind,
+      schema: item.identity.schema ?? defaultNamespace,
+      target: target(item),
+    }));
+  return [
+    ...inSchema("TABLE", model.tables, ({ identity }) => ({ identity, kind: "table" })),
+    ...inSchema("TABLE", model.views, ({ identity }) => ({ identity, kind: "view" })),
+    ...inSchema("SEQUENCE", model.sequences, ({ identity }) => ({ identity, kind: "sequence" })),
+    ...inSchema("FUNCTION", model.functions, ({ identity, signature }) => ({
+      identity,
+      kind: "function",
+      signature,
+    })),
+    ...inSchema("TYPE", model.enums, ({ identity }) => ({ identity, kind: "enum" })),
+    ...inSchema("TYPE", model.domains, ({ identity }) => ({ identity, kind: "domain" })),
+    ...inSchema(
+      "TYPE",
+      model.types?.filter(({ kind }) => kind !== "shell"),
+      ({ identity }) => ({ identity, kind: "type" }),
+    ),
+    ...model.tables.flatMap((table) =>
+      table.columns
+        .filter((column) => column.constraints?.some((item) => item.kind === "Identity"))
+        .flatMap((column) =>
+          inSchema("SEQUENCE", [table], ({ identity }) => ({
+            identity: { ...identity, name: identitySequenceNameOf(table, column.name) },
+            kind: "sequence",
+          })),
+        ),
+    ),
+    ...(model.namespaces ?? []).map(({ identity }): Creatable => ({
+      kind: "SCHEMA",
+      target: { identity, kind: "namespace" },
+    })),
+  ];
+};
 
 const keyed = <T extends { readonly identity: TableIdentity }>(
   items: readonly T[] | undefined,
@@ -381,7 +489,14 @@ const isRevoke = (statement: Statement): statement is RevokePrivileges =>
 /** Phase 12e: the statements of each list, those of relations before those of their columns. */
 export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[] | EncodeError => {
   const { after, original } = phase;
-  if (!(after.privileges?.length || original.privileges?.length)) {
+  if (
+    !(
+      after.privileges?.length ||
+      original.privileges?.length ||
+      after.defaultPrivileges?.length ||
+      original.defaultPrivileges?.length
+    )
+  ) {
     return [];
   }
   const { renamed, retarget } = retargeting(phase);
@@ -410,6 +525,20 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
     lists.set(key, { ...lists.get(key), after: items, target });
   }
   const isCreated = creation(phase, renamed);
+  // With entries, a new object may need statements although no model gives it a list.
+  const entries = new Map(
+    (after.defaultPrivileges ?? []).map((entry) => [defaultPrivilegesKey(entry), entry]),
+  );
+  const creatable = new Map(
+    entries.size === 0
+      ? []
+      : creatableObjects(after).map((object) => [privilegesKey(object.target), object]),
+  );
+  for (const [key, { target }] of creatable) {
+    if (!lists.has(key) && isCreated(target)) {
+      lists.set(key, { target });
+    }
+  }
   const gone = (target: CommentTarget, before: CommentTarget | undefined): boolean => {
     if (declares(after, target)) {
       return false;
@@ -431,7 +560,19 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
       continue;
     }
     let left: readonly AccessItem[] | undefined;
-    if (list.before !== undefined && !isCreated(target)) {
+    const created = isCreated(target);
+    const object = created ? creatable.get(privilegesKey(target)) : undefined;
+    if (object !== undefined) {
+      // The migration role creates the object, then the plan gives it to its owner.
+      const given = creationAccess(entries, object.kind, "CURRENT_USER", object.schema);
+      if (given !== undefined) {
+        const to = accessOwner(after, target);
+        if (to instanceof EncodeError) {
+          return to;
+        }
+        left = replaceAccessRole(given, "CURRENT_USER", to);
+      }
+    } else if (list.before !== undefined && !created) {
       const from = accessOwner(original, list.before.target);
       if (from instanceof EncodeError) {
         return from;

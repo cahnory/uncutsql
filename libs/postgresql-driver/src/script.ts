@@ -445,6 +445,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       return (
         isRoleStatement(tokens) ||
         // ADR 0074 Decision 11.1 (`SET TABLESPACE` is refused by `transactionRefusal`).
+        (second === "default" && third === "privileges") ||
         second === "database" ||
         second === "tablespace" ||
         second === "extension" ||

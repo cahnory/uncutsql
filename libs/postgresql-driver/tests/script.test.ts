@@ -448,6 +448,8 @@ test("the allowlist accepts role statements, GRANT, REVOKE and role comments and
     "REVOKE a FROM b CASCADE",
     // The object forms reach the parse, which is the full check.
     "GRANT ALL ON app.account TO PUBLIC",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO a",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE a IN SCHEMA app REVOKE SELECT ON TABLES FROM PUBLIC",
     "COMMENT ON ROLE a IS 'x'",
     "SECURITY LABEL ON ROLE a IS 'x'",
     "SECURITY LABEL FOR p ON ROLE a IS NULL",

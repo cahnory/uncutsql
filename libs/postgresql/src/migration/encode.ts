@@ -648,6 +648,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           ...(text === undefined ? {} : { text }),
         });
       }
+      case "AlterDefaultPrivileges":
+        return yield* grammar.alterDefaultPrivileges.encode(operation);
       case "GrantPrivileges":
         return yield* grammar.grantPrivileges.encode(operation);
       case "RevokePrivileges":

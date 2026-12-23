@@ -1,0 +1,12 @@
+DECLARE EXTERNAL ROLE uncutsql_def_r;
+DECLARE EXTERNAL ROLE uncutsql_def_o;
+CREATE SCHEMA app;
+CREATE TABLE kept (a integer);
+CREATE TABLE before_entry (a integer);
+CREATE TABLE app.plain (a serial);
+ALTER DEFAULT PRIVILEGES GRANT UPDATE ON TABLES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE ON SEQUENCES TO uncutsql_def_r;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT ON TABLES TO uncutsql_def_r;
+CREATE TABLE after_entry (a integer);
+CREATE TABLE app.given (a serial);

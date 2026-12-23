@@ -186,6 +186,14 @@ const queries = {
       AND NOT EXISTS (SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_conversion'::regclass AND d.objid = co.oid AND d.deptype = 'e')
     ORDER BY 1, 2`,
+  // Default privileges (ADR 0074 Decision 6.1): the role, empty for the running one, the schema,
+  // the kind and the items.
+  defaultAccessLists: `
+    SELECT coalesce(NULLIF(pg_get_userbyid(d.defaclrole), current_user), '') AS role,
+      n.nspname AS schema, d.defaclobjtype AS kind, ${accessItems("d.defaclacl")} AS items
+    FROM pg_default_acl d
+    LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+    ORDER BY 1, 2 NULLS FIRST, 3`,
   // Domains (ADR 0057 Decision 7): base type, collation, default, NOT NULL and each constraint with
   // its validity, from pg_type and pg_constraint (the NOT NULL constraint is a row of type n).
   domains: `
