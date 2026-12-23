@@ -1504,5 +1504,6 @@ export const canonicalDatabaseSchema = (
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),
       ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
+      // `privileges` is dropped, as owners are: it is not state the driver reads until PGP-08.
     };
   });

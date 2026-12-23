@@ -386,6 +386,48 @@ const securityLabel = (value: unknown, path: string): Check =>
     yield* commentTarget(item.target, `${path}.target`);
   });
 
+/** The `CommentTarget` kinds that have privileges. */
+const privilegeTargetKinds = [
+  "table",
+  "view",
+  "column",
+  "viewColumn",
+  "sequence",
+  "enum",
+  "type",
+  "domain",
+  "function",
+  "language",
+  "foreignDataWrapper",
+  "server",
+  "namespace",
+];
+
+const privilegeItem = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["grantable", "grantee", "grantor", "privilege"], path);
+    if (typeof item.grantable !== "boolean") {
+      yield* fail(`${path}.grantable`, "a boolean");
+    }
+    for (const key of ["grantee", "grantor", "privilege"]) {
+      yield* text(item[key], `${path}.${key}`);
+    }
+  });
+
+/** The access list of one object: its items, possibly none, and its target. */
+const privileges = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["items", "target"], path);
+    yield* array(item.items, `${path}.items`, privilegeItem);
+    yield* commentTarget(item.target, `${path}.target`);
+    const { kind } = item.target as { readonly kind: string };
+    if (!privilegeTargetKinds.includes(kind)) {
+      yield* fail(`${path}.target.kind`, "a kind of object with privileges");
+    }
+  });
+
 const transform = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -689,6 +731,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "statistics",
         "subscriptions",
         "securityLabels",
+        "privileges",
         "enums",
         "types",
         "domains",
@@ -736,6 +779,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "securityLabels")) {
       yield* array(database.securityLabels, "$database.securityLabels", securityLabel);
+    }
+    if (Object.hasOwn(database, "privileges")) {
+      yield* array(database.privileges, "$database.privileges", privileges);
     }
     if (Object.hasOwn(database, "conversions")) {
       yield* array(database.conversions, "$database.conversions", databaseConversion);

@@ -390,6 +390,26 @@ export interface DatabaseSecurityLabel {
   readonly target: CommentTarget;
 }
 
+/** One privilege a role holds on an object (PostgreSQL, ADR 0074 Decision 5). */
+export interface DatabasePrivilegeItem {
+  /** Whether the grantee may grant the privilege on. */
+  readonly grantable: boolean;
+  readonly grantee: string;
+  readonly grantor: string;
+  readonly privilege: string;
+}
+
+/**
+ * The access list of one object whose list is not the default. An empty `items` is a value:
+ * everything was revoked. An object with the default list has no entry. Core never interprets a
+ * role or a privilege.
+ */
+export interface DatabasePrivileges {
+  readonly items: readonly DatabasePrivilegeItem[];
+  /** The object, named as `COMMENT ON` names it. */
+  readonly target: CommentTarget;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -582,6 +602,8 @@ export interface DatabaseSchema {
   readonly operators?: readonly DatabaseOperator[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly privileges?: readonly DatabasePrivileges[];
   /**
    * Managed tables in external publications, one per publication and table. Absent and `[]` are
    * the same value; writers omit the field when it would be empty.
@@ -1160,6 +1182,33 @@ export const securityLabelObjects = (
       identity,
       ...(item.provider === undefined ? {} : { provider: item.provider }),
     });
+  }
+  return [...found.values()];
+};
+
+/** Pairs access lists by target, keyed by what its comment names. */
+export const privilegesKey = (target: CommentTarget): string => targetDescription(target).text;
+
+/** The object of an access list: `description` is what `GRANT ON` names. */
+export interface PrivilegeObject {
+  /** For example `table schema.name` or `column schema.table.column`. */
+  readonly description: string;
+  /** The relation or named object, for the location of a diagnostic. */
+  readonly identity: TableIdentity;
+}
+
+/**
+ * Every object with an access list in the models and in `targets` (for example those of
+ * `SetPrivileges` procedures), each listed once. A dialect without privileges refuses them.
+ */
+export const privilegeObjects = (
+  databases: readonly DatabaseSchema[],
+  targets: readonly Pick<DatabasePrivileges, "target">[] = [],
+): readonly PrivilegeObject[] => {
+  const found = new Map<string, PrivilegeObject>();
+  for (const item of [...databases.flatMap((database) => database.privileges ?? []), ...targets]) {
+    const { identity, text } = targetDescription(item.target);
+    found.set(privilegesKey(item.target), { description: text, identity });
   }
   return [...found.values()];
 };

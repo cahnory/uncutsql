@@ -2224,7 +2224,9 @@ const tablesFromDatabaseSchema = (
           : environment !== undefined &&
               Object.values(environment).some((list: readonly unknown[]) => list.length > 0)
             ? "cluster state"
-            : undefined;
+            : database.privileges?.length
+              ? "privileges"
+              : undefined;
     if (unsupported !== undefined) {
       return yield* Effect.fail(
         new EncodeError({

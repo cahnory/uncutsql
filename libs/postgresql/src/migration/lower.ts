@@ -6,6 +6,7 @@ import {
   operatorClassKey,
   operatorKey,
   policyKey,
+  privilegeObjects,
   ruleKey,
   schemaValueEqual,
   statisticsKey,
@@ -1591,6 +1592,20 @@ export const lowerMigration = (
   givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    // Refused, not ignored, until the lists are generated (ADR 0074 Decision 5.6).
+    const privileged = privilegeObjects(
+      [givenBefore, givenAfter],
+      givenMigration.procedures.flatMap((procedure) =>
+        procedure._tag === "SetPrivileges" ? [procedure] : [],
+      ),
+    );
+    if (privileged.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `PostgreSQL privileges cannot be written yet: ${privileged.map((item) => item.description).join(", ")}`,
+        }),
+      );
+    }
     // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
     const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
     const declaredMigration = members.migration;

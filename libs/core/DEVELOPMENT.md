@@ -410,6 +410,34 @@ removed (`IS NULL`) has no entry. Labels are not checked.
 - `decodeDatabaseSchema` checks `securityLabels` and the `CommentTarget` kind of each label: keys per
   kind are exact, and an unknown kind fails at `…securityLabels[i].target.kind`.
 
+### Privileges
+
+[ADR 0074](../../docs/adr/0074-postgresql-roles-and-privileges.md) Decision 5.
+`DatabaseSchema.privileges` holds `DatabasePrivileges { target, items }`, one per object whose access
+list is not the default, with `DatabasePrivilegeItem { grantee, privilege, grantable, grantor }`.
+`target` is a `CommentTarget` of kind `table`, `view`, `column`, `viewColumn`, `sequence`, `enum`,
+`type`, `domain`, `function`, `language`, `foreignDataWrapper`, `server` or `namespace`. `items: []`
+is a value (everything was revoked); an absent entry is the default. Core interprets no role and no
+privilege.
+
+- `privilegesKey(target)` pairs lists. `validateDatabase` reports no repeated key.
+- `diffDatabases` compares lists by key and their items as sets: `PrivilegesRemoved`, then
+  `PrivilegesAdded`, then `PrivilegesChanged`. Lists are paired across renames as security labels are
+  (one helper; a `type` target also follows the rename of the table whose row type it names), and
+  `decisions.ts` recomputes them after the reviewer's renames.
+- Procedure: `SetPrivileges { target, before?, after? }`, one per change; an absent side is the
+  default. `planDownMigration` swaps the sides and names the object as before the renames, types,
+  domains and row types included (which also applies to `SetComment` and `SetSecurityLabel`).
+  `privilegeObjects(models, targets?)` lists objects once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse a non-empty list in `fromDatabaseSchema` and in lowering,
+  and a `SetPrivileges` procedure, with `EncodeError` (`Database model declares privileges
+  unsupported by <dialect>`). PostgreSQL refuses them too until it generates them; its canonical
+  models drop the list.
+- `decodeDatabaseSchema` checks the keys of each list and item exactly; a target of another kind
+  fails at `…privileges[i].target.kind`.
+- Breaking: the new `PrivilegesChange` variants in `DatabaseDiff`, the `SetPrivileges` variant of
+  `MigrationProcedure` and the decoded `privileges` key.
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

@@ -150,7 +150,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGP-05 — Privileges in the model, `diff` and `generate`; large objects
 
-- [ ] Core: the `privileges` list, absent when every access list is the default; `diff` compares it (ADR 0074 Decisions 5.1, 5.2).
+- [x] Core: the `privileges` list, absent when every access list is the default; `diff` compares it (ADR 0074 Decisions 5.1, 5.2). PGP-05-2: list, diff and `SetPrivileges` are in core; every dialect refuses them until PostgreSQL generates them ([record](../../libs/core/DEVELOPMENT.md#privileges)).
 - [ ] `GRANT` and `REVOKE` on every kind of the database, columns, `ALL … IN SCHEMA`, `ALL [PRIVILEGES]`, `WITH GRANT OPTION`, `GRANT OPTION FOR`, `GRANTED BY`, `CASCADE`, `RESTRICT`, `PUBLIC` and the current-role grantees; privileges checked per kind; built-in and extension targets with their defaults; `ExternalObjectPrivilege` (Decisions 5.3, 5.4).
 - [ ] Renames, drops and owner changes move or drop privileges as PostgreSQL does (Decision 5.5). The `GRANT` schema element of `CREATE SCHEMA` (Decision 5.7).
 - [ ] `generate`: `GRANT` and `REVOKE` after creation; owner and privileges again after a recreate, `FunctionRecreated` reworded, column privileges carried by the tail re-creation of ADR 0047 (Decision 5.6). Migration fixtures applied natively, compared on the access-list columns of the catalog.

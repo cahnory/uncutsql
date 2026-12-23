@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { EncodeError } from "@uncutsql/codec";
+import { EncodeError } from "@uncutsql/codec";
 import {
   accessMethodObjects,
   castObjects,
@@ -19,6 +19,7 @@ import {
   operatorLabel,
   operatorObjects,
   policyObjects,
+  privilegeObjects,
   procedureMembers,
   publicationMemberLabel,
   publicationMemberObjects,
@@ -441,6 +442,16 @@ export const lowerMigration = (
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     const { procedures } = migration;
+    // ADR 0074: privileges are refused, in the models and in `SetPrivileges` procedures.
+    const privileged = privilegeObjects(
+      [before, after],
+      procedures.flatMap((procedure) => (procedure._tag === "SetPrivileges" ? [procedure] : [])),
+    );
+    if (privileged.length) {
+      return yield* Effect.fail(
+        new EncodeError({ message: "Database model declares privileges unsupported by DuckDB" }),
+      );
+    }
     const early = [
       ...procedures.flatMap(procedureDiagnostics),
       // ADR 0028: external enums never produce procedures, so the models are checked.

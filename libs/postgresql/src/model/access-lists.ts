@@ -2,15 +2,10 @@
 // them (`merge_acl_with_grant`, `aclupdate`, `recursive_revoke` and `aclnewowner`). Pure functions:
 // the caller says who owns the target and which lists it knows. A role is its name in the model,
 // `public` for PUBLIC. A list holds one item per grantee, privilege and grantor.
+import type { DatabasePrivilegeItem } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
-export interface AccessItem {
-  /** Whether the grantee may grant the privilege on. */
-  readonly grantable: boolean;
-  readonly grantee: string;
-  readonly grantor: string;
-  readonly privilege: string;
-}
+export type AccessItem = DatabasePrivilegeItem;
 
 export type AccessKind = "DATABASE" | "PARAMETER" | "TABLESPACE";
 

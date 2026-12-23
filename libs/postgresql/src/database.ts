@@ -15524,6 +15524,10 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
+    // Refused, not ignored, until the lists are generated (ADR 0074 Decision 5.6).
+    if (model.privileges?.length) {
+      return yield* refuse("A PostgreSQL database model with privileges cannot be written yet");
+    }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
     const statisticsWritten = yield* statisticsStatements(model);
