@@ -6,7 +6,6 @@ import {
   operatorClassKey,
   operatorKey,
   policyKey,
-  privilegeObjects,
   ruleKey,
   schemaValueEqual,
   statisticsKey,
@@ -259,6 +258,7 @@ import type {
   MigrationWarning,
 } from "./plan.ts";
 import { policyOperations } from "./policies.ts";
+import { privilegeOperations } from "./privileges.ts";
 import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
@@ -1597,20 +1597,6 @@ export const lowerMigration = (
   givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
-    // Refused, not ignored, until the lists are generated (ADR 0074 Decision 5.6).
-    const privileged = privilegeObjects(
-      [givenBefore, givenAfter],
-      givenMigration.procedures.flatMap((procedure) =>
-        procedure._tag === "SetPrivileges" ? [procedure] : [],
-      ),
-    );
-    if (privileged.length) {
-      return yield* Effect.fail(
-        new EncodeError({
-          message: `PostgreSQL privileges cannot be written yet: ${privileged.map((item) => item.description).join(", ")}`,
-        }),
-      );
-    }
     // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
     const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
     const declaredMigration = members.migration;
@@ -5626,7 +5612,7 @@ export const lowerMigration = (
       if (recreatedFunctions.has(functionKey(fn))) {
         warnings.push({
           code: "FunctionRecreated",
-          message: `Function ${functionText(fn)} is dropped and created: privileges and ownership set outside uncutsql are lost`,
+          message: `Function ${functionText(fn)} is dropped and created: its owner and privileges are written again as the schema files declare them`,
           table: resolvedIdentity(fn.identity),
         });
       }
@@ -6305,6 +6291,20 @@ export const lowerMigration = (
     operations.push(...comments.transaction);
     // Phase 12d: security labels, after the comments (Decision 2.5).
     operations.push(...securityLabelOperations(commentPhase));
+    // Phase 12e: access lists, once every object has its owner (ADR 0074 Decision 5.6).
+    const privileges = privilegeOperations({
+      ...commentPhase,
+      // With the inherited columns, which have their own lists.
+      after: afterModel,
+      enumRenames: carried,
+      logical: logical.procedures,
+      original: originalModel,
+      rebuiltEnums: rebuiltKeys,
+    });
+    if (privileges instanceof EncodeError) {
+      return yield* Effect.fail(privileges);
+    }
+    operations.push(...privileges);
     // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
     operations.push(...tailRestrictions, ...tailDrops);
     // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.

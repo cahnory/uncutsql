@@ -340,12 +340,18 @@ const listStatements = (
   ];
 };
 
+/** The owner of the object `target` names, as access items name it. */
+export const accessOwner = (model: DatabaseSchema, target: CommentTarget): EncodeError | string => {
+  const subject = subjectOf(model, target);
+  return subject instanceof EncodeError ? subject : subject.access.owner;
+};
+
 /**
  * The statements that give `target`, whose list is `before`, the list `after`; an absent list is
  * the default. A list with a grantor other than the owner cannot be written: a migration grants as
  * the owner.
  */
-const accessStatements = (
+export const accessStatements = (
   model: DatabaseSchema,
   target: CommentTarget,
   before: readonly AccessItem[] | undefined,

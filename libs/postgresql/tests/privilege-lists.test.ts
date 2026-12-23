@@ -1,14 +1,12 @@
-// ADR 0074 Decision 5: until the lists are lowered into migrations, PostgreSQL refuses them there
-// and never ignores them; canonical models drop them, as owners.
+// ADR 0074 Decision 5: canonical models drop the access lists, as owners, until the driver reads them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
-import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { canonicalDatabaseSchema, lowerMigration } from "../src/index.ts";
+import { canonicalDatabaseSchema } from "../src/index.ts";
 
 const target = { identity: { name: "t", schema: "public" }, kind: "table" } as const;
 const empty: DatabaseSchema = {
@@ -18,18 +16,6 @@ const empty: DatabaseSchema = {
   tables: [],
 };
 const privileged: DatabaseSchema = { ...empty, privileges: [{ items: [], target }] };
-
-test("PostgreSQL migrations refuse privileges with EncodeError", () => {
-  for (const effect of [
-    lowerMigration({ procedures: [] }, empty, privileged),
-    lowerMigration({ procedures: [{ _tag: "SetPrivileges", after: [], target }] }, empty, empty),
-  ]) {
-    const result = Effect.runSync(Effect.result(effect as Effect.Effect<unknown, unknown>));
-    assert.ok(Result.isFailure(result));
-    assert.ok(result.failure instanceof EncodeError);
-    assert.match(result.failure.message, /privileges/);
-  }
-});
 
 test("canonical models drop privileges", () => {
   const canonical = Effect.runSync(canonicalDatabaseSchema(privileged));

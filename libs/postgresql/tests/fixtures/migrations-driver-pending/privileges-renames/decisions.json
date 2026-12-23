@@ -1,0 +1,10 @@
+{
+  "public.t": {
+    "action": "rename",
+    "target": "u"
+  },
+  "public.t.c": {
+    "action": "rename",
+    "target": "d"
+  }
+}

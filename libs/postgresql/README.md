@@ -1473,8 +1473,8 @@ ones it leaves out. Any other change drops and creates the function, together wi
 indexes, `CHECK` constraints, defaults and generated columns that call it, and the functions whose
 argument defaults call it. The script's `-- WARNING:` lines say:
 
-- that a dropped and created function loses the privileges and ownership set outside
-  UncutSQL (`FunctionRecreated`);
+- that a function is dropped and created (`FunctionRecreated`): its owner and privileges are
+  written again as the schema files declare them;
 - which indexes, `CHECK` constraints and stored generated columns are rebuilt (`FunctionDependentsRebuilt`).
   PostgreSQL does not rebuild them when a body changes, so any change except `COST`, `ROWS` or
   `PARALLEL` alone drops and recreates the indexes, re-adds the `CHECK` constraints and recomputes

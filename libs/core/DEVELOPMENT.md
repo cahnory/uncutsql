@@ -431,8 +431,8 @@ privilege.
   `privilegeObjects(models, targets?)` lists objects once by key.
 - SQLite, MySQL, MariaDB and DuckDB refuse a non-empty list in `fromDatabaseSchema` and in lowering,
   and a `SetPrivileges` procedure, with `EncodeError` (`Database model declares privileges
-  unsupported by <dialect>`). PostgreSQL refuses them too until it generates them; its canonical
-  models drop the list.
+  unsupported by <dialect>`). PostgreSQL generates them
+  (`libs/postgresql/DEVELOPMENT.md#generate-pgp-05-7`); its canonical models drop the list.
 - `decodeDatabaseSchema` checks the keys of each list and item exactly; a target of another kind
   fails at `…privileges[i].target.kind`.
 - Breaking: the new `PrivilegesChange` variants in `DatabaseDiff`, the `SetPrivileges` variant of

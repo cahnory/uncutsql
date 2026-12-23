@@ -1,0 +1,6 @@
+BEGIN;
+CREATE EXTENSION hstore SCHEMA public;
+GRANT USAGE ON TYPE public.citext TO PUBLIC;
+GRANT USAGE ON TYPE public.citext TO uncutsql_priv_r;
+REVOKE USAGE ON TYPE public.hstore FROM PUBLIC;
+COMMIT;

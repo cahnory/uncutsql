@@ -648,6 +648,10 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
           ...(text === undefined ? {} : { text }),
         });
       }
+      case "GrantPrivileges":
+        return yield* grammar.grantPrivileges.encode(operation);
+      case "RevokePrivileges":
+        return yield* grammar.revokePrivileges.encode(operation);
       case "SecurityLabelOn": {
         const { label, provider, target } = operation;
         return yield* grammar.securityLabel.encode({

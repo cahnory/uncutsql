@@ -2762,22 +2762,22 @@ spaces, so `varchar(255)` into `varchar(50)` is `NoGuardPossible`.
 `__uncutsql_old_c`, `ADD COLUMN c … GENERATED ALWAYS AS (__uncutsql_old_c) STORED`,
 `DROP EXPRESSION`.
 
-| Probe                                                                | Result                                   |
-| -------------------------------------------------------------------- | ---------------------------------------- |
-| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused        |
-| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                               |
-| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                  |
-| `setval` of the new identity sequence from the old one               | next value continues                     |
-| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed     |
-| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`         |
-| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                           |
-| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                   |
-| Introspected column order after the tail re-creation                 | the parent's                             |
-| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1            |
-| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced        |
-| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`           |
-| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back      |
-| Column grant                                                         | stays on the old column, dropped with it |
+| Probe                                                                | Result                                                              |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Copy of scalar, collated, `jsonb`, array, enum and domain columns    | values identical, no type refused                                   |
+| `UPDATE` and `UPDATE OF` triggers during the copy                    | none fires                                                          |
+| `ADD GENERATED … AS IDENTITY` on a nullable copy                     | `55000`                                                             |
+| `setval` of the new identity sequence from the old one               | next value continues                                                |
+| Name of the new identity sequence                                    | `t_c_seq1`; `t_c_seq` if old renamed                                |
+| `NOT NULL` or primary key on the copy, old `NOT NULL` still there    | constraint named `t_c_not_null1`                                    |
+| The same after `DROP NOT NULL` on the temporary column               | `t_c_not_null`                                                      |
+| Incoming foreign keys re-created on a copied primary key or `UNIQUE` | validated and enforced                                              |
+| Introspected column order after the tail re-creation                 | the parent's                                                        |
+| Column numbers after dropping the temporary columns, then a rebuild  | holes, then contiguous from 1                                       |
+| Drop of a temporary column an `UPDATE OF` trigger or a view names    | `2BP01` until dropped or replaced                                   |
+| Drop of a temporary column a generated column reads                  | `2BP01` until `SET EXPRESSION`                                      |
+| Drop of a temporary column a policy names                            | `2BP01`; the transaction rolls back                                 |
+| Column grant                                                         | stays on the old column, dropped with it; phase 12e grants it again |
 
 ## Folded fit guard probes (ADR 0049 Decision 5)
 
@@ -5785,6 +5785,30 @@ Limits:
 
 Breaking changes: `GRANT` schema elements, `ALL … IN SCHEMA` and identity sequence column
 privileges no longer answer `NotModelledYet`; `DROP ROLE` is refused for a role these lists name.
+
+### Generate (PGP-05-7)
+
+Phase 12e (`migration/privileges.ts`, F11) writes `GRANT` and `REVOKE` from the two models, not from
+`SetPrivileges`: before lists are renamed with the plan, moved by owner changes, and replaced by the
+default for created and recreated objects. The statements of a relation come first, and the column
+grants a table-level `REVOKE` takes away are written again. Every drop-and-create path already wrote
+`OWNER TO` for a recorded owner. Fixtures `migrations-driver-pending/privileges-*` apply up and down
+natively; the catalog snapshot compares the access lists (`accessLists`).
+
+Coverage at close: 89.9%, modelled 89.4%. `GRANT` 94 of 94 probes modelled (4 refused by design),
+`REVOKE` 64 of 64 (3 refused), `ALTER LARGE OBJECT` and the `LARGE OBJECT` forms of `COMMENT ON` and
+`SECURITY LABEL` refused by design, the `GRANT` schema element modelled.
+
+**Breaking changes of PGP-05.**
+
+- Core has the `privileges` list, its changes and `SetPrivileges`; other dialects refuse them.
+- The `Grant` node is gone; `privileges` and `PrivilegeTarget` changed shape, and every `GRANT` and
+  `REVOKE` target parses and is modelled or, for large objects, refused with `OpaqueStatement`.
+- `fromDatabaseSchema` writes the lists and migrations grant and revoke to reach them
+  (`MigrationOperation` gains `GrantPrivileges` and `RevokePrivileges`).
+- `DROP ROLE` is refused for a role a list names.
+- Changed message: `FunctionRecreated` ends "its owner and privileges are written again as the schema
+  files declare them".
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

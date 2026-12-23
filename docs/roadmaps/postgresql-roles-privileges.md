@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status         |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | -------------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done        |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done        |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done        |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done        |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | 🚧 In progress |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending     |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending     |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending     |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending     |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done    |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done    |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done    |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ⏳ Pending |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -79,8 +79,7 @@ flowchart TD
     P8 --> P9[PGP-09 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class P1,P2,P3,P4 done
-    class P5 active
+    class P1,P2,P3,P4,P5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -152,11 +151,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Core: the `privileges` list, absent when every access list is the default; `diff` compares it (ADR 0074 Decisions 5.1, 5.2). PGP-05-2: list, diff and `SetPrivileges` are in core; every dialect refuses them until PostgreSQL generates them ([record](../../libs/core/DEVELOPMENT.md#privileges)).
 - [x] `GRANT` and `REVOKE` on every kind of the database, columns, `ALL … IN SCHEMA`, `ALL [PRIVILEGES]`, `WITH GRANT OPTION`, `GRANT OPTION FOR`, `GRANTED BY`, `CASCADE`, `RESTRICT`, `PUBLIC` and the current-role grantees; privileges checked per kind; built-in and extension targets with their defaults; `ExternalObjectPrivilege` (Decisions 5.3, 5.4). PGP-05-5 and PGP-05-6: every target is modelled, and owner changes and role renames and drops follow the lists ([record](../../libs/postgresql/DEVELOPMENT.md#expansions-owners-and-roles-pgp-05-6)).
-- [ ] Renames, drops and owner changes move or drop privileges as PostgreSQL does (Decision 5.5). The `GRANT` schema element of `CREATE SCHEMA` (Decision 5.7).
-- [ ] `generate`: `GRANT` and `REVOKE` after creation; owner and privileges again after a recreate, `FunctionRecreated` reworded, column privileges carried by the tail re-creation of ADR 0047 (Decision 5.6). Migration fixtures applied natively, compared on the access-list columns of the catalog.
+- [x] Renames, drops and owner changes move or drop privileges as PostgreSQL does (Decision 5.5). The `GRANT` schema element of `CREATE SCHEMA` (Decision 5.7). PGP-05-5 and PGP-05-6 ([record](../../libs/postgresql/DEVELOPMENT.md#expansions-owners-and-roles-pgp-05-6)).
+- [x] `generate`: `GRANT` and `REVOKE` after creation; owner and privileges again after a recreate, `FunctionRecreated` reworded, column privileges carried by the tail re-creation of ADR 0047 (Decision 5.6). Migration fixtures applied natively, compared on the access-list columns of the catalog. Done in PGP-05-7 ([record](../../libs/postgresql/DEVELOPMENT.md#generate-pgp-05-7)).
 - [x] Large objects: `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, `SECURITY LABEL ON LARGE OBJECT` parse, check their role names and are refused with `OpaqueStatement` (Decision 10). PGP-05-3: every `GRANT` and `REVOKE` target parses too; the database targets are `NotModelledYet` ([record](../../libs/postgresql/DEVELOPMENT.md#parse-and-large-objects-pgp-05-3)).
 
-**Status (2026-12-23): in progress.** Planner decisions F1 to F14 are recorded in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#planner-decisions-pgp-05-1). PGP-05-4: the default lists of every kind, built-in and extension initial privileges included, are catalog data that no statement reads yet ([record](../../libs/postgresql/DEVELOPMENT.md#built-in-catalog-adr-0057-decision-23-pge-05-1)).
+**Status (2026-12-23): done.** Privileges are modelled, diffed and generated; large object statements are refused. Planner decisions F1 to F14 and the records are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#privileges-and-large-objects-adr-0074-decisions-5-and-10-pgp-05); coverage and breaking changes are under [Generate](../../libs/postgresql/DEVELOPMENT.md#generate-pgp-05-7).
 
 **Acceptance:** the coverage report shows `GRANT` and `REVOKE` covered and modelled (with PGP-03 and PGP-04), `ALTER LARGE OBJECT` covered and refused by design, the `LARGE OBJECT` forms of `COMMENT ON` and `SECURITY LABEL` refused by design, the `GRANT` schema element of `Schemas` modelled. The demo's checks show generated migrations unchanged.
 **Depends on:** PGP-03

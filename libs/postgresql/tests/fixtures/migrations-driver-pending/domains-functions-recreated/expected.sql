@@ -1,4 +1,4 @@
--- WARNING: Function public.one() is dropped and created: privileges and ownership set outside uncutsql are lost
+-- WARNING: Function public.one() is dropped and created: its owner and privileges are written again as the schema files declare them
 -- WARNING: Function public.is_positive(integer) changes in place, so its dependents are rebuilt: check constraint positive_only of domain public.positive
 -- WARNING: Function public.one() is dropped and created, so its dependents are rebuilt: the default of domain public.positive
 BEGIN;
