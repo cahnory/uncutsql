@@ -1,6 +1,5 @@
 // ADR 0074 Decisions 8 and 9 (PGP-04-3): DATABASE, TABLESPACE and ALTER SYSTEM statements, and
 // GRANT and REVOKE ON DATABASE, TABLESPACE and PARAMETER, parse and are written back canonically.
-// Replay does not model them yet.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -8,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { dialect, schema } from "../src/index.ts";
+import { schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const documents = document(schema, trivia);
@@ -227,20 +226,5 @@ test("forms PostgreSQL refuses, or that are another roadmap's, do not parse", ()
     ["GRANT fly ON DATABASE d TO r", /./],
   ] as const) {
     assert.match(failure(sql), message, sql);
-  }
-});
-
-test("replay does not model the new statements yet, and changes nothing", () => {
-  for (const sql of [
-    "GRANT CONNECT ON DATABASE d TO PUBLIC",
-    "REVOKE CREATE ON TABLESPACE t FROM PUBLIC",
-  ]) {
-    const result = Effect.runSync(
-      Effect.result(
-        Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after")),
-      ),
-    );
-    assert.ok(Result.isFailure(result), sql);
-    assert.match(JSON.stringify(result.failure), /NotModelledYet.*is not modelled yet/, sql);
   }
 });

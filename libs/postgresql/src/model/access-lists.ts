@@ -1,0 +1,234 @@
+// Access lists (ADR 0074 Decisions 5 and 8.4, planner decision E8), as PostgreSQL 18.7 changes
+// them (`merge_acl_with_grant`, `aclupdate`, `recursive_revoke` and `aclnewowner`). Pure functions:
+// the caller says who owns the target and which lists it knows. A role is its name in the model,
+// `public` for PUBLIC. A list holds one item per grantee, privilege and grantor.
+import { compareCodePoints } from "@uncutsql/core/utils";
+
+export interface AccessItem {
+  /** Whether the grantee may grant the privilege on. */
+  readonly grantable: boolean;
+  readonly grantee: string;
+  readonly grantor: string;
+  readonly privilege: string;
+}
+
+export type AccessKind = "DATABASE" | "PARAMETER" | "TABLESPACE";
+
+interface KindData {
+  /** The kind as `invalid privilege type` messages name it. */
+  readonly noun: string;
+  /** Every privilege of the kind, in PostgreSQL's order; the owner holds them all by default. */
+  readonly privileges: readonly string[];
+  /** The privileges `PUBLIC` holds by default; `undefined`: the default list is not known. */
+  readonly publicDefault?: readonly string[];
+}
+
+const kinds: Readonly<Record<AccessKind, KindData>> = {
+  DATABASE: {
+    noun: "database",
+    privileges: ["CREATE", "TEMPORARY", "CONNECT"],
+    publicDefault: ["TEMPORARY", "CONNECT"],
+  },
+  PARAMETER: { noun: "parameter", privileges: ["SET", "ALTER SYSTEM"] },
+  TABLESPACE: { noun: "tablespace", privileges: ["CREATE"], publicDefault: [] },
+};
+
+export interface AccessRefusal {
+  readonly code: "DependentObject" | "IncompatibleChange";
+  readonly message: string;
+}
+
+/** The privileges a statement writes, `ALL` being every privilege of the kind. */
+export const accessPrivileges = (
+  kind: AccessKind,
+  written: "ALL" | readonly { readonly name: string }[],
+): readonly string[] | AccessRefusal => {
+  const { noun, privileges } = kinds[kind];
+  if (written === "ALL") {
+    return privileges;
+  }
+  const other = written.find((item) => !privileges.includes(item.name));
+  return other === undefined
+    ? written.map((item) => item.name)
+    : {
+        code: "IncompatibleChange",
+        message: `invalid privilege type ${other.name} for ${noun}`,
+      };
+};
+
+const sorted = (items: readonly AccessItem[]): readonly AccessItem[] =>
+  items.toSorted(
+    (left, right) =>
+      compareCodePoints(left.grantee, right.grantee) ||
+      compareCodePoints(left.grantor, right.grantor) ||
+      compareCodePoints(left.privilege, right.privilege),
+  );
+
+const same = (left: AccessItem, right: AccessItem): boolean =>
+  left.grantee === right.grantee &&
+  left.grantor === right.grantor &&
+  left.privilege === right.privilege;
+
+/** The default list of a target `owner` owns; `undefined` when the kind has none known. */
+export const defaultAccess = (
+  kind: AccessKind,
+  owner: string,
+): readonly AccessItem[] | undefined => {
+  const { privileges, publicDefault } = kinds[kind];
+  if (publicDefault === undefined) {
+    return undefined;
+  }
+  const item = (grantee: string) => (privilege: string) => ({
+    grantable: false,
+    grantee,
+    grantor: owner,
+    privilege,
+  });
+  return sorted([...publicDefault.map(item("public")), ...privileges.map(item(owner))]);
+};
+
+/** Whether `items`, in any order, is the default list of a target `owner` owns. */
+export const isDefaultAccess = (
+  kind: AccessKind,
+  owner: string,
+  items: readonly AccessItem[],
+): boolean => {
+  const expected = defaultAccess(kind, owner);
+  return (
+    expected !== undefined &&
+    expected.length === items.length &&
+    expected.every((wanted) =>
+      items.some((item) => same(item, wanted) && item.grantable === wanted.grantable),
+    )
+  );
+};
+
+export interface AccessChange {
+  readonly grantees: readonly string[];
+  readonly grantor: string;
+  readonly privileges: readonly string[];
+}
+
+/** A grant adds items and grant options; it removes no grant option. */
+export const grantAccess = (
+  items: readonly AccessItem[],
+  { grantees, grantOption, grantor, privileges }: AccessChange & { readonly grantOption: boolean },
+): readonly AccessItem[] | AccessRefusal => {
+  if (grantOption && grantees.includes("public")) {
+    return { code: "IncompatibleChange", message: "grant options can only be granted to roles" };
+  }
+  const next = [...items];
+  for (const grantee of grantees) {
+    for (const privilege of privileges) {
+      const wanted = { grantable: grantOption, grantee, grantor, privilege };
+      const at = next.findIndex((item) => same(item, wanted));
+      if (at === -1) {
+        next.push(wanted);
+      } else if (grantOption) {
+        next[at] = wanted;
+      }
+    }
+  }
+  return sorted(next);
+};
+
+interface Revocation {
+  /** `CASCADE`. */
+  readonly cascade: boolean;
+  /** `GRANT OPTION FOR`: the privileges stay. */
+  readonly optionOnly: boolean;
+  /** The owner of the target, who never loses the right to grant. */
+  readonly owner: string;
+}
+
+/** `items` without what one grantor's revoke takes from one grantee, dependents included. */
+const revokeFrom = (
+  items: readonly AccessItem[],
+  grantee: string,
+  grantor: string,
+  privileges: readonly string[],
+  revocation: Revocation,
+): readonly AccessItem[] | AccessRefusal => {
+  const { cascade, optionOnly, owner } = revocation;
+  const lost: string[] = [];
+  let next = items.flatMap((item) => {
+    if (
+      item.grantee !== grantee ||
+      item.grantor !== grantor ||
+      !privileges.includes(item.privilege)
+    ) {
+      return [item];
+    }
+    if (item.grantable) {
+      lost.push(item.privilege);
+    }
+    return optionOnly ? [{ ...item, grantable: false }] : [];
+  });
+  if (grantee === owner) {
+    return next;
+  }
+  // The grantee can still hold an option from another grantor. Memberships are not read.
+  const abandoned = lost.filter(
+    (privilege) =>
+      !next.some(
+        (item) => item.grantee === grantee && item.privilege === privilege && item.grantable,
+      ),
+  );
+  const dependents = next.filter(
+    (item) => item.grantor === grantee && abandoned.includes(item.privilege),
+  );
+  if (dependents.length > 0 && !cascade) {
+    return { code: "DependentObject", message: "dependent privileges exist" };
+  }
+  for (const dependent of dependents) {
+    const result = revokeFrom(next, dependent.grantee, grantee, [dependent.privilege], {
+      ...revocation,
+      optionOnly: false,
+    });
+    if ("code" in result) {
+      return result;
+    }
+    next = [...result];
+  }
+  return next;
+};
+
+/** A revoke takes only what `grantor` granted; an item that does not exist is left alone. */
+export const revokeAccess = (
+  items: readonly AccessItem[],
+  { grantees, grantor, privileges, ...revocation }: AccessChange & Revocation,
+): readonly AccessItem[] | AccessRefusal => {
+  let next = items;
+  for (const grantee of grantees) {
+    const result = revokeFrom(next, grantee, grantor, privileges, revocation);
+    if ("code" in result) {
+      return result;
+    }
+    next = result;
+  }
+  return sorted(next);
+};
+
+/** `items` with the role `from` as `to`, as grantee and grantor, merging what becomes one. */
+export const replaceAccessRole = (
+  items: readonly AccessItem[],
+  from: string,
+  to: string,
+): readonly AccessItem[] => {
+  const renamed = (role: string) => (role === from ? to : role);
+  const next: AccessItem[] = [];
+  for (const item of items) {
+    const moved = { ...item, grantee: renamed(item.grantee), grantor: renamed(item.grantor) };
+    const at = next.findIndex((other) => same(other, moved));
+    if (at === -1) {
+      next.push(moved);
+    } else if (moved.grantable) {
+      next[at] = moved;
+    }
+  }
+  return sorted(next);
+};
+
+/** Whether an item names `role`, as grantee or grantor. */
+export const namesRole = (items: readonly AccessItem[], role: string): boolean =>
+  items.some((item) => item.grantee === role || item.grantor === role);

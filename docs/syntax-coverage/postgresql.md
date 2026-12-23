@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **88.0%**. Of 1856 forms, 1633 are covered, 3 partial and 220 missing; 3354 of 3989 probes parse.
 
-Modelled: **86.9%**. Of 3989 probes, 3313 are modelled, 0 refused by design, 32 not modelled yet, 9 blocked by setup and 0 defects; 635 do not parse.
+Modelled: **87.2%**. Of 3989 probes, 3334 are modelled, 0 refused by design, 11 not modelled yet, 9 blocked by setup and 0 defects; 635 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -66,8 +66,8 @@ Model defects: none.
 | [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 100.0% | 105 / 105 | 0 | 0 | 0 | 0 |
 | [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
 | [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
-| [GRANT](#grant) | 25.0% | 24 | 6 | 0 | 18 | 27 / 94 | 12.5% | 15 / 94 | 0 | 12 | 0 | 0 |
-| [REVOKE](#revoke) | 25.0% | 20 | 5 | 0 | 15 | 17 / 64 | 10.0% | 8 / 64 | 0 | 9 | 0 | 0 |
+| [GRANT](#grant) | 25.0% | 24 | 6 | 0 | 18 | 27 / 94 | 25.0% | 27 / 94 | 0 | 0 | 0 | 0 |
+| [REVOKE](#revoke) | 25.0% | 20 | 5 | 0 | 15 | 17 / 64 | 25.0% | 17 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 93.6% | 50 / 53 | 0 | 3 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 88.0% | 24 / 27 | 0 | 3 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 86.9% | 3313 / 3989 | 0 | 32 | 9 | 0 |
+| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 87.2% | 3334 / 3989 | 0 | 11 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1259,7 +1259,7 @@ Model defects: none.
 | [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 7 | not modelled | 0 / 7 |
 | [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -1267,9 +1267,9 @@ Model defects: none.
 | [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | modelled | 9 / 9 |
@@ -1347,23 +1347,6 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes not modelled yet</summary>
-
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CREATE ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CONNECT ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT TEMPORARY ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT TEMP ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CREATE, CONNECT ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT ALL ON DATABASE cov_obj_db TO cov_obj_g` — NotModelledYet: GRANT ON DATABASE cov_obj_db: the statement is not modelled yet
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT SET ON PARAMETER work_mem TO cov_obj_g` — NotModelledYet: GRANT ON PARAMETER work_mem: the statement is not modelled yet
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT ALTER SYSTEM ON PARAMETER work_mem TO cov_obj_g` — NotModelledYet: GRANT ON PARAMETER work_mem: the statement is not modelled yet
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, search_path TO cov_obj_g` — NotModelledYet: GRANT ON PARAMETER work_mem: the statement is not modelled yet
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT ALL PRIVILEGES ON PARAMETER work_mem TO cov_obj_g` — NotModelledYet: GRANT ON PARAMETER work_mem: the statement is not modelled yet
-- GRANT { CREATE \| ALL } ON TABLESPACE: `GRANT CREATE ON TABLESPACE pg_default TO cov_obj_g` — NotModelledYet: GRANT ON TABLESPACE pg_default: the statement is not modelled yet
-- GRANT { CREATE \| ALL } ON TABLESPACE: `GRANT ALL ON TABLESPACE pg_default TO cov_obj_g` — NotModelledYet: GRANT ON TABLESPACE pg_default: the statement is not modelled yet
-
-</details>
-
 ## REVOKE
 
 | Form | Status | Parsed | Model | Modelled |
@@ -1375,16 +1358,16 @@ Model defects: none.
 | [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 7 | not modelled | 0 / 7 |
 | [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE … ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -1438,20 +1421,6 @@ Model defects: none.
 - REVOKE … ON SCHEMA: `REVOKE ALL ON SCHEMA obj_s FROM cov_obj_g`
 - REVOKE … ON TYPE: `REVOKE USAGE ON TYPE obj_typ FROM cov_obj_g`
 - REVOKE … ON TYPE: `REVOKE ALL ON TYPE obj_typ FROM cov_obj_g`
-
-</details>
-
-<details><summary>Probes not modelled yet</summary>
-
-- REVOKE … ON DATABASE: `REVOKE CREATE, CONNECT ON DATABASE cov_obj_db FROM cov_obj_g` — NotModelledYet: REVOKE ON DATABASE cov_obj_db: the statement is not modelled yet
-- REVOKE … ON DATABASE: `REVOKE TEMPORARY ON DATABASE cov_obj_db FROM cov_obj_g` — NotModelledYet: REVOKE ON DATABASE cov_obj_db: the statement is not modelled yet
-- REVOKE … ON DATABASE: `REVOKE TEMP ON DATABASE cov_obj_db FROM cov_obj_g` — NotModelledYet: REVOKE ON DATABASE cov_obj_db: the statement is not modelled yet
-- REVOKE … ON DATABASE: `REVOKE ALL ON DATABASE cov_obj_db FROM cov_obj_g` — NotModelledYet: REVOKE ON DATABASE cov_obj_db: the statement is not modelled yet
-- REVOKE … ON PARAMETER: `REVOKE SET ON PARAMETER work_mem FROM cov_obj_g` — NotModelledYet: REVOKE ON PARAMETER work_mem: the statement is not modelled yet
-- REVOKE … ON PARAMETER: `REVOKE SET, ALTER SYSTEM ON PARAMETER work_mem, search_path FROM cov_obj_g` — NotModelledYet: REVOKE ON PARAMETER work_mem: the statement is not modelled yet
-- REVOKE … ON PARAMETER: `REVOKE ALL ON PARAMETER work_mem FROM cov_obj_g` — NotModelledYet: REVOKE ON PARAMETER work_mem: the statement is not modelled yet
-- REVOKE … ON TABLESPACE: `REVOKE CREATE ON TABLESPACE pg_default FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLESPACE pg_default: the statement is not modelled yet
-- REVOKE … ON TABLESPACE: `REVOKE ALL ON TABLESPACE pg_default FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLESPACE pg_default: the statement is not modelled yet
 
 </details>
 

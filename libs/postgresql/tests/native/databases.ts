@@ -6,43 +6,12 @@
 // `native.test.ts`.
 import assert from "node:assert/strict";
 
-import { Effect, Result } from "effect";
-import pg from "pg";
+import { Effect } from "effect";
 
-import { dialect } from "../../src/index.ts";
 import { builtinSettings, encodingNameTable } from "../../src/model/builtin-catalog.ts";
-import { clusterChecks } from "./cluster-check.ts";
+import { clusterChecks, diagnosed, replay, serverError } from "./cluster-check.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
-
-const replay = (statements: readonly string[]) =>
-  Effect.flatMap(dialect.parse(statements.join("; ")), (ast) =>
-    dialect.toDatabaseSchema(ast, "after"),
-  );
-
-/** The code and message of replay's one diagnostic, `undefined` when it accepts. */
-const diagnosed = async (statements: readonly string[]) => {
-  const result = await Effect.runPromise(Effect.result(replay(statements)));
-  if (Result.isSuccess(result)) {
-    return undefined;
-  }
-  const { diagnostics } = result.failure as unknown as {
-    diagnostics: readonly { code: string; message: string }[];
-  };
-  assert.equal(diagnostics.length, 1, `${statements.at(-1)}: ${JSON.stringify(diagnostics)}`);
-  return diagnostics[0]!;
-};
-
-const serverError = async (client: Client, sql: string): Promise<pg.DatabaseError | undefined> => {
-  const error = await client.query(sql).then(
-    () => undefined,
-    (failure: unknown) => failure,
-  );
-  if (error !== undefined) {
-    assert.ok(error instanceof pg.DatabaseError, sql);
-  }
-  return error as pg.DatabaseError | undefined;
-};
 
 type Refusal = readonly [
   setup: readonly string[],

@@ -750,6 +750,7 @@ import {
   setReturningCall,
 } from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
+import { changePrivileges } from "./model/privilege-statements.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import {
   analyseQuery,
@@ -10072,15 +10073,6 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
-    /** A statement on the cluster that replay does not model yet: it changes nothing. */
-    const clusterNotModelled = (statement: Statement, verb: string) => {
-      const identity = statementIdentity(statement);
-      report(
-        identity,
-        NotModelledYet,
-        `${verb} ${identity.name}: the statement is not modelled yet`,
-      );
-    };
     /** Runs a statement on the cluster state and reports its refusal. */
     const clusterStatement = <S extends Statement>(
       statement: S,
@@ -10095,6 +10087,7 @@ const replayWalk = (
           holders: {
             ...structure,
             clusterDatabases: cluster.databases,
+            clusterParameters: cluster.parameters,
             clusterTablespaces: cluster.tablespaces,
             collations,
             databaseDefinitions: [cluster.databases, cluster.databaseFacts],
@@ -14855,10 +14848,8 @@ const replayWalk = (
           clusterStatement(statement, alterSystem);
           break;
         case "GrantPrivileges":
-          clusterNotModelled(statement, `GRANT ON ${statement.target.kind}`);
-          break;
         case "RevokePrivileges":
-          clusterNotModelled(statement, `REVOKE ON ${statement.target.kind}`);
+          clusterStatement(statement, changePrivileges);
           break;
         case "CreateView":
           createView(statement);

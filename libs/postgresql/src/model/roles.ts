@@ -13,7 +13,9 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { Statement } from "../codecs/schema.ts";
+import { namesRole } from "./access-lists.ts";
 import { builtinRoles } from "./builtin-catalog.ts";
+import { recordedAccess, renameAccessRole } from "./cluster-privileges.ts";
 import { labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
 import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
@@ -297,8 +299,9 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
 
 /** The lists of a replay state that hold a role: the owners, the policies and the user mappings. */
 export interface RoleHolders extends ExtensionStructure {
-  /** The databases and tablespaces of the cluster state, whose definitions record an owner. */
+  /** The cluster objects, whose definitions record an owner and access lists. */
   readonly clusterDatabases: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
+  readonly clusterParameters: Map<string, { readonly [key: string]: SchemaValue }>;
   readonly clusterTablespaces: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
@@ -380,10 +383,33 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
 const policyRolesOf = (policy: DatabasePolicy): readonly string[] =>
   (policy.definition["roles"] as readonly string[] | undefined) ?? [];
 
+/** Every definition of the cluster state that may record an access list, with what names it. */
+function* clusterDefinitions(state: RoleHolders) {
+  const kinds = [
+    ["database", state.clusterDatabases],
+    ["tablespace", state.clusterTablespaces],
+    ["parameter", state.clusterParameters],
+  ] as const;
+  for (const [noun, definitions] of kinds) {
+    for (const [name, definition] of definitions) {
+      if (definition !== undefined) {
+        // `pg_parameter_acl` names parameters in lower case.
+        const shownName = noun === "parameter" ? name.toLowerCase() : name;
+        yield {
+          definition,
+          label: `${noun} ${shownName}`,
+          replace: (next: { readonly [key: string]: SchemaValue }) =>
+            (definitions as Map<string, typeof next>).set(name, next),
+        };
+      }
+    }
+  }
+}
+
 /**
  * What depends on `role`, each as a detail line of PostgreSQL's `DROP ROLE` words it (ADR 0074
- * Decision 4.4): the objects it owns, its user mappings, the policies that target it and the
- * memberships of `memberships` it is the grantor of.
+ * Decision 4.4): the objects it owns, the access lists that name it, its user mappings, the policies
+ * that target it and the memberships of `memberships` it is the grantor of.
  */
 export const roleDependents = (
   state: RoleHolders,
@@ -392,6 +418,9 @@ export const roleDependents = (
 ): readonly string[] => [
   ...[...ownedObjects(state)].flatMap((item) =>
     item.owner === role ? [`owner of ${item.label()}`] : [],
+  ),
+  ...[...clusterDefinitions(state)].flatMap(({ definition, label }) =>
+    namesRole(recordedAccess(definition) ?? [], role) ? [`privileges for ${label}`] : [],
   ),
   ...[...state.foreignData.values()].flatMap((item) =>
     item.kind === "userMapping" && item.role === role
@@ -416,6 +445,10 @@ export const renameRoleReferences = (state: RoleHolders, from: string, to: strin
     if (item.owner === from) {
       item.replace(to);
     }
+  }
+  // Read again: the owners are already renamed.
+  for (const { definition, replace } of clusterDefinitions(state)) {
+    replace(renameAccessRole(definition, from, to));
   }
   for (const [key, item] of state.foreignData) {
     if (item.kind === "userMapping" && item.role === from) {

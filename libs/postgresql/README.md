@@ -847,6 +847,13 @@ checks them; `apply` does not run them yet. Refusals are PostgreSQL's, such as
 depends on the server (locale names, the template's contents, databases in use, setting values) is
 not checked.
 
+`GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER` are checked and recorded in the same
+way, and `DROP ROLE` is then refused for a role they name. Refusals are PostgreSQL's, such as
+`invalid privilege type USAGE for database` or `grantor must be current user`; revoking from an
+unknown parameter, which PostgreSQL ignores, is `UndeclaredParameter`. Of a database or tablespace
+your statements did not create, and of a parameter, only what they grant is known. Other `ON`
+targets are not supported yet.
+
 `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
 `UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.
 

@@ -10,6 +10,7 @@ import type {
   CreateTablespace,
   DropTablespace,
 } from "../codecs/tablespace.ts";
+import { followOwner } from "./cluster-privileges.ts";
 import { ownerOption } from "./identity.ts";
 import { namedRole, recordChange, refusal } from "./role-statements.ts";
 import type {
@@ -71,6 +72,10 @@ export const withOwner = (definition: ClusterDefinition, owner: string): Cluster
   const { [ownerOption]: _, ...rest } = definition;
   return isOwnerWord(owner) ? rest : { ...rest, [ownerOption]: owner };
 };
+
+/** Whether the definition is that of a tablespace replay created (planner decision E1). */
+export const isCreatedTablespace = (definition: ClusterDefinition | undefined): boolean =>
+  definition?.[locationKey] !== undefined;
 
 export const createTablespace = (
   context: TablespaceContext,
@@ -134,8 +139,11 @@ export const alterTablespaceOwner = (
   }
   const definition = cluster.tablespaces.get(name);
   // Only a tablespace replay created keeps its owner (planner decision E1).
-  if (definition?.[locationKey] !== undefined) {
-    cluster.tablespaces.set(name, withOwner(definition, owner));
+  if (definition !== undefined && isCreatedTablespace(definition)) {
+    cluster.tablespaces.set(
+      name,
+      followOwner("TABLESPACE", definition, withOwner(definition, owner)),
+    );
   }
   used.forEach(context.use);
   altered(context, name);

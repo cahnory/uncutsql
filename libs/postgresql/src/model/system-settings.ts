@@ -7,7 +7,7 @@ import { builtinSettingContexts } from "./builtin-catalog.ts";
 import { settingText } from "./function-settings.ts";
 import { parameterName } from "./role-settings.ts";
 import { recordChange, refusal } from "./role-statements.ts";
-import type { ClusterRefusal, ClusterState } from "./role-statements.ts";
+import type { ClusterDefinition, ClusterRefusal, ClusterState } from "./role-statements.ts";
 
 const valueKey = "postgresql:value";
 
@@ -29,16 +29,39 @@ const notInConfigurationFile: ReadonlySet<string> = new Set([
   "transaction_read_only",
 ]);
 
-/** Removes the value of the parameter `name`, whatever its case; an entry left empty goes. */
+/** The entry of the parameter `name`, whatever its case. */
+export const parameterEntry = (
+  cluster: ClusterState,
+  name: string,
+): readonly [string, ClusterDefinition] | undefined =>
+  [...cluster.parameters].find(([key]) => key.toLowerCase() === name.toLowerCase());
+
+/**
+ * Replaces the entry of the parameter `name`. It is named as `ALTER SYSTEM` names it while it holds
+ * a value, else as `pg_parameter_acl` does, in lower case; an entry left empty goes.
+ */
+export const writeParameter = (
+  cluster: ClusterState,
+  name: string,
+  definition: ClusterDefinition,
+): void => {
+  const key = parameterEntry(cluster, name)?.[0];
+  if (key !== undefined) {
+    cluster.parameters.delete(key);
+  }
+  if (Object.keys(definition).length > 0) {
+    const named = definition[valueKey] === undefined ? name.toLowerCase() : (key ?? name);
+    cluster.parameters.set(named, definition);
+  }
+};
+
+/** Removes the value of the parameter `name`, or of every one. */
 const removeValue = (cluster: ClusterState, name?: string): void => {
-  for (const [key, definition] of cluster.parameters) {
-    if (name === undefined || key.toLowerCase() === name.toLowerCase()) {
-      const { [valueKey]: _, ...rest } = definition;
-      if (Object.keys(rest).length === 0) {
-        cluster.parameters.delete(key);
-      } else {
-        cluster.parameters.set(key, rest);
-      }
+  for (const key of name === undefined ? [...cluster.parameters.keys()] : [name]) {
+    const entry = parameterEntry(cluster, key);
+    if (entry !== undefined) {
+      const { [valueKey]: _, ...rest } = entry[1];
+      writeParameter(cluster, key, rest);
     }
   }
 };
@@ -72,7 +95,11 @@ export const alterSystem = (
   }
   removeValue(cluster, name);
   if (value !== undefined) {
-    cluster.parameters.set(name, { ...cluster.parameters.get(name), [valueKey]: value });
+    const known = parameterEntry(cluster, name);
+    if (known !== undefined) {
+      cluster.parameters.delete(known[0]);
+    }
+    cluster.parameters.set(name, { ...known?.[1], [valueKey]: value });
   }
   recordChange(cluster, "parameter", "alter", name);
   return undefined;

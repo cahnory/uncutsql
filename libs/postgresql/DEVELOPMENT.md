@@ -5599,6 +5599,27 @@ Limits: values are not checked, nor rewritten as some check hooks rewrite them; 
 
 Breaking changes: no longer `NotModelledYet`; `environment.parameters` is written.
 
+### Privileges on databases, tablespaces and parameters (PGP-04-6)
+
+`GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER` are modelled, checked natively by `tests/native/cluster-privileges.ts`. A refused statement changes nothing.
+
+- `model/access-lists.ts`: PostgreSQL's rules over items `{ grantee, privilege, grantable, grantor }`, with no knowledge of replay. Its `kinds` table holds per kind the privileges in PostgreSQL's order, what `PUBLIC` holds by default (absent: no default known) and the noun of the message; PGP-05 adds rows.
+- `model/cluster-privileges.ts`: `postgresql:privileges` of a cluster definition. `model/privilege-statements.ts`: the statements.
+
+Lists (E8): of a created database or tablespace, complete (absent is the default, `[]` is nothing granted); of anything else and of parameters, only what replay granted, absent when empty. `OWNER TO` of a created object moves the old owner's items. A role rename follows, and `DROP ROLE` names `privileges for database d`, `tablespace t` or `parameter p`.
+
+A parameter has one entry, named as `ALTER SYSTEM` names it while it has a value, else in lower case as `pg_parameter_acl` holds it.
+
+Order of checks: `GRANTED BY` (role; current user), every target, every grantee, the privileges, then each list (grant option to `PUBLIC`; dependents).
+
+Limits (E8, E9):
+
+- The grantor is the owner of a created object, else the migration role, also where the migration role only holds a grant option. No statement therefore makes a grant that depends on another, and `dependent privileges exist` is only reached by the helper's callers that pass such lists.
+- A grant option held through a membership does not keep dependent grants.
+- `REVOKE` on an unknown parameter is refused, though PostgreSQL ignores it.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.databases`, `tablespaces` and `parameters` can hold objects with only `postgresql:privileges`.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

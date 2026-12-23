@@ -1,0 +1,211 @@
+// `GRANT` and `REVOKE ON DATABASE, TABLESPACE, PARAMETER` in replay (ADR 0074 Decision 8.4, planner
+// decisions E1, E2, E8 and E9). Messages and the order of the checks are those of PostgreSQL 18.7
+// (`ExecuteGrantStmt`, `objectNamesToOids` and `merge_acl_with_grant`): `GRANTED BY`, the targets,
+// the grantees, the privileges, then each list. All targets change, or none.
+import type { GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
+import { accessPrivileges, grantAccess, revokeAccess } from "./access-lists.ts";
+import type { AccessItem } from "./access-lists.ts";
+import { knownAccess, ownerOfDefinition, writeAccess } from "./cluster-privileges.ts";
+import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
+import { parameterName } from "./role-settings.ts";
+import { recordChange, refusal, roleScope } from "./role-statements.ts";
+import type { ClusterDefinition, ClusterRefusal } from "./role-statements.ts";
+import { resolveRole } from "./roles.ts";
+import { parameterEntry, writeParameter } from "./system-settings.ts";
+import { clusterTablespaceScope, isCreatedTablespace } from "./tablespace-statements.ts";
+import type { TablespaceContext } from "./tablespace-statements.ts";
+import { initialSystemTablespaces, tablespaceKind } from "./tablespaces.ts";
+
+type Statement = GrantPrivileges | RevokePrivileges;
+
+/** One object a statement names, resolved. */
+interface Target {
+  /** Whether replay created it, so that its list is complete. */
+  readonly complete: boolean;
+  readonly definition: ClusterDefinition | undefined;
+  /** The name the cluster state holds it under. */
+  readonly name: string;
+  /** Records the external name the statement resolved. */
+  readonly use: () => void;
+  readonly write: (definition: ClusterDefinition) => void;
+}
+
+/**
+ * Writes the definition of a database or tablespace. One replay neither created nor has to list,
+ * its name resolving without an entry, goes when nothing is known of it.
+ */
+const writeObject = (
+  definitions: Map<string, ClusterDefinition | undefined>,
+  name: string,
+  listed: boolean,
+  definition: ClusterDefinition,
+): void => {
+  if (!listed && Object.keys(definition).length === 0) {
+    definitions.delete(name);
+  } else {
+    definitions.set(name, definition);
+  }
+};
+
+const resolveTarget = (
+  context: TablespaceContext,
+  kind: Statement["target"]["kind"],
+  written: string,
+  verb: string,
+): ClusterRefusal | Target => {
+  const { cluster } = context;
+  switch (kind) {
+    case "DATABASE": {
+      const found = resolveDatabase(
+        written,
+        verb,
+        clusterDatabaseScope(cluster, context.databases.externals),
+      );
+      if ("code" in found) {
+        return found;
+      }
+      const definition = cluster.databases.get(written);
+      const complete = isCreatedDatabase(definition);
+      return {
+        complete,
+        definition,
+        name: written,
+        use: () => {
+          if (found.kind === "external") {
+            context.useDatabase(written);
+          }
+        },
+        write: (next) =>
+          writeObject(cluster.databases, written, complete || found.kind === "environment", next),
+      };
+    }
+    case "TABLESPACE": {
+      const found = tablespaceKind(
+        written,
+        clusterTablespaceScope(cluster, context.externalTablespaces),
+      );
+      if (found === undefined) {
+        return refusal("UndeclaredTablespace", verb, `tablespace "${written}" does not exist`);
+      }
+      const definition = cluster.tablespaces.get(written);
+      const complete = isCreatedTablespace(definition);
+      // A renamed system tablespace is listed under its new name.
+      const renamedSystem =
+        found === "system" && !Object.values(initialSystemTablespaces).includes(written);
+      return {
+        complete,
+        definition,
+        name: written,
+        use: () => {
+          if (found === "external") {
+            context.useTablespace(written);
+          }
+        },
+        write: (next) =>
+          writeObject(
+            cluster.tablespaces,
+            written,
+            complete || renamedSystem || found === "environment",
+            next,
+          ),
+      };
+    }
+    case "PARAMETER": {
+      const found = parameterName(written);
+      if ("code" in found) {
+        return refusal(found.code, verb, found.message);
+      }
+      // As `pg_parameter_acl` holds it.
+      const name = found.name.toLowerCase();
+      return {
+        complete: false,
+        definition: parameterEntry(cluster, name)?.[1],
+        name,
+        use: () => {},
+        write: (next) => writeParameter(cluster, name, next),
+      };
+    }
+  }
+};
+
+export const changePrivileges = (
+  context: TablespaceContext,
+  statement: Statement,
+): ClusterRefusal | undefined => {
+  const { cluster } = context;
+  const { grantedBy, target } = statement;
+  const { kind } = target;
+  const verb = `${statement._tag === "GrantPrivileges" ? "GRANT" : "REVOKE"} ON ${kind} ${target.names.join(", ")}`;
+  const scope = roleScope(cluster, context.externals);
+  const usedRoles = new Set<string>();
+  if (grantedBy !== undefined) {
+    const found = resolveRole({ allowsPublic: false, role: grantedBy, verb }, scope);
+    if ("code" in found) {
+      return found;
+    }
+    // A named role is never assumed to be the migration role.
+    if (found.kind !== "current") {
+      return refusal("IncompatibleChange", verb, "grantor must be current user");
+    }
+  }
+  const targets: Target[] = [];
+  for (const written of target.names) {
+    const found = resolveTarget(context, kind, written, verb);
+    if ("code" in found) {
+      return found;
+    }
+    targets.push(found);
+  }
+  const grantees: string[] = [];
+  for (const grantee of statement.grantees) {
+    const role = grantee._tag === "Public" ? "PUBLIC" : grantee.role;
+    const found = resolveRole({ allowsPublic: true, role, verb }, scope);
+    if ("code" in found) {
+      return found;
+    }
+    if (found.kind === "external") {
+      usedRoles.add(role);
+    }
+    grantees.push(
+      found.kind === "public" ? "public" : found.kind === "current" ? "CURRENT_USER" : role,
+    );
+  }
+  const privileges = accessPrivileges(kind, statement.privileges);
+  if ("code" in privileges) {
+    return refusal(privileges.code, verb, privileges.message);
+  }
+  // A name listed twice changes once: a grant and a revoke repeated give the same list.
+  const changes = new Map<string, { items: readonly AccessItem[]; target: Target }>();
+  for (const item of targets) {
+    const owner = item.complete ? ownerOfDefinition(item.definition) : "CURRENT_USER";
+    const known = knownAccess(kind, item.definition, item.complete);
+    const change = { grantees, grantor: owner, privileges };
+    const items =
+      statement._tag === "GrantPrivileges"
+        ? grantAccess(known, { ...change, grantOption: statement.grantOption === true })
+        : revokeAccess(known, {
+            ...change,
+            cascade: statement.cascade === true,
+            optionOnly: statement.grantOptionFor === true,
+            owner,
+          });
+    if ("code" in items) {
+      return refusal(items.code, verb, items.message);
+    }
+    changes.set(item.name, { items, target: item });
+  }
+  for (const { items, target: item } of changes.values()) {
+    item.write(writeAccess(kind, item.definition, item.complete, items));
+    item.use();
+  }
+  usedRoles.forEach(context.use);
+  for (const item of targets) {
+    recordChange(
+      cluster,
+      kind.toLowerCase() as "database" | "parameter" | "tablespace",
+      "alter",
+      item.name,
+    );
+  }
+  return undefined;
+};
