@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **90.9%**. Of 1856 forms, 1686 are covered, 3 partial and 167 missing; 3542 of 3989 probes parse.
 
-Modelled: **90.1%**. Of 3989 probes, 3486 are modelled, 15 refused by design, 17 not modelled yet, 24 blocked by setup and 0 defects; 447 do not parse.
+Modelled: **90.4%**. Of 3989 probes, 3501 are modelled, 15 refused by design, 17 not modelled yet, 9 blocked by setup and 0 defects; 447 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -71,7 +71,7 @@ Model defects: none.
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 100.0% | 11 | 11 | 0 | 0 | 40 / 40 | 100.0% | 40 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
-| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 100.0% | 6 | 6 | 0 | 0 | 27 / 27 | 66.7% | 12 / 27 | 4 | 0 | 15 | 0 |
+| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 100.0% | 6 | 6 | 0 | 0 | 27 / 27 | 66.7% | 12 / 27 | 4 | 15 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
 | [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -89,7 +89,7 @@ Model defects: none.
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 | 0.0% | 0 / 73 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 | 2.8% | 2 / 71 | 0 | 0 | 0 | 0 |
-| [Session: SET, RESET, SHOW](#session-set-reset-show) | 26.1% | 23 | 6 | 0 | 17 | 15 / 61 | 0.0% | 0 / 61 | 0 | 15 | 0 | 0 |
+| [Session: SET, RESET, SHOW](#session-set-reset-show) | 26.1% | 23 | 6 | 0 | 17 | 15 / 61 | 26.1% | 15 / 61 | 0 | 0 | 0 | 0 |
 | [Session: DISCARD, LOAD, notifications](#session-discard-load-notifications) | 0.0% | 5 | 0 | 0 | 5 | 0 / 13 | 0.0% | 0 / 13 | 0 | 0 | 0 | 0 |
 | [Prepared statements](#prepared-statements) | 50.0% | 4 | 2 | 0 | 2 | 10 / 16 | 50.0% | 10 / 16 | 0 | 0 | 0 | 0 |
 | [Cursors](#cursors) | 0.0% | 22 | 0 | 0 | 22 | 0 / 58 | 0.0% | 0 / 58 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 90.9% | 1856 | 1686 | 3 | 167 | 3542 / 3989 | 90.1% | 3501 / 3989 | 15 | 17 | 24 | 0 |
+| **All** | 90.9% | 1856 | 1686 | 3 | 167 | 3542 / 3989 | 90.4% | 3516 / 3989 | 15 | 17 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1437,23 +1437,23 @@ Model defects: none.
 | [ALTER SYSTEM RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterlargeobject.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO cov_obj_a` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_a, cov_obj_b TO cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_ROLE TO cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_USER TO cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY SESSION_USER TO cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_ROLE` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_USER` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO SESSION_USER` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_a, cov_obj_b` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_ROLE` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_USER` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY SESSION_USER` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b CASCADE` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b RESTRICT` — setup statement 5: SET SESSION AUTHORIZATION: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO cov_obj_a` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_a, cov_obj_b TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_ROLE TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_USER TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY SESSION_USER TO cov_obj_b` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_ROLE` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_USER` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO SESSION_USER` — NotModelledYet: REASSIGN OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_a, cov_obj_b` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_ROLE` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_USER` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY SESSION_USER` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b CASCADE` — NotModelledYet: DROP OWNED: the statement is not modelled yet
+- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b RESTRICT` — NotModelledYet: DROP OWNED: the statement is not modelled yet
 
 </details>
 
@@ -1982,12 +1982,12 @@ Model defects: none.
 | [SET NAMES 'value'](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [SET NAMES DEFAULT](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [SET SEED](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SET [ SESSION \| LOCAL ] ROLE role_name](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [SET [ SESSION \| LOCAL ] ROLE NONE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [RESET ROLE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [RESET SESSION AUTHORIZATION](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SET [ SESSION \| LOCAL ] ROLE role_name](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [SET [ SESSION \| LOCAL ] ROLE NONE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [RESET ROLE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [RESET SESSION AUTHORIZATION](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [RESET configuration_parameter](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [RESET ALL](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [RESET TIME ZONE](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -2045,26 +2045,6 @@ Model defects: none.
 - SHOW TRANSACTION ISOLATION LEVEL: `SHOW TRANSACTION ISOLATION LEVEL;`
 - SHOW SESSION AUTHORIZATION: `SHOW SESSION AUTHORIZATION;`
 - SHOW ALL: `SHOW ALL;`
-
-</details>
-
-<details><summary>Probes not modelled yet</summary>
-
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET ROLE pg_monitor;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET SESSION ROLE pg_monitor;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET LOCAL ROLE pg_monitor;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET ROLE NONE;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET SESSION ROLE NONE;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET LOCAL ROLE NONE;` — NotModelledYet: SET ROLE: the statement is not modelled yet
-- RESET ROLE: `RESET ROLE;` — NotModelledYet: RESET ROLE: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION AUTHORIZATION st_user;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION AUTHORIZATION 'st_user';` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION SESSION AUTHORIZATION st_user;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET LOCAL SESSION AUTHORIZATION st_user;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET SESSION AUTHORIZATION DEFAULT;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET SESSION SESSION AUTHORIZATION DEFAULT;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET LOCAL SESSION AUTHORIZATION DEFAULT;` — NotModelledYet: SET SESSION AUTHORIZATION: the statement is not modelled yet
-- RESET SESSION AUTHORIZATION: `RESET SESSION AUTHORIZATION;` — NotModelledYet: RESET SESSION AUTHORIZATION: the statement is not modelled yet
 
 </details>
 

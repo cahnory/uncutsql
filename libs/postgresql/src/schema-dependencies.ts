@@ -14,6 +14,7 @@ import {
   builtinTextSearchConfigurations,
   builtinTextSearchDictionaries,
 } from "./model/builtin-catalog.ts";
+import { applyRoleSwitches } from "./model/current-role.ts";
 import { mapUserTypes } from "./model/enums.ts";
 import { userMappingId } from "./model/foreign-data.ts";
 import { typeValue } from "./model/functions.ts";
@@ -163,7 +164,8 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
   const needs: SchemaNeed[] = [];
   const declared = new Set<string>();
 
-  document.forEach((statement, index) => {
+  // A role switch can name the schema of an unnamed `CREATE SCHEMA AUTHORIZATION`.
+  applyRoleSwitches(document).forEach((statement, index) => {
     const seen = new Set<string>();
     const need = (kind: Kind, key: string, description: string) => {
       const id = keyId(kind, key);

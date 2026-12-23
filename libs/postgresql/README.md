@@ -835,6 +835,13 @@ user mapping. Refusals are PostgreSQL's, such as `DuplicateRole` or `DependentOb
 still owns something. Passwords are never kept. A schema file cannot hold these statements
 (`UnmanagedClusterObject`). Membership `GRANT`, `REVOKE` and `ALTER GROUP` are supported.
 
+`SET [SESSION | LOCAL] ROLE`, `SET SESSION AUTHORIZATION` and their `RESET` forms are followed
+within each file, as PostgreSQL does: `CURRENT_USER` and `SESSION_USER` then name the switched role,
+and what is created afterwards is its own, as are the elements of `CREATE SCHEMA … AUTHORIZATION`.
+`LOCAL` lasts until `COMMIT` and has no effect outside `BEGIN`. The role must exist, and the current
+role and session user cannot be dropped or renamed. Whether you may switch to it is not checked, a
+`GRANTED BY` naming it is still refused, and `apply` does not run these statements.
+
 `ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
 `UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
 are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created databases and those
@@ -1293,8 +1300,7 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   PostgreSQL, and replay does not ask for one.
 - **Privileges.** The grantor of every grant is the object's owner, also where the running role only
   holds a grant option. `ALL … IN SCHEMA` does not cover external or temporary objects, type input
-  and output functions of extensions, or extensions the catalog does not list. Objects that a
-  `CREATE SCHEMA` element creates are not recorded as owned by the `AUTHORIZATION` role.
+  and output functions of extensions, or extensions the catalog does not list.
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
   subscriptions, and user mappings for a named role, are recorded as written.

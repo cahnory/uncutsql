@@ -338,6 +338,8 @@ export interface RoleHolders extends ExtensionStructure {
   /** The replay's comments, which hold the access lists of the objects of the database. */
   readonly comments: Map<string, string>;
   readonly defaultPrivileges: DefaultPrivilegesState;
+  /** The role that created each extension, where replay knows a named one. */
+  readonly extensionOwners: Map<string, string>;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
   readonly publications: Map<string, DatabasePublication>;
@@ -346,9 +348,17 @@ export interface RoleHolders extends ExtensionStructure {
 }
 
 interface Owned {
+  /** Tells the object from every other one of the state. */
+  readonly id: string;
   /** The key of the owner in the object's options or definition. */
   readonly key: string;
   readonly label: () => string;
+  /**
+   * Whether PostgreSQL gives the object its creator as owner: casts, transforms, access methods,
+   * text search parsers and templates and user mappings have none, and a sequence a column owns
+   * has its table's.
+   */
+  readonly ownable: boolean;
   readonly owner: unknown;
   readonly replace: (owner: string) => void;
 }
@@ -358,7 +368,7 @@ const owned = (
   key: string,
   label: () => string,
   set: (next: object) => void,
-): Owned => {
+): Pick<Owned, "key" | "label" | "owner" | "replace"> => {
   const name = bagName(item);
   const bag = (item as Record<string, unknown>)[name];
   return {
@@ -369,16 +379,39 @@ const owned = (
   };
 };
 
+const isOwnable = (slot: Slot, item: object): boolean => {
+  const { kind, owner } = item as { readonly kind?: unknown; readonly owner?: unknown };
+  switch (slot) {
+    case "accessMethods":
+    case "casts":
+    case "transforms":
+      return false;
+    case "foreignData":
+      return kind !== "userMapping";
+    case "textSearch":
+      return kind !== "parser" && kind !== "template";
+    case "sequences":
+      // `DatabaseSequence.owner` is the column that owns it.
+      return owner === undefined;
+    default:
+      return true;
+  }
+};
+
 /** Every object of the state that may record an owner. */
 function* ownedObjects(state: RoleHolders): Generator<Owned> {
   for (const slot of slots) {
     for (const [key, item] of mapOf(state, slot) ?? []) {
-      yield owned(
-        item,
-        slot === "collations" ? "owner" : ownerOption,
-        () => labelOf(slot as Slot, item),
-        (next) => setItem(state, slot, key, next as Item),
-      );
+      yield {
+        ...owned(
+          item,
+          slot === "collations" ? "owner" : ownerOption,
+          () => labelOf(slot as Slot, item),
+          (next) => setItem(state, slot, key, next as Item),
+        ),
+        id: `${slot}\u0000${key}`,
+        ownable: isOwnable(slot, item),
+      };
     }
   }
   const others = [
@@ -389,12 +422,16 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
   for (const [noun, map] of others) {
     for (const [key, item] of map as ReadonlyMap<string, object>) {
       const { identity, name } = item as Item;
-      yield owned(
-        item,
-        ownerOption,
-        () => `${noun} ${identity === undefined ? name : shown(qualifiedName(identity))}`,
-        (next) => (map as Map<string, object>).set(key, next),
-      );
+      yield {
+        ...owned(
+          item,
+          ownerOption,
+          () => `${noun} ${identity === undefined ? name : shown(qualifiedName(identity))}`,
+          (next) => (map as Map<string, object>).set(key, next),
+        ),
+        id: `${noun}\u0000${key}`,
+        ownable: true,
+      };
     }
   }
   const cluster = [
@@ -405,8 +442,10 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
     for (const [name, definition] of definitions) {
       if (definition !== undefined) {
         yield {
+          id: `${noun}\u0000${name}`,
           key: ownerOption,
           label: () => `${noun} ${name}`,
+          ownable: true,
           owner: definition[ownerOption],
           replace: (owner) => definitions.set(name, { ...definition, [ownerOption]: owner }),
         };
@@ -414,6 +453,34 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
     }
   }
 }
+
+/** The objects of the state, to tell what a statement creates. */
+export const ownedKeys = (state: RoleHolders): ReadonlySet<string> =>
+  new Set([...ownedObjects(state)].map((item) => item.id));
+
+/** Gives `role` the objects that are not of `before` and record no owner (planner decision H3). */
+export const ownCreated = (state: RoleHolders, before: ReadonlySet<string>, role: string): void => {
+  for (const item of ownedObjects(state)) {
+    if (item.ownable && item.owner === undefined && !before.has(item.id)) {
+      item.replace(role);
+    }
+  }
+};
+
+/** `item` without `role` as its recorded owner, and without an empty bag, to compare two so. */
+export const withoutOwner = <A extends object>(item: A, role: string): A => {
+  const name = bagName(item);
+  const bag = (item as Record<string, unknown>)[name];
+  if (!isRecord(bag)) {
+    return item;
+  }
+  const key = [ownerOption, "owner"].find((found) => bag[found] === role);
+  const rest = Object.fromEntries(Object.entries(bag).filter(([found]) => found !== key));
+  if (Object.keys(rest).length > 0) {
+    return { ...item, [name]: rest };
+  }
+  return Object.fromEntries(Object.entries(item).filter(([found]) => found !== name)) as A;
+};
 
 const policyRolesOf = (policy: DatabasePolicy): readonly string[] =>
   (policy.definition["roles"] as readonly string[] | undefined) ?? [];
@@ -586,6 +653,9 @@ export const roleDependents = (
   ...[...ownedObjects(state)].flatMap((item) =>
     item.owner === role ? [`owner of ${item.label()}`] : [],
   ),
+  ...[...state.extensionOwners].flatMap(([name, owner]) =>
+    owner === role ? [`owner of extension ${name}`] : [],
+  ),
   ...[...clusterDefinitions(state)].flatMap(({ definition, label }) =>
     namesRole(recordedAccess(definition) ?? [], role) ? [`privileges for ${label}`] : [],
   ),
@@ -613,6 +683,11 @@ export const renameRoleReferences = (state: RoleHolders, from: string, to: strin
   for (const item of ownedObjects(state)) {
     if (item.owner === from) {
       item.replace(to);
+    }
+  }
+  for (const [name, owner] of state.extensionOwners) {
+    if (owner === from) {
+      state.extensionOwners.set(name, to);
     }
   }
   renameRoleDefaultPrivileges(state.defaultPrivileges, from, to);

@@ -18,6 +18,7 @@ import type {
   DropRole,
   RoleOption,
 } from "../codecs/role.ts";
+import type { RunningRole } from "../documents.ts";
 import { isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import type { DatabaseScope } from "./databases.ts";
 import { roleSetting } from "./role-settings.ts";
@@ -58,6 +59,8 @@ export interface ClusterState {
   readonly databaseFacts: Map<string, ClusterDefinition>;
   /** By name. `undefined`: a database renamed to the name that replay did not create. */
   readonly databases: Map<string, ClusterDefinition | undefined>;
+  /** The named role that created each extension; not of the model's `environment`. */
+  readonly extensionOwners: Map<string, string>;
   memberships: readonly RoleMembership[];
   /** The values `ALTER SYSTEM` wrote, by stored parameter name. */
   readonly parameters: Map<string, ClusterDefinition>;
@@ -77,6 +80,7 @@ export const clusterState = (from?: ClusterState): ClusterState => ({
   changes: [...(from?.changes ?? [])],
   databaseFacts: new Map(from?.databaseFacts),
   databases: new Map(from?.databases),
+  extensionOwners: new Map(from?.extensionOwners),
   memberships: from?.memberships ?? [],
   parameters: new Map(from?.parameters),
   removed: new Set(from?.removed),
@@ -104,6 +108,8 @@ export interface RoleContext {
   /** The external roles, seeded or declared, the removed ones included. */
   readonly externals: readonly { readonly name: string }[];
   readonly holders: RoleHolders;
+  /** The role the statement runs as, after role switches. */
+  readonly running?: RunningRole | undefined;
   /** Told each external role the statement resolved. */
   readonly use: (name: string) => void;
   /** Told each external database the statement resolved. */
@@ -850,6 +856,16 @@ export const renameRole = (
   if ("code" in found) {
     return found;
   }
+  // PostgreSQL looks at the session user first here, at the current role first in `DROP ROLE`.
+  const held =
+    role === context.running?.session
+      ? "session"
+      : role === context.running?.current
+        ? "current"
+        : undefined;
+  if (held !== undefined) {
+    return refusal("IncompatibleChange", verb, `${held} user cannot be renamed`);
+  }
   for (const name of [role, newName]) {
     if (isPredefinedName(name)) {
       return reserved(verb, name, prefixDetail);
@@ -895,6 +911,15 @@ export const dropRole = (context: RoleContext, statement: DropRole): ClusterRefu
         return found;
       }
       continue;
+    }
+    const held =
+      role === context.running?.current
+        ? "current"
+        : role === context.running?.session
+          ? "session"
+          : undefined;
+    if (held !== undefined) {
+      return refusal("IncompatibleChange", verb, `${held} user cannot be dropped`);
     }
     targets.set(role, found.kind as "environment" | "external" | "predefined");
   }

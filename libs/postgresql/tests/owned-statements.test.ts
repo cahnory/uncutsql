@@ -125,10 +125,6 @@ test("replay does not model the statements yet and changes nothing", () => {
   const cases: readonly (readonly [string, string, string])[] = [
     ["REASSIGN OWNED BY a TO b", "REASSIGN OWNED", "REASSIGN OWNED"],
     ["DROP OWNED BY a CASCADE", "DROP OWNED", "DROP OWNED"],
-    ["SET ROLE r", "SET ROLE", "SET"],
-    ["RESET ROLE", "RESET ROLE", "RESET"],
-    ["SET SESSION AUTHORIZATION r", "SET SESSION AUTHORIZATION", "SET"],
-    ["RESET SESSION AUTHORIZATION", "RESET SESSION AUTHORIZATION", "RESET"],
   ];
   for (const [sql, verb, tag] of cases) {
     assert.equal(commandTag(parse(sql)[0]!), tag);

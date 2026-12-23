@@ -215,6 +215,7 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import type { SetRole, SetSessionAuthorization } from "./codecs/session-role.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import type {
   AlterSubscription,
@@ -234,7 +235,8 @@ import type {
 import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { isPseudoTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
-import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
+import { combineDocuments, expandStatements, runningRole, statementLocation } from "./documents.ts";
+import type { RunningRole } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { deferCalls } from "./migration/domain-changes.ts";
@@ -398,6 +400,7 @@ import {
   orderConversions,
   withConversionOwner,
 } from "./model/conversions.ts";
+import { applyRoleSwitches, createsForCurrentRole, elementRole } from "./model/current-role.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
 import {
@@ -816,7 +819,15 @@ import {
   roleScope,
 } from "./model/role-statements.ts";
 import type { ClusterRefusal, ClusterState } from "./model/role-statements.ts";
-import { resolveRole, roleReferences } from "./model/roles.ts";
+import {
+  ownCreated,
+  ownedKeys,
+  resolvePlainRole,
+  resolveRole,
+  roleReferences,
+  withoutOwner,
+} from "./model/roles.ts";
+import type { RoleHolders } from "./model/roles.ts";
 import {
   transformId,
   transformText,
@@ -2446,12 +2457,19 @@ export const toDatabaseSchema = (
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   replay(expandSchemaElements(statements), side, options);
 
-/** The statements of each `CREATE SCHEMA` with elements replaced by the plan of its elements. */
+/**
+ * The statements the replay reads: the role words named after the role switches, then each
+ * `CREATE SCHEMA` with elements replaced by the plan of its elements.
+ */
 const expandSchemaElements = (statements: readonly Statement[]): readonly Statement[] =>
-  expandStatements(statements, (statement) => {
-    const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
-    return plan?.kind === "expand" ? plan.statements : undefined;
-  });
+  expandStatements(
+    applyRoleSwitches(statements),
+    (statement) => {
+      const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
+      return plan?.kind === "expand" ? plan.statements : undefined;
+    },
+    elementRole,
+  );
 
 /**
  * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
@@ -2476,10 +2494,10 @@ export const toDataFlow = (
  * the probe contributes (`scanEntries`). `onWalk` is told each walk of the setup alone and each replay of the combined document, for tests.
  */
 export const replayAfter = (
-  written: readonly Statement[],
+  writtenSetup: readonly Statement[],
   onWalk?: (walk: "combined" | "setup") => void,
 ): ((probe: readonly Statement[]) => Effect.Effect<readonly StatementFlow[], SchemaDiffError>) => {
-  const setup = expandSchemaElements(written);
+  const setup = expandSchemaElements(writtenSetup);
   interface Prepared {
     readonly consulted: ReadonlySet<string>;
     readonly flows: readonly StatementFlow[];
@@ -2510,6 +2528,8 @@ export const replayAfter = (
       prepared ??= { ready: yield* prepare };
       const { ready } = prepared;
       const statements = combineDocuments([setup, probe]);
+      // The statements as written: the role switches are applied once.
+      const combined = () => combineDocuments([writtenSetup, written]);
       const entries = scanEntries(probe);
       if (
         ready === undefined ||
@@ -2517,8 +2537,8 @@ export const replayAfter = (
         [...ready.consulted].some((entry) => entries.has(entry))
       ) {
         onWalk?.("combined");
-        yield* toDatabaseSchema(statements, "after", { onDataStatement: () => {} });
-        return yield* toDataFlow(statements);
+        yield* toDatabaseSchema(combined(), "after", { onDataStatement: () => {} });
+        return yield* toDataFlow(combined());
       }
       const collected = flowCollector(statements, true, [...ready.flows]);
       const walk = yield* replayWalk(
@@ -2531,7 +2551,7 @@ export const replayAfter = (
       yield* walk.finish();
       // `toDataFlow` runs only when `toDatabaseSchema` succeeds; a lowering that threw then throws
       // again in it.
-      return collected.threw ? yield* toDataFlow(statements) : collected.flows;
+      return collected.threw ? yield* toDataFlow(combined()) : collected.flows;
     });
 };
 
@@ -2794,6 +2814,12 @@ const replayWalk = (
     const { consult } = control;
     const from = control.resume?.state;
     const diagnostics: DiffDiagnostic[] = [...(from?.diagnostics ?? [])];
+    // The role the current statement runs as, read from the statements: set before each one, so no
+    // state of `ReplayCopy`.
+    let running: RunningRole | undefined;
+    /** `item` without the owner a creation by the current role would record. */
+    const disowned = <A extends object>(item: A): A =>
+      running?.current === undefined ? item : withoutOwner(item, running.current);
     const report = (
       table: TableIdentity,
       code: string,
@@ -4263,7 +4289,10 @@ const replayWalk = (
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !schemaValueEqual(existing as unknown as SchemaValue, sequence as unknown as SchemaValue)
+        !schemaValueEqual(
+          disowned(existing) as unknown as SchemaValue,
+          disowned(sequence) as unknown as SchemaValue,
+        )
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -4307,7 +4336,10 @@ const replayWalk = (
       if (existing === undefined) {
         namespaces.set(name, namespace);
       } else if (statement.ifNotExists) {
-        if (!schemaValueEqual(existing.options as SchemaValue, namespace.options as SchemaValue)) {
+        // Written `AUTHORIZATION` compares; else the owner the current role gave does not.
+        const compared = (item: DatabaseNamespace) =>
+          (statement.authorization === undefined ? disowned(item) : item).options as SchemaValue;
+        if (!schemaValueEqual(compared(existing), compared(namespace))) {
           report(
             identity,
             "IgnoredIfNotExists",
@@ -5355,7 +5387,7 @@ const replayWalk = (
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !sameDeclaration(existing, table)
+        !sameDeclaration(disowned(existing), disowned(table))
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -10171,6 +10203,44 @@ const replayWalk = (
       );
     };
     /** Runs a statement on the cluster state and reports its refusal. */
+    /** The lists of the state that hold a role. */
+    const roleHolders = (): RoleHolders => ({
+      ...structure,
+      clusterDatabases: cluster.databases,
+      clusterParameters: cluster.parameters,
+      clusterTablespaces: cluster.tablespaces,
+      collations,
+      comments,
+      defaultPrivileges,
+      extensionOwners: cluster.extensionOwners,
+      extensions,
+      externalExtensions,
+      foreignData,
+      languages,
+      namespaces,
+      policies,
+      publications,
+      statistics,
+      subscriptions,
+    });
+    /** `SET ROLE` and `SET SESSION AUTHORIZATION`: the role must exist (H2). */
+    const switchRole = (statement: SetRole | SetSessionAuthorization) => {
+      const { role } = statement;
+      if (role === undefined) {
+        return;
+      }
+      const kind = resolvePlainRole(role, roleScope(cluster, [...externalRoles, ...declaredRoles]));
+      if (kind === undefined) {
+        const verb = statement._tag === "SetRole" ? "SET ROLE" : "SET SESSION AUTHORIZATION";
+        report(
+          statementIdentity(statement),
+          "UndeclaredRole",
+          `${verb}: role "${role}" does not exist`,
+        );
+      } else if (kind === "external") {
+        uses.role(role);
+      }
+    };
     const clusterStatement = <S extends Statement>(
       statement: S,
       run: (context: TablespaceContext, statement: S) => ClusterRefusal | undefined,
@@ -10182,23 +10252,10 @@ const replayWalk = (
           externals: [...externalRoles, ...declaredRoles],
           externalTablespaces: [...externalTablespaces, ...declaredTablespaces],
           holders: {
-            ...structure,
-            clusterDatabases: cluster.databases,
-            clusterParameters: cluster.parameters,
-            clusterTablespaces: cluster.tablespaces,
-            collations,
+            ...roleHolders(),
             databaseDefinitions: [cluster.databases, cluster.databaseFacts],
-            defaultPrivileges,
-            extensions,
-            externalExtensions,
-            foreignData,
-            languages,
-            namespaces,
-            policies,
-            publications,
-            statistics,
-            subscriptions,
           },
+          running,
           use: (name) => uses.role(name),
           useDatabase: (name) => uses.database(name),
           useTablespace: (name) => uses.tablespace(name),
@@ -13017,7 +13074,9 @@ const replayWalk = (
             "DuplicateCollation",
             `${verb}: collation ${JSON.stringify(identity.name)}${encoded ? ' for encoding "UTF8"' : ""} already exists`,
           );
-        } else if (!schemaValueEqual(existing.definition, collation.definition)) {
+        } else if (
+          !schemaValueEqual(disowned(existing).definition, disowned(collation).definition)
+        ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
             identity,
@@ -14229,7 +14288,7 @@ const replayWalk = (
           if (
             !statement.ifNotExists ||
             existing === undefined ||
-            !sameDeclaration(existing, table)
+            !sameDeclaration(disowned(existing), disowned(table))
           ) {
             report(
               identity,
@@ -14508,6 +14567,7 @@ const replayWalk = (
         read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read,
         accessMethodScope(),
       );
+      running = runningRole(statements, position);
       // Tablespace names resolve as written; a renamed system tablespace applies as the system one.
       const statement = withSystemNames(asWritten, cluster.systemTablespaces);
       transactionRules(statement, position);
@@ -14582,6 +14642,15 @@ const replayWalk = (
       const undo = held === undefined ? undefined : saved(memberView);
       const owners = listed ? listOwners(comments, commentState()) : undefined;
       const existing = beforeCreation(defaultPrivileges, statement, commentState);
+      // What a statement creates while a named role is current belongs to that role (H3).
+      const creator =
+        running?.current !== undefined && createsForCurrentRole(statement)
+          ? {
+              extensions: new Set(extensions.map((item) => item.name)),
+              objects: ownedKeys(roleHolders()),
+              role: running.current,
+            }
+          : undefined;
       switch (statement._tag) {
         case "Begin":
           break;
@@ -15061,16 +15130,12 @@ const replayWalk = (
           notModelled(statement, "DROP OWNED");
           break;
         case "SetRole":
-          notModelled(statement, "SET ROLE");
-          break;
-        case "ResetRole":
-          notModelled(statement, "RESET ROLE");
-          break;
         case "SetSessionAuthorization":
-          notModelled(statement, "SET SESSION AUTHORIZATION");
+          switchRole(statement);
           break;
+        // Restores the migration role, which `applyRoleSwitches` read from the statements.
+        case "ResetRole":
         case "ResetSessionAuthorization":
-          notModelled(statement, "RESET SESSION AUTHORIZATION");
           break;
         case "CreateView":
           createView(statement);
@@ -15184,6 +15249,19 @@ const replayWalk = (
       }
       if (attached) {
         pruneGoneAttachments();
+      }
+      if (creator !== undefined) {
+        ownCreated(roleHolders(), creator.objects, creator.role);
+        for (const { name } of extensions) {
+          if (!creator.extensions.has(name)) {
+            cluster.extensionOwners.set(name, creator.role);
+          }
+        }
+      }
+      for (const name of cluster.extensionOwners.keys()) {
+        if (!extensions.some((item) => item.name === name)) {
+          cluster.extensionOwners.delete(name);
+        }
       }
       if (owners !== undefined) {
         followOwners(comments, commentState(), owners);

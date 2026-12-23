@@ -5776,8 +5776,6 @@ Limits:
 
 - `ALL … IN SCHEMA` misses what the extension catalog does not list (type input and output
   functions, unlisted extensions), and external and temporary objects.
-- Schema elements record no owner for what they create, also under `AUTHORIZATION`, so their lists
-  name the migration role (PGP-07).
 - `ALTER SCHEMA public OWNER TO CURRENT_USER` records no owner, which reads as
   `pg_database_owner`.
 - `DROP ROLE` names owners first, then lists by object kind and order in the replay. PostgreSQL
@@ -5824,7 +5822,7 @@ G3. Replay state. The entries are a map of the replay state of their own, keyed 
 
 G4. The statement. The grantor of every item is the target role, so no dependent grant exists and `CASCADE` changes nothing. Checks run in PostgreSQL's order, checked natively. A schema resolves as `GRANT … ON SCHEMA` resolves it (F4): a missing one is `UndeclaredNamespace`, an external, unmanaged or system one is `ExternalObjectPrivilege`. Column lists, a repeated `FOR ROLE` or `IN SCHEMA`, and `IN SCHEMA` with `ON SCHEMAS` are `IncompatibleChange` with PostgreSQL's messages.
 
-G5. Which entries apply. PostgreSQL selects them by the owner of the new object at its creation (native check 3). Replay does the same with the owner it records at the creation: the migration role for every creation, the named role for `CREATE SCHEMA … AUTHORIZATION r`. The list is the entry without schema, or the built-in default when there is none, merged with the entry of the object's schema; it is recorded when it is not the default (F1). A later `OWNER TO` moves it (F10). Until PGP-07 records the owner of what `CREATE SCHEMA … AUTHORIZATION r` elements create, and the current role of a document, those objects take the entries of the migration role, their recorded owner.
+G5. Which entries apply. PostgreSQL selects them by the owner of the new object at its creation (native check 3). Replay does the same with the owner it records at the creation: the migration role for every creation, the named role for `CREATE SCHEMA … AUTHORIZATION r`. The list is the entry without schema, or the built-in default when there is none, merged with the entry of the object's schema; it is recorded when it is not the default (F1). A later `OWNER TO` moves it (F10).
 
 G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); enum, composite, range and base types and domains (`types`); schemas (`schemas`). A row type, a shell type and a multirange type take none; the type that completes a shell takes the entries in effect then, and loses what was granted on the shell. `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
 
@@ -5952,6 +5950,35 @@ six statements.
 Breaking changes: these statements no longer fail to parse; the message of another `SET` or
 `RESET` names the word that follows; the unnamed `CREATE SCHEMA AUTHORIZATION` message and code
 changed.
+
+### Current role and owners at creation (PGP-07-3)
+
+- `model/current-role.ts` reads the switches and `BEGIN` / `COMMIT` of each document, names the role
+  words at every position that names a role, and keeps each statement's role beside the array
+  (`runningRole` in `documents.ts`). It runs before `CREATE SCHEMA` elements are expanded; elements
+  run as `AUTHORIZATION`'s role. `replayAfter` replays the statements as written when it falls back
+  to the combined replay, so the switches are applied once.
+- Replay only checks a switch's role. While a named role is current, what a `CREATE` statement adds
+  and leaves without owner gets that role (`ownCreated`, `model/roles.ts`), before default
+  privileges are applied. `CREATE … IF NOT EXISTS` compares without that owner.
+- Extension owners are `ClusterState.extensionOwners`, outside the model's `environment`.
+- Engine facts, checked natively by `tests/native/current-role.ts`: H2 and H6 hold as written
+  (`LOCAL` and `SET SESSION AUTHORIZATION` clearing the role included, messages and order too); a
+  serial or identity sequence added to another role's table is the table owner's and takes that
+  role's default privileges.
+
+Limits:
+
+- `GRANTED BY` a switched role is refused (`grantor must be current user`), and the grantor of a
+  membership stays the migration role, until PGP-07-4 (H5).
+- `REASSIGN OWNED` and `DROP OWNED` are `NotModelledYet` (H12).
+- `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
+  after `OWNER TO`.
+- `DROP ROLE` names extensions after the other owned objects.
+
+Breaking changes: the role switches no longer answer `NotModelledYet`; `CREATE SCHEMA …
+AUTHORIZATION r` elements record `r` as owner and read `CURRENT_USER` as `r`; `DROP ROLE` and
+`ALTER ROLE … RENAME TO` are refused for the current role and session user.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
