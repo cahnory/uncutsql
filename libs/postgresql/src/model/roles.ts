@@ -282,6 +282,8 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
 
 /** The lists of a replay state that hold a role: the owners, the policies and the user mappings. */
 export interface RoleHolders extends ExtensionStructure {
+  /** The tablespaces of the cluster state, whose definitions record an owner. */
+  readonly clusterTablespaces: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
   readonly publications: Map<string, DatabasePublication>;
@@ -339,6 +341,17 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
         () => `${noun} ${identity === undefined ? name : shown(qualifiedName(identity))}`,
         (next) => (map as Map<string, object>).set(key, next),
       );
+    }
+  }
+  for (const [name, definition] of state.clusterTablespaces) {
+    if (definition !== undefined) {
+      yield {
+        key: ownerOption,
+        label: () => `tablespace ${name}`,
+        owner: definition[ownerOption],
+        replace: (owner) =>
+          state.clusterTablespaces.set(name, { ...definition, [ownerOption]: owner }),
+      };
     }
   }
 }

@@ -24,6 +24,8 @@ import { roleSetting } from "./role-settings.ts";
 import type { RoleSettingValue } from "./role-settings.ts";
 import { renameRoleReferences, resolveRole, roleDependents } from "./roles.ts";
 import type { RoleHolders, RoleResolution, RoleScope } from "./roles.ts";
+import { initialSystemTablespaces } from "./tablespaces.ts";
+import type { SystemTablespaces } from "./tablespaces.ts";
 
 /** One membership, as a row of `pg_auth_members`: `member` is a member of `role`. */
 export interface RoleMembership {
@@ -43,24 +45,35 @@ interface StoredRoleSetting {
   readonly value: RoleSettingValue;
 }
 
-/** The attributes and settings of a role replay created, as the keys of its definition. */
-type RoleDefinition = { readonly [key: string]: SchemaValue };
+/** The properties of a cluster object replay created, as the keys of its definition. */
+export type ClusterDefinition = { readonly [key: string]: SchemaValue };
 
-/** The cluster state of replay (planner decisions D2 and D3). */
+/** The attributes and settings of a role replay created. */
+type RoleDefinition = ClusterDefinition;
+
+/** The cluster state of replay (planner decisions D2, D3, E2 and E3). */
 export interface ClusterState {
   readonly changes: EnvironmentChange[];
   memberships: readonly RoleMembership[];
-  /** External names a statement dropped or renamed away, which no longer resolve. */
+  /** External role names a statement dropped or renamed away, which no longer resolve. */
   readonly removed: Set<string>;
+  /** The same for tablespace names. */
+  readonly removedTablespaces: Set<string>;
   /** By name. `undefined`: an external role renamed to the name, of which nothing is known. */
   readonly roles: Map<string, RoleDefinition | undefined>;
+  systemTablespaces: SystemTablespaces;
+  /** By name. `undefined`: a tablespace renamed to the name that replay did not create. */
+  readonly tablespaces: Map<string, ClusterDefinition | undefined>;
 }
 
 export const clusterState = (from?: ClusterState): ClusterState => ({
   changes: [...(from?.changes ?? [])],
   memberships: from?.memberships ?? [],
   removed: new Set(from?.removed),
+  removedTablespaces: new Set(from?.removedTablespaces),
   roles: new Map(from?.roles),
+  systemTablespaces: from?.systemTablespaces ?? initialSystemTablespaces,
+  tablespaces: new Map(from?.tablespaces),
 });
 
 /** The roles that exist at a statement: those of the cluster state and the externals not removed. */
@@ -86,23 +99,30 @@ export interface RoleContext {
   readonly useDatabase: (name: string) => void;
 }
 
-export interface RoleRefusal {
+/** Why a statement on the cluster is refused. */
+export interface ClusterRefusal {
   readonly code:
     | "DependentObject"
     | "DuplicateRole"
+    | "DuplicateTablespace"
     | "IncompatibleChange"
     | "UndeclaredDatabase"
     | "UndeclaredParameter"
-    | "UndeclaredRole";
+    | "UndeclaredRole"
+    | "UndeclaredTablespace";
   readonly message: string;
 }
 
-const refusal = (code: RoleRefusal["code"], verb: string, reason: string): RoleRefusal => ({
+export const refusal = (
+  code: ClusterRefusal["code"],
+  verb: string,
+  reason: string,
+): ClusterRefusal => ({
   code,
   message: `${verb}: ${reason}`,
 });
 
-const reserved = (verb: string, role: string, detail?: string): RoleRefusal =>
+const reserved = (verb: string, role: string, detail?: string): ClusterRefusal =>
   refusal(
     "IncompatibleChange",
     verb,
@@ -119,12 +139,21 @@ const isKeywordName = (role: string): boolean => role === "public" || role === "
 /** The role as the model records it: one word for the running role. */
 const recorded = (role: string): string => (isOwnerWord(role) ? "CURRENT_USER" : role);
 
-const change = (cluster: ClusterState, action: EnvironmentChange["action"], role: string): void => {
-  cluster.changes.push({ action, kind: "role", name: recorded(role) });
+/** Records the `environment.changes` entry of a statement. */
+export const recordChange = (
+  cluster: ClusterState,
+  kind: EnvironmentChange["kind"],
+  action: EnvironmentChange["action"],
+  name: string,
+): void => {
+  cluster.changes.push({ action, kind, name });
 };
 
+const change = (cluster: ClusterState, action: EnvironmentChange["action"], role: string): void =>
+  recordChange(cluster, "role", action, recorded(role));
+
 const resolve = (
-  context: RoleContext,
+  context: Pick<RoleContext, "cluster" | "externals">,
   verb: string,
   role: string,
   scope = roleScope(context.cluster, context.externals),
@@ -136,7 +165,7 @@ const exists = (context: RoleContext, name: string): boolean => {
   return "kind" in found && (found.kind === "environment" || found.kind === "external");
 };
 
-const duplicate = (verb: string, name: string): RoleRefusal =>
+const duplicate = (verb: string, name: string): ClusterRefusal =>
   refusal("DuplicateRole", verb, `role "${name}" already exists`);
 
 /** The option a role option sets: a second one for the same is conflicting or redundant. */
@@ -148,7 +177,10 @@ const optionTarget = (option: RoleOption): string | undefined =>
       ? undefined
       : option._tag;
 
-const optionRefusal = (verb: string, options: readonly RoleOption[]): RoleRefusal | undefined => {
+const optionRefusal = (
+  verb: string,
+  options: readonly RoleOption[],
+): ClusterRefusal | undefined => {
   const seen = new Set<string>();
   for (const option of options) {
     const target = optionTarget(option);
@@ -257,7 +289,7 @@ const addMembership = (
   key: MembershipKey,
   options: MembershipOptions,
   verb: string,
-): readonly RoleMembership[] | RoleRefusal => {
+): readonly RoleMembership[] | ClusterRefusal => {
   const { member, role } = key;
   if (role === "pg_database_owner") {
     return refusal("IncompatibleChange", verb, `role "${role}" cannot have explicit members`);
@@ -280,13 +312,13 @@ const addMembership = (
 };
 
 /** The role a statement names, as the model records it; `used` gets an external one. */
-const namedRole = (
-  context: RoleContext,
+export const namedRole = (
+  context: Pick<RoleContext, "cluster" | "externals">,
   verb: string,
   written: string,
   used: Set<string>,
   scope?: RoleScope,
-): string | RoleRefusal => {
+): string | ClusterRefusal => {
   const found = resolve(context, verb, written, scope);
   if ("code" in found) {
     return found;
@@ -304,7 +336,7 @@ const namedRoles = (
   written: readonly string[],
   used: Set<string>,
   scope?: RoleScope,
-): readonly string[] | RoleRefusal => {
+): readonly string[] | ClusterRefusal => {
   const names: string[] = [];
   for (const role of written) {
     const name = namedRole(context, verb, role, used, scope);
@@ -323,10 +355,10 @@ const createdMemberships = (
   verb: string,
   roles: ClusterState["roles"],
   used: Set<string>,
-): readonly RoleMembership[] | RoleRefusal => {
+): readonly RoleMembership[] | ClusterRefusal => {
   const scope = roleScope({ ...context.cluster, roles }, context.externals);
   let memberships = context.cluster.memberships;
-  const add = (role: string, member: string, admin: boolean): RoleRefusal | undefined => {
+  const add = (role: string, member: string, admin: boolean): ClusterRefusal | undefined => {
     const next = addMembership(
       memberships,
       roles,
@@ -395,10 +427,10 @@ const revokeMemberships = (
   role: string,
   { cascade, grantor, members, optionFor }: MembershipChange,
   verb: string,
-): readonly RoleMembership[] | RoleRefusal => {
+): readonly RoleMembership[] | ClusterRefusal => {
   const ofRole = memberships.filter((item) => item.role === role);
   const actions = new Map<RoleMembership, "admin" | "delete">();
-  const plan = (item: RoleMembership, adminOnly: boolean): RoleRefusal | undefined => {
+  const plan = (item: RoleMembership, adminOnly: boolean): ClusterRefusal | undefined => {
     const planned = actions.get(item);
     if (planned === "delete" || (planned === "admin" && adminOnly)) {
       return undefined;
@@ -455,7 +487,7 @@ const grantMemberships = (
   role: string,
   { grantor, members, options }: MembershipChange,
   verb: string,
-): readonly RoleMembership[] | RoleRefusal => {
+): readonly RoleMembership[] | ClusterRefusal => {
   let next = memberships;
   for (const member of members) {
     const added = addMembership(next, roles, { grantor, member, role }, options, verb);
@@ -474,7 +506,7 @@ const changeMemberships = (
   wanted: MembershipChange,
   verb: string,
   used: Set<string>,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const { cluster } = context;
   let memberships = cluster.memberships;
   for (const role of roles) {
@@ -496,7 +528,7 @@ const changeMemberships = (
 export const changeRoleMembership = (
   context: RoleContext,
   statement: GrantRole | RevokeRole,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const verb = `${statement._tag === "GrantRole" ? "GRANT" : "REVOKE"} ${statement.roles.join(", ")}`;
   const used = new Set<string>();
   const grantor =
@@ -549,7 +581,7 @@ export const changeRoleMembership = (
 export const alterGroupMembers = (
   context: RoleContext,
   statement: AlterGroupMembers,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const { group } = statement;
   const verb = `ALTER GROUP ${group}`;
   if (!isOwnerWord(group) && isPredefinedName(group)) {
@@ -583,7 +615,7 @@ export const alterGroupMembers = (
 export const createRole = (
   context: RoleContext,
   statement: CreateRole,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const { cluster } = context;
   const { name, options } = statement;
   const verb = `CREATE ${statement.kind} ${name}`;
@@ -617,7 +649,10 @@ export const createRole = (
 };
 
 /** `ALTER ROLE | USER` with attributes: only a role replay created has attributes to change. */
-export const alterRole = (context: RoleContext, statement: AlterRole): RoleRefusal | undefined => {
+export const alterRole = (
+  context: RoleContext,
+  statement: AlterRole,
+): ClusterRefusal | undefined => {
   const { cluster } = context;
   const { options, role } = statement;
   const verb = `ALTER ${statement.kind} ${role}`;
@@ -732,7 +767,7 @@ const withSettings = (
 export const alterRoleSetting = (
   context: RoleContext,
   statement: AlterRoleSetting,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const { cluster } = context;
   const { database, role, setting } = statement;
   const verb = `ALTER ${statement.kind} ${role ?? "ALL"}`;
@@ -794,7 +829,7 @@ export const alterRoleSetting = (
 export const renameRole = (
   context: RoleContext,
   statement: AlterRoleRename,
-): RoleRefusal | undefined => {
+): ClusterRefusal | undefined => {
   const { cluster } = context;
   const { newName, role } = statement;
   const verb = `ALTER ${statement.kind} ${role}`;
@@ -838,7 +873,7 @@ export const renameRole = (
 };
 
 /** `DROP ROLE | USER | GROUP [IF EXISTS] role, …`, all or none. */
-export const dropRole = (context: RoleContext, statement: DropRole): RoleRefusal | undefined => {
+export const dropRole = (context: RoleContext, statement: DropRole): ClusterRefusal | undefined => {
   const { cluster } = context;
   const verb = `DROP ${statement.kind} ${statement.roles.join(", ")}`;
   const targets = new Map<string, "environment" | "external" | "predefined">();
@@ -919,5 +954,12 @@ export const environmentOf = (cluster: ClusterState): DatabaseEnvironment => {
         name,
       };
     });
-  return { changes: [...cluster.changes], ...(roles.length === 0 ? {} : { roles }) };
+  const tablespaces = [...cluster.tablespaces]
+    .toSorted(([left], [right]) => compareCodePoints(left, right))
+    .map(([name, definition]) => ({ definition: definition ?? {}, name }));
+  return {
+    changes: [...cluster.changes],
+    ...(roles.length === 0 ? {} : { roles }),
+    ...(tablespaces.length === 0 ? {} : { tablespaces }),
+  };
 };

@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **88.0%**. Of 1856 forms, 1633 are covered, 3 partial and 220 missing; 3354 of 3989 probes parse.
 
-Modelled: **84.8%**. Of 3989 probes, 3231 are modelled, 0 refused by design, 66 not modelled yet, 57 blocked by setup and 0 defects; 635 do not parse.
+Modelled: **85.2%**. Of 3989 probes, 3248 are modelled, 0 refused by design, 63 not modelled yet, 43 blocked by setup and 0 defects; 635 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -64,13 +64,13 @@ Model defects: none.
 | [SUBSCRIPTION](#subscription) | 100.0% | 26 | 26 | 0 | 0 | 49 / 49 | 100.0% | 49 / 49 | 0 | 0 | 0 | 0 |
 | [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 100.0% | 23 / 23 | 0 | 0 | 0 | 0 |
 | [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 100.0% | 105 / 105 | 0 | 0 | 0 | 0 |
-| [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 0.0% | 0 / 57 | 0 | 33 | 24 | 0 |
-| [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 0.0% | 0 / 17 | 0 | 7 | 10 | 0 |
+| [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 0.0% | 0 / 57 | 0 | 35 | 22 | 0 |
+| [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [GRANT](#grant) | 25.0% | 24 | 6 | 0 | 18 | 27 / 94 | 12.5% | 15 / 94 | 0 | 6 | 6 | 0 |
 | [REVOKE](#revoke) | 25.0% | 20 | 5 | 0 | 15 | 17 / 64 | 10.0% | 8 / 64 | 0 | 5 | 4 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 93.6% | 50 / 53 | 0 | 1 | 2 | 0 |
-| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 88.0% | 24 / 27 | 0 | 1 | 2 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 93.6% | 50 / 53 | 0 | 2 | 1 | 0 |
+| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 88.0% | 24 / 27 | 0 | 2 | 1 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 50.0% | 6 | 3 | 0 | 3 | 8 / 27 | 0.0% | 0 / 27 | 0 | 8 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 84.8% | 3231 / 3989 | 0 | 66 | 57 | 0 |
+| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 85.2% | 3248 / 3989 | 0 | 63 | 43 | 0 |
 
 ## CREATE TABLE
 
@@ -1259,6 +1259,8 @@ Model defects: none.
 - CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider: `CREATE DATABASE cov_obj_db LOCALE_PROVIDER libc` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER = icu ICU_LOCALE 'und'` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - CREATE DATABASE … COLLATION_VERSION = collation_version: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und' COLLATION_VERSION = '1'` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
+- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE cov_obj_ts` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
+- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE = cov_obj_ts` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn: `CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS false` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn: `CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS = true` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - CREATE DATABASE … CONNECTION LIMIT [=] connlimit: `CREATE DATABASE cov_obj_db CONNECTION LIMIT 5` — NotModelledYet: CREATE DATABASE cov_obj_db: the statement is not modelled yet
@@ -1273,8 +1275,6 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE cov_obj_ts` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE = cov_obj_ts` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
 - ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db ALLOW_CONNECTIONS false` — setup statement 1: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db CONNECTION LIMIT 5` — setup statement 1: CREATE DATABASE cov_obj_db: the statement is not modelled yet
 - ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db IS_TEMPLATE false` — setup statement 1: CREATE DATABASE cov_obj_db: the statement is not modelled yet
@@ -1304,41 +1304,14 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE TABLESPACE … LOCATION 'directory'](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLESPACE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLESPACE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLESPACE … RESET ( tablespace_option [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [DROP TABLESPACE](https://www.postgresql.org/docs/18/sql-droptablespace.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- CREATE TABLESPACE … LOCATION 'directory': `CREATE TABLESPACE cov_obj_ts LOCATION ''` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER cov_obj_owner LOCATION ''` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER CURRENT_ROLE LOCATION ''` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER CURRENT_USER LOCATION ''` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER SESSION_USER LOCATION ''` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] ): `CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5)` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] ): `CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5, random_page_cost = 2)` — NotModelledYet: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TABLESPACE … RENAME TO: `ALTER TABLESPACE cov_obj_ts RENAME TO cov_obj_ts2` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO cov_obj_owner` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO CURRENT_USER` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO SESSION_USER` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … SET ( tablespace_option = value [, ...] ): `ALTER TABLESPACE cov_obj_ts SET (seq_page_cost = 2)` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … SET ( tablespace_option = value [, ...] ): `ALTER TABLESPACE cov_obj_ts SET (random_page_cost = 2, effective_io_concurrency = 4)` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … RESET ( tablespace_option [, ...] ): `ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost)` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- ALTER TABLESPACE … RESET ( tablespace_option [, ...] ): `ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost, random_page_cost)` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- DROP TABLESPACE: `DROP TABLESPACE cov_obj_ts` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-- DROP TABLESPACE: `DROP TABLESPACE IF EXISTS cov_obj_ts` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
-
-</details>
+| [CREATE TABLESPACE … LOCATION 'directory'](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLESPACE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLESPACE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLESPACE … RESET ( tablespace_option [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TABLESPACE](https://www.postgresql.org/docs/18/sql-droptablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## GRANT
 
@@ -1675,13 +1648,13 @@ Model defects: none.
 <details><summary>Probes not modelled yet</summary>
 
 - COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
+- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
 
 </details>
 
 <details><summary>Probes blocked by setup</summary>
 
 - COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — setup statement 1: CREATE DATABASE cov_obj_db: the statement is not modelled yet
-- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
 
 </details>
 
@@ -1718,13 +1691,13 @@ Model defects: none.
 <details><summary>Probes not modelled yet</summary>
 
 - SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON LARGE OBJECT 424242: a label on a large object is not modelled yet; large object is a later roadmap's object
+- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON TABLESPACE cov_obj_ts: a label on a tablespace is not modelled yet; tablespace is a later roadmap's object
 
 </details>
 
 <details><summary>Probes blocked by setup</summary>
 
 - SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'` — setup statement 1: CREATE DATABASE cov_obj_db: the statement is not modelled yet
-- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — setup statement 1: CREATE TABLESPACE cov_obj_ts: the statement is not modelled yet
 
 </details>
 

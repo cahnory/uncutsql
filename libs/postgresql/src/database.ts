@@ -768,7 +768,7 @@ import {
   renameRole,
   roleScope,
 } from "./model/role-statements.ts";
-import type { ClusterState, RoleContext, RoleRefusal } from "./model/role-statements.ts";
+import type { ClusterRefusal, ClusterState } from "./model/role-statements.ts";
 import { resolveRole, roleReferences } from "./model/roles.ts";
 import {
   transformId,
@@ -846,7 +846,17 @@ import {
   tablePropertyStatements,
   tableStatements,
 } from "./model/tables.ts";
-import { resolveTablespaces, tablespaceReferences } from "./model/tablespaces.ts";
+import {
+  alterTablespaceOptions,
+  alterTablespaceOwner,
+  clusterTablespaceScope,
+  createTablespace,
+  dropTablespace,
+  renameTablespace,
+  reservedTablespaceName,
+} from "./model/tablespace-statements.ts";
+import type { TablespaceContext } from "./model/tablespace-statements.ts";
+import { resolveTablespaces, tablespaceReferences, withSystemNames } from "./model/tablespaces.ts";
 import {
   periodActionProblem,
   periodReferenceProblem,
@@ -2881,10 +2891,10 @@ const replayWalk = (
      * and records the external ones as uses; the model keeps what it kept. `false` when refused.
      */
     const checkTablespaces = (statement: Statement): boolean => {
-      const found = resolveTablespaces(tablespaceReferences(statement), {
-        environment: [],
-        externals: [...externalTablespaces, ...declaredTablespaces],
-      });
+      const found = resolveTablespaces(
+        tablespaceReferences(statement),
+        clusterTablespaceScope(cluster, [...externalTablespaces, ...declaredTablespaces]),
+      );
       if ("code" in found) {
         report(statementIdentity(statement), found.code, found.message);
         return false;
@@ -10037,7 +10047,7 @@ const replayWalk = (
         report(
           identity,
           "IncompatibleChange",
-          `${verb}: unacceptable tablespace name ${JSON.stringify(statement.name)}. The prefix "pg_" is reserved for system tablespaces.`,
+          `${verb}: ${reservedTablespaceName(statement.name)}`,
         );
         return;
       }
@@ -10059,18 +10069,20 @@ const replayWalk = (
         `${verb} ${identity.name}: the statement is not modelled yet`,
       );
     };
-    /** Runs a role statement on the cluster state and reports its refusal. */
-    const roleStatement = <S extends Statement>(
+    /** Runs a role or tablespace statement on the cluster state and reports its refusal. */
+    const clusterStatement = <S extends Statement>(
       statement: S,
-      run: (context: RoleContext, statement: S) => RoleRefusal | undefined,
+      run: (context: TablespaceContext, statement: S) => ClusterRefusal | undefined,
     ) => {
       const problem = run(
         {
           cluster,
           databases: { environment: [], externals: [...externalDatabases, ...declaredDatabases] },
           externals: [...externalRoles, ...declaredRoles],
+          externalTablespaces: [...externalTablespaces, ...declaredTablespaces],
           holders: {
             ...structure,
+            clusterTablespaces: cluster.tablespaces,
             collations,
             extensions,
             externalExtensions,
@@ -10084,6 +10096,7 @@ const replayWalk = (
           },
           use: (name) => uses.role(name),
           useDatabase: (name) => uses.database(name),
+          useTablespace: (name) => uses.tablespace(name),
         },
         statement,
       );
@@ -13277,7 +13290,7 @@ const replayWalk = (
       }
       const { target } = statement;
       if (target.kind === "ROLE") {
-        roleStatement(statement, (context) => {
+        clusterStatement(statement, (context) => {
           labelRole(context, target.name, statement.provider, statement.label);
           return undefined;
         });
@@ -13309,7 +13322,7 @@ const replayWalk = (
         report(identity, resolution.code, resolution.message, column);
       } else if (statement.target.kind === "ROLE") {
         const { name } = statement.target;
-        roleStatement(statement, (context) => {
+        clusterStatement(statement, (context) => {
           commentOnRole(context, name, statement.text);
           return undefined;
         });
@@ -14313,10 +14326,12 @@ const replayWalk = (
           ? positionCopyQuery(resolved)
           : resolved;
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
-      const statement = withResolvedMethods(
+      const asWritten = withResolvedMethods(
         read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read,
         accessMethodScope(),
       );
+      // Tablespace names resolve as written; a renamed system tablespace applies as the system one.
+      const statement = withSystemNames(asWritten, cluster.systemTablespaces);
       transactionRules(statement, position);
       // `$n` has a value only in a SQL-standard function body and in PREPARE.
       const stray = strayParameter(statement);
@@ -14761,26 +14776,26 @@ const replayWalk = (
           dropUserMapping(statement);
           break;
         case "CreateRole":
-          roleStatement(statement, createRole);
+          clusterStatement(statement, createRole);
           break;
         case "AlterRole":
-          roleStatement(statement, alterRole);
+          clusterStatement(statement, alterRole);
           break;
         case "AlterRoleRename":
-          roleStatement(statement, renameRole);
+          clusterStatement(statement, renameRole);
           break;
         case "DropRole":
-          roleStatement(statement, dropRole);
+          clusterStatement(statement, dropRole);
           break;
         case "AlterGroupMembers":
-          roleStatement(statement, alterGroupMembers);
+          clusterStatement(statement, alterGroupMembers);
           break;
         case "GrantRole":
         case "RevokeRole":
-          roleStatement(statement, changeRoleMembership);
+          clusterStatement(statement, changeRoleMembership);
           break;
         case "AlterRoleSetting":
-          roleStatement(statement, alterRoleSetting);
+          clusterStatement(statement, alterRoleSetting);
           break;
         // Interim (PGP-04): each form is refused until the task that models it lands.
         case "CreateDatabase":
@@ -14798,15 +14813,19 @@ const replayWalk = (
           clusterNotModelled(statement, "DROP DATABASE");
           break;
         case "CreateTablespace":
-          clusterNotModelled(statement, "CREATE TABLESPACE");
+          clusterStatement(statement, createTablespace);
           break;
         case "AlterTablespaceOptions":
+          clusterStatement(statement, alterTablespaceOptions);
+          break;
         case "AlterTablespaceOwner":
+          clusterStatement(statement, alterTablespaceOwner);
+          break;
         case "AlterTablespaceRename":
-          clusterNotModelled(statement, "ALTER TABLESPACE");
+          clusterStatement(statement, renameTablespace);
           break;
         case "DropTablespace":
-          clusterNotModelled(statement, "DROP TABLESPACE");
+          clusterStatement(statement, dropTablespace);
           break;
         case "AlterSystem":
           clusterNotModelled(statement, "ALTER SYSTEM");
@@ -14931,7 +14950,7 @@ const replayWalk = (
         pruneAttachedLabels();
       }
       // PostgreSQL looks the object up first, so a statement already refused is not checked.
-      if (diagnostics.length === before && !userMapping && checkTablespaces(statement)) {
+      if (diagnostics.length === before && !userMapping && checkTablespaces(asWritten)) {
         checkRoles(statement);
       }
       applied?.();

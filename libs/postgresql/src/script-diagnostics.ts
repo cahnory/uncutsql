@@ -265,8 +265,13 @@ export const declaredNames = (statements: readonly Statement[]) => {
         databases.add(statement.name);
         break;
       }
-      case "DeclareExternalTablespace": {
+      case "DeclareExternalTablespace":
+      case "CreateTablespace": {
         tablespaces.add(statement.name);
+        break;
+      }
+      case "AlterTablespaceRename": {
+        tablespaces.add(statement.newName);
         break;
       }
       case "CreateServer": {

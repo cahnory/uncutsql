@@ -1,14 +1,29 @@
 // Tablespace references (ADR 0074 Decision 8.3): the one resolver every tablespace a statement
-// names goes through, and the list of the tablespace references of each statement. What the model
-// stores does not change (`pg_default` stays absent); a reference only has to resolve.
+// names goes through, the list of the tablespace references of each statement, and the places the
+// model holds a tablespace, which a rename follows and a drop is refused for. `pg_default` stays
+// absent from the model.
+import type { Constraint, DatabaseIndex, DatabaseTable, DatabaseView } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
+
 import type { AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type { ColumnConstraint, CreateTable, TableElement } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { schemaQualified } from "./roles.ts";
-import { defaultTablespace } from "./table-options.ts";
+import { defaultTablespace, partitionByOption, tablespaceOption } from "./table-options.ts";
 
 /** The tablespace of the shared catalogs, which no relation of a database can be placed in. */
 const globalTablespace = "pg_global";
+
+/** The current names of the two system tablespaces, which `ALTER TABLESPACE` can rename. */
+export interface SystemTablespaces {
+  readonly pg_default: string;
+  readonly pg_global: string;
+}
+
+export const initialSystemTablespaces: SystemTablespaces = {
+  pg_default: defaultTablespace,
+  pg_global: globalTablespace,
+};
 
 /** One tablespace a statement names, with the statement as its message words it. */
 export interface TablespaceReference {
@@ -20,13 +35,28 @@ export interface TablespaceReference {
   readonly verb: string;
 }
 
-/** The tablespaces that exist where a statement runs, besides `pg_default` and `pg_global`. */
+/** The tablespaces that exist where a statement runs. */
 export interface TablespaceScope {
-  /** The tablespaces of `environment.tablespaces` at the statement (none until PGP-04). */
+  /** The tablespaces of `environment.tablespaces` at the statement. */
   readonly environment: readonly { readonly name: string }[];
-  /** The external tablespaces declared so far, and those the environment seeds. */
+  /** The external tablespaces that still resolve: declared, and those the environment seeds. */
   readonly externals: readonly { readonly name: string }[];
+  readonly system: SystemTablespaces;
 }
+
+/** What `name` denotes where a statement runs; `undefined` when nothing does. */
+export const tablespaceKind = (
+  name: string,
+  { environment, externals, system }: TablespaceScope,
+): "environment" | "external" | "system" | undefined => {
+  if (name === system.pg_default || name === system.pg_global) {
+    return "system";
+  }
+  if (externals.some((item) => item.name === name)) {
+    return "external";
+  }
+  return environment.some((item) => item.name === name) ? "environment" : undefined;
+};
 
 export type TablespaceResolution =
   | {
@@ -40,7 +70,7 @@ export type TablespaceResolution =
 
 /**
  * Resolves the references of one statement in the order PostgreSQL reads them: each name against
- * `pg_default`, `pg_global`, the external tablespaces and the environment (the first missing one is
+ * the system tablespaces, the external tablespaces and the environment (the first missing one is
  * `UndeclaredTablespace`, `<verb>: tablespace "x" does not exist`), then `pg_global`, which no
  * relation, index or `ALL IN TABLESPACE` move accepts (`DefineRelation`, `DefineIndex`,
  * `ATExecSetTableSpace`, `AlterTableMoveAll`; 22023).
@@ -52,20 +82,19 @@ export const resolveTablespaces = (
   const externals: string[] = [];
   for (const reference of references) {
     const { name } = reference;
-    if (name === defaultTablespace || name === globalTablespace) {
-      continue;
-    }
-    if (scope.externals.some((item) => item.name === name)) {
-      externals.push(name);
-    } else if (!scope.environment.some((item) => item.name === name)) {
+    const kind = tablespaceKind(name, scope);
+    if (kind === undefined) {
       return {
         code: "UndeclaredTablespace",
         message: `${reference.verb}: tablespace "${name}" does not exist`,
       };
     }
+    if (kind === "external") {
+      externals.push(name);
+    }
   }
   for (const reference of references) {
-    if (reference.name === globalTablespace) {
+    if (reference.name === scope.system.pg_global) {
       return {
         code: "IncompatibleChange",
         message: reference.move
@@ -197,5 +226,130 @@ export const tablespaceReferences = (statement: Statement): readonly TablespaceR
       );
     default:
       return [];
+  }
+};
+
+/**
+ * `statement` with every tablespace name that denotes a renamed system tablespace read as its
+ * system name (the model records the tablespace PostgreSQL stores by OID, not its name).
+ */
+export const withSystemNames = (statement: Statement, system: SystemTablespaces): Statement => {
+  if (system.pg_default === defaultTablespace && system.pg_global === globalTablespace) {
+    return statement;
+  }
+  const canonical = new Map([
+    [system.pg_default, defaultTablespace],
+    [system.pg_global, globalTablespace],
+  ]);
+  const movesAll =
+    statement._tag === "AlterTableMoveAll" ||
+    statement._tag === "AlterIndexMoveAll" ||
+    statement._tag === "AlterMaterializedViewMoveAll";
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      return node.map(walk);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [
+        key,
+        (key === "tablespace" || (movesAll && key === "target")) && typeof value === "string"
+          ? (canonical.get(value) ?? value)
+          : walk(value),
+      ]),
+    );
+  };
+  return walk(statement) as Statement;
+};
+
+/** The lists of a replay state that hold a tablespace. */
+export interface TablespaceHolders {
+  readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly relations: Map<string, DatabaseTable>;
+  readonly tableIndexes: Map<string, DatabaseIndex[]>;
+  readonly views: Map<string, DatabaseView>;
+}
+
+/** The tablespace of one place of the model; `storage` is false for a partitioned relation. */
+type Rewrite = (name: string, storage: boolean) => string;
+
+/**
+ * Visits every tablespace the model holds: tables, materialized views, indexes (those of
+ * materialized views included) and the indexes of constraints. A place takes the name `rewrite`
+ * returns, so the same walk renames references and, returning the name as it is, lists them.
+ */
+export const visitTablespaces = (state: TablespaceHolders, rewrite: Rewrite): void => {
+  const options = <T extends { readonly options?: DatabaseTable["options"] }>(
+    item: T,
+    storage: boolean,
+  ): T => {
+    const name = item.options?.[tablespaceOption];
+    if (typeof name !== "string") {
+      return item;
+    }
+    const next = rewrite(name, storage);
+    return next === name
+      ? item
+      : { ...item, options: { ...item.options, [tablespaceOption]: next } };
+  };
+  const constraints = (list: readonly Constraint[], storage: boolean): readonly Constraint[] => {
+    const next = list.map((item) => {
+      const name = item.properties["tablespace"];
+      if (typeof name !== "string") {
+        return item;
+      }
+      const renamed = rewrite(name, storage);
+      return renamed === name
+        ? item
+        : { ...item, properties: { ...item.properties, tablespace: renamed } };
+    });
+    return next.some((item, at) => item !== list[at]) ? next : list;
+  };
+  const partitioned = new Set<string>();
+  for (const [key, table] of state.relations) {
+    const storage = table.options[partitionByOption] === undefined;
+    if (!storage) {
+      partitioned.add(key);
+    }
+    const next = options(table, storage);
+    const own = constraints(table.constraints, storage);
+    const columns = table.columns.map((column) => {
+      const list = constraints(column.constraints, storage);
+      return list === column.constraints ? column : { ...column, constraints: list };
+    });
+    if (
+      next !== table ||
+      own !== table.constraints ||
+      columns.some((column, at) => column !== table.columns[at])
+    ) {
+      state.relations.set(key, { ...next, columns, constraints: own });
+    }
+  }
+  for (const [key, view] of state.views) {
+    const next = options(view, true);
+    if (next !== view) {
+      state.views.set(key, next);
+    }
+  }
+  const renamed = new Map<DatabaseIndex, DatabaseIndex>();
+  for (const [key, list] of state.tableIndexes) {
+    const next = list.map((index) => {
+      const item = options(index, !partitioned.has(key));
+      if (item !== index) {
+        renamed.set(index, item);
+      }
+      return item;
+    });
+    if (next.some((item, at) => item !== list[at])) {
+      state.tableIndexes.set(key, next);
+    }
+  }
+  for (const [key, entry] of state.indexes) {
+    const index = renamed.get(entry.index);
+    if (index !== undefined) {
+      state.indexes.set(key, { ...entry, index });
+    }
   }
 };

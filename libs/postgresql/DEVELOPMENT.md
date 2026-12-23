@@ -5551,6 +5551,25 @@ Replay: `NotModelledYet` (`<statement> <name>: the statement is not modelled yet
 
 Breaking changes: these statements no longer fail to parse; the `CREATE`, `ALTER` and `DROP` "expected" lists name `DATABASE` and `TABLESPACE`, `ALTER` also `SYSTEM`; a `GRANT` or `REVOKE` with another `ON` target now names that target; `RoleSetting` moved to `codecs/settings.ts` (same export).
 
+### Tablespaces (PGP-04-4)
+
+`CREATE`, `ALTER` and `DROP TABLESPACE` are modelled: `model/tablespace-statements.ts`, checked natively by `tests/native/tablespaces.ts`. A refused statement changes nothing.
+
+State, in `ClusterState`: `tablespaces` (a created one with `postgresql:owner`, `postgresql:location` and `postgresql:options`; a renamed one replay did not create with an empty definition), `removedTablespaces` (external names dropped or renamed away) and `systemTablespaces` (current names of `pg_default` and `pg_global`). `environment.tablespaces` lists the first. `model/tablespaces.ts` holds the resolver, `visitTablespaces` (every place the model holds a tablespace: renames and `DROP` use it) and `withSystemNames` (after a system tablespace is renamed, statements apply with its new name read as the system name; names resolve as written).
+
+Order of checks:
+
+- `CREATE`: owner; `pg_` prefix; duplicate; options.
+- `OWNER TO`: role; missing tablespace. `SET`, `RESET`: missing; options.
+- `RENAME TO`: missing; `pg_` new name; duplicate.
+- `DROP`: missing (`IF EXISTS` skips it); system tablespace; a partitioned table or index in it (`DependentObject`); any other use (`is not empty`).
+
+`RESET` checks no name and refuses a value, as PostgreSQL does.
+
+Limits: the location is not checked; a use by another database is not known, and a database's default tablespace counts as a use only once databases are modelled.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.tablespaces` is written; a real storage parameter of `nan` (tables and columns too) is now refused.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from
