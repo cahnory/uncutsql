@@ -28,3 +28,22 @@ test("MariaDB refuses privileges with EncodeError", () => {
     );
   }
 });
+
+test("MariaDB refuses default privileges with EncodeError", () => {
+  const entry = { items: [], objects: "tables", role: "owner" } as const;
+  const declared: DatabaseSchema = { ...empty, defaultPrivileges: [entry] };
+  const procedure = { _tag: "SetDefaultPrivileges", after: [], objects: "tables", role: "owner" };
+  for (const effect of [
+    fromDatabaseSchema(declared),
+    lowerMigration({ procedures: [] }, empty, declared),
+    lowerMigration({ procedures: [procedure as never] }, empty, empty),
+  ]) {
+    const result = Effect.runSync(Effect.result(effect as Effect.Effect<unknown, unknown>));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof EncodeError);
+    assert.equal(
+      result.failure.message,
+      "Database model declares default privileges unsupported by MariaDB",
+    );
+  }
+});

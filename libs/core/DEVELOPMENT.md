@@ -438,6 +438,27 @@ privilege.
 - Breaking: the new `PrivilegesChange` variants in `DatabaseDiff`, the `SetPrivileges` variant of
   `MigrationProcedure` and the decoded `privileges` key.
 
+### Default privileges
+
+[ADR 0074](../../docs/adr/0074-postgresql-roles-and-privileges.md) Decision 6.
+`DatabaseSchema.defaultPrivileges` holds `DatabaseDefaultPrivileges { role, schema?, objects, items }`,
+one per role, schema (absent: every schema) and object kind (`tables`, `sequences`, `functions`,
+`types`, `schemas`, `largeObjects`). `items: []` is a value; absent and `[]` lists are the same.
+Core interprets no role and no privilege.
+
+- `defaultPrivilegesKey(entry)` pairs entries. `validateDatabase` reports no repeated key.
+- `diffDatabases` compares entries by key and their items as sets: `DefaultPrivilegesRemoved`, then
+  `DefaultPrivilegesAdded`, then `DefaultPrivilegesChanged`. Nothing is paired across renames.
+- Procedure: `SetDefaultPrivileges { role, schema?, objects, before?, after? }`, one per change; an
+  absent side is the default. `planDownMigration` swaps the sides.
+- SQLite, MySQL, MariaDB and DuckDB refuse a non-empty list in `fromDatabaseSchema` and in lowering,
+  and a `SetDefaultPrivileges` procedure, with `EncodeError` (`Database model declares default
+  privileges unsupported by <dialect>`). PostgreSQL refuses the same until it writes them.
+  `declaresDefaultPrivileges(models, procedures?)` is the lowering check.
+- `decodeDatabaseSchema` checks the keys of each entry and item exactly, and `objects`.
+- Breaking: the `DefaultPrivilegesChange` variants in `DatabaseDiff`, the `SetDefaultPrivileges`
+  variant of `MigrationProcedure` and the decoded `defaultPrivileges` key.
+
 ### Rules
 
 [ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.

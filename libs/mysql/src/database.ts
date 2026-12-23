@@ -1055,6 +1055,11 @@ const fromSchema = (
     if (model.privileges?.length) {
       return yield* refuse(`Database model declares privileges unsupported by ${rules.subsetName}`);
     }
+    if (model.defaultPrivileges?.length) {
+      return yield* refuse(
+        `Database model declares default privileges unsupported by ${rules.subsetName}`,
+      );
+    }
     // ADR 0073 Decision 13.6: security labels are refused by their object.
     const labels = securityLabelObjects([model]);
     if (labels.length) {

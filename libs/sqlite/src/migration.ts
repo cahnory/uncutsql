@@ -7,6 +7,7 @@ import {
   commentObjects,
   conversionObjects,
   tableKey as databaseTableKey,
+  declaresDefaultPrivileges,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
@@ -453,6 +454,13 @@ const lowerMigrationOf = (
     if (privileged.length) {
       return yield* Effect.fail(
         new EncodeError({ message: "Database model declares privileges unsupported by SQLite" }),
+      );
+    }
+    if (declaresDefaultPrivileges([previous, next], procedures.procedures)) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: "Database model declares default privileges unsupported by SQLite",
+        }),
       );
     }
     const namespaceDiagnostics = procedures.procedures.flatMap(
@@ -1151,6 +1159,7 @@ const lowerMigrationOf = (
         procedure._tag === "SetComment" ||
         procedure._tag === "SetSecurityLabel" ||
         procedure._tag === "SetPrivileges" ||
+        procedure._tag === "SetDefaultPrivileges" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "enum" in procedure ||

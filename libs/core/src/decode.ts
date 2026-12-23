@@ -428,6 +428,30 @@ const privileges = (value: unknown, path: string): Check =>
     }
   });
 
+const defaultPrivilegeObjects = [
+  "tables",
+  "sequences",
+  "functions",
+  "types",
+  "schemas",
+  "largeObjects",
+];
+
+/** The default privileges of one role, schema (or all) and object kind. */
+const defaultPrivileges = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["items", "objects", "role", "schema"], path);
+    yield* array(item.items, `${path}.items`, privilegeItem);
+    yield* text(item.role, `${path}.role`);
+    if (Object.hasOwn(item, "schema")) {
+      yield* text(item.schema, `${path}.schema`);
+    }
+    if (!defaultPrivilegeObjects.includes(item.objects as string)) {
+      yield* fail(`${path}.objects`, "a kind of object with default privileges");
+    }
+  });
+
 const transform = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -732,6 +756,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "subscriptions",
         "securityLabels",
         "privileges",
+        "defaultPrivileges",
         "enums",
         "types",
         "domains",
@@ -782,6 +807,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "privileges")) {
       yield* array(database.privileges, "$database.privileges", privileges);
+    }
+    if (Object.hasOwn(database, "defaultPrivileges")) {
+      yield* array(database.defaultPrivileges, "$database.defaultPrivileges", defaultPrivileges);
     }
     if (Object.hasOwn(database, "conversions")) {
       yield* array(database.conversions, "$database.conversions", databaseConversion);

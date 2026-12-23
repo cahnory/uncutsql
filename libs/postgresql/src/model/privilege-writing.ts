@@ -41,6 +41,10 @@ import {
 import type { Access } from "./object-access.ts";
 import { slotTargets } from "./slot-targets.ts";
 
+/** The refusal of a model or a migration with default privileges, until PGP-06 writes them. */
+export const defaultPrivilegesNotWritten =
+  "Database model declares default privileges, which PostgreSQL migrations do not write yet";
+
 /** The lists in the order of the model: by `privilegesKey`. */
 export const orderPrivileges = (
   lists: readonly DatabasePrivileges[],

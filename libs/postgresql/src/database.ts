@@ -771,7 +771,12 @@ import {
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { changePrivileges, isClusterPrivileges } from "./model/privilege-statements.ts";
 import { privilegeVerb, targetObjects } from "./model/privilege-targets.ts";
-import { foldPrivileges, orderPrivileges, privilegeStatements } from "./model/privilege-writing.ts";
+import {
+  defaultPrivilegesNotWritten,
+  foldPrivileges,
+  orderPrivileges,
+  privilegeStatements,
+} from "./model/privilege-writing.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import {
   analyseQuery,
@@ -15660,6 +15665,9 @@ export const fromDatabaseSchema = (
     const model = withoutDefaultComments(input);
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    if (model.defaultPrivileges?.length) {
+      return yield* refuse(defaultPrivilegesNotWritten);
     }
     const privilegeWritten = privilegeStatements(model);
     if (privilegeWritten instanceof EncodeError) {

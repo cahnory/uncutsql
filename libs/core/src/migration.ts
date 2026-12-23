@@ -16,6 +16,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -225,6 +226,15 @@ export type MigrationProcedure =
       readonly after?: readonly DatabasePrivilegeItem[];
       readonly before?: readonly DatabasePrivilegeItem[];
       readonly target: CommentTarget;
+    }
+  | {
+      /** Turns default privileges into others; an absent side is the default. */
+      readonly _tag: "SetDefaultPrivileges";
+      readonly after?: readonly DatabasePrivilegeItem[];
+      readonly before?: readonly DatabasePrivilegeItem[];
+      readonly objects: DatabaseDefaultPrivileges["objects"];
+      readonly role: string;
+      readonly schema?: string;
     }
   | {
       readonly _tag: "CreateSubscription" | "DropSubscription";
@@ -492,6 +502,25 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           before: change.before.items,
           target: change.after.target,
         };
+      case "DefaultPrivilegesAdded":
+      case "DefaultPrivilegesRemoved": {
+        const { items, ...entry } = change.defaultPrivileges;
+        const added = change._tag === "DefaultPrivilegesAdded";
+        return {
+          _tag: "SetDefaultPrivileges",
+          ...entry,
+          ...(added ? { after: items } : { before: items }),
+        };
+      }
+      case "DefaultPrivilegesChanged": {
+        const { items, ...entry } = change.after;
+        return {
+          _tag: "SetDefaultPrivileges",
+          ...entry,
+          after: items,
+          before: change.before.items,
+        };
+      }
       case "OperatorFamilyAdded":
       case "OperatorFamilyRemoved":
         return {
@@ -796,6 +825,15 @@ export const planDownMigration = (
           ...(before === undefined ? {} : { after: before }),
           ...(after === undefined ? {} : { before: after }),
           target: downTarget(target),
+        });
+        break;
+      }
+      case "SetDefaultPrivileges": {
+        const { after, before, ...entry } = step;
+        procedures.push({
+          ...entry,
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
         });
         break;
       }

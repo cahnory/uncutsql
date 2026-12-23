@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import {
+  declaresDefaultPrivileges,
   functionKey,
   operatorClassKey,
   operatorKey,
@@ -112,6 +113,7 @@ import { hasDerivedName, indexWritings, writingKey } from "../model/partition-in
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
 import { isPartitioned } from "../model/partitioning.ts";
+import { defaultPrivilegesNotWritten } from "../model/privilege-writing.ts";
 import { transformId, transformText, transformUsers } from "../model/routine-transforms.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
@@ -1597,6 +1599,9 @@ export const lowerMigration = (
   givenAfter: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    if (declaresDefaultPrivileges([givenBefore, givenAfter], givenMigration.procedures)) {
+      return yield* Effect.fail(new EncodeError({ message: defaultPrivilegesNotWritten }));
+    }
     // ADR 0061 Decision 13.3: membership is written by `ALTER EXTENSION`, apart from the objects.
     const members = yield* planMembers(givenMigration, givenBefore, givenAfter);
     const declaredMigration = members.migration;

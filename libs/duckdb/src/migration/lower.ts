@@ -6,6 +6,7 @@ import {
   castObjects,
   commentObjects,
   conversionObjects,
+  declaresDefaultPrivileges,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
@@ -450,6 +451,13 @@ export const lowerMigration = (
     if (privileged.length) {
       return yield* Effect.fail(
         new EncodeError({ message: "Database model declares privileges unsupported by DuckDB" }),
+      );
+    }
+    if (declaresDefaultPrivileges([before, after], procedures)) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: "Database model declares default privileges unsupported by DuckDB",
+        }),
       );
     }
     const early = [

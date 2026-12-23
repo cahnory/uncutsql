@@ -6,6 +6,7 @@ import {
   castObjects,
   commentObjects,
   conversionObjects,
+  declaresDefaultPrivileges,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
@@ -549,6 +550,13 @@ export const lowerMigrationOf = (
       return yield* Effect.fail(
         new EncodeError({
           message: `Database model declares privileges unsupported by ${rules.model.subsetName}`,
+        }),
+      );
+    }
+    if (declaresDefaultPrivileges([before, after], procedures)) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: `Database model declares default privileges unsupported by ${rules.model.subsetName}`,
         }),
       );
     }

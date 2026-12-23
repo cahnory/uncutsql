@@ -132,7 +132,8 @@ const pairOf = (
   procedure._tag !== "AlterNamespace" &&
   procedure._tag !== "SetComment" &&
   procedure._tag !== "SetSecurityLabel" &&
-  procedure._tag !== "SetPrivileges"
+  procedure._tag !== "SetPrivileges" &&
+  procedure._tag !== "SetDefaultPrivileges"
     ? procedure
     : undefined;
 

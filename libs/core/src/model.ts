@@ -410,6 +410,18 @@ export interface DatabasePrivileges {
   readonly target: CommentTarget;
 }
 
+/**
+ * The privileges a role gives by default on the objects of one kind that it creates, in one schema
+ * or (without `schema`) in all (PostgreSQL, ADR 0074 Decision 6). One per `defaultPrivilegesKey`.
+ * An empty `items` is a value. Core never interprets a role or a privilege.
+ */
+export interface DatabaseDefaultPrivileges {
+  readonly items: readonly DatabasePrivilegeItem[];
+  readonly objects: "tables" | "sequences" | "functions" | "types" | "schemas" | "largeObjects";
+  readonly role: string;
+  readonly schema?: string;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -570,6 +582,8 @@ export interface DatabaseSchema {
   readonly collations?: readonly DatabaseCollation[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly conversions?: readonly DatabaseConversion[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly defaultPrivileges?: readonly DatabaseDefaultPrivileges[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -1212,6 +1226,25 @@ export const privilegeObjects = (
   }
   return [...found.values()];
 };
+
+/** Pairs default privileges by role, schema and object kind. */
+export const defaultPrivilegesKey = ({
+  objects,
+  role,
+  schema,
+}: Pick<DatabaseDefaultPrivileges, "objects" | "role" | "schema">): string =>
+  JSON.stringify([role, schema ?? null, objects]);
+
+/**
+ * Whether a model has default privileges or a procedure sets them. A dialect that does not write
+ * them refuses both.
+ */
+export const declaresDefaultPrivileges = (
+  databases: readonly DatabaseSchema[],
+  procedures: readonly { readonly _tag: string }[] = [],
+): boolean =>
+  databases.some((database) => database.defaultPrivileges?.length) ||
+  procedures.some((procedure) => procedure._tag === "SetDefaultPrivileges");
 
 /** The targets of a model's own comments; externals are not included. */
 const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarget[] => {

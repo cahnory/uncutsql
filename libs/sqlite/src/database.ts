@@ -2226,7 +2226,9 @@ const tablesFromDatabaseSchema = (
             ? "cluster state"
             : database.privileges?.length
               ? "privileges"
-              : undefined;
+              : database.defaultPrivileges?.length
+                ? "default privileges"
+                : undefined;
     if (unsupported !== undefined) {
       return yield* Effect.fail(
         new EncodeError({
