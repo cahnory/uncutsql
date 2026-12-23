@@ -873,6 +873,14 @@ Refused before anything runs, read from the parsed statement (`transactionRefusa
 
 Tests: `tests/script.test.ts` (each form), `tests/allowlist-forms.native.test.ts` (apply; no label provider is loaded, so no `SECURITY LABEL`).
 
+## OWNED statements and role switches (PGP-07-7)
+
+ADR 0074 Decisions 11.1 and 12.1. In the migration transaction the allowlist takes `REASSIGN OWNED` and `DROP OWNED`.
+
+Refused before anything runs, read from the parsed statement (`transactionRefusal` in `src/script.ts`): `SET [SESSION | LOCAL] ROLE`, `RESET ROLE`, `SET [SESSION | LOCAL] SESSION AUTHORIZATION` and `RESET SESSION AUTHORIZATION`, as `<form> changes the role of the later statements, and a migration runs as one role`. Another `SET` or `RESET` gets the allowlist's plain refusal.
+
+Tests: `tests/script.test.ts` (each form), `tests/allowlist-forms.native.test.ts` (both `OWNED` statements apply).
+
 ## Security labels (ADR 0073 Decision 13, PGC-09-7)
 
 - The allowlist takes `SECURITY LABEL [FOR provider] ON kind …` for the kinds replay models (`labelKinds` and
@@ -1027,7 +1035,7 @@ statements must start with an allowed form
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE|ALTER|DROP TYPE|DOMAIN|COLLATION` (ADR 0046 Decision 2.1;
 `PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused; `COMMENT ON` is allowed for every kind `generate` writes, PGO-12-8, and of the shared objects only for roles),
-`CREATE|ALTER|DROP ROLE|USER|GROUP`, `GRANT`, `REVOKE` and `ALTER DEFAULT PRIVILEGES` (ADR 0074 Decision 11.1),
+`CREATE|ALTER|DROP ROLE|USER|GROUP`, `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, `REASSIGN OWNED` and `DROP OWNED` (ADR 0074 Decision 11.1),
 `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER`, `ALTER TRIGGER`, `DROP TRIGGER`, `CREATE [OR REPLACE]
 AGGREGATE|RULE`, `ALTER` and `DROP` of `AGGREGATE`, `RULE` and `POLICY`, `CREATE POLICY`,
 `CREATE|ALTER|DROP EVENT TRIGGER` (PGO-13-3: the forms the parser and replay model; `CALL`, `DO`,

@@ -11,6 +11,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DatabaseDomain, DatabaseSchema, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
 import type {
   AlterDomain,
   CreateDomain,
@@ -456,7 +457,12 @@ export const alteredDomain = (
       };
     }
     case "AlterDomainOwner":
-      return { domain: changed(domain, { [domainOwnerKey]: statement.role }) };
+      // `OWNER TO` an owner word is the default, which is no property (ADR 0074 Decision 7.1).
+      return {
+        domain: changed(domain, {
+          [domainOwnerKey]: isOwnerWord(statement.role) ? undefined : statement.role,
+        }),
+      };
     case "AlterDomainRename":
     case "AlterDomainSetSchema":
       return { domain };

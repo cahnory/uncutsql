@@ -222,3 +222,30 @@ native("apply runs the database and tablespace forms, and a refused form leaves 
     }
   }),
 );
+
+native("apply runs REASSIGN OWNED and DROP OWNED, and leaves no role", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // The roles are created and dropped by the migration, so a failure rolls them back.
+    const statements = [
+      "CREATE ROLE allow_owner NOLOGIN",
+      "CREATE ROLE allow_dropped NOLOGIN",
+      "CREATE TABLE public.kept (id integer)",
+      "CREATE TABLE public.gone (id integer)",
+      "ALTER TABLE public.kept OWNER TO allow_owner",
+      "ALTER TABLE public.gone OWNER TO allow_dropped",
+      "REASSIGN OWNED BY allow_owner TO CURRENT_USER",
+      "DROP OWNED BY allow_dropped",
+      "DROP ROLE allow_owner, allow_dropped",
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const tables = await client.query(
+      `SELECT tablename, tableowner = current_user AS owned FROM pg_tables
+       WHERE tablename IN ('kept', 'gone')`,
+    );
+    assert.deepEqual(tables.rows, [{ owned: true, tablename: "kept" }]);
+    const roles = await client.query("SELECT rolname FROM pg_roles WHERE rolname LIKE 'allow\\_%'");
+    assert.deepEqual(roles.rows, []);
+  }),
+);

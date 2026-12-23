@@ -88,7 +88,7 @@ export const slots: readonly Slot[] = [
 ];
 
 /** The kinds whose bag is `options` and absent when empty (the others hold at least one key). */
-const optionalBag: ReadonlySet<Slot> = new Set(["enums", "views"]);
+export const optionalBag: ReadonlySet<Slot> = new Set(["enums", "views"]);
 
 /** `item` with the key set to `extension`, or removed. */
 const withMember = <T extends object>(item: T, slot: Slot, extension: string | undefined): T => {

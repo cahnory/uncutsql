@@ -1148,3 +1148,29 @@ for (const [statement, form] of [
     );
   });
 }
+
+for (const [statement, form] of [
+  ["SET ROLE r", "SET ROLE"],
+  ["SET LOCAL ROLE NONE", "SET ROLE"],
+  ["SET SESSION ROLE 'r'", "SET ROLE"],
+  ["RESET ROLE", "RESET ROLE"],
+  ["SET SESSION AUTHORIZATION r", "SET SESSION AUTHORIZATION"],
+  ["SET LOCAL SESSION AUTHORIZATION DEFAULT", "SET SESSION AUTHORIZATION"],
+  ["SET SESSION SESSION AUTHORIZATION r", "SET SESSION AUTHORIZATION"],
+  ["RESET SESSION AUTHORIZATION", "RESET SESSION AUTHORIZATION"],
+] as const) {
+  test(`the driver refuses the role switch ${statement} before anything runs`, () => {
+    assert.equal(
+      failure(wrap("CREATE TABLE app.t (a int);", `${statement};`)),
+      `Invalid migration script: statement 3 is not allowed in a migration: ${form} changes the role of the later statements, and a migration runs as one role: ${statement}`,
+    );
+  });
+}
+
+test("the allowlist takes REASSIGN OWNED and DROP OWNED (ADR 0074 Decision 11.1)", () => {
+  const statements = ["REASSIGN OWNED BY a, b TO CURRENT_USER", "DROP OWNED BY a CASCADE"];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});

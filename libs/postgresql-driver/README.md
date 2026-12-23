@@ -128,6 +128,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
   grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
   database: `inspect` does not read them. Comments and labels on large objects are not allowed.
+- **Owners.** A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses before running
+  anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
+  `RESET SESSION AUTHORIZATION`: a migration runs as one role.
 - **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
   and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
   refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,

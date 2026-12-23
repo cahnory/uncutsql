@@ -43,8 +43,8 @@ To apply those migrations, also install
   table in the model, with PostgreSQL's storage parameter names, bounds and messages; `WITH (oids =
   true)` and a foreign key from a logged table to an unlogged one are refused as PostgreSQL refuses
   them. `generate` writes them: a new table carries them in its `CREATE TABLE`, and a changed
-  table gets the `ALTER TABLE` actions below. Tablespaces, roles and access methods are recorded, not
-  checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
+  table gets the `ALTER TABLE` actions below. Tablespaces and roles must be declared or predefined; access methods
+  are recorded, not checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
   has no such property. An owner of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` is the
   default owner too.
 - **Table inheritance**: `CREATE TABLE … INHERITS (parent, …)`, `ALTER TABLE … INHERIT parent` and
@@ -159,8 +159,8 @@ To apply those migrations, also install
 - **Row-level security policies**: `CREATE POLICY` with `AS`, `FOR`, `TO`, `USING` and `WITH CHECK`,
   `ALTER POLICY` (every form) and `DROP POLICY [IF EXISTS]`, replayed with PostgreSQL's checks and kept
   with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their
-  expressions read. Roles are recorded as written (`CURRENT_ROLE` is `CURRENT_USER`, a list with
-  `PUBLIC` is `PUBLIC`) and never checked. Policies are written back by `fromDatabaseSchema`.
+  expressions read. Roles are checked (see "External roles, databases and tablespaces");
+  `CURRENT_ROLE` is `CURRENT_USER`, and a list with `PUBLIC` is `PUBLIC`. Policies are written back by `fromDatabaseSchema`.
   `diff` and `generate` write them after the rules (`CREATE POLICY`, `DROP POLICY`, and `ALTER
   POLICY` for a changed `TO`, `USING` or `WITH CHECK`); a changed command, a changed `PERMISSIVE` or
   `RESTRICTIVE`, or a removed `USING` or `WITH CHECK` drops and creates the policy, as does a rebuilt
@@ -250,7 +250,7 @@ To apply those migrations, also install
   `SET (parameter [= value], …)`, `RESET (parameter, …)`, `SET WITHOUT OIDS`, `OWNER TO`,
   `CLUSTER ON index`, `SET WITHOUT CLUSTER` and `REPLICA IDENTITY`, which change the
   properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. A role of
-  `OWNER TO` is recorded, not checked; `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the
+  `OWNER TO` must be declared or predefined; `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the
   role that creates the tables. The clustering and replica identity index follow its rename and go
   with it when it is dropped. `SET SCHEMA name` (the table keeps its columns, indexes, constraints, triggers and owned sequences; a name already taken in the target is refused, as PostgreSQL does; `generate` writes a table that changes schema as `SET SCHEMA` when you answer `rename`) and **`ALTER TABLE ALL IN TABLESPACE a [OWNED BY role, …] SET TABLESPACE b
   [NOWAIT]`** moves the tables declared in `a`. They apply where they are written, to what
@@ -339,7 +339,7 @@ To apply those migrations, also install
   … SET | RESET (…)`, `SET | DROP DEFAULT` and `OWNER TO`. A query that keeps its columns and
   appends some becomes `CREATE OR REPLACE VIEW` and leaves the views that read it alone; any other
   change drops and creates the view and the views that read it. Temporary views are outside the
-  schema. `ALTER VIEW … OWNER TO` is recorded, not checked.
+  schema. `ALTER VIEW … OWNER TO` records the owner.
 - **`DROP [MATERIALIZED] VIEW [IF EXISTS] a, b [CASCADE | RESTRICT]`** and **`DROP TRIGGER name ON
   table`**. They apply where they are written and fail at that statement when the object is not
   declared or is of another kind. A dropped view takes its triggers and comments with it, and is
@@ -840,7 +840,7 @@ within each file, as PostgreSQL does: `CURRENT_USER` and `SESSION_USER` then nam
 and what is created afterwards is its own, as are the elements of `CREATE SCHEMA … AUTHORIZATION`.
 `LOCAL` lasts until `COMMIT` and has no effect outside `BEGIN`. The role must exist, and the current
 role and session user cannot be dropped or renamed. Whether you may switch to it is not checked, and
-`apply` does not run these statements.
+`apply` refuses these statements in a migration.
 
 After a switch, `GRANTED BY` accepts the current role only. A role the migrations created without
 `SUPERUSER` grants and revokes as itself where it holds a grant option and is not a member of the
@@ -852,7 +852,7 @@ grantor.
 owned sequences, extensions and access lists following; privileges granted to the old roles, default
 privileges, policies, user mappings and memberships stay. `CURRENT_USER` also takes the objects
 without a written owner (not the `public` schema). `generate` writes the resulting `OWNER TO`
-statements; `apply` does not run `REASSIGN OWNED` itself. Limits: it acts on the files loaded before
+statements; a migration you write may run `REASSIGN OWNED` itself. Limits: it acts on the files loaded before
 it, and objects outside the managed scope (external and temporary objects, members of extensions,
 large objects, databases and tablespaces the migrations did not create) are not seen. A schema file
 where it reaches a database or tablespace is `UnmanagedClusterObject`.
@@ -862,8 +862,8 @@ listed roles own, then removes the privileges and default privileges granted to 
 of policies (a policy left without role goes) and drops the memberships they granted. Databases,
 tablespaces and subscriptions stay, as do privileges granted by a role other than the object's owner.
 Without `CASCADE` it is refused when something else depends on what goes. Dropped tables and columns
-ask the loss questions of `DROP TABLE`; `generate` writes the resulting statements and `apply` does
-not run `DROP OWNED` itself. Known limits: objects outside the managed scope (external and temporary
+ask the loss questions of `DROP TABLE`; `generate` writes the resulting statements, and a migration you
+write may run `DROP OWNED` itself. Known limits: objects outside the managed scope (external and temporary
 objects, large objects, databases and tablespaces the migrations did not create) are not seen, and an
 object the model attributes to the migration role is not seen as the role's even if the migration role
 is that role.
@@ -1119,8 +1119,8 @@ dependency order: creates after the functions and types they name, drops before 
 PostgreSQL cannot make in place is a drop and a create. Where a function, type or object they name
 is dropped and created again, the migration refuses with `UnsupportedFunction` and asks for two
 migrations. A schema that uses none of them generates the same migrations as before. Each takes
-`COMMENT ON` and `SECURITY LABEL` (see below). Roles written in these statements are recorded, not
-checked (see [Known limits](#known-limits)).
+`COMMENT ON` and `SECURITY LABEL` (see below). Roles written in these statements are checked (see
+[External roles, databases and tablespaces](#external-roles-databases-and-tablespaces)).
 
 #### Operators and casts
 
@@ -1320,8 +1320,8 @@ comment and cannot be altered or dropped in a schema file.
 What the model records without checking, and what it does not model. Each is a limit, not a
 PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never passes.
 
-- **Owners and roles.** Owners (`OWNER TO`, `AUTHORIZATION`) and policy roles are recorded as
-  written and not checked; a named role is never taken to be the running role. Privileges are not
+- **Owners and roles.** A named role must be declared, predefined or created; it is never taken to
+  be the role that runs the migrations, even where it is that role. Privileges are not
   checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
   PostgreSQL, and replay does not ask for one.
 - **Privileges.** The grantor of a grant is the object's owner, except for a created role you switch
@@ -1329,9 +1329,6 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   option, or a created role holds it through a membership. `ALL … IN SCHEMA` does not cover external
   or temporary objects, type input and output functions of extensions, or extensions the catalog does
   not list.
-- **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
-  conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
-  subscriptions, and user mappings for a named role, are recorded as written.
 - **Options and providers are recorded, not checked.** Wrapper, server, user mapping and foreign
   table options (the wrapper's validator is not run), dictionary options and files, subscription
   connection strings and remote publications, and security label providers and labels. Operator
@@ -1674,15 +1671,15 @@ state, so `DETACH … FINALIZE` is checked as a detach of an attached partition,
 What UncutSQL records but does not check, and what the driver reads from a live database. These
 are current limits.
 
-- **Recorded as written, not checked.** Tablespaces, roles (`OWNER TO`, `OWNED BY`) and table
-  access methods are kept as you write them; a misspelled or missing one fails only when the
-  migration runs. `pg_default` and `heap` are taken as the database defaults, so naming them is the
+- **Recorded as written, not checked.** Table access methods are kept as you write them; a
+  misspelled or missing one fails only when the migration runs. Tablespaces and roles are checked
+  by name only: `apply` checks that the declared ones exist. `pg_default` and `heap` are taken as the database defaults, so naming them is the
   same as naming nothing, even where a database has other defaults. `EXCLUDE` operators are
   recorded as written, and PostgreSQL checks them when the migration runs.
-- **Roles.** `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the one role that runs the
-  migrations and creates the tables; a table owned by it has no owner property. Migrations run by
-  different roles are not modelled, and a named role that is the running role is still recorded as
-  a different owner.
+- **Roles.** Outside a role switch, `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the one
+  role that runs the migrations and creates the tables; a table owned by it has no owner property.
+  Migrations run by different roles are not modelled, and a named role that is the running role is
+  still recorded as a different owner.
 - **Partition bounds and keys.** A bound that is not a literal, or whose key has another type than
   integer, text or boolean, is kept as written and not compared with other bounds, so an overlap is
   found by PostgreSQL when the migration runs. PostgreSQL stores such a bound as the constant it

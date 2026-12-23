@@ -406,6 +406,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "drop":
       return (
         isRoleStatement(tokens) ||
+        // ADR 0074 Decision 11.1.
+        second === "owned" ||
         second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
@@ -515,6 +517,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "with":
       return true;
     // ADR 0074 Decision 11.1: `finalize`'s parse is the full check of the form.
+    case "reassign":
+      return second === "owned";
     case "grant":
     case "revoke":
       return true;
@@ -879,13 +883,27 @@ const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
   );
 };
 
+/** The one reason of the four role switches, after the name of the form. */
+const roleSwitch = (form: string): string =>
+  `${form} changes the role of the later statements, and a migration runs as one role`;
+
 /**
- * Why PostgreSQL refuses the statement `parsed` in a transaction block, or `undefined`: the
+ * Why the statement `parsed` cannot run in the migration transaction, or `undefined`: the
  * subscription forms of ADR 0073 Decision 12.5 and the database, tablespace and server forms of
- * ADR 0074 Decisions 8.5 and 9.2. The options are read from the parsed statement.
+ * ADR 0074 Decisions 8.5 and 9.2, which PostgreSQL does not run in a transaction block, and the
+ * role switches of ADR 0074 Decision 12.1, which would change the role of the later statements. The
+ * options are read from the parsed statement.
  */
 const transactionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
   switch (parsed._tag) {
+    case "SetRole":
+      return roleSwitch("SET ROLE");
+    case "ResetRole":
+      return roleSwitch("RESET ROLE");
+    case "SetSessionAuthorization":
+      return roleSwitch("SET SESSION AUTHORIZATION");
+    case "ResetSessionAuthorization":
+      return roleSwitch("RESET SESSION AUTHORIZATION");
     case "CreateDatabase":
       return "CREATE DATABASE cannot run in a transaction block";
     case "DropDatabase":
@@ -928,15 +946,20 @@ const transactionRefusal = (parsed: { readonly _tag: string }): string | undefin
 /** The objects whose `CREATE`, `ALTER` or `DROP` has a form {@link transactionRefusal} refuses. */
 const refusableObjects: ReadonlySet<string> = new Set(["database", "subscription", "tablespace"]);
 
-/** Refuses a form that PostgreSQL does not run in a transaction block. */
+/**
+ * Refuses a form {@link transactionRefusal} names: one PostgreSQL does not run in a transaction
+ * block, or a role switch.
+ */
 const checkTransactionForm = (
   statement: Statement,
 ): Effect.Effect<void, PostgresExecutionError> => {
   const [first, second] = [0, 1].map((index) => wordAt(statement.tokens, index));
   const refusable =
-    first === "create" || first === "drop"
-      ? refusableObjects.has(second ?? "")
-      : first === "alter" && (second === "system" || refusableObjects.has(second ?? ""));
+    first === "set" || first === "reset"
+      ? true
+      : first === "create" || first === "drop"
+        ? refusableObjects.has(second ?? "")
+        : first === "alter" && (second === "system" || refusableObjects.has(second ?? ""));
   if (!refusable) {
     return Effect.void;
   }

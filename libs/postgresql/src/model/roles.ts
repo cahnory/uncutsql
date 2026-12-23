@@ -27,7 +27,14 @@ import {
   renameRoleDefaultPrivileges,
 } from "./default-privilege-entries.ts";
 import type { DefaultPrivilegesState } from "./default-privilege-entries.ts";
-import { functionLabel, labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
+import {
+  functionLabel,
+  labelOf,
+  optionalBag,
+  qualifiedName,
+  shown,
+  slots,
+} from "./extension-members.ts";
 import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
 import { userMappingId } from "./foreign-data.ts";
@@ -373,6 +380,7 @@ const owned = (
   key: string,
   label: () => string,
   set: (next: object) => void,
+  keepsEmptyBag = false,
 ): Pick<Owned, "key" | "label" | "owner" | "replace"> => {
   const name = bagName(item);
   const bag = (item as Record<string, unknown>)[name];
@@ -383,8 +391,8 @@ const owned = (
     replace: (owner) => {
       const { [key]: _was, ...rest } = isRecord(bag) ? bag : {};
       const next = isOwnerWord(owner) ? rest : { ...rest, [key]: owner };
-      // An `options` bag without a key is absent; a `definition` stays.
-      if (name === "options" && Object.keys(next).length === 0) {
+      // The `options` bag of an enum or a view without a key is absent; the other bags stay.
+      if (name === "options" && !keepsEmptyBag && Object.keys(next).length === 0) {
         const { [name]: _bag, ...without } = item as Record<string, unknown>;
         set(without);
       } else {
@@ -423,6 +431,7 @@ export function* ownedObjects(state: RoleHolders): Generator<Owned> {
           slot === "collations" ? "owner" : ownerOption,
           () => labelOf(slot as Slot, item),
           (next) => setItem(state, slot, key, next as Item),
+          !optionalBag.has(slot as Slot),
         ),
         id: `${slot}\u0000${key}`,
         kind: slot,

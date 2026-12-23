@@ -512,3 +512,30 @@ test("replayAfter is the combined replay across role switches", () => {
     );
   }
 });
+
+test("OWNER TO the migration role records no owner for domains and operator classes and families", () => {
+  const setup =
+    "CREATE SCHEMA app; DECLARE EXTERNAL ROLE r; CREATE DOMAIN app.d AS integer; " +
+    "CREATE OPERATOR CLASS app.c FOR TYPE integer USING btree AS OPERATOR 1 =, " +
+    "FUNCTION 1 btint4cmp(integer, integer)";
+  const plain = model(setup);
+  for (const word of ["CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"]) {
+    const statements = [
+      "DOMAIN app.d",
+      "OPERATOR CLASS app.c USING btree",
+      "OPERATOR FAMILY app.c USING btree",
+    ].map((target) => `ALTER ${target} OWNER TO r; ALTER ${target} OWNER TO ${word}`);
+    assert.deepEqual(model(setup, statements.join("; ")), plain, word);
+  }
+});
+
+test("REASSIGN OWNED to the migration role leaves a table and a schema as created", () => {
+  const setup = "CREATE ROLE a; CREATE SCHEMA app; CREATE TABLE app.t (i integer)";
+  const owned = "ALTER SCHEMA app OWNER TO a; ALTER TABLE app.t OWNER TO a";
+  const after = model(setup, `${owned}; REASSIGN OWNED BY a TO CURRENT_USER`);
+  assert.deepEqual(
+    [after.namespaces, after.tables],
+    [model(setup).namespaces, model(setup).tables],
+  );
+  Effect.runSync(fromDatabaseSchema(after));
+});

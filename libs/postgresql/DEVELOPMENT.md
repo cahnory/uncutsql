@@ -6031,7 +6031,6 @@ Limits:
 - The `public` schema given to the migration role records no owner, which reads as
   `pg_database_owner`, as after `ALTER SCHEMA public OWNER TO CURRENT_USER`.
 - The bootstrap superuser is not refused (ADR 0074 Decision 7.5).
-- The driver allowlist still refuses the statement in a migration (H11).
 
 Breaking changes: `REASSIGN OWNED` no longer answers `NotModelledYet`.
 
@@ -6066,9 +6065,23 @@ Limits:
   collation) refuses, with `CASCADE` too, as for `DROP SCHEMA`.
 - Objects the model does not hold are not seen, as for `REASSIGN OWNED`; the bootstrap superuser is
   not refused (ADR 0074 Decision 7.5).
-- The driver allowlist still refuses the statement in a migration (H11).
 
 Breaking changes: `DROP OWNED` no longer answers `NotModelledYet`.
+
+### Close (PGP-07-7)
+
+The driver allowlist takes `REASSIGN OWNED` and `DROP OWNED` and refuses the four role switches ([driver](../postgresql-driver/DEVELOPMENT.md#owned-statements-and-role-switches-pgp-07-7)). Fixed at close: `OWNER TO` an owner word on a domain, operator class or operator family recorded the word as the owner (Decision 7.1); `REASSIGN OWNED` to the migration role removed the empty `options` of a table or schema, which the model writer refuses.
+
+Coverage at close: 90.5% modelled; 3516 of 3989 probes modelled, 15 refused by design, 2 not modelled (`CREATE TABLE … AS EXECUTE`), 9 blocked by setup (`DETACH PARTITION … FINALIZE`, `IMPORT FOREIGN SCHEMA`, `WHERE CURRENT OF`), 0 defects. `OWNED, ALTER SYSTEM, LARGE OBJECT` (27 / 27), the six role-switch forms (15 / 15) and the 47 earlier-roadmap forms are modelled.
+
+**Breaking changes of PGP-07.**
+
+- `SET ROLE`, `SET SESSION AUTHORIZATION`, their `RESET` forms, `REASSIGN OWNED` and `DROP OWNED` parse and are replayed; the message of another `SET` or `RESET` names the word that follows.
+- `CREATE SCHEMA AUTHORIZATION` with a role word and no name is `OpaqueStatement` for the migration role.
+- The elements of `CREATE SCHEMA … AUTHORIZATION r` record `r` as their owner.
+- After a switch, `GRANTED BY` accepts the current role only, and the current role and session user cannot be dropped or renamed.
+- The driver allowlist takes `REASSIGN OWNED` and `DROP OWNED`, and refuses the role switches with their own reason.
+- `OWNER TO` an owner word on a domain, operator class or operator family records no owner.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
