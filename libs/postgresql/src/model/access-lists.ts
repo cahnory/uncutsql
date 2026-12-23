@@ -376,6 +376,23 @@ export const revokeAccess = (
   return sorted(next);
 };
 
+/** `items` with those of `added`: a list gains items and grant options, as `aclmerge` does. */
+export const mergeAccess = (
+  items: readonly AccessItem[],
+  added: readonly AccessItem[],
+): readonly AccessItem[] => {
+  const next = [...items];
+  for (const item of added) {
+    const at = next.findIndex((other) => same(other, item));
+    if (at === -1) {
+      next.push(item);
+    } else if (item.grantable) {
+      next[at] = item;
+    }
+  }
+  return sorted(next);
+};
+
 /** `items` with the role `from` as `to`, as grantee and grantor, merging what becomes one. */
 export const replaceAccessRole = (
   items: readonly AccessItem[],
@@ -383,17 +400,14 @@ export const replaceAccessRole = (
   to: string,
 ): readonly AccessItem[] => {
   const renamed = (role: string) => (role === from ? to : role);
-  const next: AccessItem[] = [];
-  for (const item of items) {
-    const moved = { ...item, grantee: renamed(item.grantee), grantor: renamed(item.grantor) };
-    const at = next.findIndex((other) => same(other, moved));
-    if (at === -1) {
-      next.push(moved);
-    } else if (moved.grantable) {
-      next[at] = moved;
-    }
-  }
-  return sorted(next);
+  return mergeAccess(
+    [],
+    items.map((item) => ({
+      ...item,
+      grantee: renamed(item.grantee),
+      grantor: renamed(item.grantor),
+    })),
+  );
 };
 
 /** Whether an item names `role`, as grantee or grantor. */

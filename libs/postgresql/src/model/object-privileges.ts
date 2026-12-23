@@ -967,7 +967,7 @@ export const changeObjectPrivileges = (
  * The owner and the default list of the object of a list slot, as the state has it; none for a
  * built-in or extension object, which no statement gives another owner.
  */
-const slotAccess = (state: CommentState, slot: readonly string[]): Access | undefined => {
+export const slotAccess = (state: CommentState, slot: readonly string[]): Access | undefined => {
   const [kind, key] = slot as [string, string];
   const owned = (of: AccessKind, item: Parameters<typeof objectOwner>[0]) =>
     item === undefined ? undefined : accessOf(of, objectOwner(item));

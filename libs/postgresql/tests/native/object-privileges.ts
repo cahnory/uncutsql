@@ -44,14 +44,20 @@ const role = (column: string) =>
      THEN 'CURRENT_USER' ELSE pg_get_userbyid(${column})::text END`;
 
 /** The list of one object and its default, an initial list of a catalog included. */
-const object = (catalog: string, acl: string, owner: string, kind: string, where: string): string =>
+export const object = (
+  catalog: string,
+  acl: string,
+  owner: string,
+  kind: string,
+  where: string,
+): string =>
   `SELECT coalesce(o.${acl}, acldefault(${kind}, o.${owner})) AS acl,
      coalesce((SELECT initprivs FROM pg_init_privs p WHERE p.objoid = o.oid
        AND p.classoid = '${catalog}'::regclass AND p.objsubid = 0),
        acldefault(${kind}, o.${owner})) AS fallback
    FROM ${catalog} o WHERE ${where}`;
 
-const relation = (name: string) =>
+export const relation = (name: string) =>
   object(
     "pg_class",
     "relacl",
@@ -62,13 +68,13 @@ const relation = (name: string) =>
 const column = (name: string, of: string) =>
   `SELECT coalesce(attacl, '{}') AS acl, '{}'::aclitem[] AS fallback FROM pg_attribute
    WHERE attrelid = '${name}'::regclass AND attname = '${of}'`;
-const type = (name: string) =>
+export const type = (name: string) =>
   object("pg_type", "typacl", "typowner", "'T'", `o.oid = '${name}'::regtype`);
-const routine = (signature: string) =>
+export const routine = (signature: string) =>
   object("pg_proc", "proacl", "proowner", "'f'", `o.oid = '${signature}'::regprocedure`);
 const language = (name: string) =>
   object("pg_language", "lanacl", "lanowner", "'l'", `o.lanname = '${name}'`);
-const namespace = (name: string) =>
+export const namespace = (name: string) =>
   object("pg_namespace", "nspacl", "nspowner", "'n'", `o.nspname = '${name}'`);
 
 /** The engine's list of each object, by the `privilegesKey` of its target. */
@@ -245,7 +251,7 @@ const serverList = async (client: Client, probe: string, which: "acl" | "fallbac
  * After `statements`, the lists of replay are those of the objects of `probed`, and replay keeps
  * no other. Runs in the transaction of the caller.
  */
-const sameLists = async (
+export const sameLists = async (
   client: Client,
   external: readonly string[],
   statements: readonly string[],

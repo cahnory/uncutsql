@@ -865,10 +865,12 @@ change them is not generated yet.
 
 `ALTER DEFAULT PRIVILEGES` is checked, with PostgreSQL's refusals, and recorded: the model holds one
 entry per role, schema and object kind, as `pg_default_acl` does, and a schema model writes them back
-last. Objects created afterwards do not get these privileges yet, and a migration that would change
-the entries is refused. In a schema split over several documents, the statement applies to the
-objects of the documents loaded after it. Write `FOR ROLE CURRENT_USER`, or no `FOR ROLE`, for the
-role that runs the migrations: its name is not known.
+last. Objects created afterwards get these privileges, those of the role that owns them at their
+creation; a migration that would change the entries is refused. In a schema split over several
+documents, the statement applies to the objects of the documents loaded after it. The name of the
+role that runs the migrations is not known, so entries for a named role do not apply to what it
+creates: write `FOR ROLE CURRENT_USER`, or no `FOR ROLE`. Objects of extensions keep their own
+privileges.
 
 Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
 `SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change

@@ -5825,7 +5825,7 @@ G4. The statement. The grantor of every item is the target role, so no dependent
 
 G5. Which entries apply. PostgreSQL selects them by the owner of the new object at its creation (native check 3). Replay does the same with the owner it records at the creation: the migration role for every creation, the named role for `CREATE SCHEMA … AUTHORIZATION r`. The list is the entry without schema, or the built-in default when there is none, merged with the entry of the object's schema; it is recorded when it is not the default (F1). A later `OWNER TO` moves it (F10). Until PGP-07 records the owner of what `CREATE SCHEMA … AUTHORIZATION r` elements create, and the current role of a document, those objects take the entries of the migration role, their recorded owner.
 
-G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); types and domains (`types`); schemas (`schemas`). `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
+G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); enum, composite, range and base types and domains (`types`); schemas (`schemas`). A row type, a shell type and a multirange type take none; the type that completes a shell takes the entries in effect then, and loses what was granted on the shell. `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
 
 G7. Generate. The changed entries are written before every creation of the plan: those without `schema` before `CREATE SCHEMA`, those with `schema` just after the schemas exist. An entry of a schema that the plan drops gets no statement. Phase 12e then starts, for each object that the plan creates or creates again, from the list the after entries give it, moved to its after owner, and visits every such object when the after model has entries: an object whose wanted list is the default then gets `REVOKE`s. `FOR ROLE` is written for a named role only.
 
@@ -5847,12 +5847,30 @@ G9. Load order and driver. `ALTER DEFAULT PRIVILEGES` needs only the schemas it 
 
 Limits:
 
-- Created objects do not take the entries yet (PGP-06-4); lowering refuses the list (PGP-06-5).
+- Lowering refuses the list (PGP-06-5).
 - A `DROP ROLE` detail line names the migration role `CURRENT_USER`.
 
 Breaking changes: `ALTER DEFAULT PRIVILEGES` parses; `ALTER` expected lists name `DEFAULT`;
 `fromDatabaseSchema` writes `defaultPrivileges` instead of refusing them; the `AccessKind` list
 gains `LARGE OBJECT`; `schemaParts` has a `99-default-privileges` part.
+
+### Applied at creation (PGP-06-4)
+
+- `creationAccess` (`model/default-privileges.ts`) computes the list of a new object, for PGP-06-5
+  too.
+- Replay, only when entries exist: around a statement that can create an object, the objects that did
+  not exist before take that list (`beforeCreation`, `applyAtCreation`). `ALTER TABLE` counts when it
+  adds a column or an identity; a sequence of a column it drops and adds again is new.
+- Engine facts, checked natively by `tests/native/default-privileges.ts`: partitions, materialized
+  views, `CREATE TABLE AS`, aggregates, procedures, composite, range and base types, and serial and
+  identity sequences (also of a partitioned table) take the entries; row and shell types do not. The
+  base type that completes a shell takes them then.
+
+Limits:
+
+- The constructor functions of a range type take the entries for functions, but the model has no
+  object for them.
+- Without entries, a `GRANT` on a shell type stays after the type is completed; PostgreSQL drops it.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

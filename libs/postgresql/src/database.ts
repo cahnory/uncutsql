@@ -435,7 +435,11 @@ import {
   orderDefaultPrivileges,
 } from "./model/default-privilege-entries.ts";
 import type { DefaultPrivilegesState } from "./model/default-privilege-entries.ts";
-import { changeDefaultPrivileges } from "./model/default-privileges.ts";
+import {
+  applyAtCreation,
+  beforeCreation,
+  changeDefaultPrivileges,
+} from "./model/default-privileges.ts";
 import {
   alteredDomain,
   baseOf,
@@ -14564,6 +14568,7 @@ const replayWalk = (
           : undefined;
       const undo = held === undefined ? undefined : saved(memberView);
       const owners = listed ? listOwners(comments, commentState()) : undefined;
+      const existing = beforeCreation(defaultPrivileges, statement, commentState);
       switch (statement._tag) {
         case "Begin":
           break;
@@ -15150,6 +15155,13 @@ const replayWalk = (
       }
       if (owners !== undefined) {
         followOwners(comments, commentState(), owners);
+      }
+      if (
+        existing !== undefined &&
+        applyAtCreation(comments, defaultPrivileges, commentState(), existing)
+      ) {
+        attached = true;
+        listed = true;
       }
       // PostgreSQL looks the object up first, so a statement already refused is not checked.
       if (diagnostics.length === before && !userMapping && checkTablespaces(asWritten)) {
