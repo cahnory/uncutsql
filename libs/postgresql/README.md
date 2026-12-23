@@ -839,8 +839,14 @@ still owns something. Passwords are never kept. A schema file cannot hold these 
 within each file, as PostgreSQL does: `CURRENT_USER` and `SESSION_USER` then name the switched role,
 and what is created afterwards is its own, as are the elements of `CREATE SCHEMA … AUTHORIZATION`.
 `LOCAL` lasts until `COMMIT` and has no effect outside `BEGIN`. The role must exist, and the current
-role and session user cannot be dropped or renamed. Whether you may switch to it is not checked, a
-`GRANTED BY` naming it is still refused, and `apply` does not run these statements.
+role and session user cannot be dropped or renamed. Whether you may switch to it is not checked, and
+`apply` does not run these statements.
+
+After a switch, `GRANTED BY` accepts the current role only. A role the migrations created without
+`SUPERUSER` grants and revokes as itself where it holds a grant option and is not a member of the
+owner, so that revoking that option needs `CASCADE`; it is also the grantor of the memberships it
+writes, and the admin member of the roles it creates. `generate` cannot write a list with such a
+grantor.
 
 `ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
 `UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
@@ -1298,9 +1304,11 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   written and not checked; a named role is never taken to be the running role. Privileges are not
   checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
   PostgreSQL, and replay does not ask for one.
-- **Privileges.** The grantor of every grant is the object's owner, also where the running role only
-  holds a grant option. `ALL … IN SCHEMA` does not cover external or temporary objects, type input
-  and output functions of extensions, or extensions the catalog does not list.
+- **Privileges.** The grantor of a grant is the object's owner, except for a created role you switch
+  to (see above): also where the migration role, or a role you only declare, holds just a grant
+  option, or a created role holds it through a membership. `ALL … IN SCHEMA` does not cover external
+  or temporary objects, type input and output functions of extensions, or extensions the catalog does
+  not list.
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
   subscriptions, and user mappings for a named role, are recorded as written.

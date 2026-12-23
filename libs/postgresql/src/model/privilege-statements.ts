@@ -4,14 +4,26 @@
 // (`ExecuteGrantStmt`, `objectNamesToOids` and `merge_acl_with_grant`): `GRANTED BY`, the targets,
 // the grantees, the privileges, then each list. All targets change, or none.
 import type { ClusterPrivilegeTarget, GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
+import type { RunningRole } from "../documents.ts";
 import { accessPrivileges, grantAccess, revokeAccess } from "./access-lists.ts";
 import type { AccessItem, AccessRefusal } from "./access-lists.ts";
 import { knownAccess, ownerOfDefinition, writeAccess } from "./cluster-privileges.ts";
 import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import { privilegeVerb } from "./privilege-targets.ts";
 import { parameterName } from "./role-settings.ts";
-import { recordChange, refusal, roleScope } from "./role-statements.ts";
-import type { ClusterDefinition, ClusterRefusal } from "./role-statements.ts";
+import {
+  isMemberOf,
+  plainCurrentRole,
+  recordChange,
+  refusal,
+  roleScope,
+} from "./role-statements.ts";
+import type {
+  ClusterDefinition,
+  ClusterRefusal,
+  ClusterState,
+  RoleMembership,
+} from "./role-statements.ts";
 import { resolveRole } from "./roles.ts";
 import type { RoleScope } from "./roles.ts";
 import { parameterEntry, writeParameter } from "./system-settings.ts";
@@ -137,11 +149,51 @@ const resolveTarget = (
   }
 };
 
+/** A current role that can grant as itself (H5), with the memberships of the statement. */
+export interface ActingRole {
+  readonly memberships: readonly RoleMembership[];
+  readonly name: string;
+}
+
+/** The current role when replay created it without `SUPERUSER`. */
+export const actingRole = (
+  cluster: ClusterState,
+  running: RunningRole | undefined,
+): ActingRole | undefined => {
+  const name = plainCurrentRole(cluster, running);
+  return name === undefined ? undefined : { memberships: cluster.memberships, name };
+};
+
+/**
+ * The grantor of what a statement grants or revokes on a target of `owner`, and the privileges of
+ * it (H5). The owner, unless the acting role is not a member of the owner and holds a grant option
+ * in `items` for some of them: PostgreSQL then changes those, as that role (`select_best_grantor`).
+ */
+export const selectGrantor = (
+  acting: ActingRole | undefined,
+  items: readonly AccessItem[],
+  owner: string,
+  privileges: readonly string[],
+): { readonly grantor: string; readonly privileges: readonly string[] } => {
+  if (acting !== undefined && !isMemberOf(acting.memberships, acting.name, owner)) {
+    const held = privileges.filter((privilege) =>
+      items.some(
+        (item) => item.grantee === acting.name && item.grantable && item.privilege === privilege,
+      ),
+    );
+    if (held.length > 0) {
+      return { grantor: acting.name, privileges: held };
+    }
+  }
+  return { grantor: owner, privileges };
+};
+
 /** `GRANTED BY`: only the current user may be named (ADR 0074, planner decision E8). */
 export const grantedByProblem = (
   grantedBy: string | undefined,
   scope: RoleScope,
   verb: string,
+  current: string | undefined,
 ): ClusterRefusal | undefined => {
   if (grantedBy === undefined) {
     return undefined;
@@ -150,8 +202,9 @@ export const grantedByProblem = (
   if ("code" in found) {
     return found;
   }
-  // A named role is never assumed to be the migration role.
-  return found.kind === "current"
+  // After a switch the current role has a name; without one, a named role is never assumed to be
+  // the migration role.
+  return (current === undefined ? found.kind === "current" : grantedBy === current)
     ? undefined
     : refusal("IncompatibleChange", verb, "grantor must be current user");
 };
@@ -182,7 +235,7 @@ export const resolveGrantees = (
   return { external, grantees };
 };
 
-/** The list `statement` makes of `items`, the owner of the target being the grantor (F5). */
+/** The list `statement` makes of `items`, by default with the owner of the target as grantor (F5). */
 export const changeList = (
   statement:
     | Pick<GrantPrivileges, "_tag" | "grantOption">
@@ -190,14 +243,15 @@ export const changeList = (
   items: readonly AccessItem[],
   change: {
     readonly grantees: readonly string[];
+    readonly grantor?: string;
     readonly owner: string;
     readonly privileges: readonly string[];
   },
 ): readonly AccessItem[] | AccessRefusal => {
   const { grantees, owner, privileges } = change;
-  const written = { grantees, grantor: owner, privileges };
+  const written = { grantees, grantor: change.grantor ?? owner, privileges };
   return statement._tag === "GrantPrivileges"
-    ? grantAccess(items, { ...written, grantOption: statement.grantOption === true })
+    ? grantAccess(items, { ...written, grantOption: statement.grantOption === true, owner })
     : revokeAccess(items, {
         ...written,
         cascade: statement.cascade === true,
@@ -215,10 +269,11 @@ export const changePrivileges = (
   const { kind } = target;
   const verb = privilegeVerb(statement);
   const scope = roleScope(cluster, context.externals);
-  const grantor = grantedByProblem(grantedBy, scope, verb);
-  if (grantor !== undefined) {
-    return grantor;
+  const grantedByRefusal = grantedByProblem(grantedBy, scope, verb, context.running?.current);
+  if (grantedByRefusal !== undefined) {
+    return grantedByRefusal;
   }
+  const acting = actingRole(cluster, context.running);
   const targets: Target[] = [];
   for (const written of target.names) {
     const found = resolveTarget(context, kind, written, verb);
@@ -241,7 +296,8 @@ export const changePrivileges = (
   for (const item of targets) {
     const owner = item.complete ? ownerOfDefinition(item.definition) : "CURRENT_USER";
     const known = knownAccess(kind, item.definition, item.complete);
-    const items = changeList(statement, known, { grantees, owner, privileges });
+    const chosen = selectGrantor(acting, known, owner, privileges);
+    const items = changeList(statement, known, { ...chosen, grantees, owner });
     if ("code" in items) {
       return refusal(items.code, verb, items.message);
     }

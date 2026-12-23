@@ -9,7 +9,7 @@ import { privilegesKey } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { replayAfter } from "../src/database.ts";
-import { dialect } from "../src/index.ts";
+import { dialect, fromDatabaseSchema } from "../src/index.ts";
 import { commandTag } from "../src/model/command-tags.ts";
 import { schemaDependencies } from "../src/schema-dependencies.ts";
 
@@ -297,6 +297,195 @@ test("an extension's owner blocks DROP ROLE until the extension goes", () => {
 test("the switches have command tags and no diagnostic of their own", () => {
   assert.deepEqual(parse("RESET ROLE; SET ROLE NONE").map(commandTag), ["RESET", "SET"]);
   model("RESET ROLE; RESET SESSION AUTHORIZATION; SET ROLE NONE");
+});
+
+/** `target grantee=PRIVILEGE*\/grantor` of every item of every list of the model. */
+const items = (database: DatabaseSchema) =>
+  (database.privileges ?? [])
+    .flatMap(({ items: list, target }) =>
+      list.map(
+        (item) =>
+          `${privilegesKey(target)} ${item.grantee}=${item.privilege}${item.grantable ? "*" : ""}/${item.grantor}`,
+      ),
+    )
+    .toSorted();
+
+/** The items that are not the owner's own. */
+const others = (database: DatabaseSchema) =>
+  items(database).filter((item) => !item.includes(" CURRENT_USER="));
+
+const holder = [
+  roles,
+  "CREATE ROLE h",
+  "CREATE ROLE m",
+  "CREATE TABLE t (a int, b int)",
+  "GRANT SELECT ON t TO h WITH GRANT OPTION",
+].join("; ");
+
+test("a created role holding a grant option grants and revokes as itself", () => {
+  for (const by of ["", " GRANTED BY h", " GRANTED BY CURRENT_USER"]) {
+    // What it has no grant option for is left.
+    assert.deepEqual(
+      others(model(`${holder}; SET ROLE h; GRANT SELECT, INSERT ON t TO r${by}`)),
+      ["table public.t h=SELECT*/CURRENT_USER", "table public.t r=SELECT/h"],
+      by,
+    );
+  }
+  const columns = `${holder}; SET ROLE h; GRANT SELECT (a) ON t TO r; GRANT ALL ON t TO q`;
+  assert.deepEqual(others(model(columns)), [
+    "column public.t.a r=SELECT/h",
+    "table public.t h=SELECT*/CURRENT_USER",
+    "table public.t q=SELECT/h",
+  ]);
+  assert.deepEqual(others(model(`${columns}; REVOKE SELECT ON t FROM r, q`)), [
+    "table public.t h=SELECT*/CURRENT_USER",
+  ]);
+  assert.deepEqual(
+    others(model(`${holder}; SET ROLE h; GRANT SELECT ON ALL TABLES IN SCHEMA public TO r`)),
+    ["table public.t h=SELECT*/CURRENT_USER", "table public.t r=SELECT/h"],
+  );
+  const parameter = model(
+    `${roles}; CREATE ROLE h; GRANT SET ON PARAMETER work_mem TO h WITH GRANT OPTION;
+     SET ROLE h; GRANT SET ON PARAMETER work_mem TO r`,
+  ).environment!.parameters![0]!.definition as Record<string, unknown>;
+  assert.deepEqual(
+    (parameter["postgresql:privileges"] as { grantee: string; grantor: string }[]).map(
+      (item) => `${item.grantee}/${item.grantor}`,
+    ),
+    ["h/CURRENT_USER", "r/h"],
+  );
+});
+
+test("any other current role grants as the owner", () => {
+  const cases = [
+    // External: its attributes are not known.
+    [
+      `${roles}; CREATE TABLE t (a int); GRANT SELECT ON t TO r WITH GRANT OPTION; SET ROLE r`,
+      "CURRENT_USER",
+    ],
+    [`${holder}; ALTER ROLE h SUPERUSER; SET ROLE h`, "CURRENT_USER"],
+    // No grant option.
+    [`${holder}; SET ROLE m`, "CURRENT_USER"],
+    // A member of the owner.
+    [`${holder}; ALTER TABLE t OWNER TO m; GRANT m TO h; SET ROLE h`, "m"],
+  ] as const;
+  for (const [setup, owner] of cases) {
+    const found = items(model(`${setup}; GRANT SELECT ON t TO q`)).filter((item) =>
+      item.includes(" q="),
+    );
+    assert.deepEqual(found, [`table public.t q=SELECT/${owner}`], setup);
+  }
+});
+
+test("dependent grants of a switched role need CASCADE", () => {
+  const dependent = `${holder}; SET ROLE h; GRANT SELECT ON t TO r; RESET ROLE`;
+  assert.deepEqual(refused(`${dependent}; REVOKE SELECT ON t FROM h`), [
+    ["DependentObject", "REVOKE ON TABLE t: dependent privileges exist"],
+  ]);
+  assert.deepEqual(items(model(`${dependent}; REVOKE SELECT ON t FROM h CASCADE`)), []);
+  // A list with such a grantor cannot be written.
+  const written = Effect.runSync(Effect.result(fromDatabaseSchema(model(dependent))));
+  assert.ok(Result.isFailure(written));
+  assert.match(written.failure.message, /have a grantor other than its owner/);
+});
+
+test("GRANTED BY names the current role only, and grant options are not granted back", () => {
+  for (const [setup, grantedBy] of [
+    ["SET ROLE h", "m"],
+    ["SET ROLE h", "SESSION_USER"],
+    ["SET SESSION AUTHORIZATION m; SET ROLE h", "SESSION_USER"],
+  ] as const) {
+    assert.deepEqual(
+      refused(`${holder}; ${setup}; GRANT SELECT ON t TO r GRANTED BY ${grantedBy}`),
+      [["IncompatibleChange", "GRANT ON TABLE t: grantor must be current user"]],
+      `${setup}; ${grantedBy}`,
+    );
+  }
+  assert.deepEqual(
+    refused(
+      `${holder}; SET ROLE h; GRANT SELECT ON t TO m WITH GRANT OPTION; SET ROLE m;
+       GRANT SELECT ON t TO h WITH GRANT OPTION`,
+    ),
+    [
+      [
+        "IncompatibleChange",
+        "GRANT ON TABLE t: grant options cannot be granted back to your own grantor",
+      ],
+    ],
+  );
+});
+
+/** `role<member by grantor` and the options that are on, of the memberships of created roles. */
+const memberships = (database: DatabaseSchema) => [
+  ...new Set(
+    (database.environment?.roles ?? []).flatMap(({ definition }) =>
+      (
+        ((definition as Record<string, unknown>)["postgresql:memberships"] ?? []) as {
+          admin: boolean;
+          grantor: string;
+          inherit?: boolean;
+          member: string;
+          role: string;
+          set: boolean;
+        }[]
+      ).map((item) =>
+        [
+          `${item.role}<${item.member} by ${item.grantor}`,
+          ...(["admin", "inherit", "set"] as const).filter((key) => item[key] === true),
+        ].join(" "),
+      ),
+    ),
+  ),
+];
+
+const creator = [
+  "CREATE ROLE g",
+  "CREATE ROLE h CREATEROLE",
+  "CREATE ROLE m",
+  "GRANT g TO h WITH ADMIN OPTION",
+].join("; ");
+
+test("the grantor of a membership is the current role, or the one whose admin option it has", () => {
+  const before = ["g<h by CURRENT_USER admin inherit set"];
+  for (const statement of ["GRANT g TO m", "ALTER GROUP g ADD USER m"]) {
+    assert.deepEqual(
+      memberships(model(`${creator}; SET ROLE h; ${statement}`)),
+      [...before, "g<m by h inherit set"],
+      statement,
+    );
+  }
+  assert.deepEqual(
+    memberships(model(`${creator}; SET ROLE h; GRANT g TO m; REVOKE g FROM m`)),
+    before,
+  );
+  assert.deepEqual(
+    memberships(model(`${creator}; CREATE ROLE i; GRANT h TO i; SET ROLE i; GRANT g TO m`)),
+    [...before, "g<m by h inherit set", "h<i by CURRENT_USER inherit set"].toSorted(),
+  );
+  assert.ok(
+    memberships(model(`${creator}; CREATE ROLE s SUPERUSER; SET ROLE s; GRANT g TO m`)).includes(
+      "g<m by CURRENT_USER inherit set",
+    ),
+  );
+});
+
+test("a role a created role creates has it as admin member", () => {
+  const created = `${creator}; SET ROLE h; CREATE ROLE n IN ROLE g ADMIN m`;
+  assert.deepEqual(memberships(model(created)).toSorted(), [
+    "g<h by CURRENT_USER admin inherit set",
+    "g<n by h inherit set",
+    "n<h by CURRENT_USER admin",
+    "n<m by h admin inherit set",
+  ]);
+  assert.deepEqual(refused(`${creator}; SET ROLE h; CREATE ROLE n IN ROLE h`), [
+    ["IncompatibleChange", 'CREATE ROLE n: role "n" is a member of role "h"'],
+  ]);
+  // It goes with the role, and no other current role gets one.
+  assert.deepEqual(memberships(model(`${created}; RESET ROLE; DROP ROLE n`)), [
+    "g<h by CURRENT_USER admin inherit set",
+  ]);
+  const superuser = `${creator}; CREATE ROLE p SUPERUSER; SET ROLE p; CREATE ROLE n`;
+  assert.deepEqual(memberships(model(superuser)), ["g<h by CURRENT_USER admin inherit set"]);
 });
 
 test("replayAfter is the combined replay across role switches", () => {

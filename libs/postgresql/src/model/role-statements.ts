@@ -271,8 +271,65 @@ const predefinedMemberships = [
   "pg_stat_scan_tables",
 ].map((role) => ({ member: "pg_monitor", role }));
 
+/** The current role when replay knows it is no superuser: it created it without `SUPERUSER`. */
+export const plainCurrentRole = (
+  cluster: ClusterState,
+  running: RunningRole | undefined,
+): string | undefined => {
+  const name = running?.current;
+  return name !== undefined && cluster.roles.get(name)?.["postgresql:superuser"] === false
+    ? name
+    : undefined;
+};
+
+/**
+ * The role whose admin option `member` uses on `role` (`select_best_admin`): itself, else the
+ * nearest role it inherits from that has one.
+ */
+const adminHolder = (
+  memberships: readonly RoleMembership[],
+  member: string,
+  role: string,
+): string | undefined => {
+  if (member === role) {
+    return undefined;
+  }
+  const seen = new Set([member]);
+  for (const current of seen) {
+    for (const item of memberships) {
+      if (item.member !== current) {
+        continue;
+      }
+      if (item.role === role && item.admin) {
+        return current;
+      }
+      if (item.inherit === true) {
+        seen.add(item.role);
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
+ * The grantor of a membership of `role` written without `GRANTED BY` (H5): the current role, or
+ * the role whose admin option it inherits. PostgreSQL records the bootstrap superuser for a
+ * superuser, which is the migration role.
+ */
+const membershipGrantor = (
+  context: RoleContext,
+  memberships: readonly RoleMembership[],
+  role: string,
+): string => {
+  const current = context.running?.current;
+  return current === undefined ||
+    context.cluster.roles.get(current)?.["postgresql:superuser"] === true
+    ? "CURRENT_USER"
+    : (adminHolder(memberships, current, role) ?? current);
+};
+
 /** Whether `member` is `role` or a member of it, directly or through other roles. */
-const isMemberOf = (
+export const isMemberOf = (
   memberships: readonly RoleMembership[],
   member: string,
   role: string,
@@ -376,14 +433,13 @@ const createdMemberships = (
 ): readonly RoleMembership[] | ClusterRefusal => {
   const scope = roleScope({ ...context.cluster, roles }, context.externals);
   let memberships = context.cluster.memberships;
-  const add = (role: string, member: string, admin: boolean): ClusterRefusal | undefined => {
-    const next = addMembership(
-      memberships,
-      roles,
-      { grantor: "CURRENT_USER", member, role },
-      admin ? { admin } : {},
-      verb,
-    );
+  const add = (
+    role: string,
+    member: string,
+    options: MembershipOptions,
+    grantor = membershipGrantor(context, memberships, role),
+  ): ClusterRefusal | undefined => {
+    const next = addMembership(memberships, roles, { grantor, member, role }, options, verb);
     if ("code" in next) {
       return next;
     }
@@ -396,10 +452,19 @@ const createdMemberships = (
     }
     for (const written of option.roles) {
       const role = namedRole(context, verb, written, used, scope);
-      const problem = typeof role === "string" ? add(role, statement.name, false) : role;
+      const problem = typeof role === "string" ? add(role, statement.name, {}) : role;
       if (problem !== undefined) {
         return problem;
       }
+    }
+  }
+  // A creator that is no superuser administers the role it creates (D4), before the lists below.
+  const creator = plainCurrentRole(context.cluster, context.running);
+  if (creator !== undefined) {
+    const implicit = { admin: true, inherit: false, set: false };
+    const problem = add(statement.name, creator, implicit, "CURRENT_USER");
+    if (problem !== undefined) {
+      return problem;
     }
   }
   for (const tag of ["Admin", "Members"] as const) {
@@ -412,7 +477,7 @@ const createdMemberships = (
         return members;
       }
       for (const member of members) {
-        const problem = add(statement.name, member, tag === "Admin");
+        const problem = add(statement.name, member, tag === "Admin" ? { admin: true } : {});
         if (problem !== undefined) {
           return problem;
         }
@@ -517,17 +582,24 @@ const grantMemberships = (
   return next;
 };
 
-/** Changes the memberships of each of `roles` in turn, all or none. */
+/**
+ * Changes the memberships of each of `roles` in turn, all or none. Without a written grantor each
+ * role gets its own (`membershipGrantor`).
+ */
 const changeMemberships = (
   context: RoleContext,
   roles: readonly string[],
-  wanted: MembershipChange,
+  written: Omit<MembershipChange, "grantor"> & { readonly grantor?: string },
   verb: string,
   used: Set<string>,
 ): ClusterRefusal | undefined => {
   const { cluster } = context;
   let memberships = cluster.memberships;
   for (const role of roles) {
+    const wanted: MembershipChange = {
+      ...written,
+      grantor: written.grantor ?? membershipGrantor(context, memberships, role),
+    };
     const next = wanted.grant
       ? grantMemberships(memberships, cluster.roles, role, wanted, verb)
       : revokeMemberships(memberships, role, wanted, verb);
@@ -551,9 +623,9 @@ export const changeRoleMembership = (
   const used = new Set<string>();
   const grantor =
     statement.grantedBy === undefined
-      ? "CURRENT_USER"
+      ? undefined
       : namedRole(context, verb, statement.grantedBy, used);
-  if (typeof grantor !== "string") {
+  if (typeof grantor === "object") {
     return grantor;
   }
   const members = namedRoles(context, verb, statement.grantees, used);
@@ -585,7 +657,7 @@ export const changeRoleMembership = (
     {
       cascade: revoke?.cascade === true,
       grant: revoke === undefined,
-      grantor,
+      ...(grantor === undefined ? {} : { grantor }),
       members,
       ...(revoke?.optionFor === undefined ? {} : { optionFor: revoke.optionFor }),
       options,
@@ -620,7 +692,6 @@ export const alterGroupMembers = (
     {
       cascade: false,
       grant: statement.action === "ADD",
-      grantor: "CURRENT_USER",
       members,
       options: {},
     },

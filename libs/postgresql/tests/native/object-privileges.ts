@@ -65,7 +65,7 @@ export const relation = (name: string) =>
     `(CASE o.relkind WHEN 'S' THEN 's' ELSE 'r' END)::"char"`,
     `o.oid = '${name}'::regclass`,
   );
-const column = (name: string, of: string) =>
+export const column = (name: string, of: string) =>
   `SELECT coalesce(attacl, '{}') AS acl, '{}'::aclitem[] AS fallback FROM pg_attribute
    WHERE attrelid = '${name}'::regclass AND attname = '${of}'`;
 export const type = (name: string) =>
@@ -238,7 +238,7 @@ export const withRoles = async (
   }
 };
 
-const serverList = async (client: Client, probe: string, which: "acl" | "fallback") => {
+export const serverList = async (client: Client, probe: string, which: "acl" | "fallback") => {
   const { rows } = await client.query(
     `SELECT x.privilege_type AS privilege, x.is_grantable AS grantable,
        ${role("x.grantee")} AS grantee, ${role("x.grantor")} AS grantor

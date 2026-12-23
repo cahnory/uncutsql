@@ -9,6 +9,7 @@ import type { DatabaseSequence, DatabaseTable, TableIdentity } from "@uncutsql/c
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { GrantPrivileges, PrivilegeTarget, RevokePrivileges } from "../codecs/grant.ts";
 import type { TypeName } from "../codecs/type-name.ts";
+import type { RunningRole } from "../documents.ts";
 import { identitySequenceOf, identitySequences } from "../migration/names.ts";
 import {
   accessPrivileges,
@@ -63,16 +64,27 @@ import {
   typeOfLabel,
 } from "./object-access.ts";
 import type { Access } from "./object-access.ts";
-import { changeList, grantedByProblem, resolveGrantees } from "./privilege-statements.ts";
+import {
+  actingRole,
+  changeList,
+  grantedByProblem,
+  resolveGrantees,
+  selectGrantor,
+} from "./privilege-statements.ts";
+import type { ActingRole } from "./privilege-statements.ts";
 import { privilegeVerb } from "./privilege-targets.ts";
 import { multirangeIdentity } from "./range-types.ts";
+import type { ClusterState } from "./role-statements.ts";
 import { viewColumns } from "./triggers.ts";
 
 type PrivilegeStatement = GrantPrivileges | RevokePrivileges;
 
 export interface ObjectPrivilegeContext {
+  readonly cluster: ClusterState;
   /** The `comments` map of the replay, which holds the lists. */
   readonly comments: Map<string, string>;
+  /** The role the statement runs as, after role switches. */
+  readonly running?: RunningRole | undefined;
   readonly state: CommentState;
   /** Told each external role the statement resolved. */
   readonly useRole: (name: string) => void;
@@ -828,23 +840,27 @@ const listedColumns = (lists: Lists, relation: Relation): readonly string[] => {
 };
 
 interface Change {
+  /** The current role when it can grant as itself. */
+  readonly acting: ActingRole | undefined;
   readonly grantees: readonly string[];
   readonly lists: Lists;
   readonly statement: PrivilegeStatement;
 }
 
-/** Changes the list of one object, a default list having no entry. */
+/**
+ * Changes the list of one object, a default list having no entry. A column takes the grant options
+ * of `relationItems`, the list of its relation, with its own.
+ */
 const changeSlot = (
-  { grantees, lists, statement }: Change,
+  { acting, grantees, lists, statement }: Change,
   slot: string,
   { fallback, owner }: Access,
   privileges: readonly string[],
+  relationItems: readonly AccessItem[] = [],
 ): Problem | undefined => {
-  const items = changeList(statement, listOf(lists, slot) ?? fallback, {
-    grantees,
-    owner,
-    privileges,
-  });
+  const before = listOf(lists, slot) ?? fallback;
+  const chosen = selectGrantor(acting, [...relationItems, ...before], owner, privileges);
+  const items = changeList(statement, before, { ...chosen, grantees, owner });
   if ("code" in items) {
     return problem(items.code, items.message);
   }
@@ -868,15 +884,21 @@ const changeRelation = (
   if (failed(onRelation)) {
     return problem(onRelation.code, onRelation.message);
   }
+  // The columns read the list of the relation as it was before the statement.
+  const relationItems = listOf(lists, slot) ?? relation.access.fallback;
   if (onRelation.length > 0) {
     const refused = changeSlot(change, slot, relation.access, onRelation);
     if (refused !== undefined) {
       return refused;
     }
     if (statement._tag === "RevokePrivileges") {
-      const onColumns = onRelation.filter((name) => !failed(privilegesOfColumn("TABLE", name)));
+      // PostgreSQL revokes on the columns what it revokes on the relation.
+      const { owner } = relation.access;
+      const revoked = selectGrantor(change.acting, relationItems, owner, onRelation).privileges;
+      const onColumns = revoked.filter((name) => !failed(privilegesOfColumn("TABLE", name)));
       for (const column of listedColumns(lists, relation)) {
-        const inner = changeSlot(change, column, columnAccess(relation.access.owner), onColumns);
+        const access = columnAccess(owner);
+        const inner = changeSlot(change, column, access, onColumns, relationItems);
         if (inner !== undefined) {
           return inner;
         }
@@ -893,7 +915,8 @@ const changeRelation = (
       if (typeof columnSlot !== "string") {
         return columnSlot;
       }
-      const refused = changeSlot(change, columnSlot, columnAccess(relation.access.owner), onColumn);
+      const access = columnAccess(relation.access.owner);
+      const refused = changeSlot(change, columnSlot, access, onColumn, relationItems);
       if (refused !== undefined) {
         return refused;
       }
@@ -913,9 +936,10 @@ export const changeObjectPrivileges = (
     code,
     message: `${verb}: ${reason}`,
   });
-  const grantor = grantedByProblem(statement.grantedBy, state.roles, verb);
-  if (grantor !== undefined) {
-    return grantor;
+  const { cluster, running } = context;
+  const grantedBy = grantedByProblem(statement.grantedBy, state.roles, verb, running?.current);
+  if (grantedBy !== undefined) {
+    return grantedBy;
   }
   const subjects: Subject[] = [];
   for (const found of resolveTargets(state, target)) {
@@ -938,6 +962,7 @@ export const changeObjectPrivileges = (
     return refused(problem(written.code, written.message));
   }
   const change: Change = {
+    acting: actingRole(cluster, running),
     grantees: resolved.grantees,
     lists: { changed: new Map(), comments },
     statement,

@@ -13522,7 +13522,7 @@ const replayWalk = (
     };
     const objectPrivileges = (statement: Parameters<typeof changeObjectPrivileges>[1]) => {
       const refusal = changeObjectPrivileges(
-        { comments, state: commentState(), useRole: (name) => uses.role(name) },
+        { cluster, comments, running, state: commentState(), useRole: (name) => uses.role(name) },
         statement,
       );
       if (refusal !== undefined) {

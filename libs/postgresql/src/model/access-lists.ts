@@ -276,29 +276,6 @@ export interface AccessChange {
   readonly privileges: readonly string[];
 }
 
-/** A grant adds items and grant options; it removes no grant option. */
-export const grantAccess = (
-  items: readonly AccessItem[],
-  { grantees, grantOption, grantor, privileges }: AccessChange & { readonly grantOption: boolean },
-): readonly AccessItem[] | AccessRefusal => {
-  if (grantOption && grantees.includes("public")) {
-    return { code: "IncompatibleChange", message: "grant options can only be granted to roles" };
-  }
-  const next = [...items];
-  for (const grantee of grantees) {
-    for (const privilege of privileges) {
-      const wanted = { grantable: grantOption, grantee, grantor, privilege };
-      const at = next.findIndex((item) => same(item, wanted));
-      if (at === -1) {
-        next.push(wanted);
-      } else if (grantOption) {
-        next[at] = wanted;
-      }
-    }
-  }
-  return sorted(next);
-};
-
 interface Revocation {
   /** `CASCADE`. */
   readonly cascade: boolean;
@@ -358,6 +335,70 @@ const revokeFrom = (
     next = [...result];
   }
   return next;
+};
+
+/**
+ * Whether `grantor` still has the grant option of every privilege once every grant option of
+ * `grantee`, and what depends on it, is gone (`check_circularity`).
+ */
+const holdsWithout = (
+  items: readonly AccessItem[],
+  grantee: string,
+  { grantor, privileges }: AccessChange,
+  owner: string,
+): boolean => {
+  let rest = items;
+  for (const item of items) {
+    if (item.grantee !== grantee || !item.grantable || !privileges.includes(item.privilege)) {
+      continue;
+    }
+    const result = revokeFrom(rest, grantee, item.grantor, [item.privilege], {
+      cascade: true,
+      optionOnly: true,
+      owner,
+    });
+    if (!("code" in result)) {
+      rest = result;
+    }
+  }
+  return privileges.every((privilege) =>
+    rest.some((item) => item.grantee === grantor && item.privilege === privilege && item.grantable),
+  );
+};
+
+/** A grant adds items and grant options; it removes no grant option. */
+export const grantAccess = (
+  items: readonly AccessItem[],
+  {
+    grantOption,
+    owner,
+    ...change
+  }: AccessChange & { readonly grantOption: boolean; readonly owner: string },
+): readonly AccessItem[] | AccessRefusal => {
+  const { grantees, grantor, privileges } = change;
+  if (grantOption && grantees.includes("public")) {
+    return { code: "IncompatibleChange", message: "grant options can only be granted to roles" };
+  }
+  const next = [...items];
+  for (const grantee of grantees) {
+    // The owner always has grant options; another grantor cannot get its own back.
+    if (grantOption && grantor !== owner && !holdsWithout(next, grantee, change, owner)) {
+      return {
+        code: "IncompatibleChange",
+        message: "grant options cannot be granted back to your own grantor",
+      };
+    }
+    for (const privilege of privileges) {
+      const wanted = { grantable: grantOption, grantee, grantor, privilege };
+      const at = next.findIndex((item) => same(item, wanted));
+      if (at === -1) {
+        next.push(wanted);
+      } else if (grantOption) {
+        next[at] = wanted;
+      }
+    }
+  }
+  return sorted(next);
 };
 
 /** A revoke takes only what `grantor` granted; an item that does not exist is left alone. */

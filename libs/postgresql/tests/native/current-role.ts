@@ -8,9 +8,19 @@ import { Effect } from "effect";
 
 import type { DatabaseSchema } from "@uncutsql/core";
 
+import type { AccessItem } from "../../src/model/access-lists.ts";
+import { shownItems } from "./builtin-catalog.ts";
 import { clusterChecks, diagnosed, replay, serverError } from "./cluster-check.ts";
 import type { Client, Native } from "./expand-contract.ts";
-import { namespace, relation, sameLists, type, withRoles } from "./object-privileges.ts";
+import {
+  column,
+  namespace,
+  relation,
+  sameLists,
+  serverList,
+  type,
+  withRoles,
+} from "./object-privileges.ts";
 import type { NativeServer } from "./server.ts";
 
 const roles = ["pgv_r", "pgv_q"];
@@ -208,6 +218,133 @@ const elements: readonly string[] = [
   "RESET ROLE",
 ];
 
+/** Roles replay creates, so that it knows their attributes (H5). */
+const holder: readonly string[] = [
+  "CREATE ROLE pgv_h",
+  "CREATE ROLE pgv_m",
+  "CREATE TABLE t (a int, b int)",
+  "CREATE TABLE u (a int)",
+  "GRANT SELECT, UPDATE ON t TO pgv_h WITH GRANT OPTION",
+  "GRANT SELECT ON u TO pgv_h WITH GRANT OPTION",
+];
+
+/** Grants and revocations of a holder of grant options. */
+const byHolder: readonly string[] = [
+  ...holder,
+  "SET ROLE pgv_h",
+  // It has no grant option for INSERT, which PostgreSQL leaves out.
+  "GRANT SELECT, INSERT ON t TO pgv_r WITH GRANT OPTION GRANTED BY pgv_h",
+  "GRANT SELECT (a), UPDATE (b) ON t TO pgv_q GRANTED BY CURRENT_USER",
+  "GRANT ALL ON t TO pgv_m",
+  "GRANT SELECT ON ALL TABLES IN SCHEMA public TO pgv_q",
+  "REVOKE UPDATE ON t FROM pgv_m",
+  "REVOKE SELECT ON t FROM pgv_q",
+  "RESET ROLE",
+];
+
+/** A revocation that takes what the holder granted. */
+const cascade: readonly string[] = [
+  ...holder,
+  "SET ROLE pgv_h",
+  "GRANT SELECT ON t TO pgv_r",
+  "GRANT UPDATE (a) ON t TO pgv_q",
+  "RESET ROLE",
+  "REVOKE SELECT, UPDATE ON t FROM pgv_h CASCADE",
+];
+
+/** A member of the owner grants as the owner, whatever it inherits. */
+const byMember: readonly string[] = [
+  "CREATE ROLE pgv_h",
+  "CREATE ROLE pgv_m",
+  "CREATE TABLE t (a int, b int)",
+  "ALTER TABLE t OWNER TO pgv_h",
+  "GRANT pgv_h TO pgv_m",
+  "SET ROLE pgv_m",
+  "GRANT SELECT, INSERT (a) ON t TO pgv_r",
+  "RESET ROLE",
+];
+
+const holderLists = {
+  "column public.t.a": column("t", "a"),
+  "column public.t.b": column("t", "b"),
+  "table public.t": relation("t"),
+  "table public.u": relation("u"),
+};
+
+const parameterGrants: readonly string[] = [
+  "CREATE ROLE pgv_h",
+  "GRANT SET ON PARAMETER work_mem TO pgv_h WITH GRANT OPTION",
+  "SET ROLE pgv_h",
+  "GRANT SET ON PARAMETER work_mem TO pgv_r",
+  "RESET ROLE",
+];
+
+/** Memberships written by a member with admin option, by an heir of one and by a superuser. */
+const membershipStatements: readonly string[] = [
+  "CREATE ROLE pgv_g",
+  "CREATE ROLE pgv_h CREATEROLE",
+  "CREATE ROLE pgv_i",
+  "CREATE ROLE pgv_m",
+  "CREATE ROLE pgv_s SUPERUSER",
+  "GRANT pgv_g TO pgv_h WITH ADMIN OPTION",
+  "GRANT pgv_h TO pgv_i",
+  "SET ROLE pgv_h",
+  "GRANT pgv_g TO pgv_m",
+  "CREATE ROLE pgv_n IN ROLE pgv_g ADMIN pgv_m ROLE pgv_r",
+  "GRANT pgv_n TO pgv_i",
+  "ALTER GROUP pgv_n ADD USER pgv_q",
+  "REVOKE pgv_n FROM pgv_q",
+  "SET ROLE pgv_i",
+  "GRANT pgv_g TO pgv_r",
+  "SET ROLE pgv_s",
+  "GRANT pgv_g TO pgv_q",
+];
+
+interface Member {
+  readonly admin: boolean;
+  readonly grantor: string;
+  readonly inherit?: boolean;
+  readonly member: string;
+  readonly role: string;
+  readonly set: boolean;
+}
+
+const shownMembers = (rows: readonly Member[]): readonly string[] =>
+  [
+    ...new Set(
+      rows.map(({ admin, grantor, inherit, member, role, set }) =>
+        // Replay does not know the `INHERIT` attribute of an external member.
+        JSON.stringify([role, member, grantor, admin, roles.includes(member) || inherit, set]),
+      ),
+    ),
+  ].toSorted();
+
+/** The rows of `pg_auth_members` of the roles of the checks are replay's memberships. */
+const sameMemberships = async (client: Client, statements: readonly string[]) => {
+  await client.query("BEGIN");
+  for (const statement of statements) {
+    await client.query(statement);
+  }
+  await client.query("RESET ROLE");
+  const { rows } = await client.query(
+    `SELECT r.rolname AS role, m.rolname AS member,
+       CASE WHEN g.rolname = current_user THEN 'CURRENT_USER' ELSE g.rolname END AS grantor,
+       a.admin_option AS admin, a.inherit_option AS inherit, a.set_option AS set
+     FROM pg_auth_members a
+     JOIN pg_roles r ON r.oid = a.roleid
+     JOIN pg_roles m ON m.oid = a.member
+     JOIN pg_roles g ON g.oid = a.grantor
+     WHERE r.rolname LIKE 'pgv\\_%' OR m.rolname LIKE 'pgv\\_%'`,
+  );
+  const model = await Effect.runPromise(replay([...declared, ...statements]));
+  const found = (model.environment?.roles ?? []).flatMap(
+    ({ definition }) =>
+      ((definition as Record<string, unknown>)["postgresql:memberships"] ??
+        []) as readonly Member[],
+  );
+  assert.deepEqual(shownMembers(found), shownMembers(rows as Member[]));
+};
+
 export const currentRoleTests = (native: Native, server: NativeServer): void => {
   const check = clusterChecks(native, server, "creates roles");
   /** `body` with the two roles, superusers so that they may create every kind. */
@@ -327,6 +464,71 @@ export const currentRoleTests = (native: Native, server: NativeServer): void => 
         await client.query("DROP EXTENSION IF EXISTS hstore CASCADE");
         await client.query("DROP DATABASE IF EXISTS pgv_db");
         await client.query("DROP TABLESPACE IF EXISTS pgv_ts");
+      }
+    }),
+  );
+
+  check("current role: grants and revocations under a switched role", (client) =>
+    superusers(client, async () => {
+      for (const [statements, probed] of [
+        [byHolder, holderLists],
+        [cascade, holderLists],
+        [byMember, { "column public.t.a": column("t", "a"), "table public.t": relation("t") }],
+      ] as const) {
+        await sameLists(client, declared, statements, probed);
+        await client.query("ROLLBACK");
+      }
+      await client.query("BEGIN");
+      for (const statement of parameterGrants) {
+        await client.query(statement);
+      }
+      const model = await Effect.runPromise(replay([...declared, ...parameterGrants]));
+      const definition = model.environment!.parameters![0]!.definition as Record<string, unknown>;
+      const listed = await serverList(
+        client,
+        `SELECT paracl AS acl, '{}'::aclitem[] AS fallback FROM pg_parameter_acl
+         WHERE parname = 'work_mem'`,
+        "acl",
+      );
+      // Replay knows the items it granted, not the bootstrap superuser's own.
+      assert.deepEqual(
+        shownItems(definition["postgresql:privileges"] as readonly AccessItem[]),
+        listed.filter((item) => !item.startsWith("CURRENT_USER=")),
+      );
+    }),
+  );
+
+  check("current role: the grantor of a membership and the implicit one", (client) =>
+    superusers(client, () => sameMemberships(client, membershipStatements)),
+  );
+
+  check("current role: the refusals of grants are PostgreSQL's", (client) =>
+    superusers(client, async () => {
+      const granting = [...holder, "SET ROLE pgv_h"];
+      const cases: readonly (readonly [readonly string[], string, string])[] = [
+        [granting, "GRANT SELECT ON t TO pgv_r GRANTED BY pgv_m", "0A000"],
+        [granting, "GRANT SELECT ON t TO pgv_r GRANTED BY SESSION_USER", "0A000"],
+        [
+          [...granting, "GRANT SELECT ON t TO pgv_r", "RESET ROLE"],
+          "REVOKE SELECT ON t FROM pgv_h",
+          "2BP01",
+        ],
+        [
+          [...granting, "GRANT SELECT ON t TO pgv_m WITH GRANT OPTION", "SET ROLE pgv_m"],
+          "GRANT SELECT ON t TO pgv_h WITH GRANT OPTION",
+          "0LP01",
+        ],
+      ];
+      for (const [setup, sql, sqlstate] of cases) {
+        await client.query("BEGIN");
+        for (const statement of setup) {
+          await client.query(statement);
+        }
+        const error = await serverError(client, sql);
+        await client.query("ROLLBACK");
+        const found = await diagnosed([...declared, ...setup, sql]);
+        assert.equal(error?.code, sqlstate, `${sql}: ${error?.message}`);
+        assert.ok(found?.message.endsWith(`: ${error!.message}`), `${found?.message}: ${sql}`);
       }
     }),
   );

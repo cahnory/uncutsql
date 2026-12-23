@@ -5466,7 +5466,7 @@ D2. Cluster state. `environment.roles` holds the roles the cluster state has at 
 
 D3. Memberships. Replay keeps every membership in its state, whatever the roles' origin (created, external, predefined, or the migration role as `CURRENT_USER`), as `pg_auth_members` does: role, member, grantor, admin, inherit and set. Created roles show theirs in their `environment.roles` definition. Defaults: `ADMIN` false, `SET` true, `INHERIT` the member's `INHERIT` attribute when the member is a role replay created, otherwise recorded as unknown. The grantor is the resolved `GRANTED BY` role, otherwise the migration role. `REVOKE` without `GRANTED BY` matches the migration role's grants. A `REVOKE` that matches no membership is accepted with no change, since PostgreSQL only warns. The migration role is one node (`CURRENT_USER`) of the membership graph for cycle checks. A named role is never assumed to be it (ADR 0074 Decision 3.3, known limit). `DROP ROLE` removes the dropped role's memberships silently, as PostgreSQL does.
 
-D4. Implicit `ADMIN` membership (Decision 4.1). A role that the migration role creates gets no implicit membership in replay. Whether the migration role is a superuser (no membership) or a `CREATEROLE` role (an `ADMIN` membership granted by the bootstrap superuser) is not known (Decision 12.1). No check of replay depends on it: a cycle needs a named member, and a `REVOKE` of a missing membership only warns. A role created after a switch to a role of the cluster state known not to be a superuser gets the membership PostgreSQL records (admin true, inherit and set false, grantor the bootstrap superuser recorded as the migration role). This applies once PGP-07 brings role switches.
+D4. Implicit `ADMIN` membership (Decision 4.1). A role that the migration role creates gets no implicit membership in replay. Whether the migration role is a superuser (no membership) or a `CREATEROLE` role (an `ADMIN` membership granted by the bootstrap superuser) is not known (Decision 12.1). No check of replay depends on it: a cycle needs a named member, and a `REVOKE` of a missing membership only warns. A role created after a switch to a role of the cluster state known not to be a superuser gets the membership PostgreSQL records (admin true, inherit and set false, grantor the bootstrap superuser recorded as the migration role; PGP-07-4).
 
 D5. `IN DATABASE`. A database name resolves through one resolver, `resolveDatabase` in a new `model/databases.ts`, which PGP-04 reuses. The order is `template0`, `template1`, `postgres`, an external database (seeded or declared anywhere in the replayed statements), then `environment.databases` (empty until PGP-04). Otherwise it is `UndeclaredDatabase`: `<verb>: database "x" does not exist` (3D000), with the verb as the role and tablespace messages build it. An external database is recorded as a use (`uses.database`, which `model/external-uses.ts` gains as it has `role` and `tablespace`). The migration's own database has no known name: name it with `DECLARE EXTERNAL DATABASE`.
 
@@ -5556,7 +5556,7 @@ E6. Database settings. `ALTER DATABASE d SET | RESET` uses `roleSetting` (`model
 
 E7. `ALTER SYSTEM`. The name is checked as D6 checks it (`UndeclaredParameter`, also for `RESET` of an unknown name). The parameters it cannot take (context `internal` and those PostgreSQL keeps out of its configuration file) are one curated list, checked natively over every setting of the built-in catalog; the message is `parameter "x" cannot be changed`. The value is recorded as written in the parameter's entry; `TO DEFAULT` and `RESET` remove it, `RESET ALL` removes all. `FROM CURRENT` and `TIME ZONE` are not part of its grammar.
 
-E8. Privileges on databases, tablespaces and parameters (Decision 8.4). One access-list helper, `model/access-lists.ts`, holds the rules of Decision 5.3 (items `(grantee, privilege, grantable, grantor)`, defaults per kind and owner, grant, revoke with `CASCADE`, grant options, owner change); PGP-05 reuses it for the objects of the database. A created object's list is complete: it starts from PostgreSQL's default, a list equal to the default is absent, and an empty list is kept. For an object replay did not create, and for a parameter, only the items replay granted are known: `GRANT` adds them, `REVOKE` removes them, and a `REVOKE` that matches none changes nothing, as in PostgreSQL. The known items are what `DROP ROLE` needs. Lists compare as sets and are stored sorted. `PUBLIC` is recorded as `public`. The grantor is the owner of a created object, whoever runs the statement (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner), and the migration role for other targets; the case where the migration role holds only a grant option is a known limit. `GRANTED BY` accepts the words for the running role and refuses a named role (0A000 `grantor must be current user`): a named role is never assumed to be the migration role.
+E8. Privileges on databases, tablespaces and parameters (Decision 8.4). One access-list helper, `model/access-lists.ts`, holds the rules of Decision 5.3 (items `(grantee, privilege, grantable, grantor)`, defaults per kind and owner, grant, revoke with `CASCADE`, grant options, owner change); PGP-05 reuses it for the objects of the database. A created object's list is complete: it starts from PostgreSQL's default, a list equal to the default is absent, and an empty list is kept. For an object replay did not create, and for a parameter, only the items replay granted are known: `GRANT` adds them, `REVOKE` removes them, and a `REVOKE` that matches none changes nothing, as in PostgreSQL. The known items are what `DROP ROLE` needs. Lists compare as sets and are stored sorted. `PUBLIC` is recorded as `public`. The grantor is the owner of a created object, whoever runs the statement (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner), and the migration role for other targets; the case where the migration role holds only a grant option is a known limit. `GRANTED BY` accepts the words for the running role and refuses a named role (0A000 `grantor must be current user`): a named role is never assumed to be the migration role. After a role switch, the grantor and `GRANTED BY` follow H5.
 
 E9. Stricter than PostgreSQL. `REVOKE … ON PARAMETER` of an unknown name and `COMMENT ON DATABASE` of a missing database only do nothing or warn in PostgreSQL. Replay refuses them (`UndeclaredParameter`, `UndeclaredDatabase`), because Decision 1.4 refuses a name the model cannot resolve. Known limits, like `RESET` of an unknown name.
 
@@ -5644,7 +5644,7 @@ Order of checks: `GRANTED BY` (role; current user), every target, every grantee,
 
 Limits (E8, E9):
 
-- The grantor is the owner of a created object, else the migration role, also where the migration role only holds a grant option. No statement therefore makes a grant that depends on another, and `dependent privileges exist` is only reached by the helper's callers that pass such lists.
+- The grantor is the owner of a created object, else the migration role, also where the migration role only holds a grant option. Dependent grants, and so `dependent privileges exist`, come from a switched role only (PGP-07-4).
 - A grant option held through a membership does not keep dependent grants.
 - `REVOKE` on an unknown parameter is refused, though PostgreSQL ignores it.
 
@@ -5676,7 +5676,7 @@ F3. Replay state. An access list is an entry of the replay's `comments` map, as 
 
 F4. Targets. A name resolves in this order: an object of the model; an object that a managed extension provides, as for labels (ADR 0073 Decision 13.5), relations included; a built-in function, type or language of the generated catalog. Identity sequences and the row type of a table or view are accepted, as PostgreSQL accepts them; they go and move with their column or relation. An external object, an object of an external extension, an object in an unmanaged schema and a system relation of `pg_catalog` or `information_schema` are `ExternalObjectPrivilege`: the managed scope does not hold them (ADR 0024). An index or a composite type `ON TABLE`, and a name of another kind, are `WrongObjectKind`; an array or multirange type is `IncompatibleChange` with PostgreSQL's message; a missing name is the `Undeclared<Kind>` of ADR 0074's refusal table. A temporary relation is treated as `COMMENT ON` treats it.
 
-F5. Owner and grantor. The owner of an access list is the object's recorded owner, `CURRENT_USER` when none is recorded, `pg_database_owner` for the `public` schema when none is recorded. The bootstrap superuser, who owns built-in objects, is recorded as the migration role, as in D4. The grantor is always the owner (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner); the case where the migration role holds only a grant option is a known limit. `GRANTED BY` follows E8. Until PGP-07 brings role switches, no statement makes a grant that depends on another. A grant option held through a membership does not keep dependent grants: a known limit.
+F5. Owner and grantor. The owner of an access list is the object's recorded owner, `CURRENT_USER` when none is recorded, `pg_database_owner` for the `public` schema when none is recorded. The bootstrap superuser, who owns built-in objects, is recorded as the migration role, as in D4. The grantor is the owner (native check 6: PostgreSQL records the owner for the owner, a superuser and a member of the owner), except under a switched role (H5); the case where the migration role holds only a grant option is a known limit. `GRANTED BY` follows E8. Only a switched role makes a grant that depends on another (PGP-07-4). A grant option held through a membership does not keep dependent grants: a known limit.
 
 F6. Defaults. `model/access-lists.ts` gains one row per kind, from native check 1 of ADR 0074. A column's default is the empty list, for the owner too. A built-in or extension object whose initial list differs (`pg_init_privs`) has that list as its default, generated from PostgreSQL 18.7 in the built-in catalog and in the extension catalog, with the bootstrap superuser as the owner. An extension's tables, views and sequences are listed in its entry, for privileges only. For an extension the catalog does not list, the built-in default is assumed (Decision 5.4). A `public` schema dropped and created again keeps the default of the predefined `public`, because the model marks it predefined by its name: a known limit.
 
@@ -5739,7 +5739,8 @@ its privileges and columns. This is where PostgreSQL raises each.
 
 Limits:
 
-- The grantor is the owner (F5); a role holding only a grant option is recorded as the owner too.
+- The grantor is the owner (F5); a role holding only a grant option is recorded as the owner too,
+  except a switched role (PGP-07-4).
 - `OWNER TO`, role renames and drops do not move or check these lists yet (PGP-05-6). Until then a
   list changed before `OWNER TO` keeps the old owner as grantor, and writing that model is an
   `EncodeError`.
@@ -5969,8 +5970,6 @@ changed.
 
 Limits:
 
-- `GRANTED BY` a switched role is refused (`grantor must be current user`), and the grantor of a
-  membership stays the migration role, until PGP-07-4 (H5).
 - `REASSIGN OWNED` and `DROP OWNED` are `NotModelledYet` (H12).
 - `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
   after `OWNER TO`.
@@ -5979,6 +5978,37 @@ Limits:
 Breaking changes: the role switches no longer answer `NotModelledYet`; `CREATE SCHEMA …
 AUTHORIZATION r` elements record `r` as owner and read `CURRENT_USER` as `r`; `DROP ROLE` and
 `ALTER ROLE … RENAME TO` are refused for the current role and session user.
+
+### Grants under a switched role (PGP-07-4)
+
+H5, checked natively by `tests/native/current-role.ts`.
+
+- Object, column, cluster and `ALL … IN SCHEMA` grants: `selectGrantor`
+  (`model/privilege-statements.ts`). A current role that replay created without `SUPERUSER`, not a
+  member of the owner, is the grantor of the privileges it holds a grant option for (the relation's
+  options count for its columns); the others are left, as `select_best_grantor` does. Holding none,
+  the statement is recorded with the owner.
+- A holder cannot get its own grant option back: `grant options cannot be granted back to your own
+  grantor` (`check_circularity`).
+- `GRANTED BY` after a switch accepts the current role only.
+- Memberships without `GRANTED BY`, per granted role: the current role, or the nearest role it
+  inherits an admin option from (`select_best_admin`); the migration role (the bootstrap superuser)
+  for a created superuser.
+- `CREATE ROLE` by a created role without `SUPERUSER` adds the implicit membership of D4.
+- A list with a grantor other than the owner is still an `EncodeError` to write.
+
+Limits:
+
+- Grant options held through a membership are not used, where PostgreSQL records the role that holds
+  them. A member of the owner is recorded as the owner, also where it holds a direct option, which
+  PostgreSQL would use.
+- A current role without any grant option, which PostgreSQL only warns or refuses, changes the list
+  as the owner (ADR 0074 Decision 12.1).
+- `createrole_self_grant` is not read.
+- `ADMIN option cannot be granted back to your own grantor` stays unchecked (PGP-03-4).
+
+Breaking changes: `GRANTED BY` the switched role is accepted, and `GRANTED BY` the migration role's
+words is refused after a switch.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

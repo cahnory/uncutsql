@@ -179,7 +179,7 @@ test("the initial lists name no role of the server that generated them", () => {
 });
 
 test("a grant adds items and grant options, and removes no option", () => {
-  const change = { grantees: ["a"], grantor: "o", privileges: ["CREATE"] };
+  const change = { grantees: ["a"], grantor: "o", owner: "o", privileges: ["CREATE"] };
   const granted = grantAccess([], { ...change, grantOption: true }) as AccessItem[];
   assert.deepEqual(shown(grantAccess(granted, { ...change, grantOption: false })), ["a=CREATE*/o"]);
   assert.equal(
