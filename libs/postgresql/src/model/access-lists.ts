@@ -118,6 +118,82 @@ export const accessPrivileges = (
   return written.map((item) => item.name);
 };
 
+/** The privileges a statement on relations writes, before the kind of each relation is known. */
+export interface RelationPrivileges {
+  /** Each column list with its privilege, `ALL` for every column privilege. */
+  readonly columns: readonly { readonly columns: readonly string[]; readonly name: string }[];
+  /** The privileges on the relation itself. */
+  readonly relation: "ALL" | readonly string[];
+}
+
+/** `GRANT … ON [TABLE]`: PostgreSQL takes the privileges of a table and of a sequence here. */
+export const relationPrivileges = (written: PrivilegeList): RelationPrivileges | AccessRefusal => {
+  if (written === "ALL") {
+    return { columns: [], relation: "ALL" };
+  }
+  if ("columns" in written) {
+    return { columns: [{ columns: written.columns, name: "ALL" }], relation: [] };
+  }
+  const columns: RelationPrivileges["columns"][number][] = [];
+  const relation: string[] = [];
+  for (const item of written) {
+    if (item.columns !== undefined) {
+      columns.push({ columns: item.columns, name: item.name });
+    } else if (
+      kinds.TABLE.privileges.includes(item.name) ||
+      kinds.SEQUENCE.privileges.includes(item.name)
+    ) {
+      relation.push(item.name);
+    } else {
+      return {
+        code: "IncompatibleChange",
+        message: `invalid privilege type ${item.name} for ${kinds.TABLE.noun}`,
+      };
+    }
+  }
+  return { columns, relation };
+};
+
+/**
+ * The privileges one relation takes of `written`: a sequence drops those it lacks, as PostgreSQL
+ * does with a warning, and a table refuses `USAGE`.
+ */
+export const privilegesOfRelation = (
+  kind: "SEQUENCE" | "TABLE",
+  written: RelationPrivileges["relation"],
+): readonly string[] | AccessRefusal => {
+  const { privileges } = kinds[kind];
+  if (written === "ALL") {
+    return privileges;
+  }
+  if (kind === "SEQUENCE") {
+    return written.filter((name) => privileges.includes(name));
+  }
+  return written.includes("USAGE")
+    ? { code: "IncompatibleChange", message: "invalid privilege type USAGE for table" }
+    : written;
+};
+
+/**
+ * The column privileges one relation takes of `name`: only `SELECT` on a sequence, the others
+ * dropped with a warning.
+ */
+export const privilegesOfColumn = (
+  kind: "SEQUENCE" | "TABLE",
+  name: string,
+): readonly string[] | AccessRefusal => {
+  const { privileges } = kinds.COLUMN;
+  if (name !== "ALL" && !privileges.includes(name)) {
+    return { code: "IncompatibleChange", message: `invalid privilege type ${name} for column` };
+  }
+  const listed = name === "ALL" ? privileges : [name];
+  return kind === "SEQUENCE" ? listed.filter((item) => item === "SELECT") : listed;
+};
+
+/** The privileges of `kind` among `names`, in PostgreSQL's order. */
+export const inPrivilegeOrder = (kind: AccessKind, names: ReadonlySet<string>): readonly string[] =>
+  kinds[kind].privileges.filter((name) => names.has(name));
+
 const sorted = (items: readonly AccessItem[]): readonly AccessItem[] =>
   items.toSorted(
     (left, right) =>
@@ -181,14 +257,15 @@ export const isDefaultAccess = (
   items: readonly AccessItem[],
 ): boolean => {
   const expected = defaultAccess(kind, owner);
-  return (
-    expected !== undefined &&
-    expected.length === items.length &&
-    expected.every((wanted) =>
-      items.some((item) => same(item, wanted) && item.grantable === wanted.grantable),
-    )
-  );
+  return expected !== undefined && sameAccess(expected, items);
 };
+
+/** Whether two lists, in any order, hold the same items. */
+export const sameAccess = (left: readonly AccessItem[], right: readonly AccessItem[]): boolean =>
+  left.length === right.length &&
+  left.every((wanted) =>
+    right.some((item) => same(item, wanted) && item.grantable === wanted.grantable),
+  );
 
 export interface AccessChange {
   readonly grantees: readonly string[];

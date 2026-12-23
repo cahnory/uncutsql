@@ -5716,6 +5716,44 @@ Replay: large objects answer `OpaqueStatement` after their roles (F13, `model/la
 - `COMMENT ON` and `SECURITY LABEL ON LARGE OBJECT` answer `OpaqueStatement`, not `NotModelledYet`.
 - The command tag of an object privilege statement is `GRANT` or `REVOKE` (was `GRANT PRIVILEGES`).
 
+### GRANT and REVOKE on objects (PGP-05-5)
+
+Modelled on every named target but those of the cluster and large objects; `ALL … IN SCHEMA` and the
+`CREATE SCHEMA` element stay `NotModelledYet` (PGP-05-6). Checked natively by
+`tests/native/object-privileges.ts`.
+
+- `model/object-privileges.ts`: target resolution (F4), the column rules (F7) and the change of each
+  list. It shares `GRANTED BY`, grantees and the list change with `model/privilege-statements.ts`.
+- `model/object-access.ts`: owner and default list per object (F5, F6), built-in and extension
+  routines by signature.
+- A list is the slot `["privileges", ...object]` of the replay's `comments` map (F3,
+  `model/label-slots.ts`). Slot kinds that comments do not have: `rowType`, `identitySequence`,
+  `sequenceColumn`, `builtin`, and `table`, `view`, `sequence`, `column` and `foreignDataWrapper` under
+  `provided`. What no drop removes by slot is pruned after each statement.
+- `model/privilege-writing.ts`: the fold into `privileges` and `accessStatements(model, target,
+  before, after)`, for PGP-05-7 to export and reuse. `fromDatabaseSchema` writes column lists last.
+
+Order of checks: `GRANTED BY`, every target's existence, every grantee, the privileges of the target
+kind, then each object in turn: its kind (not a sequence, an index, array type, untrusted language),
+its privileges and columns. This is where PostgreSQL raises each.
+
+Limits:
+
+- The grantor is the owner (F5); a role holding only a grant option is recorded as the owner too.
+- `OWNER TO`, role renames and drops do not move or check these lists yet (PGP-05-6). Until then a
+  list changed before `OWNER TO` keeps the old owner as grantor, and writing that model is an
+  `EncodeError`.
+- Column privileges on an identity column's sequence are `NotModelledYet`: the model has no place for
+  them.
+- A missing relation in a schema no statement creates is `ExternalObjectPrivilege` (F4), where
+  PostgreSQL says the schema does not exist.
+- Replay runs no `ROLLBACK` or `SAVEPOINT`; lists are restored with comments where replay undoes a
+  refused action.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `fromDatabaseSchema` writes
+`privileges` instead of refusing them; `label-slots.ts` exports `readAttachedSlot` and
+`pruneAttached` in place of `pruneLabels`.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

@@ -334,8 +334,10 @@ export const dropNamespaces = (
 const plainNames: ReadonlySet<string> = new Set([
   "eventTrigger",
   "extension",
+  "foreignDataWrapper",
   "language",
   "publication",
+  "server",
   "subscription",
 ]);
 
@@ -504,6 +506,10 @@ const moveResidents = (
     (kind, owner, name) => {
       if (kind === "namespace") {
         return slot(kind, owner === from ? to : owner, name);
+      }
+      // A built-in object never moves.
+      if (kind === "builtin") {
+        return slot(kind, owner, name);
       }
       return slot(kind, plainNames.has(kind) ? owner : key(owner), name);
     },

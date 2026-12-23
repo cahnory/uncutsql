@@ -622,7 +622,7 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
-import { labelSlot, moveSlot, pruneLabels, readLabelSlot } from "./model/label-slots.ts";
+import { labelSlot, moveSlot, pruneAttached, readAttachedSlot } from "./model/label-slots.ts";
 import {
   languageFunctionNames,
   languageModel,
@@ -651,6 +651,7 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { changeObjectPrivileges, isObjectPrivileges } from "./model/object-privileges.ts";
 import {
   classChanges,
   dropClassUses,
@@ -755,6 +756,7 @@ import {
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { changePrivileges, isClusterPrivileges } from "./model/privilege-statements.ts";
 import { privilegeVerb, targetObjects } from "./model/privilege-targets.ts";
+import { foldPrivileges, orderPrivileges, privilegeStatements } from "./model/privilege-writing.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import {
   analyseQuery,
@@ -10246,6 +10248,11 @@ const replayWalk = (
         }
         foreignData.delete(wrapperId(statement.name));
         foreignData.set(wrapperId(statement.to), renamedForeignData(wrapper, statement.to));
+        moveSlot(
+          comments,
+          slotOf("foreignDataWrapper", wrapperId(statement.name)),
+          slotOf("foreignDataWrapper", wrapperId(statement.to)),
+        );
         return;
       }
       const functionsFound = wrapperFunctions(statement, identity, verb);
@@ -10435,6 +10442,11 @@ const replayWalk = (
         }
         foreignData.delete(serverId(statement.name));
         foreignData.set(serverId(statement.to), renamedForeignData(server, statement.to));
+        moveSlot(
+          comments,
+          slotOf("server", serverId(statement.name)),
+          slotOf("server", serverId(statement.to)),
+        );
         return;
       }
       const options = optionsAfter(server.options ?? [], statement.options ?? [], identity, verb);
@@ -13274,12 +13286,32 @@ const replayWalk = (
       types,
       views,
     });
-    /** Whether a label was recorded, so that the objects that hold their own comment are checked. */
-    let labelled = [...comments.keys()].some((slot) => readLabelSlot(slot) !== undefined);
-    /** A label goes with its object: those that hold their own comment are checked after each statement. */
-    const pruneAttachedLabels = () =>
-      pruneLabels(comments, (kind, key) => {
+    /** Whether a label or a list was recorded, so that their objects are checked. */
+    let attached = [...comments.keys()].some((slot) => readAttachedSlot(slot) !== undefined);
+    /**
+     * A label or a list goes with its object: the objects that no drop removes by slot are checked
+     * after each statement.
+     */
+    const pruneGoneAttachments = () =>
+      pruneAttached(comments, (kind, key, member) => {
         switch (kind) {
+          case "foreignDataWrapper":
+          case "server":
+            return foreignData.has(key);
+          case "rowType":
+            return relations.has(key) || views.has(key);
+          case "identitySequence":
+            return (
+              relations
+                .get(key)
+                ?.columns.some(
+                  (column) =>
+                    column.name === member &&
+                    column.constraints.some((item) => item.kind === "Identity"),
+                ) === true
+            );
+          case "sequenceColumn":
+            return sequences.has(key);
           case "domain":
             return domains.has(key);
           case "eventTrigger":
@@ -13332,7 +13364,18 @@ const replayWalk = (
         comments.delete(slot);
       } else {
         comments.set(slot, statement.label);
-        labelled = true;
+        attached = true;
+      }
+    };
+    const objectPrivileges = (statement: Parameters<typeof changeObjectPrivileges>[1]) => {
+      const refusal = changeObjectPrivileges(
+        { comments, state: commentState(), useRole: (name) => uses.role(name) },
+        statement,
+      );
+      if (refusal !== undefined) {
+        report(statementIdentity(statement), refusal.code, refusal.message);
+      } else {
+        attached = true;
       }
     };
     const commentOn = (statement: CommentOn) => {
@@ -14885,6 +14928,11 @@ const replayWalk = (
             clusterStatement(statement, changePrivileges);
           } else if (statement.target.kind === "LARGE OBJECT") {
             largeObject(statement, privilegeVerb(statement));
+          } else if (isObjectPrivileges(statement)) {
+            // A signature type that does not resolve is reported above.
+            if (!extended.problems.length && !problems.length) {
+              objectPrivileges(statement);
+            }
           } else {
             report(
               statementIdentity(statement),
@@ -15006,8 +15054,8 @@ const replayWalk = (
           forgetDropped(keys, position);
         }
       }
-      if (labelled) {
-        pruneAttachedLabels();
+      if (attached) {
+        pruneGoneAttachments();
       }
       // PostgreSQL looks the object up first, so a statement already refused is not checked.
       if (diagnostics.length === before && !userMapping && checkTablespaces(asWritten)) {
@@ -15235,7 +15283,10 @@ const replayWalk = (
       // Casts keep their type names while the statements are read; the model holds enum values.
       const declarations = declaredSchema();
       const database = modelUserTypes<DatabaseSchema>(
-        foldSecurityLabels(applyComments(declarations, comments), comments),
+        foldPrivileges(
+          foldSecurityLabels(applyComments(declarations, comments), comments),
+          comments,
+        ),
       );
       for (const { column, identity, message } of unknownEnumValues(database)) {
         report(identity, "UnknownEnumValue", message, column);
@@ -15464,6 +15515,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderTextSearch(model.textSearch ?? []) as unknown as SchemaValue,
       orderTextSearch(restored.textSearch ?? []) as unknown as SchemaValue,
     ) &&
+    // Access lists are written by target, the columns last.
+    schemaValueEqual(
+      orderPrivileges(model.privileges ?? []) as unknown as SchemaValue,
+      orderPrivileges(restored.privileges ?? []) as unknown as SchemaValue,
+    ) &&
     // Wrappers and servers are written by kind and name.
     schemaValueEqual(
       orderForeignData(model.foreignData ?? []) as unknown as SchemaValue,
@@ -15551,9 +15607,9 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    // Refused, not ignored, until the lists are generated (ADR 0074 Decision 5.6).
-    if (model.privileges?.length) {
-      return yield* refuse("A PostgreSQL database model with privileges cannot be written yet");
+    const privilegeWritten = privilegeStatements(model);
+    if (privilegeWritten instanceof EncodeError) {
+      return yield* Effect.fail(privilegeWritten);
     }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
@@ -16107,6 +16163,8 @@ export const fromDatabaseSchema = (
       ...memberWritten,
       // Labels follow every object and comment they name (ADR 0073 Decision 13).
       ...securityLabelStatements(model),
+      // Lists follow the objects, their owners and their members (planner decision F11).
+      ...privilegeWritten,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

@@ -851,9 +851,14 @@ not checked.
 way, and `DROP ROLE` is then refused for a role they name. Refusals are PostgreSQL's, such as
 `invalid privilege type USAGE for database` or `grantor must be current user`; revoking from an
 unknown parameter, which PostgreSQL ignores, is `UndeclaredParameter`. Of a database or tablespace
-your statements did not create, and of a parameter, only what they grant is known. Every other
-`GRANT` and `REVOKE` target (tables and columns, sequences, routines, schemas, types, …) is parsed
-and is `NotModelledYet`.
+your statements did not create, and of a parameter, only what they grant is known.
+
+`GRANT` and `REVOKE` on tables, views and their columns, sequences, routines, types, domains,
+schemas, languages, foreign data wrappers and servers are checked, with PostgreSQL's refusals, and
+recorded: the model lists each object whose privileges are not PostgreSQL's default. Built-in objects
+and those of a declared extension are accepted; an external or unmanaged object is
+`ExternalObjectPrivilege`. `ALL … IN SCHEMA` is `NotModelledYet`. A schema model with privileges is
+written back to SQL, but a migration that would change them is not generated yet.
 
 Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
 `SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change
@@ -1273,6 +1278,10 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   written and not checked; a named role is never taken to be the running role. Privileges are not
   checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
   PostgreSQL, and replay does not ask for one.
+- **Privileges.** The grantor of every grant is the object's owner, also where the running role only
+  holds a grant option. `OWNER TO`, `ALTER ROLE … RENAME TO` and `DROP ROLE` do not yet move or check
+  the privileges of these objects. Column privileges on the sequence of an identity column are
+  `NotModelledYet`.
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
   subscriptions, and user mappings for a named role, are recorded as written.

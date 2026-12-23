@@ -116,6 +116,7 @@ import { materializedViewIndexTests } from "./native/materialized-view-indexes.t
 import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { objectPrivilegeTests } from "./native/object-privileges.ts";
 import { operatorClassDependencyTests, operatorClassTests } from "./native/operator-classes.ts";
 import { operatorTests } from "./native/operators.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
@@ -2240,6 +2241,7 @@ roleTests(native, server);
 tablespaceTests(native, server);
 databaseTests(native, server);
 clusterPrivilegeTests(native, server);
+objectPrivilegeTests(native, server);
 statisticsTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);

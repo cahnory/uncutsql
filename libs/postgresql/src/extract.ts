@@ -33,7 +33,7 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { derivedKeyName, namedConstraints } from "./migration/names.ts";
+import { derivedKeyName, identitySequences, namedConstraints } from "./migration/names.ts";
 import { hasOwnIndex } from "./model/constraints.ts";
 import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
@@ -992,6 +992,13 @@ const assignment = (
       ]),
   );
   const category = (name: Category): readonly string[] => [name];
+  const sequences = new Set((model.sequences ?? []).map((item) => tableKey(item.identity)));
+  const identitySequenceTables = new Map(
+    identitySequences(model.tables).map((item) => [
+      key(item.name, item.table.schema),
+      table(item.table.name, item.table.schema),
+    ]),
+  );
   const functionCategory = (name: string, schemaName: string | undefined): readonly string[] =>
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
@@ -1278,8 +1285,6 @@ const assignment = (
       case "CreateTablespace":
       case "DropDatabase":
       case "DropTablespace":
-      case "GrantPrivileges":
-      case "RevokePrivileges":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
@@ -1597,6 +1602,58 @@ const assignment = (
         return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
       case "DropStatistics":
         return category("0-schemas");
+      case "GrantPrivileges":
+      case "RevokePrivileges": {
+        const { target } = statement;
+        switch (target.kind) {
+          case "SCHEMA":
+            return category("0-schemas");
+          case "TABLE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            return (
+              serialOwners.get(named) ??
+              identitySequenceTables.get(named) ??
+              (sequences.has(named)
+                ? category("4-sequences")
+                : relation(object!.name, object!.schema))
+            );
+          }
+          case "SEQUENCE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            return (
+              serialOwners.get(named) ??
+              identitySequenceTables.get(named) ??
+              category("4-sequences")
+            );
+          }
+          case "DOMAIN":
+          case "TYPE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            // The row type of a relation goes with it.
+            return declared.has(named) || views.has(named)
+              ? relation(object!.name, object!.schema)
+              : category("2-types");
+          }
+          case "FUNCTION":
+          case "PROCEDURE":
+          case "ROUTINE": {
+            const [routine] = target.routines;
+            return functionCategory(routine!.name, routine!.schema);
+          }
+          // Built-in and extension ones are in no part: they go with the functions.
+          case "LANGUAGE":
+            return languages.get(target.names[0]!) ?? category("5-functions");
+          case "FOREIGN DATA WRAPPER":
+            return wrappers.get(target.names[0]!) ?? category("5-functions");
+          case "FOREIGN SERVER":
+            return servers.get(target.names[0]!) ?? category("5-functions");
+          default:
+            return category("0-schemas");
+        }
+      }
       case "CommentOn":
       case "SecurityLabel": {
         const target = statement.target;

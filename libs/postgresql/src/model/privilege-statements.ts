@@ -1,10 +1,11 @@
-// `GRANT` and `REVOKE ON DATABASE, TABLESPACE, PARAMETER` in replay (ADR 0074 Decision 8.4, planner
+// What every `GRANT` and `REVOKE` shares (the objects of the database are in
+// `object-privileges.ts`), and `GRANT` and `REVOKE ON DATABASE, TABLESPACE, PARAMETER` in replay (ADR 0074 Decision 8.4, planner
 // decisions E1, E2, E8 and E9). Messages and the order of the checks are those of PostgreSQL 18.7
 // (`ExecuteGrantStmt`, `objectNamesToOids` and `merge_acl_with_grant`): `GRANTED BY`, the targets,
 // the grantees, the privileges, then each list. All targets change, or none.
 import type { ClusterPrivilegeTarget, GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
 import { accessPrivileges, grantAccess, revokeAccess } from "./access-lists.ts";
-import type { AccessItem } from "./access-lists.ts";
+import type { AccessItem, AccessRefusal } from "./access-lists.ts";
 import { knownAccess, ownerOfDefinition, writeAccess } from "./cluster-privileges.ts";
 import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import { privilegeVerb } from "./privilege-targets.ts";
@@ -12,6 +13,7 @@ import { parameterName } from "./role-settings.ts";
 import { recordChange, refusal, roleScope } from "./role-statements.ts";
 import type { ClusterDefinition, ClusterRefusal } from "./role-statements.ts";
 import { resolveRole } from "./roles.ts";
+import type { RoleScope } from "./roles.ts";
 import { parameterEntry, writeParameter } from "./system-settings.ts";
 import { clusterTablespaceScope, isCreatedTablespace } from "./tablespace-statements.ts";
 import type { TablespaceContext } from "./tablespace-statements.ts";
@@ -135,6 +137,73 @@ const resolveTarget = (
   }
 };
 
+/** `GRANTED BY`: only the current user may be named (ADR 0074, planner decision E8). */
+export const grantedByProblem = (
+  grantedBy: string | undefined,
+  scope: RoleScope,
+  verb: string,
+): ClusterRefusal | undefined => {
+  if (grantedBy === undefined) {
+    return undefined;
+  }
+  const found = resolveRole({ allowsPublic: false, role: grantedBy, verb }, scope);
+  if ("code" in found) {
+    return found;
+  }
+  // A named role is never assumed to be the migration role.
+  return found.kind === "current"
+    ? undefined
+    : refusal("IncompatibleChange", verb, "grantor must be current user");
+};
+
+/** The grantees as access items name them, with the external roles among them. */
+export const resolveGrantees = (
+  statement: PrivilegeStatement,
+  scope: RoleScope,
+  verb: string,
+):
+  | ClusterRefusal
+  | { readonly external: ReadonlySet<string>; readonly grantees: readonly string[] } => {
+  const external = new Set<string>();
+  const grantees: string[] = [];
+  for (const grantee of statement.grantees) {
+    const role = grantee._tag === "Public" ? "PUBLIC" : grantee.role;
+    const found = resolveRole({ allowsPublic: true, role, verb }, scope);
+    if ("code" in found) {
+      return found;
+    }
+    if (found.kind === "external") {
+      external.add(role);
+    }
+    grantees.push(
+      found.kind === "public" ? "public" : found.kind === "current" ? "CURRENT_USER" : role,
+    );
+  }
+  return { external, grantees };
+};
+
+/** The list `statement` makes of `items`, the owner of the target being the grantor (F5). */
+export const changeList = (
+  statement: PrivilegeStatement,
+  items: readonly AccessItem[],
+  change: {
+    readonly grantees: readonly string[];
+    readonly owner: string;
+    readonly privileges: readonly string[];
+  },
+): readonly AccessItem[] | AccessRefusal => {
+  const { grantees, owner, privileges } = change;
+  const written = { grantees, grantor: owner, privileges };
+  return statement._tag === "GrantPrivileges"
+    ? grantAccess(items, { ...written, grantOption: statement.grantOption === true })
+    : revokeAccess(items, {
+        ...written,
+        cascade: statement.cascade === true,
+        optionOnly: statement.grantOptionFor === true,
+        owner,
+      });
+};
+
 export const changePrivileges = (
   context: TablespaceContext,
   statement: Statement,
@@ -144,16 +213,9 @@ export const changePrivileges = (
   const { kind } = target;
   const verb = privilegeVerb(statement);
   const scope = roleScope(cluster, context.externals);
-  const usedRoles = new Set<string>();
-  if (grantedBy !== undefined) {
-    const found = resolveRole({ allowsPublic: false, role: grantedBy, verb }, scope);
-    if ("code" in found) {
-      return found;
-    }
-    // A named role is never assumed to be the migration role.
-    if (found.kind !== "current") {
-      return refusal("IncompatibleChange", verb, "grantor must be current user");
-    }
+  const grantor = grantedByProblem(grantedBy, scope, verb);
+  if (grantor !== undefined) {
+    return grantor;
   }
   const targets: Target[] = [];
   for (const written of target.names) {
@@ -163,20 +225,11 @@ export const changePrivileges = (
     }
     targets.push(found);
   }
-  const grantees: string[] = [];
-  for (const grantee of statement.grantees) {
-    const role = grantee._tag === "Public" ? "PUBLIC" : grantee.role;
-    const found = resolveRole({ allowsPublic: true, role, verb }, scope);
-    if ("code" in found) {
-      return found;
-    }
-    if (found.kind === "external") {
-      usedRoles.add(role);
-    }
-    grantees.push(
-      found.kind === "public" ? "public" : found.kind === "current" ? "CURRENT_USER" : role,
-    );
+  const resolved = resolveGrantees(statement, scope, verb);
+  if ("code" in resolved) {
+    return resolved;
   }
+  const { grantees } = resolved;
   const privileges = accessPrivileges(kind, statement.privileges);
   if ("code" in privileges) {
     return refusal(privileges.code, verb, privileges.message);
@@ -186,16 +239,7 @@ export const changePrivileges = (
   for (const item of targets) {
     const owner = item.complete ? ownerOfDefinition(item.definition) : "CURRENT_USER";
     const known = knownAccess(kind, item.definition, item.complete);
-    const change = { grantees, grantor: owner, privileges };
-    const items =
-      statement._tag === "GrantPrivileges"
-        ? grantAccess(known, { ...change, grantOption: statement.grantOption === true })
-        : revokeAccess(known, {
-            ...change,
-            cascade: statement.cascade === true,
-            optionOnly: statement.grantOptionFor === true,
-            owner,
-          });
+    const items = changeList(statement, known, { grantees, owner, privileges });
     if ("code" in items) {
       return refusal(items.code, verb, items.message);
     }
@@ -205,7 +249,7 @@ export const changePrivileges = (
     item.write(writeAccess(kind, item.definition, item.complete, items));
     item.use();
   }
-  usedRoles.forEach(context.use);
+  resolved.external.forEach(context.use);
   for (const item of targets) {
     recordChange(
       cluster,

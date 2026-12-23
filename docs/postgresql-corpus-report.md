@@ -32,9 +32,9 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`           | 5       | 93          |
-| 2    | `model: UndeclaredType`           | 2       | 20          |
-| 3    | `model: UndeclaredRole`           | 1       | 85          |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
+| 2    | `model: UndeclaredRole`           | 2       | 127         |
+| 3    | `model: UndeclaredType`           | 2       | 20          |
 | 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 5    | `model: AmbiguousFunctionCall`    | 1       | 5           |
 | 6    | `model: SetReturningFunctionCall` | 1       | 4           |
@@ -45,10 +45,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`           | 5       | 93          |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `DO`                              | 4       | 115         |
 | 3    | `model: UndeclaredType`           | 4       | 37          |
-| 4    | `model: UndeclaredRole`           | 1       | 85          |
+| 4    | `model: UndeclaredRole`           | 2       | 127         |
 | 5    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 6    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 7    | `model: AmbiguousFunctionCall`    | 1       | 5           |

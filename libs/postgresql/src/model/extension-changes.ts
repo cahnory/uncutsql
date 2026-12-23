@@ -56,7 +56,7 @@ import { extensionServers } from "./foreign-data.ts";
 import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
-import { forgetProvided, labelSlot, readLabelSlot } from "./label-slots.ts";
+import { forgetProvided, readAttachedSlot } from "./label-slots.ts";
 import { viewExtensions } from "./materialized-views.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
@@ -289,20 +289,20 @@ const moveProvision = (state: ExtensionStructure, provision: Provision, to: stri
       : key;
   };
   const moved = [...state.comments].map(([slot, text]) => {
-    // A security label is read as the slot of its object, then written back with its provider.
-    const label = readLabelSlot(slot);
-    const parts: unknown[] = label?.slot.slice() ?? JSON.parse(slot);
+    // A label or a list is read as the slot of its object, then written back.
+    const attached = readAttachedSlot(slot);
+    const parts: unknown[] = attached?.slot.slice() ?? JSON.parse(slot);
     const owner =
       Array.isArray(parts) && parts[0] === "function" ? functions.get(String(parts[1])) : undefined;
     const provided =
       parts[0] === "provided" && parts[1] === provision.entry.name && typeof parts[3] === "string";
     const next = provided
-      ? [...parts.slice(0, 3), keyOf(parts[3] as string)]
+      ? [...parts.slice(0, 3), keyOf(parts[3] as string), ...parts.slice(4)]
       : owner === undefined
         ? parts
         : [parts[0], owner, ...parts.slice(2)];
     return [
-      label === undefined ? JSON.stringify(next) : labelSlot(label.provider, JSON.stringify(next)),
+      attached === undefined ? JSON.stringify(next) : attached.on(JSON.stringify(next)),
       text,
     ] as const;
   });

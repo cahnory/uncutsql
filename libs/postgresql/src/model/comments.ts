@@ -179,7 +179,10 @@ type RelationKind =
   | "the index of a constraint";
 
 /** What the relation name `identity` stands for, implicit relations included. */
-const relationKind = (identity: TableIdentity, state: CommentState): RelationKind | undefined => {
+export const relationKind = (
+  identity: TableIdentity,
+  state: CommentState,
+): RelationKind | undefined => {
   const key = tableKey(identity);
   const table = state.tables.get(key);
   if (table !== undefined) {

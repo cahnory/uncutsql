@@ -1,6 +1,6 @@
 // ADR 0074 Decisions 5 and 10 (PGP-05-3): every GRANT and REVOKE target and ALTER LARGE OBJECT
 // parse and are written back canonically; replay refuses the large-object statements and does not
-// model the targets of the database yet.
+// model `ALL … IN SCHEMA` yet.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -135,18 +135,10 @@ test("statements on large objects check their roles, then are refused", () => {
   );
 });
 
-test("the targets of the database are not modelled yet", () => {
-  for (const [sql, verb] of [
-    ["GRANT SELECT ON t TO PUBLIC", "GRANT ON TABLE t"],
-    ["REVOKE ALL ON ALL TABLES IN SCHEMA a, b FROM PUBLIC", "REVOKE ON ALL TABLES IN SCHEMA a, b"],
-    ["GRANT EXECUTE ON FUNCTION app.f(integer) TO PUBLIC", "GRANT ON FUNCTION app.f"],
-  ] as const) {
-    assert.deepEqual(
-      refused(sql),
-      [["NotModelledYet", `${verb}: the statement is not modelled yet`]],
-      sql,
-    );
-  }
+test("ALL … IN SCHEMA is not modelled yet", () => {
+  assert.deepEqual(refused("REVOKE ALL ON ALL TABLES IN SCHEMA a, b FROM PUBLIC"), [
+    ["NotModelledYet", "REVOKE ON ALL TABLES IN SCHEMA a, b: the statement is not modelled yet"],
+  ]);
 });
 
 test("a column list on an object of the cluster is refused as PostgreSQL does", () => {

@@ -1,5 +1,5 @@
-// ADR 0074 Decision 5: until the lists are generated, PostgreSQL refuses them and never ignores
-// them; canonical models drop them, as owners.
+// ADR 0074 Decision 5: until the lists are lowered into migrations, PostgreSQL refuses them there
+// and never ignores them; canonical models drop them, as owners.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -8,7 +8,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { canonicalDatabaseSchema, fromDatabaseSchema, lowerMigration } from "../src/index.ts";
+import { canonicalDatabaseSchema, lowerMigration } from "../src/index.ts";
 
 const target = { identity: { name: "t", schema: "public" }, kind: "table" } as const;
 const empty: DatabaseSchema = {
@@ -19,9 +19,8 @@ const empty: DatabaseSchema = {
 };
 const privileged: DatabaseSchema = { ...empty, privileges: [{ items: [], target }] };
 
-test("PostgreSQL refuses privileges with EncodeError", () => {
+test("PostgreSQL migrations refuse privileges with EncodeError", () => {
   for (const effect of [
-    fromDatabaseSchema(privileged),
     lowerMigration({ procedures: [] }, empty, privileged),
     lowerMigration({ procedures: [{ _tag: "SetPrivileges", after: [], target }] }, empty, empty),
   ]) {

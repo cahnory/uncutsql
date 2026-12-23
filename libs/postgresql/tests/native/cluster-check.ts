@@ -54,3 +54,21 @@ export const serverError = async (
   }
   return error as pg.DatabaseError | undefined;
 };
+
+/** A statement that replay refuses with `code` and PostgreSQL with `sqlstate` and the same message. */
+export type Refusal = readonly [sql: string, code: string, sqlstate: string];
+
+/** Runs each refused statement on the server, and replays it after `setup`. */
+export const sameRefusals = async (
+  client: Client,
+  setup: readonly string[],
+  refusals: readonly Refusal[],
+): Promise<void> => {
+  for (const [sql, code, sqlstate] of refusals) {
+    const error = await serverError(client, sql);
+    const found = await diagnosed([...setup, sql]);
+    assert.equal(error?.code, sqlstate, `${sql}: ${error?.message}`);
+    assert.equal(found?.code, code, `${sql}: ${found?.message}`);
+    assert.ok(found.message.endsWith(`: ${error.message}`), `${found.message}: ${error.message}`);
+  }
+};

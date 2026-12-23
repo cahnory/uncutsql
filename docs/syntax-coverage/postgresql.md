@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **89.9%**. Of 1856 forms, 1667 are covered, 3 partial and 186 missing; 3472 of 3989 probes parse.
 
-Modelled: **87.7%**. Of 3989 probes, 3338 are modelled, 13 refused by design, 112 not modelled yet, 9 blocked by setup and 0 defects; 517 do not parse.
+Modelled: **89.2%**. Of 3989 probes, 3433 are modelled, 13 refused by design, 17 not modelled yet, 9 blocked by setup and 0 defects; 517 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -66,8 +66,8 @@ Model defects: none.
 | [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 100.0% | 105 / 105 | 0 | 0 | 0 | 0 |
 | [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
 | [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
-| [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 29.2% | 31 / 94 | 4 | 63 | 0 | 0 |
-| [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 30.0% | 20 / 64 | 3 | 44 | 0 | 0 |
+| [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 90.5% | 87 / 94 | 4 | 7 | 0 | 0 |
+| [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 95.4% | 59 / 64 | 3 | 5 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 89.9% | 1856 | 1667 | 3 | 186 | 3472 / 3989 | 87.7% | 3351 / 3989 | 13 | 112 | 9 | 0 |
+| **All** | 89.9% | 1856 | 1667 | 3 | 186 | 3472 / 3989 | 89.2% | 3446 / 3989 | 13 | 17 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1250,96 +1250,40 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 9 / 9 | not modelled | 0 / 9 |
-| [GRANT ALL [ PRIVILEGES ] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [GRANT … ON [ TABLE ] table_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 9 / 9 | modelled | 9 / 9 |
+| [GRANT ALL [ PRIVILEGES ] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT … ON [ TABLE ] table_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [GRANT … TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-OBJECTS) | covered | 6 / 6 | not modelled | 0 / 6 |
-| [GRANT … WITH GRANT OPTION](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | not modelled | 0 / 7 |
-| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | not modelled | 0 / 7 |
+| [GRANT … TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-OBJECTS) | covered | 6 / 6 | modelled | 6 / 6 |
+| [GRANT … WITH GRANT OPTION](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | partial | 5 / 7 |
 | [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
-| [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
-| [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | modelled | 9 / 9 |
 | [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not modelled yet</summary>
 
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT SELECT ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT INSERT ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT UPDATE ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT DELETE ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT TRUNCATE ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT REFERENCES ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT TRIGGER ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT MAINTAIN ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT SELECT, INSERT, UPDATE ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT ALL [ PRIVILEGES ] ON [ TABLE ]: `GRANT ALL ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT ALL [ PRIVILEGES ] ON [ TABLE ]: `GRANT ALL PRIVILEGES ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON TABLE obj_tab, public.obj_tab2 TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab, public.obj_tab2: the statement is not modelled yet
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON obj_tab, obj_tab2 TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab, obj_tab2: the statement is not modelled yet
 - GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT SELECT ON ALL TABLES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL TABLES IN SCHEMA public: the statement is not modelled yet
 - GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL TABLES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL TABLES IN SCHEMA public, obj_s: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO GROUP cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO PUBLIC` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO CURRENT_ROLE` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO CURRENT_USER` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO SESSION_USER` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO cov_obj_g, PUBLIC` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … WITH GRANT OPTION: `GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY CURRENT_USER` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION GRANTED BY CURRENT_ROLE` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY SESSION_USER` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT SELECT (a) ON TABLE obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT INSERT (a, b) ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT UPDATE (a) ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT REFERENCES (a) ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT SELECT (a), UPDATE (b) ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT ALL (a) ON obj_tab TO cov_obj_g` — NotModelledYet: GRANT ON TABLE obj_tab: the statement is not modelled yet
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT ALL PRIVILEGES (a, b) ON obj_tab, obj_tab2 TO cov_obj_g WITH GRANT OPTION` — NotModelledYet: GRANT ON TABLE obj_tab, obj_tab2: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE ON SEQUENCE obj_seq TO cov_obj_g` — NotModelledYet: GRANT ON SEQUENCE obj_seq: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT SELECT ON SEQUENCE obj_seq TO cov_obj_g` — NotModelledYet: GRANT ON SEQUENCE obj_seq: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT UPDATE ON SEQUENCE obj_seq TO cov_obj_g` — NotModelledYet: GRANT ON SEQUENCE obj_seq: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE, SELECT ON SEQUENCE obj_seq, obj_seq2 TO cov_obj_g` — NotModelledYet: GRANT ON SEQUENCE obj_seq, obj_seq2: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT ALL PRIVILEGES ON SEQUENCE obj_seq TO cov_obj_g` — NotModelledYet: GRANT ON SEQUENCE obj_seq: the statement is not modelled yet
 - GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL SEQUENCES IN SCHEMA public: the statement is not modelled yet
 - GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE ON ALL SEQUENCES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL SEQUENCES IN SCHEMA public, obj_s: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON DOMAIN: `GRANT USAGE ON DOMAIN obj_dom TO cov_obj_g` — NotModelledYet: GRANT ON DOMAIN obj_dom: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON DOMAIN: `GRANT ALL PRIVILEGES ON DOMAIN obj_dom TO cov_obj_g` — NotModelledYet: GRANT ON DOMAIN obj_dom: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER: `GRANT USAGE ON FOREIGN DATA WRAPPER obj_fdw TO cov_obj_g` — NotModelledYet: GRANT ON FOREIGN DATA WRAPPER obj_fdw: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER: `GRANT ALL ON FOREIGN DATA WRAPPER obj_fdw TO cov_obj_g` — NotModelledYet: GRANT ON FOREIGN DATA WRAPPER obj_fdw: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON FOREIGN SERVER: `GRANT USAGE ON FOREIGN SERVER obj_srv TO cov_obj_g` — NotModelledYet: GRANT ON FOREIGN SERVER obj_srv: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON FOREIGN SERVER: `GRANT ALL ON FOREIGN SERVER obj_srv TO cov_obj_g` — NotModelledYet: GRANT ON FOREIGN SERVER obj_srv: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn TO cov_obj_g` — NotModelledYet: GRANT ON FUNCTION obj_fn: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn(int) TO cov_obj_g` — NotModelledYet: GRANT ON FUNCTION obj_fn: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn(IN a int), obj_fn(int) TO cov_obj_g` — NotModelledYet: GRANT ON FUNCTION obj_fn, obj_fn: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON PROCEDURE obj_pr(int) TO cov_obj_g` — NotModelledYet: GRANT ON PROCEDURE obj_pr: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON ROUTINE obj_fn(int) TO cov_obj_g` — NotModelledYet: GRANT ON ROUTINE obj_fn: the statement is not modelled yet
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT ALL ON FUNCTION obj_fn(int) TO cov_obj_g` — NotModelledYet: GRANT ON FUNCTION obj_fn: the statement is not modelled yet
 - GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL FUNCTIONS IN SCHEMA public: the statement is not modelled yet
 - GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL PROCEDURES IN SCHEMA public: the statement is not modelled yet
 - GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL ROUTINES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL ROUTINES IN SCHEMA public, obj_s: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON LANGUAGE: `GRANT USAGE ON LANGUAGE plpgsql TO cov_obj_g` — NotModelledYet: GRANT ON LANGUAGE plpgsql: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON LANGUAGE: `GRANT ALL ON LANGUAGE plpgsql, sql TO cov_obj_g` — NotModelledYet: GRANT ON LANGUAGE plpgsql, sql: the statement is not modelled yet
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT CREATE ON SCHEMA obj_s TO cov_obj_g` — NotModelledYet: GRANT ON SCHEMA obj_s: the statement is not modelled yet
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT USAGE ON SCHEMA obj_s TO cov_obj_g` — NotModelledYet: GRANT ON SCHEMA obj_s: the statement is not modelled yet
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT CREATE, USAGE ON SCHEMA obj_s, obj_s2 TO cov_obj_g` — NotModelledYet: GRANT ON SCHEMA obj_s, obj_s2: the statement is not modelled yet
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT ALL ON SCHEMA obj_s TO cov_obj_g` — NotModelledYet: GRANT ON SCHEMA obj_s: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON TYPE: `GRANT USAGE ON TYPE obj_typ TO cov_obj_g` — NotModelledYet: GRANT ON TYPE obj_typ: the statement is not modelled yet
-- GRANT { USAGE \| ALL } ON TYPE: `GRANT ALL ON TYPE obj_typ, obj_dom TO cov_obj_g` — NotModelledYet: GRANT ON TYPE obj_typ, obj_dom: the statement is not modelled yet
 
 </details>
 
@@ -1356,73 +1300,34 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | not modelled | 0 / 6 |
-| [REVOKE GRANT OPTION FOR](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [REVOKE … FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | not modelled | 0 / 6 |
-| [REVOKE … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | partial | 5 / 6 |
+| [REVOKE GRANT OPTION FOR](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [REVOKE … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | partial | 2 / 3 |
 | [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
-| [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 7 / 7 | not modelled | 0 / 7 |
-| [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 7 / 7 | partial | 4 / 7 |
+| [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
 <details><summary>Probes not modelled yet</summary>
 
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE SELECT ON TABLE obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE INSERT, UPDATE, DELETE ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE ALL ON TABLE obj_tab, obj_tab2 FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab, obj_tab2: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE ALL PRIVILEGES ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
 - REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE SELECT ON ALL TABLES IN SCHEMA public, obj_s FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL TABLES IN SCHEMA public, obj_s: the statement is not modelled yet
-- REVOKE GRANT OPTION FOR: `REVOKE GRANT OPTION FOR SELECT ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE GRANT OPTION FOR: `REVOKE GRANT OPTION FOR ALL ON obj_tab FROM cov_obj_g CASCADE` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM GROUP cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM PUBLIC` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM CURRENT_ROLE` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM CURRENT_USER` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM SESSION_USER` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM cov_obj_g, PUBLIC` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … GRANTED BY role_specification: `REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_USER` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … [ CASCADE \| RESTRICT ]: `REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … [ CASCADE \| RESTRICT ]: `REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_ROLE RESTRICT` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE SELECT (a) ON TABLE obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE INSERT (a, b), UPDATE (a), REFERENCES (b) ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE ALL (a) ON obj_tab FROM cov_obj_g` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE GRANT OPTION FOR ALL PRIVILEGES (a) ON obj_tab FROM cov_obj_g RESTRICT` — NotModelledYet: REVOKE ON TABLE obj_tab: the statement is not modelled yet
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE USAGE ON SEQUENCE obj_seq FROM cov_obj_g` — NotModelledYet: REVOKE ON SEQUENCE obj_seq: the statement is not modelled yet
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE SELECT, UPDATE ON SEQUENCE obj_seq, obj_seq2 FROM cov_obj_g` — NotModelledYet: REVOKE ON SEQUENCE obj_seq, obj_seq2: the statement is not modelled yet
 - REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL SEQUENCES IN SCHEMA public: the statement is not modelled yet
-- REVOKE … ON DOMAIN: `REVOKE USAGE ON DOMAIN obj_dom FROM cov_obj_g` — NotModelledYet: REVOKE ON DOMAIN obj_dom: the statement is not modelled yet
-- REVOKE … ON DOMAIN: `REVOKE ALL ON DOMAIN obj_dom FROM cov_obj_g` — NotModelledYet: REVOKE ON DOMAIN obj_dom: the statement is not modelled yet
-- REVOKE … ON FOREIGN DATA WRAPPER: `REVOKE USAGE ON FOREIGN DATA WRAPPER obj_fdw FROM cov_obj_g` — NotModelledYet: REVOKE ON FOREIGN DATA WRAPPER obj_fdw: the statement is not modelled yet
-- REVOKE … ON FOREIGN DATA WRAPPER: `REVOKE ALL ON FOREIGN DATA WRAPPER obj_fdw FROM cov_obj_g` — NotModelledYet: REVOKE ON FOREIGN DATA WRAPPER obj_fdw: the statement is not modelled yet
-- REVOKE … ON FOREIGN SERVER: `REVOKE USAGE ON FOREIGN SERVER obj_srv FROM cov_obj_g` — NotModelledYet: REVOKE ON FOREIGN SERVER obj_srv: the statement is not modelled yet
-- REVOKE … ON FOREIGN SERVER: `REVOKE ALL ON FOREIGN SERVER obj_srv FROM cov_obj_g` — NotModelledYet: REVOKE ON FOREIGN SERVER obj_srv: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON FUNCTION obj_fn(int) FROM cov_obj_g` — NotModelledYet: REVOKE ON FUNCTION obj_fn: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON FUNCTION obj_fn FROM cov_obj_g` — NotModelledYet: REVOKE ON FUNCTION obj_fn: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON PROCEDURE obj_pr(int) FROM cov_obj_g` — NotModelledYet: REVOKE ON PROCEDURE obj_pr: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE ALL ON ROUTINE obj_fn(IN a int) FROM cov_obj_g` — NotModelledYet: REVOKE ON ROUTINE obj_fn: the statement is not modelled yet
 - REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL FUNCTIONS IN SCHEMA public: the statement is not modelled yet
 - REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL PROCEDURES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL PROCEDURES IN SCHEMA public: the statement is not modelled yet
 - REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL ROUTINES IN SCHEMA public: the statement is not modelled yet
-- REVOKE … ON LANGUAGE: `REVOKE USAGE ON LANGUAGE plpgsql FROM cov_obj_g` — NotModelledYet: REVOKE ON LANGUAGE plpgsql: the statement is not modelled yet
-- REVOKE … ON LANGUAGE: `REVOKE ALL ON LANGUAGE plpgsql FROM cov_obj_g` — NotModelledYet: REVOKE ON LANGUAGE plpgsql: the statement is not modelled yet
-- REVOKE … ON SCHEMA: `REVOKE CREATE ON SCHEMA obj_s FROM cov_obj_g` — NotModelledYet: REVOKE ON SCHEMA obj_s: the statement is not modelled yet
-- REVOKE … ON SCHEMA: `REVOKE CREATE, USAGE ON SCHEMA obj_s, obj_s2 FROM cov_obj_g` — NotModelledYet: REVOKE ON SCHEMA obj_s, obj_s2: the statement is not modelled yet
-- REVOKE … ON SCHEMA: `REVOKE ALL ON SCHEMA obj_s FROM cov_obj_g` — NotModelledYet: REVOKE ON SCHEMA obj_s: the statement is not modelled yet
-- REVOKE … ON TYPE: `REVOKE USAGE ON TYPE obj_typ FROM cov_obj_g` — NotModelledYet: REVOKE ON TYPE obj_typ: the statement is not modelled yet
-- REVOKE … ON TYPE: `REVOKE ALL ON TYPE obj_typ FROM cov_obj_g` — NotModelledYet: REVOKE ON TYPE obj_typ: the statement is not modelled yet
 
 </details>
 

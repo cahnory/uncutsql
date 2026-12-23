@@ -1,0 +1,815 @@
+// `GRANT` and `REVOKE` on the objects of the database in replay (ADR 0074 Decision 5.3, planner
+// decisions F3 to F7). A list is an entry of the replay's `comments` map (`label-slots.ts`), absent
+// when it is the default of its object. Messages and the order of the checks are those of PostgreSQL
+// 18.7: `GRANTED BY`, every target, every grantee, the privileges, then each list, where PostgreSQL
+// also refuses what it only sees once it opens the object. All targets change, or none.
+import { functionKey, tableKey } from "@uncutsql/core";
+import type { TableIdentity } from "@uncutsql/core";
+
+import type { CommentTarget } from "../codecs/comment.ts";
+import type { GrantPrivileges, PrivilegeTarget, RevokePrivileges } from "../codecs/grant.ts";
+import type { TypeName } from "../codecs/type-name.ts";
+import { identitySequenceOf } from "../migration/names.ts";
+import {
+  accessPrivileges,
+  privilegesOfColumn,
+  privilegesOfRelation,
+  relationPrivileges,
+  sameAccess,
+} from "./access-lists.ts";
+import type { AccessItem, AccessKind, AccessRefusal, RelationPrivileges } from "./access-lists.ts";
+import { builtinInitialAccess, builtinLanguages, builtinTypes } from "./builtin-catalog.ts";
+import { relationKind, resolveComment, slotOf } from "./comments.ts";
+import type { CommentState } from "./comments.ts";
+import { dataTypeLabel } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
+import {
+  extensionByName,
+  extensionFunctions,
+  extensionRelation,
+  extensionType,
+} from "./extensions/catalog.ts";
+import { extensionSchema } from "./extensions/declarations.ts";
+import { isExternalForeignData, serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
+import { functionModel, resolveRoutine } from "./functions.ts";
+import { relationIdentity } from "./identity.ts";
+import { privilegeSlot, providedSlot, readPrivilegeSlot } from "./label-slots.ts";
+import { languageSource } from "./languages.ts";
+import {
+  accessOf,
+  builtinRoutineAccess,
+  builtinRoutines,
+  builtinSignature,
+  columnAccess,
+  namespaceAccess,
+  objectOwner,
+  providedAccess,
+  signatureLabel,
+  typeOfLabel,
+} from "./object-access.ts";
+import type { Access } from "./object-access.ts";
+import { changeList, grantedByProblem, resolveGrantees } from "./privilege-statements.ts";
+import { privilegeVerb } from "./privilege-targets.ts";
+import { multirangeIdentity } from "./range-types.ts";
+import { viewColumns } from "./triggers.ts";
+
+type PrivilegeStatement = GrantPrivileges | RevokePrivileges;
+
+export interface ObjectPrivilegeContext {
+  /** The `comments` map of the replay, which holds the lists. */
+  readonly comments: Map<string, string>;
+  readonly state: CommentState;
+  /** Told each external role the statement resolved. */
+  readonly useRole: (name: string) => void;
+}
+
+export interface ObjectPrivilegeRefusal {
+  readonly code: string;
+  readonly message: string;
+}
+
+/** Why a target is not one, without the statement the message starts with. */
+interface Problem {
+  readonly code: string;
+  readonly reason: string;
+}
+
+const problem = (code: string, reason: string): Problem => ({ code, reason });
+
+interface Relation {
+  readonly access: Access;
+  /** The slot of the column, or why it has none. */
+  readonly column: (name: string) => Problem | string;
+  /** Whether a list slot (without its first part) is that of a column of the relation. */
+  readonly holdsColumn: (slot: readonly string[]) => boolean;
+  readonly kind: "SEQUENCE" | "TABLE";
+}
+
+/** One object a statement names, resolved. */
+interface Subject {
+  readonly access: Access;
+  /** What PostgreSQL refuses once it opens the object. */
+  readonly check?: () => Problem | undefined;
+  readonly kind: AccessKind;
+  readonly relation?: Relation;
+  readonly slot: string;
+}
+
+const external = (what: string): Problem =>
+  problem(
+    "ExternalObjectPrivilege",
+    `${what}; the tool that owns it grants its privileges, so remove the statement`,
+  );
+
+const unmanaged = (schema: string): Problem =>
+  external(`schema ${schema} is unmanaged: no CREATE SCHEMA declares it`);
+
+const systemSchemas: ReadonlySet<string> = new Set(["information_schema", "pg_catalog"]);
+
+/** The columns every table has besides its own. */
+const systemColumns: ReadonlySet<string> = new Set([
+  "cmax",
+  "cmin",
+  "ctid",
+  "tableoid",
+  "xmax",
+  "xmin",
+]);
+
+const sequenceColumns: ReadonlySet<string> = new Set(["is_called", "last_value", "log_cnt"]);
+
+interface Written {
+  readonly name: string;
+  readonly schema?: string;
+}
+
+const writtenName = ({ name, schema }: Written): string =>
+  schema === undefined ? name : `${schema}.${name}`;
+
+/** The managed or external declaration of `extension` in `schema`. */
+const declaredExtension = (
+  state: CommentState,
+  extension: string,
+  schema: string,
+): "external" | "managed" | undefined => {
+  const inSchema = (item: CommentState["extensions"][number]) =>
+    item.name === extension && extensionSchema(item) === schema;
+  return state.extensions.some(inSchema)
+    ? "managed"
+    : state.externalExtensions.some(inSchema)
+      ? "external"
+      : undefined;
+};
+
+const ofExtension = (extension: string): Problem => external(`extension ${extension} is external`);
+
+const undeclaredColumn = (relation: string, column: string): Problem =>
+  problem("UndeclaredColumn", `column "${column}" of relation "${relation}" does not exist`);
+
+/** A relation of `ON TABLE` or `ON SEQUENCE`. */
+const resolveRelation = (
+  state: CommentState,
+  target: "SEQUENCE" | "TABLE",
+  written: Written,
+): Problem | Subject => {
+  const identity = relationIdentity(written.schema, written.name);
+  const schema = identity.schema!;
+  const key = tableKey(identity);
+  if (systemSchemas.has(schema)) {
+    return external(`${schema}.${written.name} is a relation of the system`);
+  }
+  if (state.externalTables.some((table) => tableKey(table.identity) === key)) {
+    return external(`${schema}.${written.name} is external`);
+  }
+  const relation = (
+    kind: Relation["kind"],
+    slot: string,
+    owner: Access,
+    columnSlot: (name: string) => Problem | string,
+    holdsColumn: Relation["holdsColumn"],
+  ): Subject => ({
+    access: owner,
+    ...(target === "SEQUENCE" && kind !== "SEQUENCE"
+      ? {
+          check: () => problem("WrongObjectKind", `"${writtenName(written)}" is not a sequence`),
+        }
+      : {}),
+    kind,
+    relation: { access: owner, column: columnSlot, holdsColumn, kind },
+    slot,
+  });
+  const columnsOf =
+    (kind: string, has: (name: string) => boolean) =>
+    (name: string): Problem | string =>
+      has(name) ? slotOf(kind, key, name) : undeclaredColumn(written.name, name);
+  const holds = (kind: string) => (slot: readonly string[]) => slot[0] === kind && slot[1] === key;
+  const table = state.tables.get(key);
+  if (table !== undefined) {
+    return relation(
+      "TABLE",
+      slotOf("table", key),
+      accessOf("TABLE", objectOwner(table)),
+      columnsOf(
+        "column",
+        (name) => systemColumns.has(name) || table.columns.some((column) => column.name === name),
+      ),
+      holds("column"),
+    );
+  }
+  const view = state.views.get(key);
+  if (view !== undefined) {
+    return relation(
+      "TABLE",
+      slotOf("view", key),
+      accessOf("TABLE", objectOwner(view)),
+      // A view whose output names the declaration does not state accepts any column.
+      columnsOf("viewColumn", (name) => viewColumns(view)?.has(name) ?? true),
+      holds("viewColumn"),
+    );
+  }
+  const sequence = state.sequences.get(key);
+  if (sequence !== undefined) {
+    return relation(
+      "SEQUENCE",
+      slotOf("sequence", key),
+      accessOf("SEQUENCE", objectOwner(sequence)),
+      columnsOf("sequenceColumn", (name) => sequenceColumns.has(name)),
+      holds("sequenceColumn"),
+    );
+  }
+  const kind = relationKind(identity, state);
+  if (kind === "an identity sequence") {
+    for (const holder of state.tables.values()) {
+      const column = identitySequenceOf([holder], key)?.column;
+      if (column !== undefined) {
+        return relation(
+          "SEQUENCE",
+          slotOf("identitySequence", tableKey(holder.identity), column),
+          accessOf("SEQUENCE", objectOwner(holder)),
+          (name) =>
+            sequenceColumns.has(name)
+              ? problem(
+                  "NotModelledYet",
+                  "column privileges on the sequence of an identity column are not modelled yet",
+                )
+              : undeclaredColumn(written.name, name),
+          () => false,
+        );
+      }
+    }
+  }
+  if (kind !== undefined) {
+    return problem("WrongObjectKind", `"${writtenName(written)}" is an index`);
+  }
+  if (state.types.get(key)?.kind === "composite") {
+    return problem("WrongObjectKind", `"${writtenName(written)}" is a composite type`);
+  }
+  const provided = extensionRelation(written.name);
+  const declared =
+    provided === undefined ? undefined : declaredExtension(state, provided.extension.name, schema);
+  if (provided !== undefined && declared !== undefined) {
+    const { extension, value } = provided;
+    if (declared === "external") {
+      return ofExtension(extension.name);
+    }
+    const ownKind = value.kind === "sequence" ? "SEQUENCE" : "TABLE";
+    return relation(
+      ownKind,
+      slotOf(...providedSlot(extension.name, [value.kind.replace("materialized ", ""), key])),
+      providedAccess(extension.name, ownKind, value.name),
+      (name) =>
+        (value.columns?.includes(name) ?? true)
+          ? slotOf(...providedSlot(extension.name, ["column", key, name]))
+          : undeclaredColumn(written.name, name),
+      (slot) =>
+        slot[0] === "provided" &&
+        slot[1] === extension.name &&
+        slot[2] === "column" &&
+        slot[3] === key,
+    );
+  }
+  return state.schemas.has(schema)
+    ? problem(
+        target === "SEQUENCE" ? "UndeclaredSequence" : "UndeclaredTable",
+        `relation "${writtenName(written)}" does not exist`,
+      )
+    : unmanaged(schema);
+};
+
+/** A type of `ON TYPE` or `ON DOMAIN`. */
+const resolveType = (
+  state: CommentState,
+  target: "DOMAIN" | "TYPE",
+  written: Written,
+): Problem | Subject => {
+  const identity = relationIdentity(written.schema, written.name);
+  const schema = identity.schema!;
+  const key = tableKey(identity);
+  const notDomain = () => problem("WrongObjectKind", `"${writtenName(written)}" is not a domain`);
+  const subject = (kind: string, slot: string, access: Access): Subject => ({
+    access,
+    ...(target === "DOMAIN" && kind !== "domain" ? { check: notDomain } : {}),
+    kind: "TYPE",
+    slot,
+  });
+  const userTyped = (at: string): Access | undefined => {
+    const item = state.enums.get(at) ?? state.types.get(at) ?? state.domains.get(at);
+    const holder = item ?? state.tables.get(at) ?? state.views.get(at);
+    return holder === undefined ? undefined : accessOf("TYPE", objectOwner(holder));
+  };
+  const access = userTyped(key);
+  if (access !== undefined) {
+    const kind = state.enums.has(key)
+      ? "enum"
+      : state.types.has(key)
+        ? "type"
+        : state.domains.has(key)
+          ? "domain"
+          : "rowType";
+    return subject(kind, slotOf(kind, key), access);
+  }
+  const refused = (reason: string): Subject => ({
+    access: accessOf("TYPE", "CURRENT_USER"),
+    check: () => problem("IncompatibleChange", reason),
+    kind: "TYPE",
+    slot: slotOf("builtin", "type", written.name),
+  });
+  const multiranges = [...state.types.values()].filter((type) => type.kind === "range");
+  if (multiranges.some((type) => tableKey(multirangeIdentity(type)) === key)) {
+    return refused("cannot set privileges of multirange types");
+  }
+  if (state.externalEnums.has(key)) {
+    return external(`type ${writtenName(written)} is external`);
+  }
+  if (state.externalTables.some((table) => tableKey(table.identity) === key)) {
+    return external(`type ${writtenName(written)} is external`);
+  }
+  const provided = extensionType(written.name);
+  if (provided !== undefined) {
+    const declared = declaredExtension(state, provided.extension.name, schema);
+    if (declared !== undefined) {
+      return declared === "external"
+        ? ofExtension(provided.extension.name)
+        : subject(
+            "provided",
+            slotOf(...providedSlot(provided.extension.name, ["type", key])),
+            providedAccess(provided.extension.name, "TYPE", written.name),
+          );
+    }
+  }
+  const catalog = written.schema === undefined || written.schema === "pg_catalog";
+  const builtin = catalog ? builtinTypes().find((type) => type.name === written.name) : undefined;
+  if (builtin !== undefined) {
+    if (builtin.typtype === "m") {
+      return refused("cannot set privileges of multirange types");
+    }
+    if (written.name.startsWith("_") && builtin.element !== undefined) {
+      return refused("cannot set privileges of array types");
+    }
+    return subject(
+      "builtin",
+      slotOf("builtin", "type", written.name),
+      accessOf("TYPE", "CURRENT_USER", builtinInitialAccess("TYPE", written.name)),
+    );
+  }
+  if (
+    written.name.startsWith("_") &&
+    userTyped(tableKey(relationIdentity(written.schema, written.name.slice(1)))) !== undefined
+  ) {
+    return refused("cannot set privileges of array types");
+  }
+  if (systemSchemas.has(schema)) {
+    return external(`type ${writtenName(written)} is a type of the system`);
+  }
+  return state.schemas.has(schema)
+    ? problem("UndeclaredType", `type "${writtenName(written)}" does not exist`)
+    : unmanaged(schema);
+};
+
+type RoutineKind = "FUNCTION" | "PROCEDURE" | "ROUTINE";
+
+/** A routine of `ON FUNCTION`, `PROCEDURE` or `ROUTINE`. */
+const resolveRoutineTarget = (
+  state: CommentState,
+  kind: RoutineKind,
+  routine: Extract<PrivilegeTarget, { readonly kind: RoutineKind }>["routines"][number],
+): Problem | Subject => {
+  const { arguments: listed, name, schema: writtenSchema } = routine;
+  const model = (schema: string | undefined) =>
+    functionModel({
+      _tag: "CreateFunction",
+      arguments: (listed ?? []).map(({ mode, type }) => ({
+        type: type as TypeName,
+        ...(mode === "OUT" ? { mode } : {}),
+      })),
+      name,
+      options: [],
+      orReplace: false,
+      ...(schema === undefined ? {} : { schema }),
+    });
+  const { function: wanted, problems } = model(writtenSchema);
+  if (problems.length > 0) {
+    return problem(problems[0]!.code, problems[0]!.message);
+  }
+  const schema = wanted.identity.schema!;
+  const types = wanted.signature.map((type) => dataTypeLabel(type as unknown as DataType));
+  const label = `${writtenName(routine)}(${types.join(", ")})`;
+  const noun = kind === "PROCEDURE" ? "procedure" : "function";
+  const wrongKind = (procedure: boolean, written: string): Problem | undefined =>
+    kind === "ROUTINE" || (kind === "PROCEDURE") === procedure
+      ? undefined
+      : problem("WrongObjectKind", `${written} is not a ${noun}`);
+  const subject = (slot: string, access: Access): Subject => ({ access, kind: "FUNCTION", slot });
+  const notFound = () =>
+    problem(
+      "UndeclaredFunction",
+      listed === undefined
+        ? `could not find a ${noun} named "${writtenName(routine)}"`
+        : `${noun} ${label} does not exist`,
+    );
+  const ambiguous = () =>
+    problem("AmbiguousFunctionCall", `${noun} name "${writtenName(routine)}" is not unique`);
+  const lookup = resolveRoutine(
+    state.functions,
+    {
+      name,
+      ...(listed === undefined ? {} : { arguments: listed }),
+      ...(writtenSchema === undefined ? {} : { schema: writtenSchema }),
+    },
+    kind,
+  );
+  if ("found" in lookup) {
+    return subject(slotOf("function", lookup.key), accessOf("FUNCTION", objectOwner(lookup.found)));
+  }
+  const { code, reason } = lookup.problem;
+  if (code !== "UndeclaredFunction") {
+    return problem(code, code === "WrongObjectKind" ? `${label} is not a ${noun}` : reason);
+  }
+  const named = (item: { readonly identity: TableIdentity; readonly name: string }) =>
+    item.name === name && item.identity.schema === schema;
+  if (
+    state.externalFunctions.some((item) =>
+      listed === undefined ? named(item) : functionKey(item) === functionKey(wanted),
+    )
+  ) {
+    return external(`function ${label} is external`);
+  }
+  const signature = listed === undefined ? undefined : wanted.signature;
+  const inputs = signature?.map(signatureLabel).join(",");
+  const overloads = extensionFunctions(name).filter(
+    ({ extension, value }) =>
+      declaredExtension(state, extension.name, schema) !== undefined &&
+      (inputs === undefined || value.arguments.join(",") === inputs),
+  );
+  const [provided] = overloads;
+  if (provided !== undefined) {
+    if (overloads.length > 1) {
+      return ambiguous();
+    }
+    const { extension, value } = provided;
+    if (declaredExtension(state, extension.name, schema) === "external") {
+      return ofExtension(extension.name);
+    }
+    const key = functionKey({
+      identity: wanted.identity,
+      signature: signature ?? value.arguments.map(typeOfLabel),
+    });
+    return subject(
+      slotOf(...providedSlot(extension.name, ["function", key])),
+      providedAccess(extension.name, "FUNCTION", name, value.arguments),
+    );
+  }
+  if (writtenSchema === undefined || writtenSchema === "pg_catalog") {
+    const builtins = builtinRoutines(name, signature);
+    const [builtin] = builtins;
+    if (builtin !== undefined) {
+      if (builtins.length > 1) {
+        return ambiguous();
+      }
+      const inSignature = builtinSignature(builtin);
+      const wrong = wrongKind(
+        builtin.kind === "procedure",
+        `${name}(${inSignature.map(signatureLabel).join(", ")})`,
+      );
+      if (wrong !== undefined) {
+        return wrong;
+      }
+      const key = functionKey({
+        identity: relationIdentity("pg_catalog", name),
+        signature: inSignature,
+      });
+      return subject(slotOf("builtin", "function", key), builtinRoutineAccess(builtin));
+    }
+  }
+  return state.schemas.has(schema) ? notFound() : unmanaged(schema);
+};
+
+/** A schema, language, wrapper or server. */
+const resolveNamed = (
+  state: CommentState,
+  kind: "FOREIGN DATA WRAPPER" | "FOREIGN SERVER" | "LANGUAGE" | "SCHEMA",
+  name: string,
+): Problem | Subject => {
+  const missing = (code: string, noun: string) => problem(code, `${noun} "${name}" does not exist`);
+  switch (kind) {
+    case "SCHEMA": {
+      const namespace = state.namespaces.get(name);
+      if (namespace !== undefined) {
+        return {
+          access: namespaceAccess(name, namespace),
+          kind: "SCHEMA",
+          slot: slotOf("namespace", name),
+        };
+      }
+      const resolution = resolveComment({ kind: "SCHEMA", name } as CommentTarget, state);
+      return systemSchemas.has(name) ||
+        ("code" in resolution && resolution.code === "ExternalObjectComment")
+        ? unmanaged(name)
+        : missing("UndeclaredNamespace", "schema");
+    }
+    case "LANGUAGE": {
+      const scope = {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        languages: state.languages,
+      };
+      const source = languageSource(name, scope);
+      if (source === undefined) {
+        return missing("UndeclaredLanguage", "language");
+      }
+      const declared = state.languages.get(name);
+      // `plpgsql` is present without a declaration.
+      const extension =
+        source.kind === "extension" &&
+        state.extensions.some((item) => item.name === source.extension)
+          ? source.extension
+          : undefined;
+      if (
+        source.kind === "extension" &&
+        extension === undefined &&
+        state.externalExtensions.some((item) => item.name === source.extension)
+      ) {
+        return ofExtension(source.extension);
+      }
+      const trusted =
+        source.kind === "declared"
+          ? declared?.definition["postgresql:trusted"] === true
+          : (builtinLanguages().find((item) => item.name === name)?.trusted ??
+            (source.kind === "extension" &&
+              extensionByName(source.extension)?.languages.some((item) => item.name === name)));
+      const access =
+        source.kind === "declared"
+          ? accessOf("LANGUAGE", objectOwner(declared))
+          : extension === undefined
+            ? accessOf("LANGUAGE", "CURRENT_USER", builtinInitialAccess("LANGUAGE", name))
+            : providedAccess(extension, "LANGUAGE", name);
+      return {
+        access,
+        ...(trusted === false
+          ? { check: () => problem("IncompatibleChange", `language "${name}" is not trusted`) }
+          : {}),
+        kind: "LANGUAGE",
+        slot:
+          source.kind === "declared"
+            ? slotOf("language", name)
+            : extension === undefined
+              ? slotOf("builtin", "language", name)
+              : slotOf(...providedSlot(extension, ["language", name])),
+      };
+    }
+    case "FOREIGN DATA WRAPPER": {
+      const source = wrapperSource(name, {
+        extensions: [...state.extensions, ...state.externalExtensions],
+        externalForeignData: state.externalForeignData,
+        foreignData: state.foreignData,
+      });
+      if (source === undefined) {
+        return missing("UndeclaredForeignDataWrapper", "foreign-data wrapper");
+      }
+      if (source.kind === "external") {
+        return external(`foreign-data wrapper ${name} is external`);
+      }
+      if (source.kind === "declared") {
+        return {
+          access: accessOf("FOREIGN DATA WRAPPER", objectOwner(source.wrapper)),
+          kind: "FOREIGN DATA WRAPPER",
+          slot: slotOf("foreignDataWrapper", wrapperId(name)),
+        };
+      }
+      return state.externalExtensions.some((item) => item.name === source.extension)
+        ? ofExtension(source.extension)
+        : {
+            access: providedAccess(source.extension, "FOREIGN DATA WRAPPER", name),
+            kind: "FOREIGN DATA WRAPPER",
+            slot: slotOf(...providedSlot(source.extension, ["foreignDataWrapper", name])),
+          };
+    }
+    case "FOREIGN SERVER": {
+      const server = state.foreignData.get(serverId(name));
+      if (server?.kind === "server") {
+        return {
+          access: accessOf("FOREIGN SERVER", objectOwner(server)),
+          kind: "FOREIGN SERVER",
+          slot: slotOf("server", serverId(name)),
+        };
+      }
+      return isExternalForeignData(state.externalForeignData, "server", name)
+        ? external(`server ${name} is external`)
+        : missing("UndeclaredServer", "server");
+    }
+  }
+};
+
+type ObjectTarget = Exclude<
+  PrivilegeTarget,
+  | { readonly kind: "DATABASE" | "LARGE OBJECT" | "PARAMETER" | "TABLESPACE" }
+  | { readonly schemas: readonly string[] }
+>;
+
+const targetKinds: Readonly<Record<Exclude<ObjectTarget["kind"], "TABLE">, AccessKind>> = {
+  DOMAIN: "TYPE",
+  "FOREIGN DATA WRAPPER": "FOREIGN DATA WRAPPER",
+  "FOREIGN SERVER": "FOREIGN SERVER",
+  FUNCTION: "FUNCTION",
+  LANGUAGE: "LANGUAGE",
+  PROCEDURE: "FUNCTION",
+  ROUTINE: "FUNCTION",
+  SCHEMA: "SCHEMA",
+  SEQUENCE: "SEQUENCE",
+  TYPE: "TYPE",
+};
+
+/** Whether the target names objects of the database, which `changeObjectPrivileges` models. */
+export const isObjectPrivileges = (
+  statement: PrivilegeStatement,
+): statement is PrivilegeStatement & { readonly target: ObjectTarget } =>
+  !["DATABASE", "LARGE OBJECT", "PARAMETER", "TABLESPACE"].includes(statement.target.kind) &&
+  !("schemas" in statement.target);
+
+const resolveTargets = (
+  state: CommentState,
+  target: ObjectTarget,
+): readonly (Problem | Subject)[] => {
+  switch (target.kind) {
+    case "SEQUENCE":
+    case "TABLE": {
+      const { kind } = target;
+      return target.objects.map((item) => resolveRelation(state, kind, item));
+    }
+    case "DOMAIN":
+    case "TYPE": {
+      const { kind } = target;
+      return target.objects.map((item) => resolveType(state, kind, item));
+    }
+    case "FUNCTION":
+    case "PROCEDURE":
+    case "ROUTINE": {
+      const { kind } = target;
+      return target.routines.map((item) => resolveRoutineTarget(state, kind, item));
+    }
+    default: {
+      const { kind } = target;
+      return target.names.map((name) => resolveNamed(state, kind, name));
+    }
+  }
+};
+
+/** The lists a statement is changing, by slot. */
+interface Lists {
+  readonly changed: Map<string, readonly AccessItem[] | undefined>;
+  readonly comments: ReadonlyMap<string, string>;
+}
+
+const listOf = (lists: Lists, slot: string): readonly AccessItem[] | undefined => {
+  if (lists.changed.has(slot)) {
+    return lists.changed.get(slot);
+  }
+  const held = lists.comments.get(privilegeSlot(slot));
+  return held === undefined ? undefined : (JSON.parse(held) as readonly AccessItem[]);
+};
+
+/** The slots of the columns of a relation that hold a list. */
+const listedColumns = (lists: Lists, relation: Relation): readonly string[] => {
+  const slots = new Set(
+    [...lists.comments.keys()].flatMap((key) => {
+      const slot = readPrivilegeSlot(key);
+      return slot === undefined ? [] : [JSON.stringify(slot)];
+    }),
+  );
+  lists.changed.forEach((_, slot) => slots.add(slot));
+  return [...slots].filter((slot) => relation.holdsColumn(JSON.parse(slot) as readonly string[]));
+};
+
+interface Change {
+  readonly grantees: readonly string[];
+  readonly lists: Lists;
+  readonly statement: PrivilegeStatement;
+}
+
+/** Changes the list of one object, a default list having no entry. */
+const changeSlot = (
+  { grantees, lists, statement }: Change,
+  slot: string,
+  { fallback, owner }: Access,
+  privileges: readonly string[],
+): Problem | undefined => {
+  const items = changeList(statement, listOf(lists, slot) ?? fallback, {
+    grantees,
+    owner,
+    privileges,
+  });
+  if ("code" in items) {
+    return problem(items.code, items.message);
+  }
+  lists.changed.set(slot, sameAccess(items, fallback) ? undefined : items);
+  return undefined;
+};
+
+const failed = (value: readonly string[] | AccessRefusal): value is AccessRefusal =>
+  "code" in value;
+
+/** A relation and its columns (F7): a revoke on the relation also revokes on its columns. */
+const changeRelation = (
+  change: Change,
+  slot: string,
+  relation: Relation,
+  written: RelationPrivileges,
+): Problem | undefined => {
+  const { lists, statement } = change;
+  const { kind } = relation;
+  const onRelation = privilegesOfRelation(kind, written.relation);
+  if (failed(onRelation)) {
+    return problem(onRelation.code, onRelation.message);
+  }
+  if (onRelation.length > 0) {
+    const refused = changeSlot(change, slot, relation.access, onRelation);
+    if (refused !== undefined) {
+      return refused;
+    }
+    if (statement._tag === "RevokePrivileges") {
+      const onColumns = onRelation.filter((name) => !failed(privilegesOfColumn("TABLE", name)));
+      for (const column of listedColumns(lists, relation)) {
+        const inner = changeSlot(change, column, columnAccess(relation.access.owner), onColumns);
+        if (inner !== undefined) {
+          return inner;
+        }
+      }
+    }
+  }
+  for (const { columns, name } of written.columns) {
+    const onColumn = privilegesOfColumn(kind, name);
+    if (failed(onColumn)) {
+      return problem(onColumn.code, onColumn.message);
+    }
+    for (const column of columns) {
+      const columnSlot = relation.column(column);
+      if (typeof columnSlot !== "string") {
+        return columnSlot;
+      }
+      const refused = changeSlot(change, columnSlot, columnAccess(relation.access.owner), onColumn);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
+  }
+  return undefined;
+};
+
+export const changeObjectPrivileges = (
+  context: ObjectPrivilegeContext,
+  statement: PrivilegeStatement & { readonly target: ObjectTarget },
+): ObjectPrivilegeRefusal | undefined => {
+  const { comments, state } = context;
+  const { target } = statement;
+  const verb = privilegeVerb(statement);
+  const refused = ({ code, reason }: Problem): ObjectPrivilegeRefusal => ({
+    code,
+    message: `${verb}: ${reason}`,
+  });
+  const grantor = grantedByProblem(statement.grantedBy, state.roles, verb);
+  if (grantor !== undefined) {
+    return grantor;
+  }
+  const subjects: Subject[] = [];
+  for (const found of resolveTargets(state, target)) {
+    if ("code" in found) {
+      return refused(found);
+    }
+    subjects.push(found);
+  }
+  const resolved = resolveGrantees(statement, state.roles, verb);
+  if ("code" in resolved) {
+    return resolved;
+  }
+  // `ON TABLE` reads the privileges of relations, every other target those of its kind.
+  const written =
+    target.kind === "TABLE"
+      ? relationPrivileges(statement.privileges)
+      : accessPrivileges(targetKinds[target.kind], statement.privileges);
+  if ("code" in written) {
+    return refused(problem(written.code, written.message));
+  }
+  const change: Change = {
+    grantees: resolved.grantees,
+    lists: { changed: new Map(), comments },
+    statement,
+  };
+  for (const subject of subjects) {
+    const refusal =
+      subject.check?.() ??
+      (target.kind === "TABLE"
+        ? changeRelation(change, subject.slot, subject.relation!, written as RelationPrivileges)
+        : changeSlot(change, subject.slot, subject.access, written as readonly string[]));
+    if (refusal !== undefined) {
+      return refused(refusal);
+    }
+  }
+  for (const [slot, items] of change.lists.changed) {
+    if (items === undefined) {
+      comments.delete(privilegeSlot(slot));
+    } else {
+      comments.set(privilegeSlot(slot), JSON.stringify(items));
+    }
+  }
+  resolved.external.forEach(context.useRole);
+  return undefined;
+};

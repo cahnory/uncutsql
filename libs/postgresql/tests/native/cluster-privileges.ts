@@ -13,7 +13,8 @@ import { defaultAccess } from "../../src/model/access-lists.ts";
 import type { AccessItem, AccessKind } from "../../src/model/access-lists.ts";
 import { ownerOfDefinition, recordedAccess } from "../../src/model/cluster-privileges.ts";
 import { shownItems as shown } from "./builtin-catalog.ts";
-import { clusterChecks, diagnosed, replay, serverError } from "./cluster-check.ts";
+import { clusterChecks, diagnosed, replay, sameRefusals, serverError } from "./cluster-check.ts";
+import type { Refusal } from "./cluster-check.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -51,8 +52,6 @@ const cleaned = async (client: Client, body: () => Promise<void>): Promise<void>
     }
   }
 };
-
-type Refusal = readonly [sql: string, code: string, sqlstate: string];
 
 const incompatible = "IncompatibleChange";
 const refusals: readonly Refusal[] = [
@@ -195,16 +194,7 @@ export const clusterPrivilegeTests = (native: Native, server: NativeServer): voi
       for (const statement of objects) {
         await client.query(statement);
       }
-      for (const [sql, code, sqlstate] of refusals) {
-        const error = await serverError(client, sql);
-        const found = await diagnosed([...objects, sql]);
-        assert.equal(error?.code, sqlstate, `${sql}: ${error?.message}`);
-        assert.equal(found?.code, code, `${sql}: ${found?.message}`);
-        assert.ok(
-          found.message.endsWith(`: ${error.message}`),
-          `${found.message}: ${error.message}`,
-        );
-      }
+      await sameRefusals(client, objects, refusals);
     }),
   );
 
