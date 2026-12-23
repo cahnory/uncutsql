@@ -145,6 +145,9 @@ const droppedKeys = (procedures: readonly MigrationProcedure[]): ReadonlySet<str
       case "DropSequence":
         add("relation", procedure.sequence.identity);
         break;
+      case "DropView":
+        add("relation", procedure.view);
+        break;
       case "DropEnum":
         add("type", procedure.enum.identity);
         break;

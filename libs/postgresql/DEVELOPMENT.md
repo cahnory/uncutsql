@@ -5793,7 +5793,8 @@ Phase 12e (`migration/privileges.ts`, F11) writes `GRANT` and `REVOKE` from the 
 default for created and recreated objects. The statements of a relation come first, and the column
 grants a table-level `REVOKE` takes away are written again. Every drop-and-create path already wrote
 `OWNER TO` for a recorded owner. Fixtures `migrations-driver-pending/privileges-*` apply up and down
-natively; the catalog snapshot compares the access lists (`accessLists`).
+natively; the catalog snapshot compares the access lists (`accessLists`). The before lists of a
+dropped table, view or sequence are discarded, because another relation may take its name (PGP-05-8).
 
 Coverage at close: 89.9%, modelled 89.4%. `GRANT` 94 of 94 probes modelled (4 refused by design),
 `REVOKE` 64 of 64 (3 refused), `ALTER LARGE OBJECT` and the `LARGE OBJECT` forms of `COMMENT ON` and

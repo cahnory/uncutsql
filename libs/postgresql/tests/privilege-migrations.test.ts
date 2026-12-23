@@ -212,6 +212,47 @@ test("a dropped object writes nothing, and a rename keeps the list", () => {
   );
 });
 
+test("a list on a dropped view is not kept for the table or sequence that takes its name", () => {
+  const view = "CREATE VIEW v AS SELECT 1 AS a;";
+  const matview = "CREATE MATERIALIZED VIEW v AS SELECT 1 AS a;";
+  const table = "CREATE TABLE v (a integer);";
+  const sequence = "CREATE SEQUENCE v;";
+  const grant = "GRANT SELECT ON v TO r;";
+  assert.deepEqual(grants(`${view} ${grant}`, `${table} ${grant}`), [
+    "GRANT SELECT ON TABLE public.v TO r;",
+  ]);
+  assert.deepEqual(grants(`${matview} ${grant}`, `${table} ${grant}`), [
+    "GRANT SELECT ON TABLE public.v TO r;",
+  ]);
+  assert.deepEqual(grants(`${view} ${grant}`, `${sequence} ${grant}`), [
+    "GRANT SELECT ON SEQUENCE public.v TO r;",
+  ]);
+  const columns = "GRANT SELECT (a) ON v TO s;";
+  const written = grants(`${view} ${grant} ${columns}`, `${table} ${grant} ${columns}`);
+  assert.deepEqual(written, [
+    "GRANT SELECT ON TABLE public.v TO r;",
+    "GRANT SELECT (a) ON TABLE public.v TO s;",
+  ]);
+  assert.deepEqual(grants(`${view} ${grant}`, table), []);
+  // A table taking the name of a dropped view: the view's grant is written.
+  assert.deepEqual(grants(`${table} ${grant}`, `${view} ${grant}`), [
+    "GRANT SELECT ON TABLE public.v TO r;",
+  ]);
+});
+
+test("the down of a view that became a table writes the view's grants", () => {
+  // The up drops the view and creates the table; its down drops the table, which is allowed.
+  const from = modelOf(`${roles} CREATE VIEW v AS SELECT 1 AS a; GRANT SELECT ON v TO r;`);
+  const to = modelOf(`${roles} CREATE TABLE v (a integer); GRANT SELECT ON v TO r;`);
+  const down = downMigration(upMigration(from, to));
+  if (typeof down === "string") {
+    throw new Error(down);
+  }
+  const written = Effect.runSync(script(down, to, from));
+  assert.doesNotMatch(written, /REVOKE/);
+  assert.match(written, /^GRANT SELECT ON TABLE public\.v TO r;$/m);
+});
+
 test("a built-in object returns to its default when its list is no longer written", () => {
   assert.deepEqual(grants("REVOKE USAGE ON SCHEMA public FROM PUBLIC;", ""), [
     "GRANT USAGE ON SCHEMA public TO PUBLIC;",
