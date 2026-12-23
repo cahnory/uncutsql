@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done    |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done    |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done    |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ✅ Done    |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ⏳ Pending |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status         |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | -------------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done        |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done        |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done        |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done        |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done        |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ✅ Done        |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | 🚧 In progress |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ⏳ Pending     |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -80,6 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class P1,P2,P3,P4,P5,P6 done
+    class P7 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -180,6 +181,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `REASSIGN OWNED BY … TO …` and `DROP OWNED BY … [CASCADE | RESTRICT]` over the objects of the model, the privileges and the default privileges; `TableDropped` for each table `DROP OWNED` drops (Decisions 7.3 to 7.5).
 - [ ] As ADR 0074 settled question 2 (a) settles: `SET [SESSION | LOCAL] ROLE`, `RESET ROLE`, `SET [SESSION | LOCAL] SESSION AUTHORIZATION`, `RESET SESSION AUTHORIZATION` parse; replay keeps the current role per document for owners and the current-role words; the driver refuses them.
 - [ ] Unblock the 47 earlier-roadmap forms of Goal and scope: each replays its setup and probe without a defect.
+
+**Status (2026-12-23): in progress.** Planner decisions H1 to H12 are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#owners-owned-statements-and-role-switches-adr-0074-decisions-32-7-and-12-pgp-07). ADR 0074 is corrected to match PostgreSQL on `SESSION_USER` after `SET ROLE` (Decision 3.2), what `DROP OWNED` removes (Decision 7.4) and dropping or renaming the current user (refusals table).
 
 **Acceptance:** the coverage report shows `OWNED, ALTER SYSTEM, LARGE OBJECT` covered and modelled (with PGP-04 and PGP-05), and the 47 forms of Goal and scope modelled; with open question 2 (a), the six role-switch forms of `Session: SET, RESET, SHOW` covered and modelled. Native tests compare owners after `REASSIGN OWNED` and the remaining catalog after `DROP OWNED`.
 **Depends on:** PGP-05
