@@ -15,6 +15,7 @@ import {
   operatorFamilyLabel,
   operatorKey,
   operatorLabel,
+  privilegesKey,
   sortExtractOmissions,
   tableKey,
   textSearchKey,
@@ -24,6 +25,7 @@ import type {
   DatabaseCast,
   DatabaseExternals,
   DatabaseFunction,
+  DatabasePrivileges,
   DatabaseSchema,
   DatabaseTransform,
   DatabaseTrigger,
@@ -266,6 +268,8 @@ const entriesOf = (
     `from ${JSON.stringify(source)} to ${JSON.stringify(target)}`;
   add("cast", model.casts, castLabel, castLabel);
   add("transform", model.transforms, transformKey, transformKey);
+  const listed = ({ target }: DatabasePrivileges) => privilegesKey(target);
+  add("privileges on", model.privileges, listed, listed);
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

@@ -1,11 +1,14 @@
 // The managed scope of a run (ADR 0024 Decision 4, ADR 0073 Decision 17.1): the namespaces the model
 // holds, and the database-wide objects it holds, by the model's keys.
+import { privilegesKey } from "@uncutsql/core";
 import type { DatabaseExternals, DatabaseSchema } from "@uncutsql/core";
 import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
 /** The database-wide objects the model holds, by kind. */
 export interface HeldObjects {
   readonly accessMethods: readonly string[];
+  /** `privilegesKey` of the built-in objects whose access list is read (planner decision J6). */
+  readonly builtins: readonly string[];
   /** `castKey`: the model's source and target types. */
   readonly casts: readonly string[];
   /**
@@ -35,6 +38,7 @@ export interface Scope {
 /** No database-wide object: the scope of an empty model. */
 export const noObjects: HeldObjects = {
   accessMethods: [],
+  builtins: [],
   casts: [],
   externalPublications: [],
   languages: [],
@@ -61,6 +65,15 @@ export const heldObjects = (model: DatabaseSchema, externals?: DatabaseExternals
   const foreign = model.foreignData ?? [];
   return {
     accessMethods: (model.accessMethods ?? []).map(({ name }) => name),
+    // A list on a language or in `pg_catalog`; a key that names no built-in object reads nothing.
+    builtins: (model.privileges ?? []).flatMap(({ target }) =>
+      target.kind === "language" ||
+      ("identity" in target &&
+        "schema" in target.identity &&
+        target.identity.schema === "pg_catalog")
+        ? [privilegesKey(target)]
+        : [],
+    ),
     casts: (model.casts ?? []).map(({ source, target }) => castKey(source, target)),
     externalPublications: [
       ...new Set([
@@ -80,14 +93,20 @@ export const heldObjects = (model: DatabaseSchema, externals?: DatabaseExternals
   };
 };
 
+/** A listing of the database-wide objects, with the lists of the built-in ones. */
+export interface DatabaseWide extends HeldObjects {
+  /** By `privilegesKey`: the text of each list that differs from its default. */
+  readonly builtinLists: ReadonlyMap<string, string>;
+}
+
 /**
  * The scope after a script: the objects of `held` that `after` still lists, plus those that `before`
- * did not list.
+ * did not list; and the built-in objects of `held` with those whose list the script changed.
  */
 export const grownObjects = (
   held: HeldObjects,
-  before: HeldObjects,
-  after: HeldObjects,
+  before: DatabaseWide,
+  after: DatabaseWide,
 ): HeldObjects => {
   const grown = <A extends string>(
     keep: readonly A[],
@@ -99,6 +118,14 @@ export const grownObjects = (
   const oldPairs = before.userMappings.map(pairKey);
   return {
     accessMethods: grown(held.accessMethods, before.accessMethods, after.accessMethods),
+    builtins: [
+      ...new Set([
+        ...held.builtins,
+        ...after.builtins.filter(
+          (key) => after.builtinLists.get(key) !== before.builtinLists.get(key),
+        ),
+      ]),
+    ],
     casts: grown(held.casts, before.casts, after.casts),
     externalPublications: held.externalPublications,
     languages: grown(held.languages, before.languages, after.languages),

@@ -131,7 +131,7 @@ compares definitions as presence, a changed expression is written as the new one
   - `dependent`: units that depend on a dropped unit through `pg_depend` `n` or `a` rows,
     transitively. `detail` names one nearest omitted object. Function bodies record no dependency.
 - Order: category as above, then name in code-point order.
-- Grants are not read; owners are ([Owners and privileges](#owners-and-privileges-adr-0074-decision-113-pgp-08)).
+- Owners and access lists are read ([Owners and privileges](#owners-and-privileges-adr-0074-decision-113-pgp-08)).
 
 ## External references (ADR 0031 Decision 8)
 
@@ -883,19 +883,24 @@ Tests: `tests/script.test.ts` (each form), `tests/allowlist-forms.native.test.ts
 
 ## Owners and privileges (ADR 0074 Decision 11.3, PGP-08)
 
-Owners are state (planner decisions J1 to J3 and J7 of [libs/postgresql DEVELOPMENT.md](../postgresql/DEVELOPMENT.md#introspection-extract-drift-and-replay-databases-adr-0074-decisions-31-33-and-11-pgp-08)); access lists and default privileges are not read yet.
+Owners and access lists are state (planner decisions J1 to J8 and J12 of [libs/postgresql DEVELOPMENT.md](../postgresql/DEVELOPMENT.md#introspection-extract-drift-and-replay-databases-adr-0074-decisions-31-33-and-11-pgp-08)); default privileges are not read yet.
 
 - **Read** (`inspect.ts`). `ownerRole` names the owner, absent for `current_user`; `namespaceOwnerRole` also leaves `pg_database_owner` off `public`. `withOwner` records it where replay does: `options` of tables, views, enums and schemas, `definition.owner` of collations, `definition["postgresql:owner"]` elsewhere. None for a sequence a column owns, an identity sequence or an extension.
 - **Fingerprint** (`catalog.ts`, `differences.ts`). Entries with a `role` keep it. `owners` (kind, schema, name, role) covers tables, foreign tables, plain views, enums, other types, domains and collations, with a row only for a named owner; lines read `changed table s.t: role a instead of none`, `none` being the migration role. A dropped domain or collation with a named owner also gets such a line. History rows without the entry read as empty. The caller's model check runs before the fingerprint's, so through the CLI a changed owner is first reported as a model difference, which names the object only.
-- **Extract.** One `DECLARE EXTERNAL ROLE` per role that the owners and user mappings of the written units name, predefined roles apart (`externalRoles`, `references.ts`); the self-check compares them.
+- **Lists** (`privilegeQuery`, `inspect.ts`). One row per object or column whose list differs, as a set, from its default (`pg_init_privs`, else `acldefault`; hard-coded for `public`), shared by `inspect`, the fingerprint and `listDatabaseWide`. It also returns extension members of the managed schemas and `pg_catalog`; `privilegeModels` keeps those the catalog lists and the model declares.
+- **Built-in objects.** `HeldObjects.builtins` holds their `privilegesKey`: from the snapshot (`heldObjects`), plus the keys whose list a script changed (`executeUp`).
+- **Fingerprint.** `privileges` (object, schema, name, column, arguments, items as one sorted text); no row for a default list, so lines read `changed privileges on table s.t: …`, `none` being the default. History rows without the entry read as empty.
+- **Extract.** One `DECLARE EXTERNAL ROLE` per role that the owners, lists and user mappings of the written units name, predefined roles apart (`externalRoles`, `references.ts`); the self-check compares roles and lists. A list is dropped with its unit (`omitUnits`). Items whose grantor is not the owner are an omission; `compact` refuses them by its omission rule (no native test: replay records no such grantor).
 
-Tests: `tests/owners.native.test.ts`, `tests/differences.test.ts`.
+Tests: `tests/owners.native.test.ts`, `tests/privileges.native.test.ts`, `tests/differences.test.ts`; the fixtures `privileges-*` are in `migrations` (H2).
 
 ### Breaking changes
 
 - `inspectDatabase` and `canonicalDatabaseSchema` give every object's owner; they differ from snapshots written before, for databases with named owners.
 - The catalog fingerprint has an `owners` entry.
 - `extract` writes `OWNER TO` and `DECLARE EXTERNAL ROLE`, and `adopt` compares owners.
+- `inspectDatabase` and `canonicalDatabaseSchema` give access lists, the fingerprint has a `privileges` entry, `extract` writes `GRANT` and `REVOKE`, and a grant added by hand is drift.
+- `HeldObjects` has `builtins`.
 
 ## Security labels (ADR 0073 Decision 13, PGC-09-7)
 

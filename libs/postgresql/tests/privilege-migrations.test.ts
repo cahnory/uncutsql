@@ -1,5 +1,5 @@
 // The `GRANT` and `REVOKE` statements of a migration (ADR 0074 Decision 5.6, planner decision F11),
-// phase 12e. The fixtures `migrations-driver-pending/privileges-*` run natively, up and down.
+// phase 12e. The fixtures `migrations/privileges-*` run natively, up and down.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

@@ -5690,7 +5690,7 @@ F10. Lifecycle. `CREATE OR REPLACE` keeps the list; a drop removes it, a dropped
 
 F11. Generate. Phase 12e, after the security labels and before `DROP SCHEMA`. For each target of either model, lowering computes the list that the migration leaves (the before list, moved by an `OWNER TO` of the plan; the default of the after owner for an object the plan creates, or drops and creates again) and writes the statements that turn it into the wanted one: `REVOKE`, `REVOKE GRANT OPTION FOR`, then `GRANT` and `GRANT … WITH GRANT OPTION`, one statement per grantee, privileges in PostgreSQL's order. So an owner change that already gives the wanted list writes nothing, and a list that is equal on both sides is still corrected after an owner change. A list with a grantor other than the owner cannot be written, because a migration grants as the owner: `EncodeError`, naming the object. `fromDatabaseSchema` writes the same statements from the default, last. `FunctionRecreated` no longer says that privileges and ownership are lost: with Decision 5.6 it is the one text that changes in migrations that use no privilege.
 
-F12. Driver. As for owners, privileges are not live state the driver reads until PGP-08: `canonicalDatabaseSchema` drops `privileges`, and the fingerprint does not cover them. Fixtures that change only privileges stay in `migrations-driver-pending` until then.
+F12. Driver. As for owners, privileges are not live state the driver reads until PGP-08: `canonicalDatabaseSchema` drops `privileges`, and the fingerprint does not cover them. Fixtures that change only privileges stay in `migrations-driver-pending` until then. Ended by PGP-08-3.
 
 F13. Large objects. Role names are checked first, then `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON` and `SECURITY LABEL ON LARGE OBJECT` answer `OpaqueStatement` with the message of Decision 10.2. The OID is kept as text.
 
@@ -5792,7 +5792,7 @@ Phase 12e (`migration/privileges.ts`, F11) writes `GRANT` and `REVOKE` from the 
 default for created and recreated objects. The statements of a relation come first, and the column
 grants a table-level `REVOKE` takes away are written again. A `GRANT` on an identity sequence that
 the tail re-creation adds again follows its `ADD GENERATED` (PGP-06-6). Every drop-and-create path already wrote
-`OWNER TO` for a recorded owner. Fixtures `migrations-driver-pending/privileges-*` apply up and down
+`OWNER TO` for a recorded owner. Fixtures `migrations/privileges-*` (moved by PGP-08-3) apply up and down
 natively; the catalog snapshot compares the access lists (`accessLists`). The before lists of a
 dropped table, view or sequence are discarded, because another relation may take its name (PGP-05-8).
 
@@ -6117,6 +6117,10 @@ J12. Known limits, for the README. Objects that `CREATE EXTENSION` creates while
 ### Owners (PGP-08-2)
 
 J1 to J3, J7 and J8 for owners; how the driver reads them is in [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). `canonicalDatabaseSchema` keeps every owner but that of a sequence a column owns, and drops `pg_database_owner` from `public`. `ALTER SEQUENCE … OWNED BY NONE` records the table's recorded owner with or without an access list. `@uncutsql/postgresql` exports `builtinRoles`. Checked natively by `libs/postgresql-driver/tests/owners.native.test.ts`; the fixture `types-owner` is applied by the driver.
+
+### Access lists (PGP-08-3)
+
+J1, J2, J4 to J8 for access lists; F12's interim is over. `canonicalDatabaseSchema` keeps `privileges` (J5 on `public`); `defaultPrivileges` is still dropped. `@uncutsql/postgresql` exports `sortAccessItems`, `sameAccess`, `builtinSignature`, `typeOfLabel` and `extensionRelation`. How the driver reads them: [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). Checked natively by `libs/postgresql-driver/tests/privileges.native.test.ts`; every `privileges-*` fixture moved to `migrations`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

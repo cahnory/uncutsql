@@ -191,7 +191,7 @@ native("test 4: row-level security, policies and rules are unmanaged", () =>
   }),
 );
 
-native("test 5: owners are read, grants and default privileges are ignored", () =>
+native("test 5: owners and grants are read, default privileges are ignored", () =>
   server.withDatabase(async (client) => {
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY, note text);
@@ -220,7 +220,13 @@ native("test 5: owners are read, grants and default privileges are ignored", () 
         ...item,
         definition: { ...item.definition, ...owner },
       });
-      assert.deepEqual(after.model, {
+      // `public`, the view and the column; the owner's own USAGE on its type is the default.
+      const { privileges, ...rest } = after.model;
+      assert.deepEqual(
+        privileges?.map(({ target }) => target.kind),
+        ["column", "namespace", "view"],
+      );
+      assert.deepEqual(rest, {
         ...before.model,
         enums: before.model.enums!.map((item) => ({ ...item, options: owner })),
         functions: before.model.functions!.map(owned),

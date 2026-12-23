@@ -1,4 +1,5 @@
-// ADR 0074 Decision 5: canonical models drop the access lists, as owners, until the driver reads them.
+// ADR 0074 Decision 5: canonical models keep the access lists (planner decision J1),
+// without the items of the migration role on `public` (J5).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -17,7 +18,30 @@ const empty: DatabaseSchema = {
 };
 const privileged: DatabaseSchema = { ...empty, privileges: [{ items: [], target }] };
 
-test("canonical models drop privileges", () => {
+test("canonical models keep privileges", () => {
   const canonical = Effect.runSync(canonicalDatabaseSchema(privileged));
-  assert.equal(canonical.privileges, undefined);
+  assert.deepEqual(canonical.privileges, privileged.privileges);
+});
+
+test("canonical models leave out the migration role on public", () => {
+  const item = (grantee: string, privilege: string) => ({
+    grantable: false,
+    grantee,
+    grantor: "pg_database_owner",
+    privilege,
+  });
+  const listed = (...items: ReturnType<typeof item>[]) =>
+    Effect.runSync(
+      canonicalDatabaseSchema({
+        ...empty,
+        privileges: [{ items, target: { identity: { name: "public" }, kind: "namespace" } }],
+      }),
+    ).privileges?.[0]?.items;
+  const initial = [
+    item("pg_database_owner", "CREATE"),
+    item("pg_database_owner", "USAGE"),
+    item("public", "USAGE"),
+  ];
+  assert.equal(listed(item("CURRENT_USER", "CREATE"), ...initial), undefined);
+  assert.deepEqual(listed(item("CURRENT_USER", "CREATE"), initial[0]!), [initial[0]]);
 });

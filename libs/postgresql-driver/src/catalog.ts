@@ -15,6 +15,7 @@ import {
   heldMappings,
   heldNames,
   heldPairs,
+  heldPrivilegeRows,
   heldTypeTexts,
   historySchema,
   identityOwned,
@@ -26,6 +27,8 @@ import {
   notExtensionRelation,
   notHistory,
   ownerRole,
+  privilegeItems,
+  privilegeQuery,
   securityLabelQuery,
 } from "./inspect.ts";
 import type { HeldTypeTexts } from "./inspect.ts";
@@ -533,6 +536,9 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     ) found
     WHERE role IS NOT NULL
     ORDER BY 1, 2, 3`,
+  // ADR 0074 Decision 11.3: the access lists that differ from their default, each as one sorted
+  // text (`listRows`). An object with the default has no row.
+  privileges: privilegeQuery(full),
   // ADR 0073 Decision 17.3: the members of the external publications that are managed tables.
   publicationMembers: `
     SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS "table",
@@ -785,6 +791,23 @@ export type CatalogFingerprint = {
   >[];
 };
 
+/** The `privileges` rows of the fingerprint: without object identifiers, the items as one text. */
+const listRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
+  rows.map((row) => {
+    const items = privilegeItems(row["items"]).map(
+      ({ grantable, grantee, grantor, privilege }) =>
+        `${grantee}=${privilege}${grantable ? "*" : ""}/${grantor}`,
+    );
+    return {
+      arguments: (row["argTypes"] as readonly string[] | null)?.join(", ") ?? null,
+      column: row["column"] as string | null,
+      items: items.join(", ") || "no privilege",
+      name: String(row["name"]),
+      object: String(row["object"]),
+      schema: row["schema"] as string | null,
+    };
+  });
+
 const setting = (session: PostgresSession, sql: string) =>
   Effect.map(catalogQuery(session, "search_path", sql), (rows) => String(rows[0]?.["value"]));
 
@@ -814,7 +837,10 @@ export const catalogFingerprint = (
     const texts = yield* heldTypeTexts(session, scope);
     for (const [name, sql] of Object.entries(queries(scope, texts))) {
       const rows = yield* catalogQuery(session, name, sql);
-      entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
+      entries[name] =
+        name === "privileges"
+          ? listRows(heldPrivilegeRows(rows, scope.objects))
+          : rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }
     yield* setting(
       session,

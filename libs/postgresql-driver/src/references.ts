@@ -559,7 +559,7 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
 };
 
 /**
- * The roles that the owners and user mappings of `model` name, predefined ones apart, by name
+ * The roles that the owners, access lists and user mappings of `model` name, predefined ones apart, by name
  * (ADR 0074 planner decision J8). The model never names the connected role.
  */
 export const externalRoles = (model: DatabaseSchema): readonly { readonly name: string }[] => {
@@ -585,6 +585,13 @@ export const externalRoles = (model: DatabaseSchema): readonly { readonly name: 
   for (const item of model.foreignData ?? []) {
     if (item.kind === "userMapping" && item.role !== "CURRENT_USER" && item.role !== "PUBLIC") {
       names.add(item.role);
+    }
+  }
+  for (const { grantee, grantor } of (model.privileges ?? []).flatMap(({ items }) => items)) {
+    for (const role of [grantee, grantor]) {
+      if (role !== "CURRENT_USER" && role !== "public") {
+        names.add(role);
+      }
     }
   }
   const predefined = new Set(builtinRoles());

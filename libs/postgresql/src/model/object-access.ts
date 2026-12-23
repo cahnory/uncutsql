@@ -113,8 +113,9 @@ export const builtinRoutines = (
 };
 
 /** The signature of a built-in routine, in the form of the model. */
-export const builtinSignature = (fn: BuiltinFunction): readonly SchemaValue[] =>
-  fn.argumentTypes.map((type) => typeOfLabel(catalogLabel(type)));
+export const builtinSignature = (
+  fn: Pick<BuiltinFunction, "argumentTypes">,
+): readonly SchemaValue[] => fn.argumentTypes.map((type) => typeOfLabel(catalogLabel(type)));
 
 /** The signature form of a `format_type` spelling. */
 export const typeOfLabel = (label: string): SchemaValue =>

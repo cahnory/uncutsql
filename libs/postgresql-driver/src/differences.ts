@@ -85,7 +85,22 @@ const commentName = (row: Row): string => {
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
 };
 
-/** The fourteen entries, in the order of their lines. */
+/** The objects of an access list that go with a relation. */
+const relationLists: ReadonlySet<string> = new Set([
+  "column",
+  "sequence",
+  "table",
+  "view",
+  "viewColumn",
+]);
+
+const listedKinds: Readonly<Record<string, string>> = {
+  foreignDataWrapper: "foreign data wrapper",
+  namespace: "schema",
+  viewColumn: "column",
+};
+
+/** The entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
   schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
@@ -285,6 +300,21 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     parent: (row) =>
       row["kind"] === "domain" || row["kind"] === "collation" ? undefined : parentOf("name")(row),
     unlisted: { role: null },
+  },
+  // An object that has no row has the default list.
+  privileges: {
+    attributes: { privileges: "items" },
+    key: (row) =>
+      ["object", "schema", "name", "column", "arguments"].map((name) => row[name] ?? null),
+    kind: (row) => `privileges on ${listedKinds[String(row["object"])] ?? row["object"]}`,
+    name: (row) => {
+      const name = [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join(".");
+      return row["object"] === "function" ? `${name}(${row["arguments"]})` : name;
+    },
+    parent: (row) => (relationLists.has(String(row["object"])) ? parentOf("name")(row) : undefined),
+    unlisted: { items: null },
   },
   comments: {
     attributes: { text: "comment" },

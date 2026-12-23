@@ -195,7 +195,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] Replay databases (`adopt`, `compact`): stand-ins for missing external roles inside the rolled-back transaction, refusal naming a missing external tablespace or database (Decision 3.1). `compact` refuses a range with environment statements (Decision 11.5).
 - [ ] The README sections on extract, adopt and apply replace "roles, grants and ownership are ignored".
 
-**Status (2026-12-23): in progress.** Planner decisions J1 to J12 are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#introspection-extract-drift-and-replay-databases-adr-0074-decisions-31-33-and-11-pgp-08). Owners are read, compared and extracted (PGP-08-2, [record](../../libs/postgresql/DEVELOPMENT.md#owners-pgp-08-2)).
+**Status (2026-12-23): in progress.** Planner decisions J1 to J12 are in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#introspection-extract-drift-and-replay-databases-adr-0074-decisions-31-33-and-11-pgp-08). Owners are read, compared and extracted (PGP-08-2, [record](../../libs/postgresql/DEVELOPMENT.md#owners-pgp-08-2)). So are access lists (PGP-08-3, [record](../../libs/postgresql/DEVELOPMENT.md#access-lists-pgp-08-3)).
 
 **Acceptance:** native tests: extract of a database with grants, column grants, default privileges and owners round-trips; `apply` reports a grant added outside UncutSQL as drift; two sessions with different migration roles read the same snapshot.
 **Depends on:** PGP-04, PGP-06, PGP-07

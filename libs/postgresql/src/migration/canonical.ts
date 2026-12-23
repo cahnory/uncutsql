@@ -10,6 +10,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabasePrivileges,
   DatabasePublication,
   DatabasePublicationMember,
   DatabaseSchema,
@@ -23,6 +24,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { sameAccess, sortAccessItems } from "../model/access-lists.ts";
 import { accessMethodStatements } from "../model/access-method-statements.ts";
 import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
@@ -46,6 +48,7 @@ import {
 } from "../model/indexes.ts";
 import { languageStatements } from "../model/languages.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { namespaceAccess } from "../model/object-access.ts";
 import { canonicalMembers } from "../model/operator-family-members.ts";
 import {
   operatorFamilyStatements,
@@ -53,6 +56,7 @@ import {
 } from "../model/operator-family-writing.ts";
 import { operatorStatements, orderOperators } from "../model/operators.ts";
 import { byPolicy, policyStatements } from "../model/policies.ts";
+import { orderPrivileges } from "../model/privilege-writing.ts";
 import { byPublication, publicationStatements } from "../model/publications.ts";
 import { transformText } from "../model/routine-transforms.ts";
 import { byRule, ruleStatements } from "../model/rules.ts";
@@ -1195,6 +1199,26 @@ const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
+ * The access lists in the order of the model. An item of `public` whose grantee is the migration
+ * role is not state (ADR 0074 Decision 11.3, planner decision J5): it is left out, and the entry
+ * too when the rest is the default.
+ */
+const canonicalPrivileges = (model: DatabaseSchema): readonly DatabasePrivileges[] => {
+  const publicSchema = model.namespaces?.find((item) => item.name === defaultNamespace);
+  return orderPrivileges(
+    (model.privileges ?? []).flatMap(({ items, target }) => {
+      if (target.kind !== "namespace" || target.identity.name !== defaultNamespace) {
+        return [{ items: sortAccessItems(items), target }];
+      }
+      const rest = sortAccessItems(items.filter(({ grantee }) => grantee !== "CURRENT_USER"));
+      return sameAccess(rest, namespaceAccess(defaultNamespace, publicSchema).fallback)
+        ? []
+        : [{ items: rest, target }];
+    }),
+  );
+};
+
+/**
  * The canonical form of a PostgreSQL model, which keeps only the facts the catalog states
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
@@ -1451,6 +1475,7 @@ export const canonicalDatabaseSchema = (
     yield* statisticsStatements(model);
     const statistics = (model.statistics ?? []).map(canonicalStatistics).toSorted(byStatistics);
     const extensions = orderExtensions(model.extensions ?? []);
+    const privileges = canonicalPrivileges(model);
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),
@@ -1480,7 +1505,8 @@ export const canonicalDatabaseSchema = (
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),
       ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
-      // `privileges` and `defaultPrivileges` are dropped: they are not state the driver reads until
-      // a later PGP-08 task.
+      ...(privileges.length ? { privileges } : {}),
+      // `defaultPrivileges` are dropped: they are not state the driver reads until a later PGP-08
+      // task.
     };
   });

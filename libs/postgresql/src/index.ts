@@ -163,8 +163,11 @@ export {
   extensionDefaultOperatorClass,
   extensionFunctions,
   extensionOperatorClass,
+  extensionRelation,
   extensionType,
 } from "./model/extensions/catalog.ts";
+export { sameAccess, sortAccessItems } from "./model/access-lists.ts";
+export { builtinSignature, typeOfLabel } from "./model/object-access.ts";
 export type { Provided } from "./model/extensions/catalog.ts";
 export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {

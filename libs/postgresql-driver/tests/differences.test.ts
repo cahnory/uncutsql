@@ -228,6 +228,7 @@ const securityLabel = {
 };
 
 const owner = { kind: "table", name: "t", role: "a", schema: "s" };
+const list = { arguments: null, column: null, items: "a", name: "t", object: "table", schema: "s" };
 
 const cases: readonly Case[] = [
   { entry: "schemas", object: "schema s", row: { name: "s" } },
@@ -476,6 +477,15 @@ const cases: readonly Case[] = [
     object: "table s.t",
     row: owner,
   },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { ...list, items: "no privilege" },
+    },
+    entry: "privileges",
+    object: "privileges on table s.t",
+    row: list,
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -498,6 +508,14 @@ for (const { changed, context, entry, object, row } of cases) {
       ]);
       assert.deepEqual(describeDifferences(without, withRow), [
         `changed ${object}: role a instead of none`,
+      ]);
+    } else if (entry === "privileges") {
+      // An object without a row has the default list: a change too.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: privileges none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: privileges a instead of none`,
       ]);
     } else if (entry !== "views") {
       assert.deepEqual(describeDifferences(withRow, without), [`missing ${object}`]);
@@ -641,6 +659,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "trigger s.t.g",
       "view s.v",
       "changed table s.t: role a instead of none",
+      "changed privileges on table s.t: privileges a instead of none",
       "comment on table s.t",
       "security label on table s.t",
     ],

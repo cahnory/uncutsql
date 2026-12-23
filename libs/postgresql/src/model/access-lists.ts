@@ -197,7 +197,8 @@ export const privilegesOfColumn = (
 export const inPrivilegeOrder = (kind: AccessKind, names: ReadonlySet<string>): readonly string[] =>
   kinds[kind].privileges.filter((name) => names.has(name));
 
-const sorted = (items: readonly AccessItem[]): readonly AccessItem[] =>
+/** The items of a list in the order of the model. */
+export const sortAccessItems = (items: readonly AccessItem[]): readonly AccessItem[] =>
   items.toSorted(
     (left, right) =>
       compareCodePoints(left.grantee, right.grantee) ||
@@ -225,7 +226,7 @@ export const defaultAccess = (
     grantor: owner,
     privilege,
   });
-  return sorted([
+  return sortAccessItems([
     ...publicDefault.map(item("public")),
     ...(ownerDefault ?? privileges).map(item(owner)),
   ]);
@@ -398,7 +399,7 @@ export const grantAccess = (
       }
     }
   }
-  return sorted(next);
+  return sortAccessItems(next);
 };
 
 /** A revoke takes only what `grantor` granted; an item that does not exist is left alone. */
@@ -414,7 +415,7 @@ export const revokeAccess = (
     }
     next = result;
   }
-  return sorted(next);
+  return sortAccessItems(next);
 };
 
 /** `items` with those of `added`: a list gains items and grant options, as `aclmerge` does. */
@@ -431,7 +432,7 @@ export const mergeAccess = (
       next[at] = item;
     }
   }
-  return sorted(next);
+  return sortAccessItems(next);
 };
 
 /** `items` with the role `from` as `to`, as grantee and grantor, merging what becomes one. */

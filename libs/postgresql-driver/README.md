@@ -131,6 +131,15 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Owners.** A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses before running
   anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
   `RESET SESSION AUTHORIZATION`: a migration runs as one role.
+- **Privileges.** Access lists of tables, columns, views, sequences, schemas, routines, types,
+  languages, foreign data wrappers and servers are compared, so a `GRANT` or `REVOKE` run outside
+  UncutSQL is drift. A role that your files do not name is compared as the role that runs the
+  migrations. Grants on the `public` schema to that role are not compared, so it can be given
+  `CREATE` there before its first migration; this also applies to such a grant written in your
+  files. Lists of built-in objects are compared only when your schema files or a migration set
+  them. Objects that `CREATE EXTENSION` creates while default privileges are in effect get grants
+  UncutSQL does not record; a `REVOKE` in the same migration settles it. Default privileges are not
+  compared.
 - **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
   and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
   refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,
@@ -251,7 +260,11 @@ layout. To keep using the source database, generate the first migration from the
 - **Owners.** An object whose owner is not the connected role is written with `OWNER TO`, and each
   such role (predefined ones apart) with `DECLARE EXTERNAL ROLE`. So run `extract` as the role that
   will run the migrations.
-- **Ignored.** Grants, the objects that extensions own, and rows.
+- **Privileges.** Lists that differ from the default are written with `GRANT` and `REVOKE`,
+  including those of built-in objects and of members of extensions in the managed schemas. A grant
+  whose grantor is not the object's owner cannot be written: it is listed as
+  `unsupported privileges granted by <role>`, and `compact` refuses it.
+- **Ignored.** Default privileges, the objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
@@ -309,9 +322,10 @@ Database differs from migration 2:
   changed column public.orders.status: default 'new'::text instead of 'open'::text
 ```
 
-Owners are compared too: the connected role stands for the one that runs the migrations.
+Owners and privileges are compared too: the connected role stands for the one that runs the
+migrations. A `GRANT` missing from your files is a difference.
 
-**Ignored.** Other schemas, objects that extensions own, grants, rows and physical settings such as
+**Ignored.** Other schemas, objects that extensions own, default privileges, rows and physical settings such as
 `fillfactor`, statistics targets, tablespaces or clustering.
 
 **Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
