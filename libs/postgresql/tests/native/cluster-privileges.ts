@@ -12,6 +12,7 @@ import type { DatabaseEnvironment } from "@uncutsql/core";
 import { defaultAccess } from "../../src/model/access-lists.ts";
 import type { AccessItem, AccessKind } from "../../src/model/access-lists.ts";
 import { ownerOfDefinition, recordedAccess } from "../../src/model/cluster-privileges.ts";
+import { shownItems as shown } from "./builtin-catalog.ts";
 import { clusterChecks, diagnosed, replay, serverError } from "./cluster-check.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -142,22 +143,16 @@ const ownedScripts: readonly (readonly string[])[] = [
   ],
 ];
 
-const kinds: readonly (readonly [keyof DatabaseEnvironment, AccessKind])[] = [
+type ClusterKind = Extract<AccessKind, "DATABASE" | "PARAMETER" | "TABLESPACE">;
+
+const kinds: readonly (readonly [keyof DatabaseEnvironment, ClusterKind])[] = [
   ["databases", "DATABASE"],
   ["tablespaces", "TABLESPACE"],
   ["parameters", "PARAMETER"],
 ];
 
-const shown = (items: readonly AccessItem[]): readonly string[] =>
-  items
-    .map(
-      ({ grantable, grantee, grantor, privilege }) =>
-        `${grantee}=${privilege}${grantable ? "*" : ""}/${grantor}`,
-    )
-    .toSorted();
-
 /** The server's lists of one kind, by name, the running role as the model names it. */
-const serverLists = async (client: Client, kind: AccessKind) => {
+const serverLists = async (client: Client, kind: ClusterKind) => {
   const source = {
     DATABASE:
       "SELECT datname AS name, coalesce(datacl, acldefault('d', datdba)) AS acl FROM pg_database",

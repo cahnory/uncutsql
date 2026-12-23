@@ -7,11 +7,22 @@ import {
   accessPrivileges,
   defaultAccess,
   grantAccess,
+  initialList,
   isDefaultAccess,
+  objectDefaultAccess,
+  publicSchemaInitialList,
   replaceAccessRole,
   revokeAccess,
 } from "../src/model/access-lists.ts";
-import type { AccessItem, AccessRefusal } from "../src/model/access-lists.ts";
+import type { AccessItem, AccessKind, AccessRefusal } from "../src/model/access-lists.ts";
+import { initialPrivilegesRows } from "../src/model/builtin-catalog-data.ts";
+import { builtinInitialAccess } from "../src/model/builtin-catalog.ts";
+import {
+  extensionByName,
+  extensionCatalog,
+  extensionInitialAccess,
+  extensionRelation,
+} from "../src/model/extensions/catalog.ts";
 
 /** An item as `grantee=PRIVILEGE[*]/grantor`. */
 const item = (text: string): AccessItem => {
@@ -58,6 +69,113 @@ test("the privileges and defaults of each kind", () => {
   assert.equal(defaultAccess("PARAMETER", "o"), undefined);
   assert.ok(isDefaultAccess("TABLESPACE", "o", [item("o=CREATE/o")]));
   assert.ok(!isDefaultAccess("TABLESPACE", "o", [item("o=CREATE*/o")]));
+});
+
+const letters: Readonly<Record<string, string>> = {
+  a: "INSERT",
+  c: "CONNECT",
+  C: "CREATE",
+  d: "DELETE",
+  D: "TRUNCATE",
+  m: "MAINTAIN",
+  r: "SELECT",
+  t: "TRIGGER",
+  T: "TEMPORARY",
+  U: "USAGE",
+  w: "UPDATE",
+  x: "REFERENCES",
+  X: "EXECUTE",
+};
+
+/** The items of an `aclitem[]` as ADR 0074 native check 1 writes it, the grantor `o`. */
+const acl = (text: string): readonly string[] =>
+  text === ""
+    ? []
+    : text.split(",").flatMap((part) => {
+        const [grantee, codes] = part.replace(/\/o$/, "").split("=") as [string, string];
+        return [...codes].map((code) => `${grantee || "public"}=${letters[code]}/o`);
+      });
+
+const sortedShown = (items: readonly AccessItem[]) => [shown(items)].flat().toSorted();
+
+test("the privilege words and default list of every kind of a database object", () => {
+  // Kind, privilege words as the owner's letters, default list.
+  const rows: readonly (readonly [AccessKind, string, string])[] = [
+    ["TABLE", "arwdDxtm", "o=arwdDxtm/o"],
+    ["COLUMN", "arwx", ""],
+    ["SEQUENCE", "rwU", "o=rwU/o"],
+    ["FUNCTION", "X", "=X/o,o=X/o"],
+    ["LANGUAGE", "U", "=U/o,o=U/o"],
+    ["TYPE", "U", "=U/o,o=U/o"],
+    ["SCHEMA", "UC", "o=UC/o"],
+    ["FOREIGN DATA WRAPPER", "U", "o=U/o"],
+    ["FOREIGN SERVER", "U", "o=U/o"],
+  ];
+  for (const [kind, words, list] of rows) {
+    assert.deepEqual(
+      accessPrivileges(kind, "ALL"),
+      [...words].map((code) => letters[code]),
+      kind,
+    );
+    assert.deepEqual(sortedShown(defaultAccess(kind, "o")!), acl(list).toSorted(), kind);
+  }
+  assert.ok(isDefaultAccess("COLUMN", "o", []));
+});
+
+test("the default of a resolved object is its initial list, with the owner put in", () => {
+  assert.deepEqual(
+    sortedShown(objectDefaultAccess("SCHEMA", "pg_database_owner", publicSchemaInitialList)!),
+    [
+      "pg_database_owner=CREATE/pg_database_owner",
+      "pg_database_owner=USAGE/pg_database_owner",
+      "public=USAGE/pg_database_owner",
+    ],
+  );
+  const reload = builtinInitialAccess("FUNCTION", "pg_reload_conf");
+  assert.deepEqual(shown(objectDefaultAccess("FUNCTION", "o", reload)!), ["o=EXECUTE/o"]);
+  assert.equal(builtinInitialAccess("FUNCTION", "lower", ["text"]), undefined);
+  assert.deepEqual(
+    shown(objectDefaultAccess("FUNCTION", "o")!),
+    shown(defaultAccess("FUNCTION", "o")!),
+  );
+  assert.deepEqual(initialList(["a=USAGE*"]), [
+    { grantable: true, grantee: "a", grantor: "", privilege: "USAGE" },
+  ]);
+  const view = extensionRelation("pg_stat_statements_info")!;
+  assert.equal(view.extension.name, "pg_stat_statements");
+  assert.deepEqual(view.value.columns, ["dealloc", "stats_reset"]);
+  assert.ok(
+    shown(
+      objectDefaultAccess(
+        "TABLE",
+        "o",
+        extensionInitialAccess(view.extension, "TABLE", view.value.name),
+      )!,
+    ).includes("public=SELECT/o"),
+  );
+  const relpages = extensionInitialAccess(
+    extensionByName("pgstattuple")!,
+    "FUNCTION",
+    "pg_relpages",
+    ["text"],
+  );
+  assert.deepEqual(shown(objectDefaultAccess("FUNCTION", "o", relpages)!), [
+    "o=EXECUTE/o",
+    "pg_stat_scan_tables=EXECUTE/o",
+  ]);
+});
+
+test("the initial lists name no role of the server that generated them", () => {
+  const grantees = [
+    ...initialPrivilegesRows.flatMap((row) => row.split("\t")[3]!.split(" ")),
+    ...extensionCatalog.flatMap((entry) =>
+      entry.initialAccess.flatMap((found) => found.items.map((item) => `${item.grantee}=`)),
+    ),
+  ].map((text) => text.split("=")[0]!);
+  assert.deepEqual(
+    grantees.filter((grantee) => !["", "public"].includes(grantee) && !grantee.startsWith("pg_")),
+    [],
+  );
 });
 
 test("a grant adds items and grant options, and removes no option", () => {

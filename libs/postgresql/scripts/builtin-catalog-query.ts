@@ -14,6 +14,28 @@ const typeNames = (column: string): string =>
   `COALESCE((SELECT string_agg(typname::text, ' ' ORDER BY ord) FROM unnest(${column}::oid[])
     WITH ORDINALITY u(o, ord) JOIN pg_type ON pg_type.oid = u.o), '')`;
 
+/** The objects of `pg_catalog` and the languages whose access list is not their kind's default. */
+const initialPrivilegesQuery = `
+  SELECT o.kind, o.name, o."argTypes",
+    (SELECT string_agg(
+        CASE a.grantee WHEN o.owner THEN '' WHEN 0 THEN 'public' ELSE pg_get_userbyid(a.grantee)::text END
+          || '=' || a.privilege_type || CASE WHEN a.is_grantable THEN '*' ELSE '' END,
+        ' ' ORDER BY a.grantee <> o.owner, a.grantee <> 0, pg_get_userbyid(a.grantee)::text COLLATE "C",
+          a.privilege_type COLLATE "C")
+      FROM aclexplode(o.acl) a) AS items
+  FROM (
+    SELECT 'FUNCTION' AS kind, proname::text AS name, ${typeNames("proargtypes")} AS "argTypes",
+      proacl AS acl, proowner AS owner, 'f'::"char" AS code
+    FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace
+    UNION ALL
+    SELECT 'TYPE', typname::text, '', typacl, typowner, 'T' FROM pg_type
+    WHERE typnamespace = 'pg_catalog'::regnamespace
+    UNION ALL
+    SELECT 'LANGUAGE', lanname::text, '', lanacl, lanowner, 'l' FROM pg_language
+  ) o
+  WHERE o.acl IS NOT NULL
+    AND NOT (o.acl @> acldefault(o.code, o.owner) AND acldefault(o.code, o.owner) @> o.acl)`;
+
 const queries = {
   accessMethods: `
     SELECT amname::text AS name,
@@ -42,6 +64,7 @@ const queries = {
       pronargdefaults::text AS defaults, ${typeName("prorettype")} AS result,
       CASE WHEN proretset THEN '1' ELSE '0' END AS "setReturning", provolatile::text AS volatility
     FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+  initialPrivileges: initialPrivilegesQuery,
   internals: `
     SELECT DISTINCT prosrc::text AS name FROM pg_proc
     WHERE prolang = (SELECT oid FROM pg_language WHERE lanname = 'internal')`,
@@ -120,8 +143,9 @@ const header = `/*
  * One string array per table, a row per line, tab-separated fields; \`builtin-catalog.ts\` documents
  * their order and decodes them lazily. A native test asserts that the rows equal \`pg_proc\`,
  * \`pg_operator\`, \`pg_cast\`, \`pg_settings\`, \`pg_type\`, \`pg_language\`, \`pg_am\`,
- * \`pg_conversion\`, the encoding names, \`pg_ts_parser\`, \`pg_ts_template\`, \`pg_ts_dict\`,
- * \`pg_ts_config\`, \`pg_ts_config_map\` and \`ts_token_type('default')\`.
+ * \`pg_conversion\`, the access lists that are not their kind's default, the encoding names,
+ * \`pg_ts_parser\`, \`pg_ts_template\`, \`pg_ts_dict\`, \`pg_ts_config\`, \`pg_ts_config_map\` and
+ * \`ts_token_type('default')\`.
  */
 `;
 

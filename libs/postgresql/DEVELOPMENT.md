@@ -1056,7 +1056,26 @@ SELECT fdwname, NULLIF(fdwhandler::regproc::text, -), NULLIF(fdwvalidator::regpr
 FROM pg_foreign_data_wrapper x WHERE <member of pg_foreign_data_wrapper>;
 -- text search objects: the same with pg_ts_config (cfgname), pg_ts_dict (dictname),
 -- pg_ts_parser (prsname) and pg_ts_template (tmplname)
+-- initial access lists (`initialAccess`, ADR 0074 Decision 5.4): members whose pg_init_privs list
+-- differs from their kind's default; the same with pg_class ('r', or 's' for a sequence), pg_type
+-- ('T'), pg_language ('l') and pg_foreign_data_wrapper ('F')
+SELECT x.proname, x.proargtypes, a.grantee, a.privilege_type, a.is_grantable
+FROM pg_proc x
+JOIN pg_init_privs p ON p.classoid = 'pg_proc'::regclass AND p.objoid = x.oid AND p.objsubid = 0
+CROSS JOIN LATERAL aclexplode(p.initprivs) a
+WHERE <member of pg_proc> AND NOT (p.initprivs @> acldefault('f', x.proowner)
+  AND acldefault('f', x.proowner) @> p.initprivs);
+-- relations (`relations`), with their column names except for sequences
+SELECT relname, relkind, ARRAY(SELECT attname FROM pg_attribute WHERE attrelid = x.oid
+    AND attnum > 0 AND NOT attisdropped ORDER BY attnum)
+FROM pg_class x WHERE <member of pg_class> AND relkind IN ('r', 'p', 'f', 'v', 'm', 'S');
 ```
+
+`initialAccess` and `relations` are used for privileges only (`extensionInitialAccess`,
+`extensionRelation`). An initial list writes the owner as an empty grantee. On 18.7 `dblink`,
+`pg_stat_statements` and `pgstattuple` have initial lists, and `pg_stat_statements` alone has
+relations. The native check asserts that no member has a column initial list. The procedural
+languages have none (their scripts hold no `GRANT` or `REVOKE`), and `vector` none either.
 
 Control-file fields, without installing the extension (no library needed; ADR 0073 Decision 15.4):
 
@@ -4244,6 +4263,17 @@ it was taken from the 18.7 binary's strings and checked natively, name by name (
 `model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
 - settings: the names of `pg_settings` without a dot (`builtinSettings()`, PGO-06-1; see CREATE FUNCTION options) and their `context` (`builtinSettingContexts()`, PGP-03-5).
+
+- initial access lists (ADR 0074 Decision 5.4, planner decision F6; PGP-05-4): the `pg_catalog` routines and types and the languages whose list on a fresh server differs from `acldefault` (`builtinInitialAccess(kind, name, argumentTypes)`). 18.7 has 66 routines and no type or language. A row is kind, name, argument types and `grantee=PRIVILEGE` items; the empty grantee is the owner (the bootstrap superuser, never named), and every item is granted by it. The query:
+
+  ```sql
+  -- for pg_proc (code 'f'), pg_type ('T') and pg_language ('l')
+  SELECT proname, proargtypes, (SELECT … FROM aclexplode(proacl))
+  FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proacl IS NOT NULL
+    AND NOT (proacl @> acldefault('f', proowner) AND acldefault('f', proowner) @> proacl);
+  ```
+
+**Default access lists** (`model/access-lists.ts`): one row per kind, from native check 1 of ADR 0074; a column's default is empty, for the owner too. `publicSchemaInitialList` is the list of `public`. `objectDefaultAccess(kind, owner, initial?)` is the default of a resolved object: the initial list of the built-in or extension catalog with `owner` put in, else `acldefault`. The native suite compares `acldefault` with every row and the routine lists and `public` with a fresh server.
 
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
 `UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`, `pg_language`, `pg_am`, `pg_conversion` and the encoding names) and that every encoding alias reads as its canonical name; `tests/builtin-catalog.test.ts` checks the decoders and `encodingName`. Rows are sorted by code point, so the file is deterministic.

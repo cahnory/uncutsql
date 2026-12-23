@@ -5,14 +5,18 @@
  * `builtin-catalog-data.ts` (DEVELOPMENT.md says how) and decoded on first use, so that loading
  * the dialect, and `toDatabaseSchema`, pay nothing for them. Types are `pg_type.typname`s, so
  * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`. The text search
- * objects are those of `pg_catalog` (`builtinTextSearchParsers()` and the others).
+ * objects are those of `pg_catalog` (`builtinTextSearchParsers()` and the others), and
+ * `builtinInitialAccess` gives the initial access lists that are not their kind's default.
  */
+import { initialList } from "./access-lists.ts";
+import type { AccessItem, AccessKind } from "./access-lists.ts";
 import {
   accessMethodsRows,
   castsRows,
   conversionsRows,
   encodingsRows,
   functionsRows,
+  initialPrivilegesRows,
   internalsRows,
   languagesRows,
   operatorFamiliesRows,
@@ -214,6 +218,28 @@ export const builtinTypes = lazy((): readonly BuiltinType[] =>
     };
   }),
 );
+
+const initialKey = (kind: AccessKind, name: string, args: readonly string[]): string =>
+  JSON.stringify([kind, name, ...args]);
+
+let initialLists: ReadonlyMap<string, readonly AccessItem[]> | undefined;
+
+/**
+ * The initial list of a routine, type or language of the catalog (`ownerPlaceholder` as the
+ * owner); `undefined` when it has the default of its kind. `argumentTypes` are a routine's input
+ * types.
+ */
+export const builtinInitialAccess = (
+  kind: AccessKind,
+  name: string,
+  argumentTypes: readonly string[] = [],
+): readonly AccessItem[] | undefined =>
+  (initialLists ??= new Map(
+    initialPrivilegesRows.map((row) => {
+      const [rowKind, rowName, args, items] = row.split("\t");
+      return [initialKey(rowKind as AccessKind, rowName!, words(args)), initialList(words(items))];
+    }),
+  )).get(initialKey(kind, name, argumentTypes));
 
 /** The languages that are not extension members (`pg_language` without an `e` dependency). */
 export const builtinLanguages = lazy((): readonly BuiltinLanguage[] =>

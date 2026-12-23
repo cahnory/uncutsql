@@ -156,7 +156,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `generate`: `GRANT` and `REVOKE` after creation; owner and privileges again after a recreate, `FunctionRecreated` reworded, column privileges carried by the tail re-creation of ADR 0047 (Decision 5.6). Migration fixtures applied natively, compared on the access-list columns of the catalog.
 - [x] Large objects: `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, `SECURITY LABEL ON LARGE OBJECT` parse, check their role names and are refused with `OpaqueStatement` (Decision 10). PGP-05-3: every `GRANT` and `REVOKE` target parses too; the database targets are `NotModelledYet` ([record](../../libs/postgresql/DEVELOPMENT.md#parse-and-large-objects-pgp-05-3)).
 
-**Status (2026-12-23): in progress.** Planner decisions F1 to F14 are recorded in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#planner-decisions-pgp-05-1).
+**Status (2026-12-23): in progress.** Planner decisions F1 to F14 are recorded in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#planner-decisions-pgp-05-1). PGP-05-4: the default lists of every kind, built-in and extension initial privileges included, are catalog data that no statement reads yet ([record](../../libs/postgresql/DEVELOPMENT.md#built-in-catalog-adr-0057-decision-23-pge-05-1)).
 
 **Acceptance:** the coverage report shows `GRANT` and `REVOKE` covered and modelled (with PGP-03 and PGP-04), `ALTER LARGE OBJECT` covered and refused by design, the `LARGE OBJECT` forms of `COMMENT ON` and `SECURITY LABEL` refused by design, the `GRANT` schema element of `Schemas` modelled. The demo's checks show generated migrations unchanged.
 **Depends on:** PGP-03

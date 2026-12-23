@@ -9,25 +9,74 @@ import type { PrivilegeList } from "../codecs/grant.ts";
 
 export type AccessItem = DatabasePrivilegeItem;
 
-export type AccessKind = "DATABASE" | "PARAMETER" | "TABLESPACE";
+/**
+ * A kind of securable object. FUNCTION is every routine, TABLE also views, materialized views and
+ * foreign tables, TYPE also domains.
+ */
+export type AccessKind =
+  | "COLUMN"
+  | "DATABASE"
+  | "FOREIGN DATA WRAPPER"
+  | "FOREIGN SERVER"
+  | "FUNCTION"
+  | "LANGUAGE"
+  | "PARAMETER"
+  | "SCHEMA"
+  | "SEQUENCE"
+  | "TABLE"
+  | "TABLESPACE"
+  | "TYPE";
 
 interface KindData {
   /** The kind as `invalid privilege type` messages name it. */
   readonly noun: string;
-  /** Every privilege of the kind, in PostgreSQL's order; the owner holds them all by default. */
+  /** The privileges the owner holds by default, when not all of them. */
+  readonly ownerDefault?: readonly string[];
+  /** Every privilege of the kind, in PostgreSQL's order. */
   readonly privileges: readonly string[];
   /** The privileges `PUBLIC` holds by default; `undefined`: the default list is not known. */
   readonly publicDefault?: readonly string[];
 }
 
 const kinds: Readonly<Record<AccessKind, KindData>> = {
+  COLUMN: {
+    noun: "column",
+    ownerDefault: [],
+    privileges: ["INSERT", "SELECT", "UPDATE", "REFERENCES"],
+    publicDefault: [],
+  },
   DATABASE: {
     noun: "database",
     privileges: ["CREATE", "TEMPORARY", "CONNECT"],
     publicDefault: ["TEMPORARY", "CONNECT"],
   },
+  "FOREIGN DATA WRAPPER": {
+    noun: "foreign-data wrapper",
+    privileges: ["USAGE"],
+    publicDefault: [],
+  },
+  "FOREIGN SERVER": { noun: "foreign server", privileges: ["USAGE"], publicDefault: [] },
+  FUNCTION: { noun: "function", privileges: ["EXECUTE"], publicDefault: ["EXECUTE"] },
+  LANGUAGE: { noun: "language", privileges: ["USAGE"], publicDefault: ["USAGE"] },
   PARAMETER: { noun: "parameter", privileges: ["SET", "ALTER SYSTEM"] },
+  SCHEMA: { noun: "schema", privileges: ["USAGE", "CREATE"], publicDefault: [] },
+  SEQUENCE: { noun: "sequence", privileges: ["SELECT", "UPDATE", "USAGE"], publicDefault: [] },
+  TABLE: {
+    noun: "relation",
+    privileges: [
+      "INSERT",
+      "SELECT",
+      "UPDATE",
+      "DELETE",
+      "TRUNCATE",
+      "REFERENCES",
+      "TRIGGER",
+      "MAINTAIN",
+    ],
+    publicDefault: [],
+  },
   TABLESPACE: { noun: "tablespace", privileges: ["CREATE"], publicDefault: [] },
+  TYPE: { noun: "type", privileges: ["USAGE"], publicDefault: ["USAGE"] },
 };
 
 export interface AccessRefusal {
@@ -36,8 +85,9 @@ export interface AccessRefusal {
 }
 
 /**
- * The privileges a statement writes, `ALL` being every privilege of the kind. No kind here is a
- * relation, so a column list is refused, at the privilege that has it, as PostgreSQL does.
+ * The privileges a statement writes, `ALL` being every privilege of the kind. A column list is
+ * refused, at the privilege that has it, as PostgreSQL does for what is not a relation: a caller
+ * with a relation takes the column lists out first.
  */
 export const accessPrivileges = (
   kind: AccessKind,
@@ -86,7 +136,7 @@ export const defaultAccess = (
   kind: AccessKind,
   owner: string,
 ): readonly AccessItem[] | undefined => {
-  const { privileges, publicDefault } = kinds[kind];
+  const { ownerDefault, privileges, publicDefault } = kinds[kind];
   if (publicDefault === undefined) {
     return undefined;
   }
@@ -96,8 +146,33 @@ export const defaultAccess = (
     grantor: owner,
     privilege,
   });
-  return sorted([...publicDefault.map(item("public")), ...privileges.map(item(owner))]);
+  return sorted([
+    ...publicDefault.map(item("public")),
+    ...(ownerDefault ?? privileges).map(item(owner)),
+  ]);
 };
+
+/** The owner in an initial list of a catalog; no role has an empty name. */
+export const ownerPlaceholder = "";
+
+/**
+ * An initial list as the catalogs write it: `grantee=PRIVILEGE`, `*` added for a grant option,
+ * granted by the owner. An empty grantee is the owner, `public` is PUBLIC.
+ */
+export const initialList = (entries: readonly string[]): readonly AccessItem[] =>
+  entries.map((entry) => {
+    const [grantee, privilege] = entry.split("=") as [string, string];
+    const grantable = privilege.endsWith("*");
+    return {
+      grantable,
+      grantee,
+      grantor: ownerPlaceholder,
+      privilege: grantable ? privilege.slice(0, -1) : privilege,
+    };
+  });
+
+/** The initial list of the `public` schema, whose owner is `pg_database_owner` when none is set. */
+export const publicSchemaInitialList = initialList(["=USAGE", "=CREATE", "public=USAGE"]);
 
 /** Whether `items`, in any order, is the default list of a target `owner` owns. */
 export const isDefaultAccess = (
@@ -244,3 +319,16 @@ export const replaceAccessRole = (
 /** Whether an item names `role`, as grantee or grantor. */
 export const namesRole = (items: readonly AccessItem[], role: string): boolean =>
   items.some((item) => item.grantee === role || item.grantor === role);
+
+/**
+ * The default list of a resolved object: its initial list when a catalog has one, with `owner` put
+ * in, else the default of its kind.
+ */
+export const objectDefaultAccess = (
+  kind: AccessKind,
+  owner: string,
+  initial?: readonly AccessItem[],
+): readonly AccessItem[] | undefined =>
+  initial === undefined
+    ? defaultAccess(kind, owner)
+    : replaceAccessRole(initial, ownerPlaceholder, owner);

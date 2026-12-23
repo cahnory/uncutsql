@@ -169,7 +169,9 @@ export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {
   ExtensionEntry,
   ExtensionFunction,
+  ExtensionInitialAccess,
   ExtensionOperatorClass,
+  ExtensionRelation,
   ExtensionType,
   ExtensionTypeModifier,
   ExtensionVolatility,
