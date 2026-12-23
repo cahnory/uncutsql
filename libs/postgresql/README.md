@@ -851,8 +851,13 @@ not checked.
 way, and `DROP ROLE` is then refused for a role they name. Refusals are PostgreSQL's, such as
 `invalid privilege type USAGE for database` or `grantor must be current user`; revoking from an
 unknown parameter, which PostgreSQL ignores, is `UndeclaredParameter`. Of a database or tablespace
-your statements did not create, and of a parameter, only what they grant is known. Other `ON`
-targets are not supported yet.
+your statements did not create, and of a parameter, only what they grant is known. Every other
+`GRANT` and `REVOKE` target (tables and columns, sequences, routines, schemas, types, …) is parsed
+and is `NotModelledYet`.
+
+Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
+`SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change
+them from the application, not from a migration`), after their role names are checked.
 
 `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
 `UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.
@@ -1249,8 +1254,8 @@ SECURITY LABEL FOR selinux ON TABLE users IS 'system_u:object_r:sepgsql_table_t:
 `SECURITY LABEL [FOR provider] ON … IS 'label' | NULL` is recorded per object and provider, and the
 object must exist. The label and the provider are not checked: no provider ships with PostgreSQL.
 A label follows its object through renames and is written again when the object is recreated.
-`generate` writes labels after the comments; a removed label is `IS NULL`. Labels on databases,
-tablespaces and large objects wait for the roles roadmap.
+`generate` writes labels after the comments; a removed label is `IS NULL`. A label on a large object
+is refused.
 
 #### Comments and extension members
 
@@ -1270,8 +1275,7 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   PostgreSQL, and replay does not ask for one.
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
-  subscriptions, and user mappings for a named role, are recorded as written. Security labels on
-  databases, tablespaces and large objects are `NotModelledYet`. They wait for the roles roadmap.
+  subscriptions, and user mappings for a named role, are recorded as written.
 - **Options and providers are recorded, not checked.** Wrapper, server, user mapping and foreign
   table options (the wrapper's validator is not run), dictionary options and files, subscription
   connection strings and remote publications, and security label providers and labels. Operator

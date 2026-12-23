@@ -14,6 +14,12 @@ export const commandTag = (statement: Statement): string => {
   switch (statement._tag) {
     case "CommentOn":
       return "COMMENT";
+    case "AlterLargeObject":
+      return "ALTER LARGE OBJECT";
+    case "GrantPrivileges":
+      return "GRANT";
+    case "RevokePrivileges":
+      return "REVOKE";
     case "CreateBaseType":
     case "CreateCompositeType":
     case "CreateEnumType":

@@ -78,6 +78,7 @@ import type {
 import type { GrantPrivileges, GrantRole, RevokePrivileges, RevokeRole } from "./grant.ts";
 import type { ImportForeignSchema } from "./import-foreign-schema.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./language.ts";
+import type { AlterLargeObject } from "./large-object.ts";
 import type { Merge } from "./merge.ts";
 import type {
   AlterOperatorClass,
@@ -157,6 +158,7 @@ export type Statement =
   | AlterServerStatement
   | AlterUserMapping
   | AlterRoleStatement
+  | AlterLargeObject
   | GrantRole
   | GrantPrivileges
   | RevokePrivileges
@@ -306,6 +308,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
   /** Under `ALTER_LANGUAGE`, the key of the statements read after `ALTER LANGUAGE`. */
   readonly ALTER_LANGUAGE: StatementMember<AlterLanguage>;
+  /** Under `ALTER_LARGE`, the key of the statements read after `ALTER LARGE OBJECT`. */
+  readonly ALTER_LARGE: StatementMember<AlterLargeObject>;
   /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
   readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
   /** Under `ALTER_OPERATOR`, the key of the statements read after `ALTER OPERATOR`. */
@@ -725,6 +729,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterLanguage: Codec<AlterLanguage>;
+  readonly alterLargeObject: Codec<AlterLargeObject>;
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   readonly alterOperator: Codec<AlterOperator | AlterOperatorClass>;
   readonly alterPolicy: Codec<AlterPolicy>;
@@ -948,6 +953,11 @@ export const postgresqlStatementMembers = (codecs: {
       codec: codecs.alterLanguage,
       modifiers: [],
       tags: { AlterLanguageOwner: true, AlterLanguageRename: true },
+    },
+    ALTER_LARGE: {
+      codec: codecs.alterLargeObject,
+      modifiers: [],
+      tags: { AlterLargeObject: true },
     },
     ALTER_MATERIALIZED: {
       codec: codecs.alterMaterializedView,

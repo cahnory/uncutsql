@@ -404,11 +404,16 @@ export type {
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
 export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type { AlterLargeObject } from "./codecs/large-object.ts";
 export type {
+  AllColumnPrivileges,
+  ClusterPrivilegeTarget,
   GrantPrivileges,
   GrantRole,
   MembershipOption,
   MembershipOptionName,
+  PrivilegeList,
+  PrivilegeRoutine,
   PrivilegeTarget,
   RevokePrivileges,
   RevokeRole,

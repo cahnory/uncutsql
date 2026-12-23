@@ -217,12 +217,6 @@ test("forms PostgreSQL refuses, or that are another roadmap's, do not parse", ()
     ["ALTER TABLESPACE t SET ()", /./],
     ["ALTER SYSTEM SET x FROM CURRENT", /FROM CURRENT/],
     ["ALTER SYSTEM SET TIME ZONE 'UTC'", /./],
-    ["GRANT SELECT ON TABLE t TO r", /GRANT ON TABLE/],
-    ["GRANT SELECT ON t TO r", /GRANT ON a table/],
-    ["REVOKE USAGE ON SEQUENCE s FROM r", /REVOKE ON SEQUENCE/],
-    ["GRANT USAGE ON SCHEMA s TO r", /GRANT ON SCHEMA/],
-    ["GRANT SELECT ON ALL TABLES IN SCHEMA s TO r", /ALL TABLES IN SCHEMA/],
-    ["GRANT SELECT (a) ON DATABASE d TO r", /column privileges ON DATABASE/],
     ["GRANT fly ON DATABASE d TO r", /./],
   ] as const) {
     assert.match(failure(sql), message, sql);

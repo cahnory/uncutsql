@@ -5666,6 +5666,26 @@ F13. Large objects. Role names are checked first, then `ALTER LARGE OBJECT`, `GR
 
 F14. Load order. `GRANT` and `REVOKE` need the relation, type or schema they name (`schema-dependencies.ts`, ADR 0062 invariant 12). `ALL … IN SCHEMA` needs its schema only: it covers the objects of the documents loaded before it, a limit the README states.
 
+### Parse and large objects (PGP-05-3)
+
+Nodes:
+
+- `codecs/grant.ts`: `GrantPrivileges`, `RevokePrivileges`, now also the `GRANT` element of `CREATE SCHEMA` (F9). `target.kind` is a word of PostgreSQL's `privilege_target`, with `names`, `schemas` (`ALL …`), qualified `objects` (`TABLE`, `SEQUENCE`, `DOMAIN`, `TYPE`), `routines` or `oids`. `privileges` is `"ALL"`, `{ columns }` for `ALL (…)`, or a list.
+- `codecs/large-object.ts`: `AlterLargeObject { oid, role }` (`ALTER_LARGE`).
+
+Kept: whether `TABLE` was written (`tableKeyword`); routine argument lists, modes and names; a column list on every privilege word but `ALTER SYSTEM`, on every target, as PostgreSQL's grammar takes it. An unreserved target word followed by `TO`, `FROM`, `,` or `.` is a relation name. Dropped: `PRIVILEGES`, `RESTRICT`, the `+` of an OID; `TEMP` is `TEMPORARY`.
+
+Rejected (checked natively, `tests/native/cluster-privileges.ts`): an empty column list, `ALTER SYSTEM (…)`, `ALL TYPES IN SCHEMA`, a membership or `REVOKE` as a schema element.
+
+Replay: large objects answer `OpaqueStatement` after their roles (F13, `model/large-objects.ts`). Every other target but `DATABASE`, `TABLESPACE` and `PARAMETER`, and the schema element, is `NotModelledYet`. A column list on a cluster object is `IncompatibleChange`, `column privileges are only valid for relations`. Load order follows F14.
+
+**Breaking changes.**
+
+- The `Grant` node and `grantRule` are gone; `privileges` and `PrivilegeTarget` changed shape.
+- Column lists on `DATABASE`, `TABLESPACE` and `PARAMETER`, and every other target, parse instead of failing by name; `ALTER` expected lists name `LARGE`.
+- `COMMENT ON` and `SECURITY LABEL ON LARGE OBJECT` answer `OpaqueStatement`, not `NotModelledYet`.
+- The command tag of an object privilege statement is `GRANT` or `REVOKE` (was `GRANT PRIVILEGES`).
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

@@ -501,15 +501,17 @@ CREATE SERVER later FOREIGN DATA WRAPPER w;`);
   assert.ok(found[0]!.message.endsWith("later is declared later"), found[0]!.message);
 });
 
-test("comments on large objects are not modelled yet", () => {
-  for (const target of ["LARGE OBJECT 1"]) {
-    const found = diagnosticsOf(`COMMENT ON ${target} IS 'x';`);
-    assert.deepEqual(
-      found.map((item) => item.code),
-      ["NotModelledYet"],
-      target,
-    );
-  }
+test("a comment on a large object is refused: large objects are data", () => {
+  const found = diagnosticsOf("COMMENT ON LARGE OBJECT 1 IS 'x';");
+  assert.deepEqual(
+    found.map((item) => [item.code, item.message]),
+    [
+      [
+        "OpaqueStatement",
+        "COMMENT ON LARGE OBJECT 1: large objects are data: change them from the application, not from a migration",
+      ],
+    ],
+  );
 });
 
 test("fromDatabaseSchema writes every catalog comment back and reads it again", () => {

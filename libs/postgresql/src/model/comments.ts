@@ -4,7 +4,7 @@ import { Effect, Result } from "effect";
 
 import {
   functionKey,
-  NotModelledYet,
+  OpaqueStatement,
   operatorFamilyKey,
   operatorKey,
   policyKey,
@@ -79,6 +79,7 @@ import {
 import type { RoutineName } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { languageSource, routineLanguage } from "./languages.ts";
+import { largeObjectRefusal } from "./large-objects.ts";
 import { findClass, findFamily } from "./operator-families.ts";
 import { operatorOperands, operatorSignature, operatorSource, operatorText } from "./operators.ts";
 import { resolvePlainRole } from "./roles.ts";
@@ -777,10 +778,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
     }
     case "LARGE OBJECT": {
       label = target.oid;
-      return fail(
-        NotModelledYet,
-        `comments on ${target.kind.toLowerCase()} objects are not modelled yet; ${target.kind.toLowerCase()} is a later roadmap's object`,
-      );
+      return fail(OpaqueStatement, largeObjectRefusal);
     }
     case "COLUMN": {
       const identity = relationIdentity(target.schema, target.table);

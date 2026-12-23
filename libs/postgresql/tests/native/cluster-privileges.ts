@@ -58,6 +58,10 @@ const refusals: readonly Refusal[] = [
   ["GRANT USAGE ON DATABASE pgv_d TO pgv_a", incompatible, "0LP01"],
   ["REVOKE SELECT ON DATABASE pgv_d FROM pgv_a", incompatible, "0LP01"],
   ["GRANT CONNECT ON TABLESPACE pgv_t TO pgv_a", incompatible, "0LP01"],
+  // The grammar takes a column list on every target and word; the statement refuses it.
+  ["GRANT CONNECT (a) ON DATABASE pgv_d TO pgv_a", incompatible, "0LP01"],
+  ["GRANT ALL (a) ON TABLESPACE pgv_t TO pgv_a", incompatible, "0LP01"],
+  ["REVOKE DELETE (a), CONNECT ON PARAMETER work_mem FROM pgv_a", incompatible, "0LP01"],
   ["GRANT CREATE, USAGE ON PARAMETER work_mem TO pgv_a", incompatible, "0LP01"],
   ["GRANT CONNECT ON DATABASE pgv_d TO PUBLIC WITH GRANT OPTION", incompatible, "0LP01"],
   ["GRANT ALL ON PARAMETER work_mem TO pgv_a, PUBLIC WITH GRANT OPTION", incompatible, "0LP01"],
@@ -71,6 +75,27 @@ const refusals: readonly Refusal[] = [
   ["GRANT SET ON PARAMETER work_mem, pgv_no TO pgv_a", "UndeclaredParameter", "42704"],
   ["GRANT USAGE ON DATABASE pgv_d TO pgv_no", "UndeclaredRole", "42704"],
   ["GRANT CONNECT ON DATABASE pgv_d TO none", incompatible, "42939"],
+];
+
+/** Forms of `tests/privilege-statements.test.ts`, and whether PostgreSQL's grammar takes them. */
+const grammarForms: readonly (readonly [sql: string, parses: boolean])[] = [
+  ...[
+    "GRANT ALL (a) ON TABLE pgv_t TO pgv_no",
+    "GRANT EXECUTE (a) ON SEQUENCE pgv_s TO pgv_no",
+    "GRANT SELECT ON type TO pgv_no",
+    "GRANT SELECT ON sequence, large TO pgv_no",
+    "GRANT SELECT ON schema.pgv_t TO pgv_no",
+    "REVOKE SELECT ON database FROM pgv_no",
+    "ALTER LARGE OBJECT 16400 OWNER TO pgv_no",
+    "CREATE SCHEMA pgv_s GRANT USAGE ON SCHEMA pgv_s TO pgv_no",
+  ].map((sql) => [sql, true] as const),
+  ...[
+    "GRANT SELECT () ON pgv_t TO pgv_no",
+    "GRANT ALTER SYSTEM (a) ON PARAMETER work_mem TO pgv_no",
+    "GRANT SELECT ON ALL TYPES IN SCHEMA pgv_s TO pgv_no",
+    "CREATE SCHEMA pgv_s GRANT pgv_no TO pgv_no",
+    "CREATE SCHEMA pgv_s REVOKE SELECT ON pgv_t FROM pgv_no",
+  ].map((sql) => [sql, false] as const),
 ];
 
 const script: readonly string[] = [
@@ -186,6 +211,16 @@ export const clusterPrivilegeTests = (native: Native, server: NativeServer): voi
         );
       }
     }),
+  );
+
+  check(
+    "cluster privileges: the grammar of the privilege forms is the server's",
+    async (client) => {
+      for (const [sql, parses] of grammarForms) {
+        const error = await serverError(client, sql);
+        assert.equal(error?.code !== "42601", parses, `${sql}: ${error?.message}`);
+      }
+    },
   );
 
   check("cluster privileges: the lists match the catalogs", (client) =>

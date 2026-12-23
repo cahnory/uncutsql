@@ -560,6 +560,31 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           }
           break;
         }
+        // A privilege statement needs the relation, type or schema it names; `ALL … IN SCHEMA` needs
+        // the schema only (ADR 0062 invariant 12).
+        case "GrantPrivileges":
+        case "RevokePrivileges": {
+          const { target } = current;
+          switch (target.kind) {
+            case "TABLE":
+            case "SEQUENCE":
+              target.objects.forEach((object) => needIn("relation", "relation", object));
+              break;
+            case "DOMAIN":
+            case "TYPE":
+              target.objects.forEach((object) => needIn("type", "type", object));
+              break;
+            case "SCHEMA":
+              target.names.forEach(needSchema);
+              break;
+            default:
+              if ("schemas" in target) {
+                target.schemas.forEach(needSchema);
+              }
+              break;
+          }
+          break;
+        }
         case "AlterSchemaRename":
           needSchema(current.name);
           declare("schema", current.target);

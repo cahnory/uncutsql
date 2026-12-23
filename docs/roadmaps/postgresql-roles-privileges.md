@@ -154,7 +154,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [ ] `GRANT` and `REVOKE` on every kind of the database, columns, `ALL … IN SCHEMA`, `ALL [PRIVILEGES]`, `WITH GRANT OPTION`, `GRANT OPTION FOR`, `GRANTED BY`, `CASCADE`, `RESTRICT`, `PUBLIC` and the current-role grantees; privileges checked per kind; built-in and extension targets with their defaults; `ExternalObjectPrivilege` (Decisions 5.3, 5.4).
 - [ ] Renames, drops and owner changes move or drop privileges as PostgreSQL does (Decision 5.5). The `GRANT` schema element of `CREATE SCHEMA` (Decision 5.7).
 - [ ] `generate`: `GRANT` and `REVOKE` after creation; owner and privileges again after a recreate, `FunctionRecreated` reworded, column privileges carried by the tail re-creation of ADR 0047 (Decision 5.6). Migration fixtures applied natively, compared on the access-list columns of the catalog.
-- [ ] Large objects: `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, `SECURITY LABEL ON LARGE OBJECT` parse, check their role names and are refused with `OpaqueStatement` (Decision 10).
+- [x] Large objects: `ALTER LARGE OBJECT`, `GRANT` and `REVOKE ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, `SECURITY LABEL ON LARGE OBJECT` parse, check their role names and are refused with `OpaqueStatement` (Decision 10). PGP-05-3: every `GRANT` and `REVOKE` target parses too; the database targets are `NotModelledYet` ([record](../../libs/postgresql/DEVELOPMENT.md#parse-and-large-objects-pgp-05-3)).
 
 **Status (2026-12-23): in progress.** Planner decisions F1 to F14 are recorded in [libs/postgresql/DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#planner-decisions-pgp-05-1).
 

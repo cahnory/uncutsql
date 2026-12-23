@@ -632,6 +632,7 @@ import {
   withLanguageOwner,
 } from "./model/languages.ts";
 import type { LanguageFunctionReference, LanguageScope } from "./model/languages.ts";
+import { largeObjectRefusal } from "./model/large-objects.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import {
@@ -752,7 +753,8 @@ import {
   setReturningCall,
 } from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
-import { changePrivileges } from "./model/privilege-statements.ts";
+import { changePrivileges, isClusterPrivileges } from "./model/privilege-statements.ts";
+import { privilegeVerb, targetObjects } from "./model/privilege-targets.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import {
   analyseQuery,
@@ -2350,8 +2352,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterSystem":
       return { name: "name" in statement.setting ? statement.setting.name : "ALL" };
     case "GrantPrivileges":
-    case "RevokePrivileges":
-      return { name: statement.target.names[0]! };
+    case "RevokePrivileges": {
+      const object = targetObjects(statement.target)[0]!;
+      return "objects" in statement.target || "routines" in statement.target
+        ? relationIdentity(object.schema, object.name)
+        : object;
+    }
+    case "AlterLargeObject":
+      return { name: statement.oid };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -10511,6 +10519,12 @@ const replayWalk = (
         `${verb}: write \`CREATE FOREIGN TABLE\` for each table instead`,
       );
     };
+    /** Large objects are data (ADR 0074 Decision 10): the roles are checked, then it is refused. */
+    const largeObject = (statement: Statement, verb: string) => {
+      if (checkRoles(statement)) {
+        report(statementIdentity(statement), OpaqueStatement, `${verb}: ${largeObjectRefusal}`);
+      }
+    };
     /** The user mapping a statement names, the server being checked first as PostgreSQL does. */
     const mappingOf = (
       statement: AlterUserMapping | CreateUserMapping | DropUserMapping,
@@ -14867,7 +14881,20 @@ const replayWalk = (
           break;
         case "GrantPrivileges":
         case "RevokePrivileges":
-          clusterStatement(statement, changePrivileges);
+          if (isClusterPrivileges(statement)) {
+            clusterStatement(statement, changePrivileges);
+          } else if (statement.target.kind === "LARGE OBJECT") {
+            largeObject(statement, privilegeVerb(statement));
+          } else {
+            report(
+              statementIdentity(statement),
+              NotModelledYet,
+              `${privilegeVerb(statement)}: the statement is not modelled yet`,
+            );
+          }
+          break;
+        case "AlterLargeObject":
+          largeObject(statement, `ALTER LARGE OBJECT ${statement.oid}`);
           break;
         case "CreateView":
           createView(statement);

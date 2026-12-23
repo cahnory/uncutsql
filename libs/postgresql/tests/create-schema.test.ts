@@ -86,11 +86,18 @@ test("schema elements keep their written order and encode canonically", () => {
   );
   assert.deepEqual(
     value.elements?.map((element) => element._tag),
-    ["CreateView", "CreateTable", "CreateIndex", "CreateSequence", "CreateTrigger", "Grant"],
+    [
+      "CreateView",
+      "CreateTable",
+      "CreateIndex",
+      "CreateSequence",
+      "CreateTrigger",
+      "GrantPrivileges",
+    ],
   );
   const grant = value.elements?.at(-1);
   assert.deepEqual(grant, {
-    _tag: "Grant",
+    _tag: "GrantPrivileges",
     grantedBy: "CURRENT_USER",
     grantees: [
       { _tag: "Public" },
@@ -98,13 +105,16 @@ test("schema elements keep their written order and encode canonically", () => {
       { _tag: "Role", role: "bob" },
     ],
     grantOption: true,
-    kind: "TABLE",
-    objects: [{ name: "t" }],
     privileges: [{ name: "SELECT" }, { columns: ["a"], name: "UPDATE" }],
+    target: { kind: "TABLE", objects: [{ name: "t" }], tableKeyword: true },
   });
   roundTrip(
     "CREATE SCHEMA s CREATE TABLE t (a int) GRANT ALL PRIVILEGES ON SEQUENCE q, s.r TO bob",
     "CREATE SCHEMA s CREATE TABLE t (\n  a INTEGER\n) GRANT ALL ON SEQUENCE q, s.r TO bob",
+  );
+  roundTrip(
+    "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob",
+    "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob",
   );
 });
 
@@ -117,15 +127,7 @@ test("IF NOT EXISTS with elements, and other elements, are parse errors", () => 
     failure("CREATE SCHEMA s CREATE FUNCTION f() RETURNS int AS 'select 1' LANGUAGE sql"),
     /schema element/,
   );
-  assert.match(
-    failure("CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob"),
-    /GRANT ON SCHEMA is not supported/,
-  );
-  assert.match(
-    failure("CREATE SCHEMA s GRANT SELECT ON ALL TABLES IN SCHEMA s TO bob"),
-    /is not supported/,
-  );
-  assert.match(failure("CREATE SCHEMA s GRANT DELETE (a) ON t TO bob"), /./);
+  assert.match(failure("CREATE SCHEMA s GRANT r TO bob"), /schema element/);
 });
 
 test("elements replay by kind, in the new schema, which comes first for names", () => {

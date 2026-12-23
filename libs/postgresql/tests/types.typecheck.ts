@@ -28,6 +28,7 @@ import type {
   AlterFunctionStatement,
   AlterIndexStatement,
   AlterLanguage,
+  AlterLargeObject,
   AlterMaterializedViewStatement,
   AlterOperator,
   AlterOperatorClass,
@@ -237,6 +238,7 @@ assertType<
     | AlterTablespaceStatement
     | DropTablespace
     | AlterSystem
+    | AlterLargeObject
     | CreateRole
     | DropRole
     | AlterMaterializedViewStatement

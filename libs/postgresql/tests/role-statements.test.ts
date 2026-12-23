@@ -281,11 +281,6 @@ test("forms PostgreSQL refuses, or that are another roadmap's, do not parse", ()
     "REVOKE r FROM GROUP g",
     "REVOKE GRANT OPTION FOR r FROM g",
     "REVOKE CREATEDB OPTION FOR r FROM g",
-    "GRANT SELECT ON t TO r",
-    "GRANT ALL ON t TO r",
-    "GRANT SELECT (a) ON t TO r",
-    "REVOKE SELECT ON t FROM r",
-    "REVOKE ALL ON t FROM r",
   ]) {
     failure(sql);
   }

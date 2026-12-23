@@ -1244,6 +1244,7 @@ const assignment = (
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
+      case "AlterLargeObject":
       case "ImportForeignSchema":
       case "AlterIndexMoveAll":
       case "AlterMaterializedViewMoveAll":

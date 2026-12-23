@@ -38,7 +38,7 @@ export const schemaName = (statement: CreateSchema): string | undefined =>
 const kindOrder = ["CreateSequence", "CreateTable", "CreateView", "CreateIndex", "CreateTrigger"];
 
 /** The schema an element is written in (an index and a trigger take their table's). */
-const writtenSchema = (element: Exclude<SchemaElement, { readonly _tag: "Grant" }>) =>
+const writtenSchema = (element: Exclude<SchemaElement, { readonly _tag: "GrantPrivileges" }>) =>
   element.schema;
 
 const sequenceFunctions = ["currval", "nextval", "setval"];
@@ -177,7 +177,7 @@ export const schemaPlan = (statement: CreateSchema): SchemaPlan | undefined => {
   }
   const schema = schemaName(statement)!;
   for (const element of elements) {
-    if (element._tag !== "Grant") {
+    if (element._tag !== "GrantPrivileges") {
       const written = writtenSchema(element);
       if (written !== undefined && written !== schema) {
         return {
@@ -188,7 +188,7 @@ export const schemaPlan = (statement: CreateSchema): SchemaPlan | undefined => {
       }
     }
   }
-  if (elements.some((element) => element._tag === "Grant")) {
+  if (elements.some((element) => element._tag === "GrantPrivileges")) {
     return {
       kind: "unmodelled",
       message: "a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet",

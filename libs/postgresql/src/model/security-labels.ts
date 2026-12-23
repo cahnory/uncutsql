@@ -1,7 +1,7 @@
 // Security labels (ADR 0073 Decision 13): the object a `SECURITY LABEL` names, the folding of the
 // labels of a replay into `securityLabels`, and the statements that write a model's labels back.
 // A label is held in the replay's `comments` map (`label-slots.ts`), so it follows its object.
-import { functionKey, NotModelledYet, securityLabelKey, tableKey } from "@uncutsql/core";
+import { functionKey, OpaqueStatement, securityLabelKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseSchema,
   DatabaseSecurityLabel,
@@ -19,6 +19,7 @@ import { isForeignTable } from "./foreign-tables.ts";
 import { typeSyntax } from "./functions.ts";
 import { namespaceIdentity, relationIdentity } from "./identity.ts";
 import { providedSlot, readLabelSlot } from "./label-slots.ts";
+import { largeObjectRefusal } from "./large-objects.ts";
 import { isMaterialized } from "./views.ts";
 
 /**
@@ -33,9 +34,9 @@ export const resolveSecurityLabel = (
 ): CommentResolution => {
   if (target.kind === "LARGE OBJECT") {
     return {
-      code: NotModelledYet,
+      code: OpaqueStatement,
       label: target.oid,
-      message: `SECURITY LABEL ON LARGE OBJECT ${target.oid}: a label on a large object is not modelled yet; large object is a later roadmap's object`,
+      message: `SECURITY LABEL ON LARGE OBJECT ${target.oid}: ${largeObjectRefusal}`,
     };
   }
   if (target.kind === "TYPE") {

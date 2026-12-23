@@ -2,11 +2,12 @@
 // decisions E1, E2, E8 and E9). Messages and the order of the checks are those of PostgreSQL 18.7
 // (`ExecuteGrantStmt`, `objectNamesToOids` and `merge_acl_with_grant`): `GRANTED BY`, the targets,
 // the grantees, the privileges, then each list. All targets change, or none.
-import type { GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
+import type { ClusterPrivilegeTarget, GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
 import { accessPrivileges, grantAccess, revokeAccess } from "./access-lists.ts";
 import type { AccessItem } from "./access-lists.ts";
 import { knownAccess, ownerOfDefinition, writeAccess } from "./cluster-privileges.ts";
 import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
+import { privilegeVerb } from "./privilege-targets.ts";
 import { parameterName } from "./role-settings.ts";
 import { recordChange, refusal, roleScope } from "./role-statements.ts";
 import type { ClusterDefinition, ClusterRefusal } from "./role-statements.ts";
@@ -16,7 +17,13 @@ import { clusterTablespaceScope, isCreatedTablespace } from "./tablespace-statem
 import type { TablespaceContext } from "./tablespace-statements.ts";
 import { initialSystemTablespaces, tablespaceKind } from "./tablespaces.ts";
 
-type Statement = GrantPrivileges | RevokePrivileges;
+type PrivilegeStatement = GrantPrivileges | RevokePrivileges;
+
+type Statement = PrivilegeStatement & { readonly target: ClusterPrivilegeTarget };
+
+/** Whether the target is one of the cluster, which `changePrivileges` models. */
+export const isClusterPrivileges = (statement: PrivilegeStatement): statement is Statement =>
+  ["DATABASE", "PARAMETER", "TABLESPACE"].includes(statement.target.kind);
 
 /** One object a statement names, resolved. */
 interface Target {
@@ -135,7 +142,7 @@ export const changePrivileges = (
   const { cluster } = context;
   const { grantedBy, target } = statement;
   const { kind } = target;
-  const verb = `${statement._tag === "GrantPrivileges" ? "GRANT" : "REVOKE"} ON ${kind} ${target.names.join(", ")}`;
+  const verb = privilegeVerb(statement);
   const scope = roleScope(cluster, context.externals);
   const usedRoles = new Set<string>();
   if (grantedBy !== undefined) {

@@ -188,6 +188,8 @@ import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
 import { importForeignSchemaRule } from "./codecs/import-foreign-schema.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
+import { alterLargeObjectRule } from "./codecs/large-object.ts";
+import type { AlterLargeObject } from "./codecs/large-object.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
@@ -312,6 +314,7 @@ export interface PostgresqlGrammar {
   /** `ALTER FOREIGN TABLE`: the `ALTER TABLE` node with `foreign`. */
   readonly alterForeignTable: Codec<AlterTable>;
   readonly alterLanguage: Codec<AlterLanguage>;
+  readonly alterLargeObject: Codec<AlterLargeObject>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER OPERATOR name (left, right)` with `SET (…)`, `SET SCHEMA` or `OWNER TO`. */
@@ -754,12 +757,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = placed(createViewRule({ names, query }));
+  const grantPrivileges = grantPrivilegesRule({ names, typeName: type });
   const createSchema = createSchemaRule({
     createIndex,
     createSequence,
     createTable,
     createTrigger,
     createView,
+    grantPrivileges,
     names,
   });
   const dropTable = dropTableRule(names);
@@ -808,8 +813,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createTablespace = createTablespaceRule(names);
   const dropDatabase = dropDatabaseRule(names);
   const dropTablespace = dropTablespaceRule(names);
-  const grantPrivileges = grantPrivilegesRule(names);
-  const revokePrivileges = revokePrivilegesRule(names);
+  const revokePrivileges = revokePrivilegesRule({ names, typeName: type });
+  const alterLargeObject = alterLargeObjectRule(names);
   const grantRole = grantRoleRule(names);
   const revokeRole = revokeRoleRule(names);
   const alterUserMapping = alterUserMappingRule(names);
@@ -926,6 +931,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterFunction,
       alterIndex,
       alterLanguage,
+      alterLargeObject,
       alterMaterializedView,
       alterOperator,
       alterPolicy,
@@ -1054,6 +1060,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterForeignDataWrapper,
     alterForeignTable,
     alterLanguage,
+    alterLargeObject,
     alterMaterializedView,
     alterOperator,
     alterPolicy,

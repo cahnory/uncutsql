@@ -230,6 +230,14 @@ const expectedKind = `${kinds
 const qualifiedName = (name: string, schema: string | undefined): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
+/** An OID as `decodeSigned` reads it: a number, with its sign. */
+export const encodeOid = (oid: string): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const negative = typeof oid === "string" && oid.startsWith("-");
+    const digits = yield* numberValue.encode(negative ? oid.slice(1) : String(oid));
+    return `${negative ? "-" : ""}${digits}`;
+  });
+
 /** The codecs of a comment target: `SECURITY LABEL ON` reads the same names (ADR 0073 Decision 13). */
 export interface CommentTargetCodecs {
   /** Reads `kind name`; with `allowed`, a kind outside it is rejected with `expected`. */
@@ -479,9 +487,7 @@ export const commentTargetCodecs = ({ names, typeName }: CommentOnRules): Commen
         }
         case "largeObject": {
           const { oid } = target as Extract<CommentTarget, { readonly kind: "LARGE OBJECT" }>;
-          const negative = typeof oid === "string" && oid.startsWith("-");
-          const digits = yield* numberValue.encode(negative ? oid.slice(1) : String(oid));
-          return `LARGE OBJECT ${negative ? "-" : ""}${digits}`;
+          return `LARGE OBJECT ${yield* encodeOid(oid)}`;
         }
         case "operator": {
           const item = target as Extract<CommentTarget, { readonly kind: "OPERATOR" }>;

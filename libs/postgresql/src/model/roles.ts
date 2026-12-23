@@ -21,6 +21,7 @@ import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
 import { userMappingId } from "./foreign-data.ts";
 import { ownerOption } from "./identity.ts";
+import { privilegeVerb } from "./privilege-targets.ts";
 import type { RoleMembership } from "./role-statements.ts";
 
 /** One role a statement names, with the statement as its message words it. */
@@ -197,6 +198,22 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
           statement.role,
         ),
       ];
+    case "AlterLargeObject":
+      return [owner(`ALTER LARGE OBJECT ${statement.oid}`, statement.role)];
+    // A large object is refused after its roles; other targets resolve theirs with their objects.
+    case "GrantPrivileges":
+    case "RevokePrivileges": {
+      if (statement.target.kind !== "LARGE OBJECT") {
+        return [];
+      }
+      const verb = privilegeVerb(statement);
+      return [
+        ...(statement.grantedBy === undefined
+          ? []
+          : [{ allowsPublic: false, role: statement.grantedBy, verb }]),
+        ...grantees(verb, statement.grantees),
+      ];
+    }
     case "AlterEventTriggerOwner":
       return [owner(`ALTER EVENT TRIGGER ${statement.name}`, statement.role)];
     case "AlterStatisticsOwner":

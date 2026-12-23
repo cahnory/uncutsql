@@ -5,6 +5,8 @@
 import type { DatabasePrivilegeItem } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import type { PrivilegeList } from "../codecs/grant.ts";
+
 export type AccessItem = DatabasePrivilegeItem;
 
 export type AccessKind = "DATABASE" | "PARAMETER" | "TABLESPACE";
@@ -33,22 +35,37 @@ export interface AccessRefusal {
   readonly message: string;
 }
 
-/** The privileges a statement writes, `ALL` being every privilege of the kind. */
+/**
+ * The privileges a statement writes, `ALL` being every privilege of the kind. No kind here is a
+ * relation, so a column list is refused, at the privilege that has it, as PostgreSQL does.
+ */
 export const accessPrivileges = (
   kind: AccessKind,
-  written: "ALL" | readonly { readonly name: string }[],
+  written: PrivilegeList,
 ): readonly string[] | AccessRefusal => {
   const { noun, privileges } = kinds[kind];
   if (written === "ALL") {
     return privileges;
   }
-  const other = written.find((item) => !privileges.includes(item.name));
-  return other === undefined
-    ? written.map((item) => item.name)
-    : {
+  const columns: AccessRefusal = {
+    code: "IncompatibleChange",
+    message: "column privileges are only valid for relations",
+  };
+  if ("columns" in written) {
+    return columns;
+  }
+  for (const item of written) {
+    if (item.columns !== undefined) {
+      return columns;
+    }
+    if (!privileges.includes(item.name)) {
+      return {
         code: "IncompatibleChange",
-        message: `invalid privilege type ${other.name} for ${noun}`,
+        message: `invalid privilege type ${item.name} for ${noun}`,
       };
+    }
+  }
+  return written.map((item) => item.name);
 };
 
 const sorted = (items: readonly AccessItem[]): readonly AccessItem[] =>

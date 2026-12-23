@@ -897,6 +897,10 @@ const alterDatabase = {
   ],
   rejected: ["ALTER DATABASE", "ALTER DATABASE d OWNER o"],
 };
+const alterLargeObject = {
+  accepted: ["ALTER LARGE OBJECT 16400 OWNER TO r", "alter large object +1 owner to current_user"],
+  rejected: ["ALTER LARGE OBJECT OWNER TO r", "ALTER LARGE OBJECT 1 OWNER r"],
+};
 const alterSystem = {
   accepted: ["ALTER SYSTEM SET a.b = 1, 'c'", "ALTER SYSTEM RESET ALL"],
   rejected: ["ALTER SYSTEM", "ALTER SYSTEM SET x FROM CURRENT"],
@@ -930,15 +934,18 @@ const grantPrivileges = {
   accepted: [
     "GRANT CONNECT, TEMP ON DATABASE d TO PUBLIC, GROUP g WITH GRANT OPTION",
     "GRANT ALL ON PARAMETER a.b TO r GRANTED BY CURRENT_USER",
+    "GRANT SELECT (a), UPDATE ON TABLE s.t TO r",
+    "GRANT EXECUTE ON FUNCTION f(integer), g TO r",
+    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA s TO r",
   ],
-  rejected: ["GRANT CONNECT ON DATABASE d", "GRANT SELECT ON TABLE t TO r"],
+  rejected: ["GRANT CONNECT ON DATABASE d", "GRANT SELECT ON TO r"],
 };
 const revokePrivileges = {
   accepted: [
     "REVOKE CREATE ON TABLESPACE t FROM r CASCADE",
     "REVOKE GRANT OPTION FOR SET ON PARAMETER x FROM r",
   ],
-  rejected: ["REVOKE CREATE ON TABLESPACE t", "REVOKE USAGE ON SCHEMA s FROM r"],
+  rejected: ["REVOKE CREATE ON TABLESPACE t", "REVOKE USAGE ON ALL TYPES IN SCHEMA s FROM r"],
 };
 const grantRole = {
   accepted: [
@@ -1758,6 +1765,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterForeignDataWrapper,
   alterForeignTable,
   alterLanguage,
+  alterLargeObject,
   alterMaterializedView,
   alterOperator,
   alterPolicy,
@@ -2123,7 +2131,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SCHEMA",
       "CREATE SCHEMA AUTHORIZATION",
       "CREATE SCHEMA IF NOT EXISTS s CREATE TABLE t ()",
-      "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r",
+      "CREATE SCHEMA s GRANT a TO r",
       "CREATE SCHEMA a.b",
     ],
   },
@@ -2462,6 +2470,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_LANGUAGE.codec": alterLanguage,
+  "statements.ALTER_LARGE.codec": alterLargeObject,
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
   "statements.ALTER_OPERATOR.codec": alterOperator,
   "statements.ALTER_POLICY.codec": alterPolicy,
@@ -2615,14 +2624,20 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
   "statements.STATEMENT_DELETE.codec": deleteStatement,
-  "statements.STATEMENT_GRANT.codec": grantRole,
+  "statements.STATEMENT_GRANT.codec": sharedKey(grantPrivileges, grantRole, [
+    "GRANT a",
+    "GRANT a TO",
+  ]),
   "statements.STATEMENT_IMPORT.codec": importForeignSchema,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
   "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
-  "statements.STATEMENT_REVOKE.codec": revokeRole,
+  "statements.STATEMENT_REVOKE.codec": sharedKey(revokePrivileges, revokeRole, [
+    "REVOKE a",
+    "REVOKE a FROM",
+  ]),
   "statements.STATEMENT_SECURITY.codec": securityLabel,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [

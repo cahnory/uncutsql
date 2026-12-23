@@ -12,8 +12,7 @@ import type { CreateTable } from "./create-table/types.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
 import type { CreateView } from "./create-view.ts";
 import { rejectAt } from "./expression/members.ts";
-import { grantRule } from "./grant.ts";
-import type { Grant } from "./grant.ts";
+import type { GrantPrivileges } from "./grant.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 
@@ -27,7 +26,7 @@ export type SchemaElement =
   | CreateTable
   | CreateTrigger
   | CreateView
-  | Grant;
+  | GrantPrivileges;
 
 /**
  * `CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role_spec] [element …]`. At least one of
@@ -51,6 +50,7 @@ export interface CreateSchemaRules {
   readonly createTable: Codec<CreateTable>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createView: Codec<CreateView>;
+  readonly grantPrivileges: Codec<GrantPrivileges>;
   readonly names: PostgresNames;
 }
 
@@ -71,7 +71,6 @@ const otherElements: readonly (readonly [Codec<void>, string])[] = [
 /** Builds `CREATE SCHEMA` with its role and elements. */
 export const createSchemaRule = (rules: CreateSchemaRules): Codec<CreateSchema> => {
   const { names } = rules;
-  const grant = grantRule(names);
   const readElement = (state: Reader) =>
     Effect.gen(function* (): Effect.fn.Return<SchemaElement | undefined, ParseError> {
       return (
@@ -80,7 +79,7 @@ export const createSchemaRule = (rules: CreateSchemaRules): Codec<CreateSchema> 
         (yield* take(state, rules.createIndex))?.value ??
         (yield* take(state, rules.createSequence))?.value ??
         (yield* take(state, rules.createTrigger))?.value ??
-        (yield* take(state, grant))?.value
+        (yield* take(state, rules.grantPrivileges))?.value
       );
     });
   const encodeElement = (element: SchemaElement): Effect.Effect<string, EncodeError> => {
@@ -95,8 +94,8 @@ export const createSchemaRule = (rules: CreateSchemaRules): Codec<CreateSchema> 
         return rules.createTrigger.encode(element);
       case "CreateView":
         return rules.createView.encode(element);
-      case "Grant":
-        return grant.encode(element);
+      case "GrantPrivileges":
+        return rules.grantPrivileges.encode(element);
     }
   };
   return located(
