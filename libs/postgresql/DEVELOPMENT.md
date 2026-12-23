@@ -5791,7 +5791,8 @@ privileges no longer answer `NotModelledYet`; `DROP ROLE` is refused for a role 
 Phase 12e (`migration/privileges.ts`, F11) writes `GRANT` and `REVOKE` from the two models, not from
 `SetPrivileges`: before lists are renamed with the plan, moved by owner changes, and replaced by the
 default for created and recreated objects. The statements of a relation come first, and the column
-grants a table-level `REVOKE` takes away are written again. Every drop-and-create path already wrote
+grants a table-level `REVOKE` takes away are written again. A `GRANT` on an identity sequence that
+the tail re-creation adds again follows its `ADD GENERATED` (PGP-06-6). Every drop-and-create path already wrote
 `OWNER TO` for a recorded owner. Fixtures `migrations-driver-pending/privileges-*` apply up and down
 natively; the catalog snapshot compares the access lists (`accessLists`). The before lists of a
 dropped table, view or sequence are discarded, because another relation may take its name (PGP-05-8).
@@ -5827,7 +5828,7 @@ G5. Which entries apply. PostgreSQL selects them by the owner of the new object 
 
 G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); enum, composite, range and base types and domains (`types`); schemas (`schemas`). A row type, a shell type and a multirange type take none; the type that completes a shell takes the entries in effect then, and loses what was granted on the shell. `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
 
-G7. Generate. The changed entries are written before every creation of the plan: those without `schema` before `CREATE SCHEMA`, those with `schema` just after the schemas exist. An entry of a schema that the plan drops gets no statement. Phase 12e then starts, for each object that the plan creates or creates again, from the list the after entries give it, moved to its after owner, and visits every such object when the after model has entries: an object whose wanted list is the default then gets `REVOKE`s. `FOR ROLE` is written for a named role only.
+G7. Generate. The changed entries are written before every creation of the plan: those without `schema` before `CREATE SCHEMA`, those with `schema` just after the schemas exist. An entry of a schema that the plan drops gets no statement. Phase 12e then starts, for each object that the plan creates or creates again, from the list that the after entries of the role owning it at its creation give it (G5), moved to its after owner: the migration role, except for the identity sequence of a kept table, which the table's owner at that moment owns (the before owner in phase 9, the after owner in the tail re-creation). It visits every such object when the after model has entries: an object whose wanted list is the default then gets `REVOKE`s. `FOR ROLE` is written for a named role only.
 
 G8. Writing a model. `fromDatabaseSchema` writes the entries last, after the access lists, so they affect no object it writes. `schemaParts` puts them in a last part of their own, `99-default-privileges`.
 
@@ -5877,9 +5878,11 @@ Limits:
   (`migration/privileges.ts`) writes it from the two models, ordered by `defaultPrivilegesKey`:
   entries without schema after the drop guards, before `CREATE SCHEMA`, those of a schema right after.
   A renamed schema keeps its entries; a dropped one takes them along.
-- Phase 12e starts each created object from `creationAccess` of the after entries, moved to its
-  owner, and visits every such object when the after model has entries. Row and shell types and
-  extension objects are left as before.
+- Phase 12e starts each created object from `creationAccess` of the after entries of its creating
+  role (G7), moved to its owner, and visits every such object when the after model has entries. Row
+  and shell types and extension objects are left as before.
+- Statements on identity sequences that the tail re-creation creates follow its `ADD GENERATED` and
+  precede the drop of the old columns (PGP-06-6).
 - Fixtures `migrations-driver-pending/default-privileges-*` apply up and down natively; the catalog
   snapshot compares `pg_default_acl` (`defaultAccessLists`).
 

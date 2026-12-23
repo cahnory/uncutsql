@@ -2099,6 +2099,8 @@ export const lowerMigration = (
     const identityRenameOps: MigrationOperation[] = [];
     const tailRestrictions: MigrationOperation[] = [];
     const tailDrops: MigrationOperation[] = [];
+    /** `resolvedTableKey`s of the identity sequences that the tail creates. */
+    const tailSequences = new Set<string>();
     /** Before table key → name each column has after expand, where it is not its before name. */
     const expandedNames = new Map(columnRenames);
     const createdColumns = new Set<string>();
@@ -3724,6 +3726,12 @@ export const lowerMigration = (
                   column: column.name,
                   generation: syntax.generation,
                   options: syntax.options ?? [],
+                }),
+              );
+              tailSequences.add(
+                resolvedTableKey({
+                  name: identitySequenceNameOf(afterTable, column.name),
+                  schema: newId.schema,
                 }),
               );
               // Decision 6 (j): the old sequence leaves its name, and gives its position.
@@ -6300,7 +6308,8 @@ export const lowerMigration = (
     operations.push(...comments.transaction);
     // Phase 12d: security labels, after the comments (Decision 2.5).
     operations.push(...securityLabelOperations(commentPhase));
-    // Phase 12e: access lists, once every object has its owner (ADR 0074 Decision 5.6).
+    // Phase 12e: access lists, once every object has its owner (ADR 0074 Decision 5.6); those on an
+    // identity sequence that the tail creates follow its statements.
     const privileges = privilegeOperations({
       ...commentPhase,
       // With the inherited columns, which have their own lists.
@@ -6309,13 +6318,15 @@ export const lowerMigration = (
       logical: logical.procedures,
       original: originalModel,
       rebuiltEnums: rebuiltKeys,
+      tailSequences,
     });
     if (privileges instanceof EncodeError) {
       return yield* Effect.fail(privileges);
     }
-    operations.push(...privileges);
-    // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
-    operations.push(...tailRestrictions, ...tailDrops);
+    operations.push(...privileges.written);
+    // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns. The
+    // access lists of its identity sequences come once it has added them.
+    operations.push(...tailRestrictions, ...privileges.tail, ...tailDrops);
     // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.
     {
       const rewritten = new Map<string, Set<string>>();

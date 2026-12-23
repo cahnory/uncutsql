@@ -5,9 +5,12 @@
 // the `GRANT` and `REVOKE` statements of a migration. For each access list of either model, the
 // statements turn the list that the migration leaves into the wanted one:
 // - a kept object has its before list, under its after name, moved by a change of its owner;
-// - an object that the plan creates, or drops and creates again, has the list the after default
-//   privileges entries give it, moved to its after owner, or the default of its after owner;
+// - an object that the plan creates, or drops and creates again, has the list that the after default
+//   privileges entries of the role owning it at its creation give it, moved to its after owner, or
+//   the default of its after owner;
 // - an object that the plan drops, or whose extension it drops, gets nothing.
+// The statements on an identity sequence that the tail re-creation (ADR 0047) creates run with the
+// tail, once the sequence exists.
 import { EncodeError } from "@uncutsql/codec";
 import { defaultPrivilegesKey, functionKey, privilegesKey, tableKey } from "@uncutsql/core";
 import type {
@@ -47,6 +50,8 @@ export interface PrivilegePhase extends CommentPhase {
   readonly original: DatabaseSchema;
   /** `resolvedTableKey`s of the enum types that the plan drops and creates again. */
   readonly rebuiltEnums: ReadonlySet<string>;
+  /** `resolvedTableKey`s of the identity sequences that the tail re-creation creates. */
+  readonly tailSequences: ReadonlySet<string>;
 }
 
 type Statement = GrantPrivileges | RevokePrivileges;
@@ -486,9 +491,16 @@ const withoutRevoked = (
 const isRevoke = (statement: Statement): statement is RevokePrivileges =>
   statement._tag === "RevokePrivileges";
 
-/** Phase 12e: the statements of each list, those of relations before those of their columns. */
-export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[] | EncodeError => {
-  const { after, original } = phase;
+/**
+ * The statements of each list, those of relations before those of their columns: `written` for
+ * phase 12e, `tail` for those on the sequences of `tailSequences`.
+ */
+export const privilegeOperations = (
+  phase: PrivilegePhase,
+):
+  | EncodeError
+  | { readonly tail: readonly Statement[]; readonly written: readonly Statement[] } => {
+  const { after, original, tailSequences } = phase;
   if (
     !(
       after.privileges?.length ||
@@ -497,7 +509,7 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
       original.defaultPrivileges?.length
     )
   ) {
-    return [];
+    return { tail: [], written: [] };
   }
   const { renamed, retarget } = retargeting(phase);
   const dropped = droppedKeys(phase.logical);
@@ -552,8 +564,24 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
   const ordered = orderPrivileges(
     [...lists.values()].map(({ target }) => ({ items: [], target })),
   ).toSorted((left, right) => isColumn(left.target) - isColumn(right.target));
+  /**
+   * The role that owns a created object at its creation: the migration role, except for the
+   * identity sequence of a kept table, which the table's owner at that moment owns.
+   */
+  const creator = (target: CommentTarget): EncodeError | string => {
+    const owned = target.kind === "sequence" ? identityColumn(after, target.identity) : undefined;
+    const table: CommentTarget | undefined =
+      owned === undefined ? undefined : { identity: owned.table.identity, kind: "table" };
+    if (table === undefined || isCreated(table)) {
+      return "CURRENT_USER";
+    }
+    // The tail adds its identities after the owner changes, the other phases before them.
+    const late = tailSequences.has(resolvedTableKey(relationOf(target)!));
+    return accessOwner(late ? after : renamed, table);
+  };
   const revoked = new Map<string, RevokePrivileges[]>();
   const written: Statement[] = [];
+  const tail: Statement[] = [];
   for (const { target } of ordered) {
     const list = lists.get(privilegesKey(target))!;
     if (gone(target, list.before?.target)) {
@@ -563,14 +591,18 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
     const created = isCreated(target);
     const object = created ? creatable.get(privilegesKey(target)) : undefined;
     if (object !== undefined) {
-      // The migration role creates the object, then the plan gives it to its owner.
-      const given = creationAccess(entries, object.kind, "CURRENT_USER", object.schema);
+      // The object is created with the entries of its creator, then the plan gives it to its owner.
+      const from = creator(target);
+      if (from instanceof EncodeError) {
+        return from;
+      }
+      const given = creationAccess(entries, object.kind, from, object.schema);
       if (given !== undefined) {
         const to = accessOwner(after, target);
         if (to instanceof EncodeError) {
           return to;
         }
-        left = replaceAccessRole(given, "CURRENT_USER", to);
+        left = replaceAccessRole(given, from, to);
       }
     } else if (list.before !== undefined && !created) {
       const from = accessOwner(original, list.before.target);
@@ -595,7 +627,8 @@ export const privilegeOperations = (phase: PrivilegePhase): readonly Statement[]
     if (key !== undefined && !isColumn(target)) {
       revoked.set(key, statements.filter(isRevoke));
     }
-    written.push(...statements);
+    const late = relation !== undefined && tailSequences.has(resolvedTableKey(relation));
+    (late ? tail : written).push(...statements);
   }
-  return written;
+  return { tail, written };
 };

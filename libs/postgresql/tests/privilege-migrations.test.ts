@@ -306,3 +306,20 @@ test("renames of identity sequences, enums in signatures and schemas keep the li
     `CREATE SCHEMA ${name}; CREATE SEQUENCE ${name}.q; GRANT USAGE ON SCHEMA ${name} TO r; GRANT USAGE ON SEQUENCE ${name}.q TO r;`;
   assert.deepEqual(grants(schema("x"), schema("y")), []);
 });
+
+test("a grant on an identity sequence the tail creates again follows its identity", () => {
+  const table = (columns: string) =>
+    `CREATE TABLE t (${columns}, c integer GENERATED ALWAYS AS IDENTITY);
+     GRANT SELECT ON SEQUENCE t_c_seq TO r;`;
+  const from = modelOf(`${roles} ${table("a integer, b integer")}`);
+  const to = modelOf(`${roles} ${table("a integer")}`);
+  const down = downMigration(upMigration(from, to, { "public.t.b": { action: "migrate" } }));
+  if (typeof down === "string") {
+    throw new Error(down);
+  }
+  const written = Effect.runSync(script(down, to, from)).split("\n");
+  const at = (pattern: RegExp) => written.findIndex((line) => pattern.test(line));
+  const grant = at(/^GRANT SELECT ON SEQUENCE public\.t_c_seq TO r;$/);
+  assert.ok(grant > at(/ADD GENERATED/), written.join("\n"));
+  assert.ok(grant < at(/DROP COLUMN/), written.join("\n"));
+});

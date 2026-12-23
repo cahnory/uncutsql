@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { modelOf, script, upMigration } from "./workflow.ts";
+import { downMigration, modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
 const roles = "DECLARE EXTERNAL ROLE r; DECLARE EXTERNAL ROLE o;";
@@ -165,4 +165,60 @@ test("objects replaced in place keep their lists", () => {
     `CREATE VIEW v AS SELECT ${value} AS a;
      CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $$ SELECT ${value} $$;`;
   assert.deepEqual(privileges(`${objects(1)} ${select}`, `${objects(2)} ${select}`), []);
+});
+
+const usage = (clauses = "") => entry("GRANT USAGE ON SEQUENCES TO r", clauses);
+const ownedByO = "ALTER TABLE t OWNER TO o;";
+const identity = "CREATE TABLE t (a integer, b integer GENERATED ALWAYS AS IDENTITY);";
+/** The two ways a kept table gains an identity: a new column, and an existing one. */
+const gains = ["CREATE TABLE t (a integer);", "CREATE TABLE t (a integer, b integer NOT NULL);"];
+
+test("the identity of a kept table takes the entries of the table's owner", () => {
+  for (const before of gains) {
+    // The schema file creates the table as the migration role, so it declares the entry of that
+    // role, which the owner `o` does not have.
+    assert.deepEqual(
+      privileges(`${usage()} ${before} ${ownedByO}`, `${usage()} ${identity} ${ownedByO}`),
+      ["GRANT USAGE ON SEQUENCE public.t_b_seq TO r;"],
+    );
+    const entries = usage("FOR ROLE o ");
+    assert.deepEqual(
+      privileges(`${entries} ${before} ${ownedByO}`, `${entries} ${identity} ${ownedByO}`),
+      ["REVOKE USAGE ON SEQUENCE public.t_b_seq FROM r;"],
+    );
+  }
+});
+
+test("an identity added with an owner change takes the entries of the before owner", () => {
+  const entries = usage("FOR ROLE o ");
+  for (const before of gains) {
+    assert.deepEqual(privileges(`${entries} ${before} ${ownedByO}`, `${entries} ${identity}`), [
+      "REVOKE USAGE ON SEQUENCE public.t_b_seq FROM r;",
+    ]);
+  }
+});
+
+test("the identity the tail creates again gets its statements after it exists", () => {
+  const table = (columns: string) =>
+    `CREATE TABLE t (${columns}, c integer GENERATED ALWAYS AS IDENTITY);`;
+  const before = table("a integer, b integer");
+  const after = table("a integer");
+  for (const [owned, entries, downOwned] of [
+    ["", usage(), ""],
+    [ownedByO, usage("FOR ROLE o "), ownedByO],
+    // The down migration gives the table back to `o` before the tail adds the identity.
+    [ownedByO, usage("FOR ROLE o "), ""],
+  ] as const) {
+    const from = modelOf(`${roles} ${before} ${owned} ${entries}`);
+    const to = modelOf(`${roles} ${after} ${downOwned} ${entries}`);
+    const down = downMigration(upMigration(from, to, { "public.t.b": { action: "migrate" } }));
+    if (typeof down === "string") {
+      throw new Error(down);
+    }
+    const written = Effect.runSync(script(down, to, from)).split("\n");
+    const at = (pattern: RegExp) => written.findIndex((line) => pattern.test(line));
+    const revoke = at(/^REVOKE USAGE ON SEQUENCE public\.t_c_seq FROM r;$/);
+    assert.ok(revoke > at(/ADD GENERATED/), written.join("\n"));
+    assert.ok(revoke < at(/DROP COLUMN/), written.join("\n"));
+  }
 });
