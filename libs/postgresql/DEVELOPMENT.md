@@ -5929,6 +5929,30 @@ H11. Driver. `REASSIGN OWNED` and `DROP OWNED` join the allowlist. The role swit
 
 H12. Interim state. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-07 closes.
 
+### Parse (PGP-07-2)
+
+- `codecs/session-role.ts`: `SetRole { scope?, role? }` (absent `role` is `NONE`),
+  `SetSessionAuthorization { scope?, role? }` (absent is `DEFAULT`), `ResetRole` and
+  `ResetSessionAuthorization`. `scope` is `LOCAL` or `SESSION` as written.
+- `codecs/owned.ts`: `ReassignOwned { roles, target }` and `DropOwned { roles, cascade? }`.
+
+Kept: role specifications as written words or folded names (`PUBLIC` as `public`). Dropped:
+`RESTRICT`; the string form of a switched role, written back as an identifier; `'none'` and
+`"none"` of `SET ROLE`, which are `NONE`.
+
+Rejected: every other `SET` and `RESET`, as `The SET <word> statement … is not supported yet`
+(`SET role TO x` included); a reserved word or an empty string as the role of a switch.
+
+Replay: `NotModelledYet` (`<statement>: the statement is not modelled yet`), nothing changes. The
+unnamed `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is
+`OpaqueStatement` (H4). In the coverage report the `OWNED` probes are blocked by their setup's
+`SET SESSION AUTHORIZATION` until replay models the switches. The driver's allowlist refuses all
+six statements.
+
+Breaking changes: these statements no longer fail to parse; the message of another `SET` or
+`RESET` names the word that follows; the unnamed `CREATE SCHEMA AUTHORIZATION` message and code
+changed.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

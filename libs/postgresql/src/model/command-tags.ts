@@ -18,6 +18,16 @@ export const commandTag = (statement: Statement): string => {
       return "ALTER DEFAULT PRIVILEGES";
     case "AlterLargeObject":
       return "ALTER LARGE OBJECT";
+    case "ReassignOwned":
+      return "REASSIGN OWNED";
+    case "DropOwned":
+      return "DROP OWNED";
+    case "SetRole":
+    case "SetSessionAuthorization":
+      return "SET";
+    case "ResetRole":
+    case "ResetSessionAuthorization":
+      return "RESET";
     case "GrantPrivileges":
       return "GRANT";
     case "RevokePrivileges":

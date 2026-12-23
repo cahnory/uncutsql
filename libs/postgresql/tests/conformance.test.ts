@@ -901,6 +901,31 @@ const alterLargeObject = {
   accepted: ["ALTER LARGE OBJECT 16400 OWNER TO r", "alter large object +1 owner to current_user"],
   rejected: ["ALTER LARGE OBJECT OWNER TO r", "ALTER LARGE OBJECT 1 OWNER r"],
 };
+const reassignOwned = {
+  accepted: ["REASSIGN OWNED BY a TO b", "reassign owned by current_user, a to session_user"],
+  rejected: ["REASSIGN OWNED BY a", "REASSIGN OWNED a TO b", "REASSIGN OWNED BY a TO b, c"],
+};
+const dropOwned = {
+  accepted: [
+    "DROP OWNED BY a",
+    "drop owned by a, current_role cascade",
+    "DROP OWNED BY a RESTRICT",
+  ],
+  rejected: ["DROP OWNED BY", "DROP OWNED a", "DROP OWNED BY a CASCADE RESTRICT"],
+};
+const setRole = {
+  accepted: [
+    "SET ROLE r",
+    "set local role none",
+    "SET SESSION AUTHORIZATION 'r'",
+    "SET SESSION SESSION AUTHORIZATION DEFAULT",
+  ],
+  rejected: ["SET ROLE", "SET ROLE CURRENT_USER", "SET work_mem = 1", "SET role TO r"],
+};
+const resetRole = {
+  accepted: ["RESET ROLE", "reset session authorization"],
+  rejected: ["RESET ALL", "RESET SESSION", "RESET ROLE r"],
+};
 const alterDefaultPrivileges = {
   accepted: [
     "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO r",
@@ -2323,6 +2348,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropIndex,
   dropLanguage,
   dropOperator,
+  dropOwned,
   dropPolicy,
   dropPublication,
   dropRole,
@@ -2396,7 +2422,9 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM LATERAL t",
     ],
   },
+  reassignOwned,
   refreshMaterializedView,
+  resetRole,
   revokePrivileges,
   revokeRole,
   schema: {
@@ -2416,6 +2444,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   securityLabel,
   sequencePositionCopy,
+  setRole,
   statement: {
     accepted: [
       table,
@@ -2438,7 +2467,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
-      "DROP OWNED BY s",
+      "DROP OWNER s",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
@@ -2577,6 +2606,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_LANGUAGE.codec": dropLanguage,
   "statements.DROP_OPERATOR.codec": dropOperator,
+  "statements.DROP_OWNED.codec": dropOwned,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_PUBLICATION.codec": dropPublication,
@@ -2653,7 +2683,9 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
+  "statements.STATEMENT_REASSIGN.codec": reassignOwned,
   "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
+  "statements.STATEMENT_RESET.codec": resetRole,
   "statements.STATEMENT_REVOKE.codec": sharedKey(revokePrivileges, revokeRole, [
     "REVOKE a",
     "REVOKE a FROM",
@@ -2672,6 +2704,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE SCHEMA s", "SELECT a FROM t INTO b", "SELECT 1 UNION SELECT 2 INTO b"],
   },
+  "statements.STATEMENT_SET.codec": setRole,
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.STATISTICS.codec": createStatistics,

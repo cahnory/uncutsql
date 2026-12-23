@@ -223,8 +223,8 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     /The ROLLBACK statement at 1:1 is not supported yet/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP OWNED BY s"),
-    /The DROP OWNED statement at 2:1 is not supported yet/,
+    failure(documents as unknown as typeof statements, "CREATE TABLE t (a int);\nDROP OWNER s"),
+    /The DROP OWNER statement at 2:1 is not supported yet/,
   );
   assert.match(
     failure(documents as unknown as typeof statements, "CREATE FOO x"),

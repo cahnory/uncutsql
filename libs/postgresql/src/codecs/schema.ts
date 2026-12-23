@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 
-import { attempt, EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
@@ -88,6 +88,7 @@ import type {
   DropOperatorClass,
 } from "./operator-class.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./operator.ts";
+import type { DropOwned, ReassignOwned } from "./owned.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./policy.ts";
 import type { AlterPublication, CreatePublication, DropPublication } from "./publication.ts";
 import type { WithClause } from "./query/types.ts";
@@ -105,33 +106,13 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./session-data.ts";
+import type { ResetRoleStatement, SetRoleStatement } from "./session-role.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./statistics.ts";
 import type { AlterSubscription, CreateSubscription, DropSubscription } from "./subscription.ts";
 import type { AlterTablespaceStatement, CreateTablespace, DropTablespace } from "./tablespace.ts";
 import type { AlterTextSearch, CreateTextSearch, DropTextSearch } from "./text-search.ts";
 import type { CreateTransform, DropTransform } from "./transform.ts";
-
-type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
-
-/** The parse error of a statement that the grammar does not read (ADR 0036 Decision 1). */
-class UnsupportedStatementError extends ParseError {
-  readonly #fields: ParseErrorFields;
-  readonly #subject: string;
-
-  constructor(fields: ParseErrorFields, subject: string) {
-    super(fields);
-    this.#fields = fields;
-    this.#subject = subject;
-  }
-
-  override get message(): string {
-    return `${this.#subject} at ${this.line}:${this.column} is not supported yet`;
-  }
-
-  override with(fields: Partial<Omit<ParseErrorFields, "source">>): ParseError {
-    return new UnsupportedStatementError({ ...this.#fields, ...fields }, this.#subject);
-  }
-}
+import { UnsupportedStatementError } from "./unsupported-statement.ts";
 
 /** A schema statement. */
 export type Statement =
@@ -160,6 +141,10 @@ export type Statement =
   | AlterUserMapping
   | AlterRoleStatement
   | AlterLargeObject
+  | ReassignOwned
+  | DropOwned
+  | SetRoleStatement
+  | ResetRoleStatement
   | GrantRole
   | GrantPrivileges
   | RevokePrivileges
@@ -416,6 +401,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_LANGUAGE: StatementMember<DropLanguage>;
   /** Under `DROP_OPERATOR`, the key of the statements read after `DROP OPERATOR`. */
   readonly DROP_OPERATOR: StatementMember<DropOperator | DropOperatorClass>;
+  /** Under `DROP_OWNED`, the key of the statements read after `DROP OWNED`. */
+  readonly DROP_OWNED: StatementMember<DropOwned>;
   /** Under `DROP_POLICY`, the key of the statements read after `DROP POLICY`. */
   readonly DROP_POLICY: StatementMember<DropPolicy>;
   /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
@@ -482,7 +469,10 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
+  readonly STATEMENT_REASSIGN: StatementMember<ReassignOwned>;
   readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
+  /** `RESET ROLE` and `RESET SESSION AUTHORIZATION`. */
+  readonly STATEMENT_RESET: StatementMember<ResetRoleStatement>;
   /** `REVOKE`, as `GRANT`. */
   readonly STATEMENT_REVOKE: StatementMember<RevokePrivileges | RevokeRole>;
   /** `SECURITY LABEL`, read under the leading word `SECURITY`. */
@@ -492,6 +482,8 @@ export interface PostgresqlStatementMembers {
    * position copy.
    */
   readonly STATEMENT_SELECT: StatementMember<QueryStatement | SequencePositionCopy>;
+  /** `SET ROLE` and `SET SESSION AUTHORIZATION`. */
+  readonly STATEMENT_SET: StatementMember<SetRoleStatement>;
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
   readonly STATISTICS: StatementMember<CreateStatistics>;
@@ -817,6 +809,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropIndex: Codec<DropIndex>;
   readonly dropLanguage: Codec<DropLanguage>;
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
+  readonly dropOwned: Codec<DropOwned>;
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropPublication: Codec<DropPublication>;
   readonly dropRole: Codec<DropRole>;
@@ -842,11 +835,14 @@ export const postgresqlStatementMembers = (codecs: {
   readonly merge: Codec<Merge>;
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
+  readonly reassignOwned: Codec<ReassignOwned>;
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  readonly resetRole: Codec<ResetRoleStatement>;
   readonly revokePrivileges: Codec<RevokePrivileges>;
   readonly revokeRole: Codec<RevokeRole>;
   readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
+  readonly setRole: Codec<SetRoleStatement>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
@@ -1222,6 +1218,7 @@ export const postgresqlStatementMembers = (codecs: {
       modifiers: [],
       tags: { DropOperator: true, DropOperatorClass: true, DropOperatorFamily: true },
     },
+    DROP_OWNED: { codec: codecs.dropOwned, modifiers: [], tags: { DropOwned: true } },
     DROP_POLICY: { codec: codecs.dropPolicy, modifiers: [], tags: { DropPolicy: true } },
     DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
     DROP_PUBLICATION: {
@@ -1327,10 +1324,20 @@ export const postgresqlStatementMembers = (codecs: {
     STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
     STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
     STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
+    STATEMENT_REASSIGN: {
+      codec: codecs.reassignOwned,
+      modifiers: [],
+      tags: { ReassignOwned: true },
+    },
     STATEMENT_REFRESH: {
       codec: codecs.refreshMaterializedView,
       modifiers: [],
       tags: { RefreshMaterializedView: true },
+    },
+    STATEMENT_RESET: {
+      codec: codecs.resetRole,
+      modifiers: [],
+      tags: { ResetRole: true, ResetSessionAuthorization: true },
     },
     STATEMENT_REVOKE: {
       codec: eitherRule(
@@ -1355,6 +1362,11 @@ export const postgresqlStatementMembers = (codecs: {
       }),
       modifiers: [],
       tags: { QueryStatement: true, SequencePositionCopy: true },
+    },
+    STATEMENT_SET: {
+      codec: codecs.setRole,
+      modifiers: [],
+      tags: { SetRole: true, SetSessionAuthorization: true },
     },
     STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
     STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },

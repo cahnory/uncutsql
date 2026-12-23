@@ -396,13 +396,13 @@ test("the schema document splits statements on semicolons and dispatches by keyw
   assert.deepEqual(run(statements.decode(" ; ; ")), []);
   assert.equal(run(statements.encode([])), "");
   failure(schema, "CREATE TABLE a () CREATE TABLE b ()");
-  failure(schema, "DROP OWNED BY s");
+  failure(schema, "DROP OWNER s");
   // No fallback: a node no statement member claims fails to encode.
   const unknown = run(
-    Effect.result(statements.encode([{ _tag: "DropOwned" } as unknown as Statement])),
+    Effect.result(statements.encode([{ _tag: "DropOwner" } as unknown as Statement])),
   );
   assert.ok(Result.isFailure(unknown));
-  assert.match(String(unknown.failure.message), /No statement member writes DropOwned/);
+  assert.match(String(unknown.failure.message), /No statement member writes DropOwner/);
   // Source nodes span each statement.
   const parsed = run(statements.decodeWithSourceMap("CREATE SCHEMA s; CREATE TABLE t ()"));
   assert.deepEqual(

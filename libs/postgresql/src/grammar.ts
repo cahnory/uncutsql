@@ -212,6 +212,8 @@ import type {
 } from "./codecs/operator-class.ts";
 import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codecs/operator.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
+import { dropOwnedRule, reassignOwnedRule } from "./codecs/owned.ts";
+import type { DropOwned, ReassignOwned } from "./codecs/owned.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import {
@@ -258,6 +260,8 @@ import type {
   Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import { resetRoleRule, setRoleRule } from "./codecs/session-role.ts";
+import type { ResetRoleStatement, SetRoleStatement } from "./codecs/session-role.ts";
 import {
   alterStatisticsRule,
   createStatisticsRule,
@@ -477,6 +481,8 @@ export interface PostgresqlGrammar {
   readonly dropLanguage: Codec<DropLanguage>;
   /** `DROP OPERATOR [IF EXISTS] name (left, right) [, …] [CASCADE | RESTRICT]`. */
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
+  /** `DROP OWNED BY … [CASCADE | RESTRICT]`. */
+  readonly dropOwned: Codec<DropOwned>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropPublication: Codec<DropPublication>;
@@ -526,8 +532,12 @@ export interface PostgresqlGrammar {
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
+  /** `REASSIGN OWNED BY … TO …`. */
+  readonly reassignOwned: Codec<ReassignOwned>;
   /** `REFRESH MATERIALIZED VIEW [CONCURRENTLY] [schema.]name [WITH [NO] DATA]`. */
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  /** `RESET ROLE` and `RESET SESSION AUTHORIZATION`; no other `RESET`. */
+  readonly resetRole: Codec<ResetRoleStatement>;
   /** `REVOKE [… OPTION FOR] role, … FROM role_spec, … [GRANTED BY …] [CASCADE | RESTRICT]`. */
   readonly revokePrivileges: Codec<RevokePrivileges>;
   readonly revokeRole: Codec<RevokeRole>;
@@ -536,6 +546,8 @@ export interface PostgresqlGrammar {
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
   readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
+  /** `SET ROLE` and `SET SESSION AUTHORIZATION`; no other `SET`. */
+  readonly setRole: Codec<SetRoleStatement>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
   /** The statement kinds, by key word. A frozen record. */
@@ -820,6 +832,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTablespace = dropTablespaceRule(names);
   const revokePrivileges = revokePrivilegesRule({ names, typeName: type });
   const alterLargeObject = alterLargeObjectRule(names);
+  const reassignOwned = reassignOwnedRule(names);
+  const dropOwned = dropOwnedRule(names);
+  const setRole = setRoleRule(names);
+  const resetRole = resetRoleRule();
   const grantRole = grantRoleRule(names);
   const revokeRole = revokeRoleRule(names);
   const alterUserMapping = alterUserMappingRule(names);
@@ -1020,6 +1036,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropIndex,
       dropLanguage,
       dropOperator,
+      dropOwned,
       dropPolicy,
       dropPublication,
       dropRole,
@@ -1045,11 +1062,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       merge,
       prepare,
       queryStatement,
+      reassignOwned,
       refreshMaterializedView,
+      resetRole,
       revokePrivileges,
       revokeRole,
       securityLabel,
       sequencePositionCopy,
+      setRole,
       truncate,
       update: updateStatement,
       withClause,
@@ -1153,6 +1173,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropIndex,
     dropLanguage,
     dropOperator,
+    dropOwned,
     dropPolicy,
     dropPublication,
     dropRole,
@@ -1181,12 +1202,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     prepare,
     query,
+    reassignOwned,
     refreshMaterializedView,
+    resetRole,
     revokePrivileges,
     revokeRole,
     schema: schemaRule(statement),
     securityLabel,
     sequencePositionCopy,
+    setRole,
     statement,
     statements,
     tableConstraint,

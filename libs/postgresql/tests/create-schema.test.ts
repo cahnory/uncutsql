@@ -177,8 +177,20 @@ test("the owner is an option, and a role word leaves it absent", () => {
   );
 });
 
-test("an unnamed role word is not modelled yet", () => {
+test("an unnamed role word is refused: the schema's name depends on the environment", () => {
   for (const word of ["CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"]) {
-    assert.equal(diagnostics(`CREATE SCHEMA AUTHORIZATION ${word}`)[0]?.code, "NotModelledYet");
+    for (const sql of [
+      `CREATE SCHEMA AUTHORIZATION ${word}`,
+      `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION ${word}`,
+      `CREATE SCHEMA AUTHORIZATION ${word} CREATE TABLE t (a int)`,
+    ]) {
+      const [problem, ...others] = diagnostics(sql);
+      assert.equal(problem?.code, "OpaqueStatement", sql);
+      assert.equal(
+        problem?.message,
+        `CREATE SCHEMA AUTHORIZATION ${word}: write the schema's name: CREATE SCHEMA name AUTHORIZATION CURRENT_USER`,
+      );
+      assert.deepEqual(others, [], sql);
+    }
   }
 });

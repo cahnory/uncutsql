@@ -2402,6 +2402,15 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     }
     case "AlterLargeObject":
       return { name: statement.oid };
+    case "ReassignOwned":
+    case "DropOwned":
+      return { name: statement.roles[0]! };
+    case "SetRole":
+    case "SetSessionAuthorization":
+    case "ResetRole":
+    case "ResetSessionAuthorization":
+      // Changes the session, not an object.
+      return { name: "" };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -4273,12 +4282,8 @@ const replayWalk = (
         report(statementIdentity(plan.element as Statement), "IncompatibleChange", plan.message);
         return;
       }
-      if (plan?.kind === "unmodelled") {
-        report(
-          { name: schemaName(statement) ?? statement.authorization! },
-          NotModelledYet,
-          plan.message,
-        );
+      if (plan?.kind === "opaque") {
+        report({ name: statement.authorization! }, "OpaqueStatement", plan.message);
         return;
       }
       const name = schemaName(statement)!;
@@ -10157,6 +10162,14 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
+    /** A statement that replay does not model yet: it changes nothing. */
+    const notModelled = (statement: Statement, verb: string) => {
+      report(
+        statementIdentity(statement),
+        NotModelledYet,
+        `${verb}: the statement is not modelled yet`,
+      );
+    };
     /** Runs a statement on the cluster state and reports its refusal. */
     const clusterStatement = <S extends Statement>(
       statement: S,
@@ -15039,6 +15052,25 @@ const replayWalk = (
         }
         case "AlterLargeObject":
           largeObject(statement, `ALTER LARGE OBJECT ${statement.oid}`);
+          break;
+        // Interim (PGP-07): each form is refused until the task that models it lands.
+        case "ReassignOwned":
+          notModelled(statement, "REASSIGN OWNED");
+          break;
+        case "DropOwned":
+          notModelled(statement, "DROP OWNED");
+          break;
+        case "SetRole":
+          notModelled(statement, "SET ROLE");
+          break;
+        case "ResetRole":
+          notModelled(statement, "RESET ROLE");
+          break;
+        case "SetSessionAuthorization":
+          notModelled(statement, "SET SESSION AUTHORIZATION");
+          break;
+        case "ResetSessionAuthorization":
+          notModelled(statement, "RESET SESSION AUTHORIZATION");
           break;
         case "CreateView":
           createView(statement);

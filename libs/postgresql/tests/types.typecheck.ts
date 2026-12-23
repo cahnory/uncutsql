@@ -133,6 +133,7 @@ import type {
   DropLanguage,
   DropOperator,
   DropOperatorClass,
+  DropOwned,
   DropPolicy,
   DropPublication,
   DropRole,
@@ -169,13 +170,16 @@ import type {
   Query,
   QueryBody,
   QueryStatement,
+  ReassignOwned,
   RefreshMaterializedView,
+  ResetRoleStatement,
   ResultColumn,
   RevokePrivileges,
   RevokeRole,
   SecurityLabel,
   SelectCore,
   SequencePositionCopy,
+  SetRoleStatement,
   Statement,
   StatementMember,
   TableBody,
@@ -241,6 +245,10 @@ assertType<
     | AlterDefaultPrivileges
     | AlterSystem
     | AlterLargeObject
+    | ReassignOwned
+    | DropOwned
+    | SetRoleStatement
+    | ResetRoleStatement
     | CreateRole
     | DropRole
     | AlterMaterializedViewStatement

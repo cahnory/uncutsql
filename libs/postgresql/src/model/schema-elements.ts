@@ -26,8 +26,8 @@ export type SchemaPlan =
   | { readonly kind: "expand"; readonly statements: readonly Statement[] }
   /** PostgreSQL refuses the statement: an element names another schema. */
   | { readonly element: SchemaElement; readonly kind: "refused"; readonly message: string }
-  /** A form that is not modelled yet. */
-  | { readonly kind: "unmodelled"; readonly message: string };
+  /** A form whose effect depends on what only the server knows: refused by design (ADR 0053). */
+  | { readonly kind: "opaque"; readonly message: string };
 
 /** The role named `AUTHORIZATION`, unless it is a role word, which the model leaves out. */
 export const schemaOwner = (statement: CreateSchema): string | undefined =>
@@ -205,8 +205,8 @@ export const schemaPlan = (statement: CreateSchema): SchemaPlan | undefined => {
   if (statement.name === undefined && statement.authorization !== undefined) {
     if (isOwnerWord(statement.authorization)) {
       return {
-        kind: "unmodelled",
-        message: `CREATE SCHEMA AUTHORIZATION ${statement.authorization} is named after the role, which UncutSQL does not know; this is not supported yet`,
+        kind: "opaque",
+        message: `CREATE SCHEMA AUTHORIZATION ${statement.authorization}: write the schema's name: CREATE SCHEMA name AUTHORIZATION CURRENT_USER`,
       };
     }
   }

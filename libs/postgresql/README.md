@@ -1309,7 +1309,9 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   history. Keep such files out of public repositories, or leave the secret to a tool that sets it
   after the migration.
 - **`CREATE SCHEMA` without a name.**
-  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `NotModelledYet`.
+  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `OpaqueStatement`:
+  the schema would take the role's name, which differs by environment. Write the schema's name:
+  `CREATE SCHEMA name AUTHORIZATION CURRENT_USER`.
 - **Languages.** String bodies are never read, in any language. A language of an extension the catalog
   does not list is recorded as written and not checked.
 - **Extension members.** Dropping a member that the catalog provides for a listed extension is

@@ -407,6 +407,16 @@ export type {
 } from "./codecs/foreign-data.ts";
 export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
 export type { AlterLargeObject } from "./codecs/large-object.ts";
+export type { DropOwned, ReassignOwned } from "./codecs/owned.ts";
+export type {
+  ResetRole,
+  ResetRoleStatement,
+  ResetSessionAuthorization,
+  RoleSwitchScope,
+  SetRole,
+  SetRoleStatement,
+  SetSessionAuthorization,
+} from "./codecs/session-role.ts";
 export type {
   AllColumnPrivileges,
   ClusterPrivilegeTarget,
