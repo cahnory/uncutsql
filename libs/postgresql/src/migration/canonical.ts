@@ -17,7 +17,6 @@ import type {
   DatabaseStatistics,
   DatabaseTable,
   DatabaseTrigger,
-  DatabaseType,
   DatabaseView,
   SchemaValue,
   TableIdentity,
@@ -975,11 +974,7 @@ const canonicalTable = (
  * view options stay as they are; a column default is reduced to its presence, as a table's is.
  */
 const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options"> => {
-  const {
-    [columnDefaultsKey]: defaults,
-    [ownerOption]: _owner,
-    ...options
-  } = isRecord(view.options) ? view.options : {};
+  const { [columnDefaultsKey]: defaults, ...options } = isRecord(view.options) ? view.options : {};
   const present = Object.fromEntries(
     Object.keys(isRecord(defaults) ? defaults : {}).map((column) => [
       column,
@@ -994,14 +989,13 @@ const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options">
 };
 
 /**
- * The properties of a materialized view (Decision 5.1): the table properties and the column
- * properties stay, the owner is left out as for the other kinds.
+ * The properties of a materialized view (Decision 5.1): the table properties, the owner
+ * included, and the column properties stay.
  */
 const canonicalViewProperties = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
   const options = isRecord(view.options) ? view.options : {};
-  const { [ownerOption]: _owner, ...tableProperties } = canonicalTableOptions(options);
   return {
-    ...tableProperties,
+    ...canonicalTableOptions(options),
     ...(options[columnPropertiesOption] === undefined
       ? {}
       : { [columnPropertiesOption]: options[columnPropertiesOption] }),
@@ -1039,12 +1033,11 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
 });
 
 /**
- * A function without its owner role, which ownership leaves outside verification, with each
- * argument default reduced to its presence (`default: true`): the catalog deparses defaults in its
- * own spelling (ADR 0023 Decision 6). The body is kept exactly.
+ * A function with each argument default reduced to its presence (`default: true`): the catalog
+ * deparses defaults in its own spelling (ADR 0023 Decision 6). The body is kept exactly.
  */
 const canonicalFunction = (routine: DatabaseFunction): DatabaseFunction => {
-  const { [ownerOption]: _owner, returnBodyType: _bodyType, ...withBodies } = routine.definition;
+  const { returnBodyType: _bodyType, ...withBodies } = routine.definition;
   // A SQL-standard body is reduced to its presence, as a view query is: the catalog deparses it
   // in its own spelling (ADR 0061 Decision 7.6).
   const rest: DatabaseFunction["definition"] = {
@@ -1090,31 +1083,36 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
 };
 
 /**
- * A domain without its owner, with its `DEFAULT` reduced to its presence and each `CHECK` to its
- * name and validity, sorted by name (PostgreSQL checks them in that order), as the catalog deparses
- * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
- * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
+ * The definition of a sequence that a column owns without its owner role: PostgreSQL gives it its
+ * table's owner, which the table records (ADR 0074 planner decision J3).
  */
-/** The definition of a sequence without its owner role, which ownership leaves outside verification. */
-const withoutRole = (
+const ownedSequenceDefinition = (
   definition: DatabaseSequence["definition"],
 ): DatabaseSequence["definition"] => {
   const { [ownerOption]: _owner, ...rest } = definition;
   return rest;
 };
 
-/** `definition` without the owner of a type, which ownership leaves outside verification. */
-const withoutOwner = (definition: DatabaseType["definition"]): DatabaseType["definition"] => {
-  const { "postgresql:owner": _owner, ...rest } = definition;
-  return rest;
+/** A schema, without the owner that a fresh `public` has, which reads as none. */
+const canonicalNamespace = (namespace: DatabaseNamespace): DatabaseNamespace => {
+  if (
+    namespace.name !== defaultNamespace ||
+    namespace.options[ownerOption] !== "pg_database_owner"
+  ) {
+    return namespace;
+  }
+  const { [ownerOption]: _owner, ...options } = namespace.options;
+  return { ...namespace, options };
 };
 
+/**
+ * A domain with its `DEFAULT` reduced to its presence and each `CHECK` to its name and validity,
+ * sorted by name (PostgreSQL checks them in that order), as the catalog deparses the expressions in
+ * its own spelling. A collation schema that an unqualified name finds anyway (`pg_catalog`,
+ * `public`) is not written (ADR 0057 Decision 5.10).
+ */
 const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
-  const {
-    "postgresql:collationSchema": collationSchema,
-    "postgresql:owner": _owner,
-    ...definition
-  } = domain.definition;
+  const { "postgresql:collationSchema": collationSchema, ...definition } = domain.definition;
   const checks = domainChecks(domain)
     .map(({ name, notValid }) => ({ name, ...(notValid === true ? { notValid } : {}) }))
     .toSorted((left, right) => compareCodePoints(left.name, right.name));
@@ -1136,17 +1134,12 @@ const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
 };
 
 /**
- * Statistics without their owner, which ownership leaves outside verification, with each
- * expression reduced to its presence (`null`): the catalog deparses them in its own spelling, as
- * it does a check constraint (ADR 0061 Decision 14.2).
- */
-/**
- * A publication without its owner, with each row filter reduced to its presence and each column
- * list sorted: the catalog deparses the filters in its own spelling, as it does a check constraint,
- * and keeps a column list as a set (ADR 0073 Decision 2.1).
+ * A publication with each row filter reduced to its presence and each column list sorted: the
+ * catalog deparses the filters in its own spelling, as it does a check constraint, and keeps a
+ * column list as a set (ADR 0073 Decision 2.1).
  */
 const canonicalPublication = (item: DatabasePublication): DatabasePublication => {
-  const { [ownerOption]: _owner, ...definition } = item.definition;
+  const { definition } = item;
   const tables = definition["postgresql:tables"];
   return {
     ...item,
@@ -1184,8 +1177,12 @@ const canonicalMember = (item: DatabasePublicationMember): DatabasePublicationMe
   };
 };
 
+/**
+ * Statistics with each expression reduced to its presence (`null`): the catalog deparses them in
+ * its own spelling, as it does a check constraint (ADR 0061 Decision 14.2).
+ */
 const canonicalStatistics = (item: DatabaseStatistics): DatabaseStatistics => {
-  const { expressions, [ownerOption]: _owner, ...definition } = item.definition;
+  const { expressions, ...definition } = item.definition;
   return {
     ...item,
     definition: {
@@ -1201,12 +1198,14 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * The canonical form of a PostgreSQL model, which keeps only the facts the catalog states
  * unambiguously, for comparison with a live database (ADR 0004 Decision 5):
  *
+ * - every object with the owner role it records (ADR 0074 Decision 11.3), a sequence that a column
+ *   owns excepted, and `public` without `pg_database_owner`;
  * - namespaces as declared, sorted by name;
  * - enums sorted by key, with their labels exactly, in order (ADR 0028);
- * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
- * - collations sorted by identity, reduced to identity, name and comment, with an empty definition,
- *   and domains sorted by identity without their owner, with `default` reduced to `true` and each
- *   check to its name and validity (ADR 0057 Decision 5.10); both lists are omitted when empty;
+ * - sequences sorted by identity, with their definition and column owner (ADR 0022 Decision 5);
+ * - collations sorted by identity, reduced to identity, name, comment and owner role, and domains
+ *   sorted by identity, with `default` reduced to `true` and each check to its name and validity
+ *   (ADR 0057 Decision 5.10); both lists are omitted when empty;
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
@@ -1220,12 +1219,12 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
  *   `postgresql:materialized` option of a materialized view kept; a plain view keeps its check
- *   option, `security_barrier` and `security_invoker` (not its owner), and its column defaults reduced to presence;
+ *   option, `security_barrier` and `security_invoker`, and its column defaults reduced to presence;
  * - functions sorted by key, with each argument default reduced to `default: true`, a string body
  *   kept exactly (ADR 0023 Decision 6) and a SQL-standard body reduced to `returnBody: null` or
  *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
- * - event triggers sorted by name, without their owner (ADR 0061 Decision 10.3);
+ * - event triggers sorted by name (ADR 0061 Decision 10.3);
  * - rules sorted by target and name, as given (ADR 0061 Decision 11);
  * - policies sorted by table and name, as given (ADR 0061 Decision 12);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
@@ -1268,13 +1267,13 @@ export const canonicalDatabaseSchema = (
     yield* domainStatements(model, declared);
     const collations = orderCollations(model.collations ?? []).map((item): DatabaseCollation => ({
       ...commentOf(item),
-      definition: {},
+      definition: pick(item.definition, ["owner"]),
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
     }));
     const domains = orderDomains(model.domains ?? []).map(canonicalDomain);
     const types = orderTypes(model.types ?? []).map((item) => ({
-      definition: withoutOwner(item.definition),
+      definition: item.definition,
       identity: { name: item.name, schema: item.identity.schema! },
       kind: item.kind,
       name: item.name,
@@ -1283,6 +1282,9 @@ export const canonicalDatabaseSchema = (
     const enums = orderEnums(model.enums ?? []).map((item) => ({
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
+      ...(item.options?.[ownerOption] === undefined
+        ? {}
+        : { options: { [ownerOption]: item.options[ownerOption] } }),
       values: [...item.values],
       ...commentOf(item),
     }));
@@ -1301,12 +1303,8 @@ export const canonicalDatabaseSchema = (
     const views = (model.views ?? [])
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
-    // The owner of a schema is not live state the driver reads (Decision 2.3), as for types.
-    const namespaces: DatabaseNamespace[] = model.namespaces
-      .map((namespace) => {
-        const { [ownerOption]: _owner, ...options } = namespace.options;
-        return { ...namespace, options };
-      })
+    const namespaces = model.namespaces
+      .map(canonicalNamespace)
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
@@ -1314,7 +1312,10 @@ export const canonicalDatabaseSchema = (
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),
-          definition: withoutRole(sequence.definition),
+          definition:
+            owner === undefined
+              ? sequence.definition
+              : ownedSequenceDefinition(sequence.definition),
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
           ...(owner === undefined
@@ -1348,13 +1349,13 @@ export const canonicalDatabaseSchema = (
     if ("error" in written) {
       return yield* refuse(written.error);
     }
-    const eventTriggers = (model.eventTriggers ?? [])
-      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
-      .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    const eventTriggers = [...(model.eventTriggers ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
     if (model.publications !== undefined && !Array.isArray(model.publications)) {
       return yield* refuse("Database model contains malformed publications");
     }
-    // Checks the shape of every publication before it is read; the owner is not state.
+    // Checks the shape of every publication before it is read.
     const publicationWritten = publicationStatements(model.publications ?? []);
     if ("error" in publicationWritten) {
       return yield* refuse(publicationWritten.error);
@@ -1374,17 +1375,15 @@ export const canonicalDatabaseSchema = (
     if ("error" in subscriptionWritten) {
       return yield* refuse(subscriptionWritten.error);
     }
-    const subscriptions = (model.subscriptions ?? [])
-      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
-      .toSorted(bySubscription);
-    // Checks the shape of every language before it is read; the owner is not state (as for functions).
+    const subscriptions = [...(model.subscriptions ?? [])].toSorted(bySubscription);
+    // Checks the shape of every language before it is read.
     const languageWritten = languageStatements(model.languages ?? []);
     if ("error" in languageWritten) {
       return yield* refuse(languageWritten.error);
     }
-    const languages = (model.languages ?? [])
-      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
-      .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    const languages = [...(model.languages ?? [])].toSorted((left, right) =>
+      compareCodePoints(left.name, right.name),
+    );
     // Checks the shape of every access method before it is read.
     const accessMethodWritten = accessMethodStatements(model.accessMethods ?? []);
     if ("error" in accessMethodWritten) {
@@ -1393,43 +1392,31 @@ export const canonicalDatabaseSchema = (
     const accessMethods = [...(model.accessMethods ?? [])].toSorted((left, right) =>
       compareCodePoints(left.name, right.name),
     );
-    // Checks the shape of every conversion before it is read; the owner is not state.
+    // Checks the shape of every conversion before it is read.
     const conversionWritten = conversionStatements(model.conversions ?? []);
     if ("error" in conversionWritten) {
       return yield* refuse(conversionWritten.error);
     }
-    const conversions = orderConversions(model.conversions ?? []).map((item) => ({
-      ...item,
-      definition: withoutOwner(item.definition),
-    }));
-    // Checks the shape of every text search object before it is read; the owner is not state.
+    const conversions = orderConversions(model.conversions ?? []);
+    // Checks the shape of every text search object before it is read.
     const textSearchWritten = textSearchStatements(model.textSearch ?? []);
     if ("error" in textSearchWritten) {
       return yield* refuse(textSearchWritten.error);
     }
-    const textSearch = orderTextSearch(model.textSearch ?? []).map((item) => ({
-      ...item,
-      definition: withoutOwner(item.definition),
-    }));
-    // Checks the shape of every wrapper and server before it is read; the owner is not state.
+    const textSearch = orderTextSearch(model.textSearch ?? []);
+    // Checks the shape of every wrapper and server before it is read.
     const foreignDataWritten = foreignDataStatements(model.foreignData ?? [], new Set());
     if ("error" in foreignDataWritten) {
       return yield* refuse(foreignDataWritten.error);
     }
-    const foreignData = orderForeignData(model.foreignData ?? []).map((item) => ({
-      ...item,
-      definition: withoutOwner(item.definition),
-    }));
-    // Checks the shape of every operator before it is read; the owner is not state.
+    const foreignData = orderForeignData(model.foreignData ?? []);
+    // Checks the shape of every operator before it is read.
     const operatorWritten = operatorStatements(model.operators ?? []);
     if ("error" in operatorWritten) {
       return yield* refuse(operatorWritten.error);
     }
-    const operators = orderOperators(model.operators ?? []).map((item) => ({
-      ...item,
-      definition: withoutOwner(item.definition),
-    }));
-    // Checks the shape of every family and class before it is read; the owners are not state.
+    const operators = orderOperators(model.operators ?? []);
+    // Checks the shape of every family and class before it is read.
     const methodsByName = new Map((model.accessMethods ?? []).map((item) => [item.name, item]));
     const familyWritten = operatorFamilyStatements(model.operatorFamilies ?? [], methodsByName);
     if ("error" in familyWritten) {
@@ -1439,18 +1426,7 @@ export const canonicalDatabaseSchema = (
     const operatorFamilies = canonicalMembers(
       orderOperatorFamilies(model.operatorFamilies ?? []),
       methodsByName,
-    ).map((family) => ({
-      ...family,
-      definition: withoutOwner(family.definition),
-      ...(family.classes === undefined
-        ? {}
-        : {
-            classes: family.classes.map((item) => ({
-              ...item,
-              definition: withoutOwner(item.definition),
-            })),
-          }),
-    }));
+    );
     // Checks the shape of every cast before it is read.
     const castWritten = castStatements(model.casts ?? []);
     if ("error" in castWritten) {
@@ -1504,7 +1480,7 @@ export const canonicalDatabaseSchema = (
       ...(policies.length ? { policies } : {}),
       ...(statistics.length ? { statistics } : {}),
       ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
-      // `privileges` and `defaultPrivileges` are dropped, as owners are: they are not state the
-      // driver reads until PGP-08.
+      // `privileges` and `defaultPrivileges` are dropped: they are not state the driver reads until
+      // a later PGP-08 task.
     };
   });

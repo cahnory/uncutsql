@@ -10,11 +10,13 @@ import type {
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
+  DatabaseSchema,
   DatabaseTable,
   ExtractOmission,
   SchemaValue,
 } from "@uncutsql/core";
-import { extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
+import { compareCodePoints } from "@uncutsql/core/utils";
+import { builtinRoles, extensionByName, fixedExtensionSchema } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import type { PostgresExecutionError } from "./error.ts";
@@ -554,6 +556,42 @@ const resolve = (catalog: Catalog, scope: readonly string[]) => {
     return found;
   };
   return { closure, externals, requirements };
+};
+
+/**
+ * The roles that the owners and user mappings of `model` name, predefined ones apart, by name
+ * (ADR 0074 planner decision J8). The model never names the connected role.
+ */
+export const externalRoles = (model: DatabaseSchema): readonly { readonly name: string }[] => {
+  const names = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (typeof value !== "object" || value === null) {
+      return;
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "postgresql:owner" && typeof item === "string") {
+        names.add(item);
+      } else {
+        visit(item);
+      }
+    }
+  };
+  visit(model);
+  for (const { definition } of model.collations ?? []) {
+    if (typeof definition["owner"] === "string") {
+      names.add(definition["owner"]);
+    }
+  }
+  for (const item of model.foreignData ?? []) {
+    if (item.kind === "userMapping" && item.role !== "CURRENT_USER" && item.role !== "PUBLIC") {
+      names.add(item.role);
+    }
+  }
+  const predefined = new Set(builtinRoles());
+  return [...names]
+    .filter((name) => !predefined.has(name))
+    .toSorted(compareCodePoints)
+    .map((name) => ({ name }));
 };
 
 /** The declarations of the externals that the units of `units` need. */

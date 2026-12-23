@@ -640,7 +640,6 @@ import {
   identitySequenceColumnKind,
   labelSlot,
   moveSlot,
-  privilegeSlot,
   pruneAttached,
   readAttachedSlot,
   readPrivilegeSlot,
@@ -679,7 +678,6 @@ import {
   followOwners,
   isObjectPrivileges,
   listOwners,
-  sequenceColumnNames,
 } from "./model/object-privileges.ts";
 import {
   classChanges,
@@ -3427,10 +3425,10 @@ const replayWalk = (
       if (written === "NONE") {
         const { owner: held, ...unowned } = sequence;
         sequences.set(key, { ...unowned, definition });
-        // It keeps the owner of its table, which its access lists name.
-        const role = held === undefined ? undefined : relations.get(tableKey(held.table));
-        if (role !== undefined && hasSequenceList(key)) {
-          recordSequenceOwner(key, objectOwner(role));
+        // It keeps the owner of its table.
+        const table = held === undefined ? undefined : relations.get(tableKey(held.table));
+        if (table !== undefined) {
+          recordSequenceOwner(key, objectOwner(table));
         }
         return;
       }
@@ -3449,11 +3447,6 @@ const replayWalk = (
       }
       sequences.set(key, { ...sequence, definition, owner });
     };
-    const hasSequenceList = (key: string) =>
-      [
-        slotOf("sequence", key),
-        ...sequenceColumnNames.map((name) => slotOf("sequenceColumn", key, name)),
-      ].some((slot) => comments.has(privilegeSlot(slot)));
     /** Records `role` as the owner of a sequence; a word for the running role records none. */
     const recordSequenceOwner = (key: string, role: string) => {
       const sequence = sequences.get(key)!;

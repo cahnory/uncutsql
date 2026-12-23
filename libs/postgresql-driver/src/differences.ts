@@ -16,6 +16,11 @@ interface Shape {
   readonly name: (row: Row) => string;
   /** The relation whose `missing` or `unexpected` line stands for this row. */
   readonly parent?: (row: Row) => Parent | undefined;
+  /**
+   * An entry that lists only the objects with something to say: a row on one side only is a change
+   * of the object, not a missing or unexpected one, and reads against these values.
+   */
+  readonly unlisted?: Row;
 }
 
 const relationKinds: Readonly<Record<string, string>> = {
@@ -270,6 +275,17 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: (row, relationKind) => relationKind(parentOf("name")(row)),
     parent: parentOf("name"),
   },
+  // The migration role owns an object that has no row.
+  owners: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("role"),
+    kind: (row) => String(row["kind"]),
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+    // A domain or collation shares no name space with relations.
+    parent: (row) =>
+      row["kind"] === "domain" || row["kind"] === "collation" ? undefined : parentOf("name")(row),
+    unlisted: { role: null },
+  },
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
@@ -366,6 +382,13 @@ export const describeDifferences = (
     );
   const expectedKinds = kindsIn(expected);
   const actualKinds = kindsIn(actual);
+  // The enum types of one side only: their own lines stand for the owner rows.
+  const enumsBefore = keyed(expected, "enums");
+  const enumsAfter = keyed(actual, "enums");
+  const oneSidedEnum = (row: Row) => {
+    const id = identify([row["schema"] ?? null, row["name"] ?? null]);
+    return enumsBefore.has(id) !== enumsAfter.has(id);
+  };
 
   return (Object.keys(shapes) as Entry[]).flatMap((entry) => {
     const shape = shapes[entry];
@@ -402,12 +425,19 @@ export const describeDifferences = (
       const kinds = live === undefined ? expectedKinds : actualKinds;
       const name = shape.name(row);
       const object = `${shape.kind(row, (parent) => kinds.get(identify(parent)) ?? "view")} ${name}`;
-      if (live === undefined) {
+      if (entry === "owners" && row["kind"] === "type" && oneSidedEnum(row)) {
+        continue;
+      }
+      if (live === undefined && shape.unlisted === undefined) {
         lines.push({ line: `missing ${object}`, name });
-      } else if (recorded === undefined) {
+      } else if (recorded === undefined && shape.unlisted === undefined) {
         lines.push({ line: `unexpected ${object}`, name });
       } else {
-        const changes = attributeChanges(shape, recorded, live);
+        const changes = attributeChanges(
+          shape,
+          recorded ?? shape.unlisted!,
+          live ?? shape.unlisted!,
+        );
         if (changes.length) {
           lines.push({ line: `changed ${object}: ${changes.join("; ")}`, name });
         }

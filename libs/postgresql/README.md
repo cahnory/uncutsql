@@ -1689,8 +1689,9 @@ are current limits.
   unlogged and temporary tables, row-level security (enabled or forced), triggers that are disabled
   or enabled only for replication, and constraints it cannot model: `EXCLUDE`, `PERIOD`, and a
   `NO INHERIT` `CHECK`. It reads column `STORAGE`, `COMPRESSION` and statistics targets, and the
-  included columns, parameters and tablespace of a key's index, but not the storage parameters,
-  access method, tablespace, owner, replica identity or clustering index of a table. `extract` lists
+  included columns, parameters and tablespace of a key's index, and every object's owner, but not the
+  storage parameters, access method, tablespace, replica identity or clustering index of a table.
+  `extract` lists
   the storage parameters, replica identity, tablespaces and clustering it finds as unsupported and
   writes their object without them; it does not see a table's access method. `drift` and `apply` do
   not see a change of these or of the access method. So `apply` cannot verify a migration that sets

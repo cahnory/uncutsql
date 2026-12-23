@@ -52,7 +52,7 @@ import {
 } from "./inspect.ts";
 import type { ExtractInspection, Refusal } from "./inspect.ts";
 import { omitDependents, omitUnits } from "./omissions.ts";
-import { inspectExternalReferences } from "./references.ts";
+import { externalRoles, inspectExternalReferences } from "./references.ts";
 import { everyObject } from "./scope.ts";
 
 const defaultScope = ["public"];
@@ -270,6 +270,7 @@ const entriesOf = (
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);
   add("external table", externals.tables, identified, qualified);
+  add("external role", externals.roles, named, named);
   return entries;
 };
 
@@ -365,7 +366,9 @@ export const extractSchema = (
     const managed = yield* omitDependents(session, complete);
     const external = yield* inspectExternalReferences(session, scope, managed.units);
     const expected = omitUnits(inspection, new Set([...managed.units, ...external.units]));
-    const externals = Object.keys(external.externals).length ? external.externals : undefined;
+    const roles = externalRoles(expected);
+    const declared = { ...external.externals, ...(roles.length ? { roles } : {}) };
+    const externals = Object.keys(declared).length ? declared : undefined;
     // The texts of omitted objects are ignored, so nothing is refused here.
     const { model } = yield* restoreDefinitions(
       { ...expected, ...(externals === undefined ? {} : { externals }) },
@@ -379,7 +382,7 @@ export const extractSchema = (
           }),
       ),
     );
-    yield* checkReadBack(parts, expected, external.externals);
+    yield* checkReadBack(parts, expected, declared);
     return {
       notes,
       omitted: sortExtractOmissions([...managed.omitted, ...external.omitted]),

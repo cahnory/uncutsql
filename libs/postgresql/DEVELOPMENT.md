@@ -3948,7 +3948,7 @@ Enum changes keep `migration/enum-changes.ts`.
 
 **Refusals.** `UnsupportedTypeChange` ("Type X changes its P, which PostgreSQL cannot change in place for K types; …", no new code) names the type and the property for: the kind (but shell to base), a range's subtype and options, the name or schema of a range type (its multirange type and constructors keep their names), a base type's other properties (I/O functions, `CATEGORY`, `INTERNALLENGTH`, `PASSEDBYVALUE`, …), a storage back to `PLAIN`, an attribute order other than the kept ones then the new ones, the type or collation of an attribute while a column holds the type, and the comment of a type (no `COMMENT ON TYPE` diff in core yet). Enum label removal and reordering keep `UnsupportedEnumValueRemoval` and `UnsupportedEnumValueOrder`.
 
-**Tests.** `tests/type-alterations.test.ts`: every form and every refusal as statements, and type and attribute renames, the loss question and its `guard` refusal. `SET SCHEMA` with a hand-built `RenameType`. Native, up and down, in `migrations-driver-pending`: `types-attributes`, `types-attributes-typed` (add, drop, retype with `CASCADE`), `types-attribute-retype`, `types-owner` (`pg_database_owner`, the fixture runner cannot create roles), `types-rename`, `types-attribute-rename`, `types-attribute-rename-typed` and `types-attribute-drop` (with `decisions.json`). `tests/native/base-type-alterations.ts` runs `SET` on a base type against `pg_type` (a fixture cannot carry the external functions; `STORAGE` is up only). `SET SCHEMA` has no native run: no decision produces it. The refusals of a composite are in `fixtures/migrations/unsupported/unsupported-composite-change`.
+**Tests.** `tests/type-alterations.test.ts`: every form and every refusal as statements, and type and attribute renames, the loss question and its `guard` refusal. `SET SCHEMA` with a hand-built `RenameType`. Native, up and down, in `migrations-driver-pending`: `types-attributes`, `types-attributes-typed` (add, drop, retype with `CASCADE`), `types-attribute-retype`, `types-rename`, `types-attribute-rename`, `types-attribute-rename-typed` and `types-attribute-drop` (with `decisions.json`); `types-owner` is in `migrations` (`pg_database_owner`, the fixture runner cannot create roles). `tests/native/base-type-alterations.ts` runs `SET` on a base type against `pg_type` (a fixture cannot carry the external functions; `STORAGE` is up only). `SET SCHEMA` has no native run: no decision produces it. The refusals of a composite are in `fixtures/migrations/unsupported/unsupported-composite-change`.
 
 **Renames and the loss question** (ADR 0057 Decisions 6.2 and 6.3; core's `TypeMigrationDecision`):
 
@@ -5769,7 +5769,7 @@ Every privilege statement is modelled. Checked natively by `tests/native/object-
   statement, only when a list is recorded. An owned sequence has its table's owner
   (`sequenceOwner`). `ALTER TABLE … OWNER TO` rewrites a recorded sequence owner, and lowering no
   longer writes `ALTER SEQUENCE … OWNER TO` for it. `ALTER SEQUENCE … OWNED BY NONE` records the
-  table's owner when the sequence has a list.
+  table's recorded owner on the released sequence.
 - Roles: a rename renames grantees and grantors; `DROP ROLE` adds `privileges for …` lines.
 - Column privileges on identity sequences are modelled (slot kind `identitySequence:<column>`).
 
@@ -5972,8 +5972,6 @@ changed.
 
 Limits:
 
-- `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
-  after `OWNER TO`.
 - `DROP ROLE` names extensions after the other owned objects.
 - Completing another role's shell type (`CREATE TYPE` of a base, range or composite type over a
   shell) is PostgreSQL's 42501 `must be owner of type …` (`TypeCreate`); replay does not check the
@@ -6115,6 +6113,10 @@ J10. Replay databases. `replay` creates each external role that the replay serve
 J11. Cluster statements in a prefix. `adopt` runs them in the replay transaction. On the target's own server a `CREATE ROLE` that the target already ran fails with 42710: the message then says that the role belongs to the server and that `--replay-database` on another server replays it. `compact` refuses, before it connects, a range whose replayed model has `environment.changes`, naming each object, its action and its migration (ADR 0074 Decision 11.5).
 
 J12. Known limits, for the README. Objects that `CREATE EXTENSION` creates while default privileges are in effect get items replay does not record (G6): verification reports them, and a `REVOKE` in the same migration settles it. A named role that is in fact the migration role reads as the migration role (ADR 0074 Decision 3.3). Changing the migration role of an existing database makes the objects of the former one read as owned by a named role.
+
+### Owners (PGP-08-2)
+
+J1 to J3, J7 and J8 for owners; how the driver reads them is in [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). `canonicalDatabaseSchema` keeps every owner but that of a sequence a column owns, and drops `pg_database_owner` from `public`. `ALTER SEQUENCE … OWNED BY NONE` records the table's recorded owner with or without an access list. `@uncutsql/postgresql` exports `builtinRoles`. Checked natively by `libs/postgresql-driver/tests/owners.native.test.ts`; the fixture `types-owner` is applied by the driver.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

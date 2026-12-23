@@ -432,10 +432,10 @@ test("viewSyntax takes these keys on materialized views only", () => {
   }
 });
 
-test("canonicalDatabaseSchema keeps the properties and leaves the owner out", () => {
+test("canonicalDatabaseSchema keeps the properties and the owner", () => {
   const kept = Effect.runSync(canonicalDatabaseSchema(model(everything)));
   const found = kept.views!.find((item) => item.name === "v")!.options!;
-  assert.equal(found["postgresql:owner"], undefined);
+  assert.equal(found["postgresql:owner"], "bob");
   for (const key of [
     "postgresql:accessMethod",
     "postgresql:parameters",

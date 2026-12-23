@@ -147,7 +147,7 @@ const systemColumns: ReadonlySet<string> = new Set([
 ]);
 
 /** The columns of a sequence, which column privileges may name. */
-export const sequenceColumnNames: readonly string[] = ["is_called", "last_value", "log_cnt"];
+const sequenceColumnNames: readonly string[] = ["is_called", "last_value", "log_cnt"];
 
 const sequenceColumns: ReadonlySet<string> = new Set(sequenceColumnNames);
 

@@ -191,7 +191,7 @@ native("test 4: row-level security, policies and rules are unmanaged", () =>
   }),
 );
 
-native("test 5: owners, grants and default privileges are ignored", () =>
+native("test 5: owners are read, grants and default privileges are ignored", () =>
   server.withDatabase(async (client) => {
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY, note text);
@@ -215,7 +215,21 @@ native("test 5: owners, grants and default privileges are ignored", () =>
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO extract_owner`);
       const after = await extract(client);
       assert.deepEqual(after.lines, []);
-      assert.deepEqual(after.model, before.model);
+      const owner = { "postgresql:owner": "extract_owner" };
+      const owned = <A extends { readonly definition: object }>(item: A) => ({
+        ...item,
+        definition: { ...item.definition, ...owner },
+      });
+      assert.deepEqual(after.model, {
+        ...before.model,
+        enums: before.model.enums!.map((item) => ({ ...item, options: owner })),
+        functions: before.model.functions!.map(owned),
+        sequences: before.model.sequences!.map(owned),
+        tables: before.model.tables.map((item) => ({
+          ...item,
+          options: { ...item.options, ...owner },
+        })),
+      });
     } finally {
       await client.query("DROP OWNED BY extract_owner CASCADE");
       await client.query("DROP ROLE extract_owner");

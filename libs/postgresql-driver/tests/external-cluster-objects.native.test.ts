@@ -76,7 +76,7 @@ const chain = (schemas: readonly string[]) => {
   return { desired, files };
 };
 
-// The live schema does not read owners and tablespaces back yet (later PGP tasks), so the
+// The live schema does not read tablespaces back yet (a later PGP task), so the
 // post-migration comparison is out of this test: it is about the preflight.
 const verify = () => Effect.void;
 

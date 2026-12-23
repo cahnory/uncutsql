@@ -227,6 +227,8 @@ const securityLabel = {
   schema: "s",
 };
 
+const owner = { kind: "table", name: "t", role: "a", schema: "s" };
+
 const cases: readonly Case[] = [
   { entry: "schemas", object: "schema s", row: { name: "s" } },
   {
@@ -468,6 +470,12 @@ const cases: readonly Case[] = [
     object: "security label on table s.t",
     row: securityLabel,
   },
+  {
+    changed: { line: "role b instead of a", row: { ...owner, role: "b" } },
+    entry: "owners",
+    object: "table s.t",
+    row: owner,
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -483,7 +491,15 @@ for (const { changed, context, entry, object, row } of cases) {
     const withRow = state({ ...context, [entry]: [row] });
     assert.deepEqual(describeDifferences(withRow, withRow), []);
     // A view row alone has no line: its relation row stands for it.
-    if (entry !== "views") {
+    if (entry === "owners") {
+      // An object without a row belongs to the migration role: a change, not a missing object.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: role none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: role a instead of none`,
+      ]);
+    } else if (entry !== "views") {
       assert.deepEqual(describeDifferences(withRow, without), [`missing ${object}`]);
       assert.deepEqual(describeDifferences(without, withRow), [`unexpected ${object}`]);
     }
@@ -624,6 +640,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "statistics s.st",
       "trigger s.t.g",
       "view s.v",
+      "changed table s.t: role a instead of none",
       "comment on table s.t",
       "security label on table s.t",
     ],

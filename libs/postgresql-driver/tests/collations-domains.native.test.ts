@@ -197,6 +197,7 @@ native("a database without domains and collations has no row for them in its fin
       "languages",
       "operatorFamilies",
       "operators",
+      "owners",
       "publicationMembers",
       "publications",
       "relations",

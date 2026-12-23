@@ -68,7 +68,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
     `${functions} CREATE TRUSTED LANGUAGE pl_b HANDLER pl_handler INLINE pl_inline VALIDATOR pl_validator`,
   ],
   [
-    "an owner, which the model leaves out",
+    "an owner",
     `${functions} CREATE LANGUAGE pl_c HANDLER pl_handler;
      ALTER LANGUAGE pl_c OWNER TO pg_monitor`,
   ],

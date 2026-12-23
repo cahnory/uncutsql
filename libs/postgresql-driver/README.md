@@ -209,7 +209,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   ```
 
   `instead of` follows the live value and precedes the expected one; long or multiline values are
-  not printed.
+  not printed. An owner changed outside UncutSQL is reported too. A role that your files do not name
+  as owner is compared as the role that runs the migrations.
 
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
@@ -247,7 +248,10 @@ layout. To keep using the source database, generate the first migration from the
   types and extensions. `apply` then requires them in the target database. External views,
   sequences, domains and composite types, and external functions with argument defaults, `OUT`,
   `INOUT` or `VARIADIC` arguments or unsupported types, cannot be declared yet.
-- **Ignored.** Roles, grants and ownership, the objects that extensions own, and rows.
+- **Owners.** An object whose owner is not the connected role is written with `OWNER TO`, and each
+  such role (predefined ones apart) with `DECLARE EXTERNAL ROLE`. So run `extract` as the role that
+  will run the migrations.
+- **Ignored.** Grants, the objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
@@ -305,8 +309,10 @@ Database differs from migration 2:
   changed column public.orders.status: default 'new'::text instead of 'open'::text
 ```
 
-**Ignored.** Other schemas, objects that extensions own, roles, grants, ownership, rows and
-physical settings such as `fillfactor`, statistics targets, tablespaces or clustering.
+Owners are compared too: the connected role stands for the one that runs the migrations.
+
+**Ignored.** Other schemas, objects that extensions own, grants, rows and physical settings such as
+`fillfactor`, statistics targets, tablespaces or clustering.
 
 **Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
 objects, invalid indexes, row-level security, policies and rules in the managed schemas are all

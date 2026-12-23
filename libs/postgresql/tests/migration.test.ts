@@ -2974,14 +2974,20 @@ test("a target without public is refused with the history table's reason", () =>
   );
 });
 
-test("canonical: the owner of a schema or a sequence is not live state, the persistence is", () => {
+test("canonical: schemas and sequences keep their owner, but owned sequences and public's default", () => {
   const model = modelOf(
-    "CREATE SCHEMA s AUTHORIZATION pg_monitor; CREATE SEQUENCE s.q; ALTER SEQUENCE s.q SET UNLOGGED; ALTER SEQUENCE s.q OWNER TO pg_monitor",
+    `CREATE SCHEMA s AUTHORIZATION pg_monitor; CREATE SEQUENCE s.q; ALTER SEQUENCE s.q SET UNLOGGED;
+     ALTER SEQUENCE s.q OWNER TO pg_monitor; ALTER SCHEMA public OWNER TO pg_database_owner;
+     CREATE TABLE t (id serial); ALTER TABLE t OWNER TO pg_monitor`,
   );
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));
-  assert.deepEqual(canonical.namespaces?.find((item) => item.name === "s")?.options, {});
-  assert.deepEqual(canonical.sequences?.[0]?.definition["unlogged"], true);
-  assert.equal(canonical.sequences?.[0]?.definition["postgresql:owner"], undefined);
+  const namespace = (name: string) => canonical.namespaces?.find((item) => item.name === name);
+  assert.deepEqual(namespace("s")?.options, { "postgresql:owner": "pg_monitor" });
+  assert.deepEqual(namespace("public")?.options, { "postgresql:predefined": true });
+  const sequence = (name: string) => canonical.sequences?.find((item) => item.name === name);
+  assert.equal(sequence("q")?.definition["unlogged"], true);
+  assert.equal(sequence("q")?.definition["postgresql:owner"], "pg_monitor");
+  assert.equal(sequence("t_id_seq")?.definition["postgresql:owner"], undefined);
 });
 
 const itemTable = "CREATE TABLE item (id integer PRIMARY KEY, name text, price integer);";
@@ -3093,7 +3099,7 @@ test("views: the owner is set after the view, and a removed owner returns to the
   ]);
 });
 
-test("canonical: a view keeps its options and column default presence, not its owner", () => {
+test("canonical: a view keeps its options, owner and column default presence", () => {
   const model = modelOf(
     `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item WITH LOCAL CHECK OPTION;
      ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
@@ -3102,6 +3108,7 @@ test("canonical: a view keeps its options and column default presence, not its o
   assert.deepEqual(canonical.views?.[0]?.options, {
     "postgresql:checkOption": "local",
     "postgresql:columnDefaults": { name: { kind: "Default", properties: {} } },
+    "postgresql:owner": "pg_monitor",
     "postgresql:securityBarrier": true,
   });
 });
