@@ -243,8 +243,8 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
 
 /**
  * The `COMMENT ON` target kinds of one word; {@link commentWords} are the multi-word ones. Every kind
- * `generate` writes is here, and `ROLE` (ADR 0074 Decision 11.1); the other shared objects
- * (DATABASE, TABLESPACE, LARGE OBJECT) are not.
+ * `generate` writes is here, and `ROLE`, `DATABASE` and `TABLESPACE` (ADR 0074 Decision 11.1);
+ * `LARGE OBJECT` is not.
  */
 const commentKinds: ReadonlySet<string> = new Set([
   "aggregate",
@@ -253,6 +253,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "column",
   "constraint",
   "conversion",
+  "database",
   "domain",
   "extension",
   "function",
@@ -271,6 +272,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "statistics",
   "subscription",
   "table",
+  "tablespace",
   "transform",
   "trigger",
   "type",
@@ -279,12 +281,13 @@ const commentKinds: ReadonlySet<string> = new Set([
 
 /**
  * The kinds `SECURITY LABEL ON` accepts that replay models (ADR 0073 Decision 13): the one-word
- * kinds of {@link commentKinds} that can be labelled, `ROLE` included. The other shared objects
- * (DATABASE, TABLESPACE, LARGE OBJECT) are not here: replay refuses them as not modelled yet.
+ * kinds of {@link commentKinds} that can be labelled, `ROLE`, `DATABASE` and `TABLESPACE` included.
+ * `LARGE OBJECT` is not here: replay refuses it as not modelled yet.
  */
 const labelKinds: ReadonlySet<string> = new Set([
   "aggregate",
   "column",
+  "database",
   "domain",
   "function",
   "language",
@@ -296,6 +299,7 @@ const labelKinds: ReadonlySet<string> = new Set([
   "sequence",
   "subscription",
   "table",
+  "tablespace",
   "type",
   "view",
 ]);
@@ -392,7 +396,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 9: `CREATE FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decisions 11 and 12: `CREATE PUBLICATION` and `CREATE SUBSCRIPTION` (the forms
-        // that need a slot are refused by `subscriptionRefusal`).
+        // that need a slot are refused by `transactionRefusal`).
         second === "publication" ||
         second === "subscription" ||
         (second === "materialized" && third === "view") ||
@@ -428,7 +432,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isForeignDataStatement(tokens) ||
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decision 11: `DROP PUBLICATION`; `DROP SUBSCRIPTION` is refused by
-        // `subscriptionRefusal`.
+        // `transactionRefusal`.
         second === "publication" ||
         second === "subscription" ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
@@ -440,6 +444,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "alter":
       return (
         isRoleStatement(tokens) ||
+        // ADR 0074 Decision 11.1 (`SET TABLESPACE` is refused by `transactionRefusal`).
+        second === "database" ||
+        second === "tablespace" ||
         second === "extension" ||
         second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
@@ -480,7 +487,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 9: `ALTER FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decisions 11 and 12: `ALTER PUBLICATION`, every form, and `ALTER SUBSCRIPTION`
-        // (the forms that need the publisher are refused by `subscriptionRefusal`).
+        // (the forms that need the publisher are refused by `transactionRefusal`).
         second === "publication" ||
         second === "subscription"
       );
@@ -512,7 +519,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       return true;
     case "comment":
       // ADR 0029 Decision 3 and ADR 0061 Decision 14.1: the target kinds of its Decision 1 and the
-      // kinds `generate` writes. Of the shared objects, only roles.
+      // kinds `generate` writes. Of the shared objects, not large objects.
       return (
         second === "on" &&
         (commentKinds.has(third ?? "") ||
@@ -522,7 +529,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "security": {
       // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`; of the shared objects,
-      // only roles.
+      // not large objects.
       const on = third === "for" ? 4 : 2;
       return (
         second === "label" &&
@@ -872,11 +879,24 @@ const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
 };
 
 /**
- * Why PostgreSQL refuses the subscription statement `parsed` in a transaction block, or
- * `undefined` (ADR 0073 Decision 12.5). The options are read from the parsed statement.
+ * Why PostgreSQL refuses the statement `parsed` in a transaction block, or `undefined`: the
+ * subscription forms of ADR 0073 Decision 12.5 and the database, tablespace and server forms of
+ * ADR 0074 Decisions 8.5 and 9.2. The options are read from the parsed statement.
  */
-const subscriptionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
+const transactionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
   switch (parsed._tag) {
+    case "CreateDatabase":
+      return "CREATE DATABASE cannot run in a transaction block";
+    case "DropDatabase":
+      return "DROP DATABASE cannot run in a transaction block";
+    case "AlterDatabaseTablespace":
+      return "ALTER DATABASE ... SET TABLESPACE cannot run in a transaction block";
+    case "CreateTablespace":
+      return "CREATE TABLESPACE cannot run in a transaction block";
+    case "DropTablespace":
+      return "DROP TABLESPACE cannot run in a transaction block";
+    case "AlterSystem":
+      return "ALTER SYSTEM cannot run in a transaction block, and it changes the server for every database";
     case "CreateSubscription": {
       const { parameters } = parsed as CreateSubscription;
       return parameters?.connect === false || parameters?.createSlot === false
@@ -904,17 +924,26 @@ const subscriptionRefusal = (parsed: { readonly _tag: string }): string | undefi
   }
 };
 
-/** Refuses a subscription form that PostgreSQL does not run in a transaction block (Decision 12.5). */
-const checkSubscription = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
+/** The objects whose `CREATE`, `ALTER` or `DROP` has a form {@link transactionRefusal} refuses. */
+const refusableObjects: ReadonlySet<string> = new Set(["database", "subscription", "tablespace"]);
+
+/** Refuses a form that PostgreSQL does not run in a transaction block. */
+const checkTransactionForm = (
+  statement: Statement,
+): Effect.Effect<void, PostgresExecutionError> => {
   const [first, second] = [0, 1].map((index) => wordAt(statement.tokens, index));
-  if ((first !== "create" && first !== "alter" && first !== "drop") || second !== "subscription") {
+  const refusable =
+    first === "create" || first === "drop"
+      ? refusableObjects.has(second ?? "")
+      : first === "alter" && (second === "system" || refusableObjects.has(second ?? ""));
+  if (!refusable) {
     return Effect.void;
   }
-  // A statement that does not parse is refused by the parse that runs it.
+  // A statement that does not parse is left to the allowlist and to the parse that runs it.
   return Effect.flatMap(
     Effect.match(dialect.parse(`${statement.sql};`), {
       onFailure: () => undefined,
-      onSuccess: (parsed) => parsed.map(subscriptionRefusal).find((reason) => reason !== undefined),
+      onSuccess: (parsed) => parsed.map(transactionRefusal).find((reason) => reason !== undefined),
     }),
     (reason) =>
       reason === undefined
@@ -931,13 +960,16 @@ const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecu
   const guard = guardIndex(statement.tokens);
   return Effect.andThen(
     checkNames(statement, guard),
-    guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
-      ? Effect.fail(
-          invalid(
-            `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
-          ),
-        )
-      : checkSubscription(statement),
+    Effect.andThen(
+      checkTransactionForm(statement),
+      guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
+        ? Effect.fail(
+            invalid(
+              `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+            ),
+          )
+        : Effect.void,
+    ),
   );
 };
 

@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **88.0%**. Of 1856 forms, 1633 are covered, 3 partial and 220 missing; 3354 of 3989 probes parse.
 
-Modelled: **87.2%**. Of 3989 probes, 3334 are modelled, 0 refused by design, 11 not modelled yet, 9 blocked by setup and 0 defects; 635 do not parse.
+Modelled: **87.4%**. Of 3989 probes, 3338 are modelled, 0 refused by design, 7 not modelled yet, 9 blocked by setup and 0 defects; 635 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -69,8 +69,8 @@ Model defects: none.
 | [GRANT](#grant) | 25.0% | 24 | 6 | 0 | 18 | 27 / 94 | 25.0% | 27 / 94 | 0 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 25.0% | 20 | 5 | 0 | 15 | 17 / 64 | 25.0% | 17 / 64 | 0 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 93.6% | 50 / 53 | 0 | 3 | 0 | 0 |
-| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 88.0% | 24 / 27 | 0 | 3 | 0 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 97.9% | 52 / 53 | 0 | 1 | 0 | 0 |
+| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 96.0% | 26 / 27 | 0 | 1 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 50.0% | 6 | 3 | 0 | 3 | 8 / 27 | 50.0% | 8 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 87.2% | 3334 / 3989 | 0 | 11 | 9 | 0 |
+| **All** | 88.0% | 1856 | 1633 | 3 | 220 | 3354 / 3989 | 87.4% | 3338 / 3989 | 0 | 7 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1523,7 +1523,7 @@ Model defects: none.
 | [COMMENT ON COLUMN relation_name.column_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COMMENT ON CONSTRAINT constraint_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON EXTENSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON INDEX](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
@@ -1533,15 +1533,13 @@ Model defects: none.
 | [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON TRIGGER trigger_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON … IS NULL](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not modelled yet</summary>
 
-- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
 - COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
-- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
 
 </details>
 
@@ -1552,7 +1550,7 @@ Model defects: none.
 | [SECURITY LABEL ON TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON COLUMN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON AGGREGATE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON DOMAIN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -1568,7 +1566,7 @@ Model defects: none.
 | [SECURITY LABEL ON SCHEMA](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SEQUENCE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON TYPE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -1577,9 +1575,7 @@ Model defects: none.
 
 <details><summary>Probes not modelled yet</summary>
 
-- SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON DATABASE cov_obj_db: a label on a database is not modelled yet; database is a later roadmap's object
 - SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON LARGE OBJECT 424242: a label on a large object is not modelled yet; large object is a later roadmap's object
-- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON TABLESPACE cov_obj_ts: a label on a tablespace is not modelled yet; tablespace is a later roadmap's object
 
 </details>
 

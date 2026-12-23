@@ -58,6 +58,8 @@ import { hasOwnIndex } from "./constraints.ts";
 import { conversionSource } from "./conversions.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { resolveDatabase } from "./databases.ts";
+import type { DatabaseScope } from "./databases.ts";
 import { castKey, existingCast } from "./declared-casts.ts";
 import { domainChecks, domainConstraintNames, notNullOf } from "./domains.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -82,6 +84,8 @@ import { operatorOperands, operatorSignature, operatorSource, operatorText } fro
 import { resolvePlainRole } from "./roles.ts";
 import type { RoleScope } from "./roles.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
+import { tablespaceKind } from "./tablespaces.ts";
+import type { TablespaceScope } from "./tablespaces.ts";
 import { textSearchSource } from "./text-search.ts";
 import { viewColumns } from "./triggers.ts";
 import { isMaterialized, viewIndexesOption } from "./views.ts";
@@ -92,6 +96,8 @@ export interface CommentState {
   readonly casts: ReadonlyMap<string, DatabaseCast>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
+  /** The databases that exist at the statement. */
+  readonly databases: DatabaseScope;
   readonly domains: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
@@ -121,6 +127,8 @@ export interface CommentState {
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
   readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tables: ReadonlyMap<string, DatabaseTable>;
+  /** The tablespaces that exist at the statement. */
+  readonly tablespaces: TablespaceScope;
   readonly textSearch: ReadonlyMap<string, DatabaseTextSearchObject>;
   readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
@@ -755,10 +763,20 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
         ? fail("UndeclaredRole", `role ${JSON.stringify(target.name)} does not exist`)
         : found("role", target.name);
     }
-    case "LARGE OBJECT":
-    case "DATABASE":
+    case "DATABASE": {
+      label = target.name;
+      return "code" in resolveDatabase(target.name, "", state.databases)
+        ? fail("UndeclaredDatabase", `database ${JSON.stringify(target.name)} does not exist`)
+        : found("database", target.name);
+    }
     case "TABLESPACE": {
-      label = target.kind === "LARGE OBJECT" ? target.oid : target.name;
+      label = target.name;
+      return tablespaceKind(target.name, state.tablespaces) === undefined
+        ? fail("UndeclaredTablespace", `tablespace ${JSON.stringify(target.name)} does not exist`)
+        : found("tablespace", target.name);
+    }
+    case "LARGE OBJECT": {
+      label = target.oid;
       return fail(
         NotModelledYet,
         `comments on ${target.kind.toLowerCase()} objects are not modelled yet; ${target.kind.toLowerCase()} is a later roadmap's object`,

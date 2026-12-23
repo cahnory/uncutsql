@@ -226,12 +226,10 @@ test("a target that is not found is refused with the comment codes", () => {
   assert.ok(code("SECURITY LABEL ON TYPE int4 IS 'x';")[1].startsWith("SECURITY LABEL ON TYPE"));
 });
 
-test("labels on databases, tablespaces and large objects are not modelled yet", () => {
-  for (const target of ["DATABASE db", "TABLESPACE ts", "LARGE OBJECT 42"]) {
-    const [first] = diagnosticsOf(`SECURITY LABEL ON ${target} IS 'x';`);
-    assert.equal(first!.code, "NotModelledYet", target);
-    assert.ok(first!.message.startsWith(`SECURITY LABEL ON ${target}:`), first!.message);
-  }
+test("labels on large objects are not modelled yet", () => {
+  const [first] = diagnosticsOf("SECURITY LABEL ON LARGE OBJECT 42 IS 'x';");
+  assert.equal(first!.code, "NotModelledYet");
+  assert.ok(first!.message.startsWith("SECURITY LABEL ON LARGE OBJECT 42:"), first!.message);
 });
 
 test("an object that a declared extension provides takes a label", () => {

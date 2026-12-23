@@ -21,9 +21,6 @@ import { namespaceIdentity, relationIdentity } from "./identity.ts";
 import { providedSlot, readLabelSlot } from "./label-slots.ts";
 import { isMaterialized } from "./views.ts";
 
-/** The shared objects whose labels are not modelled yet (ADR 0074 Decision 4.5 models roles). */
-const sharedKinds: ReadonlySet<string> = new Set(["DATABASE", "LARGE OBJECT", "TABLESPACE"]);
-
 /**
  * The object a `SECURITY LABEL` names: the slot of its object. A target resolves as a `COMMENT ON`
  * target does, with its codes and with messages that start `SECURITY LABEL ON`, except that an
@@ -34,13 +31,11 @@ export const resolveSecurityLabel = (
   target: CommentTarget,
   state: CommentState,
 ): CommentResolution => {
-  if (sharedKinds.has(target.kind)) {
-    const label = target.kind === "LARGE OBJECT" ? target.oid : (target as { name: string }).name;
-    const kind = target.kind.toLowerCase();
+  if (target.kind === "LARGE OBJECT") {
     return {
       code: NotModelledYet,
-      label,
-      message: `SECURITY LABEL ON ${target.kind} ${label}: a label on a ${kind} is not modelled yet; ${kind} is a later roadmap's object`,
+      label: target.oid,
+      message: `SECURITY LABEL ON LARGE OBJECT ${target.oid}: a label on a large object is not modelled yet; large object is a later roadmap's object`,
     };
   }
   if (target.kind === "TYPE") {

@@ -690,67 +690,6 @@ export const alterRole = (
   return undefined;
 };
 
-const commentKey = "postgresql:comment";
-const labelsKey = "postgresql:securityLabels";
-
-interface StoredRoleLabel {
-  readonly label: string;
-  readonly provider?: string;
-}
-
-/**
- * A change of the comment or a label of a role that resolved: only a role replay created keeps it
- * (planner decision D9).
- */
-const annotateRole = (
-  context: RoleContext,
-  role: string,
-  edit: (definition: RoleDefinition) => RoleDefinition,
-): void => {
-  const { cluster } = context;
-  const found = resolve(context, "", role);
-  if ("kind" in found && found.kind === "external") {
-    context.use(role);
-  }
-  const definition = cluster.roles.get(role);
-  if (definition !== undefined) {
-    cluster.roles.set(role, edit(definition));
-  }
-  change(cluster, "alter", role);
-};
-
-/** `COMMENT ON ROLE`: no text removes the comment. */
-export const commentOnRole = (context: RoleContext, role: string, text: string | undefined): void =>
-  annotateRole(context, role, (definition) => {
-    const { [commentKey]: _, ...rest } = definition;
-    return text === undefined ? rest : { ...rest, [commentKey]: text };
-  });
-
-/** `SECURITY LABEL ON ROLE`: one label per provider, as written; no label removes it. */
-export const labelRole = (
-  context: RoleContext,
-  role: string,
-  provider: string | undefined,
-  label: string | undefined,
-): void =>
-  annotateRole(context, role, (definition) => {
-    const { [labelsKey]: stored, ...rest } = definition;
-    const labels = ((stored ?? []) as unknown as readonly StoredRoleLabel[]).filter(
-      (item) => item.provider !== provider,
-    );
-    if (label !== undefined) {
-      labels.push({ label, ...(provider === undefined ? {} : { provider }) });
-    }
-    return labels.length === 0
-      ? rest
-      : {
-          ...rest,
-          [labelsKey]: labels.toSorted((left, right) =>
-            compareCodePoints(left.provider ?? "", right.provider ?? ""),
-          ) as unknown as SchemaValue,
-        };
-  });
-
 const settingsKey = "postgresql:settings";
 
 const settingSortKey = (item: StoredRoleSetting): string =>

@@ -158,3 +158,67 @@ native("apply runs role statements, membership, comments and drops, and leaves n
     );
   }),
 );
+
+native("apply runs the database and tablespace forms, and a refused form leaves nothing", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // Both belong to the cluster: they are created and dropped outside the migration.
+    const database = `allow_db_${process.pid}`;
+    const tablespace = `allow_ts_${process.pid}`;
+    await client.query(`CREATE DATABASE ${database} TEMPLATE template0`);
+    try {
+      await client.query("SET allow_in_place_tablespaces = on");
+      await client.query(`CREATE TABLESPACE ${tablespace} LOCATION ''`);
+      const declarations = [
+        `DECLARE EXTERNAL DATABASE ${database}`,
+        `DECLARE EXTERNAL TABLESPACE ${tablespace}`,
+      ];
+      const table = "CREATE TABLE public.account (id integer)";
+      for (const [refused, reason] of [
+        [`CREATE DATABASE ${database}_new`, /CREATE DATABASE cannot run/],
+        ["ALTER SYSTEM SET work_mem = '8MB'", /ALTER SYSTEM cannot run/],
+      ] as const) {
+        await assert.rejects(
+          Effect.runPromise(
+            applyMigrations(url, [source(1, table, refused)], await replayedModel(table), verify),
+          ),
+          reason,
+        );
+      }
+      const left = await client.query(
+        "SELECT to_regclass('public.account') AS account, to_regclass('public.__uncutsql_migrations') AS history",
+      );
+      assert.deepEqual(left.rows, [{ account: null, history: null }]);
+      // No label provider is loaded, so `SECURITY LABEL` is left to `script.test.ts`.
+      const statements = [
+        `ALTER DATABASE ${database} WITH CONNECTION LIMIT 3`,
+        `ALTER DATABASE ${database} SET work_mem = '8MB'`,
+        `ALTER DATABASE ${database} OWNER TO CURRENT_USER`,
+        `ALTER DATABASE ${database} RENAME TO ${database}_renamed`,
+        `ALTER DATABASE ${database}_renamed RENAME TO ${database}`,
+        `COMMENT ON DATABASE ${database} IS 'a database'`,
+        `GRANT CONNECT ON DATABASE ${database} TO PUBLIC`,
+        `ALTER TABLESPACE ${tablespace} SET (random_page_cost = 2)`,
+        `ALTER TABLESPACE ${tablespace} OWNER TO CURRENT_USER`,
+        `COMMENT ON TABLESPACE ${tablespace} IS 'a tablespace'`,
+        `GRANT CREATE ON TABLESPACE ${tablespace} TO PUBLIC`,
+        table,
+      ];
+      const model = await replayedModel([...declarations, ...statements].join(";\n"));
+      await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+      const applied = await client.query(
+        `SELECT shobj_description(d.oid, 'pg_database') AS comment, d.datconnlimit AS connections
+         FROM pg_database d WHERE d.datname = '${database}'`,
+      );
+      assert.deepEqual(applied.rows, [{ comment: "a database", connections: 3 }]);
+      const space = await client.query(
+        `SELECT shobj_description(oid, 'pg_tablespace') AS comment
+         FROM pg_tablespace WHERE spcname = '${tablespace}'`,
+      );
+      assert.deepEqual(space.rows, [{ comment: "a tablespace" }]);
+    } finally {
+      await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      await client.query(`DROP TABLESPACE IF EXISTS ${tablespace}`);
+    }
+  }),
+);

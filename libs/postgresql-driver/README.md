@@ -127,8 +127,13 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   `EXECUTE`, `PREPARE` and `DEALLOCATE` are not allowed in a migration.
 - **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
   grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
-  database: `inspect` does not read them. Comments and labels on databases, tablespaces and large
-  objects are not allowed.
+  database: `inspect` does not read them. Comments and labels on large objects are not allowed.
+- **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
+  and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
+  refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,
+  `ALTER DATABASE … SET TABLESPACE`, `CREATE TABLESPACE` and `DROP TABLESPACE`, which PostgreSQL
+  does not run in a transaction block, and `ALTER SYSTEM`, which also changes the server for every
+  database.
 - **Publications and subscriptions.** A migration may create, alter and drop publications. For
   subscriptions it may create one with `connect = false` or `create_slot = false`, and run the
   `ALTER SUBSCRIPTION` forms that PostgreSQL runs in a transaction block (`CONNECTION`, `ENABLE`,

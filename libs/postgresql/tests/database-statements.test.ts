@@ -260,3 +260,61 @@ test("the language service hides databases another document may declare", () => 
   assert.deepEqual(codes("ALTER DATABASE other SET work_mem = 1;"), []);
   assert.notDeepEqual(codes("CREATE DATABASE d; DROP DATABASE d; ALTER DATABASE d RESET ALL;"), []);
 });
+
+test("COMMENT and SECURITY LABEL ON DATABASE and TABLESPACE are kept by a created object (Decision 8.4)", () => {
+  for (const [kind, create, list] of [
+    ["DATABASE", "CREATE DATABASE a", "databases"],
+    ["TABLESPACE", "CREATE TABLESPACE a LOCATION '/x'", "tablespaces"],
+  ] as const) {
+    const definition = (sql: string, name = "a") =>
+      environment(sql)![list]!.find((item) => item.name === name)!.definition;
+    const sql = `${create}; COMMENT ON ${kind} a IS 'one'; SECURITY LABEL FOR p ON ${kind} a IS 'x';
+      SECURITY LABEL ON ${kind} a IS 'y'`;
+    assert.equal(definition(sql)["postgresql:comment"], "one");
+    assert.deepEqual(definition(sql)["postgresql:securityLabels"], [
+      { label: "y" },
+      { label: "x", provider: "p" },
+    ]);
+    assert.equal(model(sql).securityLabels, undefined);
+    const renamed = `${sql}; ALTER ${kind} a RENAME TO b`;
+    assert.equal(definition(renamed, "b")["postgresql:comment"], "one");
+    for (const removal of ["NULL", "''"]) {
+      const removed = `${sql}; COMMENT ON ${kind} a IS ${removal};
+        SECURITY LABEL FOR p ON ${kind} a IS NULL; SECURITY LABEL ON ${kind} a IS NULL`;
+      assert.equal(definition(removed)["postgresql:comment"], undefined);
+      assert.equal(definition(removed)["postgresql:securityLabels"], undefined);
+    }
+  }
+});
+
+test("a comment or label on a target replay did not create records the change only", () => {
+  const sql = `DECLARE EXTERNAL DATABASE d; DECLARE EXTERNAL TABLESPACE t;
+    COMMENT ON DATABASE d IS 'x'; SECURITY LABEL ON DATABASE postgres IS 'x';
+    COMMENT ON TABLESPACE t IS 'x'; SECURITY LABEL ON TABLESPACE pg_default IS 'x'`;
+  assert.equal(databases(sql), undefined);
+  assert.equal(environment(sql)!.tablespaces, undefined);
+  assert.deepEqual(
+    environment(sql)!.changes!.map((item) => `${item.action} ${item.kind} ${item.name}`),
+    [
+      "alter database d",
+      "alter database postgres",
+      "alter tablespace t",
+      "alter tablespace pg_default",
+    ],
+  );
+});
+
+test("COMMENT and SECURITY LABEL refuse a missing database or tablespace", () => {
+  assert.deepEqual(
+    refused(`COMMENT ON DATABASE a IS 'x'; SECURITY LABEL ON TABLESPACE s IS 'x';
+      CREATE DATABASE a; CREATE DATABASE b; DROP DATABASE b; COMMENT ON DATABASE b IS 'x'`),
+    [
+      [
+        "UndeclaredDatabase",
+        'COMMENT ON DATABASE a: database "a" does not exist; a is declared later',
+      ],
+      ["UndeclaredTablespace", 'SECURITY LABEL ON TABLESPACE s: tablespace "s" does not exist'],
+      ["UndeclaredDatabase", 'COMMENT ON DATABASE b: database "b" does not exist'],
+    ],
+  );
+});

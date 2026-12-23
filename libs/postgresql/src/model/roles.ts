@@ -35,7 +35,7 @@ export interface RoleReference {
 
 /** The roles that exist where a statement runs. */
 export interface RoleScope {
-  /** The roles of `environment.roles` at the statement (none until PGP-03). */
+  /** The roles of `environment.roles` at the statement. */
   readonly environment: readonly { readonly name: string }[];
   /** The external roles declared so far, and those the environment seeds. */
   readonly externals: readonly { readonly name: string }[];

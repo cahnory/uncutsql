@@ -5530,7 +5530,7 @@ E8. Privileges on databases, tablespaces and parameters (Decision 8.4). One acce
 
 E9. Stricter than PostgreSQL. `REVOKE … ON PARAMETER` of an unknown name and `COMMENT ON DATABASE` of a missing database only do nothing or warn in PostgreSQL. Replay refuses them (`UndeclaredParameter`, `UndeclaredDatabase`), because Decision 1.4 refuses a name the model cannot resolve. Known limits, like `RESET` of an unknown name.
 
-E10. Parse scope and interim state. PGP-04-3 parses every PGP-04 form. The object privilege statements are `GrantPrivileges` and `RevokePrivileges`, whose target union holds DATABASE, TABLESPACE and PARAMETER in PGP-04; every other `ON` target stays a named rejection until PGP-05 extends the union. The `Grant` schema element of `CREATE SCHEMA` is unchanged until PGP-05. `ALTER DATABASE d [WITH] TABLESPACE t` is another spelling of `SET TABLESPACE` and reads to the same node. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-04 closes. The refusals of the driver (Decisions 8.5 and 9.2) are read from the parsed statement, as `subscriptionRefusal` does.
+E10. Parse scope and interim state. PGP-04-3 parses every PGP-04 form. The object privilege statements are `GrantPrivileges` and `RevokePrivileges`, whose target union holds DATABASE, TABLESPACE and PARAMETER in PGP-04; every other `ON` target stays a named rejection until PGP-05 extends the union. The `Grant` schema element of `CREATE SCHEMA` is unchanged until PGP-05. `ALTER DATABASE d [WITH] TABLESPACE t` is another spelling of `SET TABLESPACE` and reads to the same node. Until the task that models a form lands, replay answers `NotModelledYet` for it; none is left when PGP-04 closes. The refusals of the driver (Decisions 8.5 and 9.2) are read from the parsed statement, as `transactionRefusal` does.
 
 ### Parse (PGP-04-3)
 
@@ -5619,6 +5619,20 @@ Limits (E8, E9):
 - `REVOKE` on an unknown parameter is refused, though PostgreSQL ignores it.
 
 Breaking changes: these statements no longer answer `NotModelledYet`; `environment.databases`, `tablespaces` and `parameters` can hold objects with only `postgresql:privileges`.
+
+### Comments, labels and driver (PGP-04-7)
+
+`COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` are modelled as on roles: `model/cluster-annotations.ts` writes `postgresql:comment` and `postgresql:securityLabels` on a created role, database or tablespace; for another target only the change is recorded (E1). A missing name is `UndeclaredDatabase` (E9) or `UndeclaredTablespace`. `LARGE OBJECT` stays `NotModelledYet` until PGP-05. Driver allowlist and refusals: [driver record](../postgresql-driver/DEVELOPMENT.md#databases-tablespaces-and-alter-system-pgp-04-7).
+
+Coverage at close (2026-12-23): 0 defects; `pnpm coverage:syntax --check` took 3.56 s at load 16 to 18, over the 3 s budget on a loaded machine (not measured idle).
+
+**Breaking changes of PGP-04.**
+
+- The database, tablespace, `ALTER SYSTEM` and cluster privilege statements parse; `CREATE`, `ALTER` and `DROP` expected lists name `DATABASE` and `TABLESPACE`, `ALTER` also `SYSTEM`; a `GRANT` or `REVOKE` with another `ON` target names that target.
+- Replay writes `environment.databases`, `tablespaces` and `parameters`.
+- `COMMENT ON` and `SECURITY LABEL ON DATABASE | TABLESPACE` no longer answer `NotModelledYet`, and `COMMENT ON DATABASE | TABLESPACE … IS ''` parses, encoding as `IS NULL`.
+- A real storage parameter of `nan` is refused.
+- The driver runs the forms it newly allows and names the reason when it refuses the others.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

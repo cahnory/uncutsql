@@ -339,6 +339,8 @@ import {
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import { alterBase, baseModel } from "./model/base-types.ts";
 import { callPlacementProblem } from "./model/call-placement.ts";
+import { commentOnClusterObject, labelClusterObject } from "./model/cluster-annotations.ts";
+import type { ClusterObject } from "./model/cluster-annotations.ts";
 import {
   collatableProblem,
   collateEntries,
@@ -772,11 +774,9 @@ import {
   alterRoleSetting,
   changeRoleMembership,
   clusterState,
-  commentOnRole,
   createRole,
   dropRole,
   environmentOf,
-  labelRole,
   renameRole,
   roleScope,
 } from "./model/role-statements.ts";
@@ -13222,6 +13222,7 @@ const replayWalk = (
       casts,
       collations,
       conversions,
+      databases: clusterDatabaseScope(cluster, [...externalDatabases, ...declaredDatabases]),
       domains,
       enums,
       eventTriggers,
@@ -13249,6 +13250,10 @@ const replayWalk = (
       statistics,
       subscriptions,
       tables: relations,
+      tablespaces: clusterTablespaceScope(cluster, [
+        ...externalTablespaces,
+        ...declaredTablespaces,
+      ]),
       textSearch,
       transforms,
       triggers,
@@ -13296,9 +13301,14 @@ const replayWalk = (
         return;
       }
       const { target } = statement;
-      if (target.kind === "ROLE") {
+      if (target.kind === "DATABASE" || target.kind === "ROLE" || target.kind === "TABLESPACE") {
         clusterStatement(statement, (context) => {
-          labelRole(context, target.name, statement.provider, statement.label);
+          labelClusterObject(
+            context,
+            { kind: target.kind as ClusterObject["kind"], name: target.name },
+            statement.provider,
+            statement.label,
+          );
           return undefined;
         });
         return;
@@ -13327,10 +13337,18 @@ const replayWalk = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
-      } else if (statement.target.kind === "ROLE") {
-        const { name } = statement.target;
+      } else if (
+        statement.target.kind === "DATABASE" ||
+        statement.target.kind === "ROLE" ||
+        statement.target.kind === "TABLESPACE"
+      ) {
+        const { target } = statement;
         clusterStatement(statement, (context) => {
-          commentOnRole(context, name, statement.text);
+          commentOnClusterObject(
+            context,
+            { kind: target.kind as ClusterObject["kind"], name: target.name },
+            statement.text,
+          );
           return undefined;
         });
       } else if (!attachComment(resolution.slot, statement.text)) {

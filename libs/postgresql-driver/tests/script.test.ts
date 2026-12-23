@@ -460,14 +460,7 @@ test("the allowlist accepts role statements, GRANT, REVOKE and role comments and
 
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
-    "COMMENT ON DATABASE other IS 'x'",
-    "COMMENT ON DATABASE role IS 'x'",
-    "SECURITY LABEL ON DATABASE other IS 'x'",
-    "SECURITY LABEL FOR p ON TABLESPACE s IS 'x'",
     "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
-    "ALTER DATABASE other SET work_mem = 1",
-    "CREATE TABLESPACE s LOCATION '/x'",
-    "COMMENT ON TABLESPACE s IS 'x'",
     "COMMENT ON LARGE OBJECT 1 IS 'x'",
     "COMMENT ON FOREIGN app.t IS 'x'",
     "COMMENT ON TEXT SEARCH app.t IS 'x'",
@@ -496,7 +489,6 @@ test("the allowlist refuses every other statement", () => {
     "CREATE OR REPLACE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
     "CREATE OR REPLACE POLICY p ON app.account USING (true)",
     "CREATE OR REPLACE SEQUENCE app.s",
-    "CREATE DATABASE other",
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
@@ -925,7 +917,7 @@ test("the driver refuses the subscription forms PostgreSQL does not run in a tra
 });
 
 // ADR 0073 Decisions 12.5 and 13, ADR 0046 Decision 2.1: the allowlist takes every catalog-object form replay models.
-test("the allowlist takes one statement of every catalog-object form family and refuses the shared objects, IMPORT FOREIGN SCHEMA and the Decision 12.5 forms", () => {
+test("the allowlist takes one statement of every catalog-object form family and refuses large objects, IMPORT FOREIGN SCHEMA and the Decision 12.5 forms", () => {
   const security = [
     "AGGREGATE app.a(integer)",
     "COLUMN app.t.c",
@@ -1092,12 +1084,10 @@ test("the allowlist takes one statement of every catalog-object form family and 
     "DROP SUBSCRIPTION s",
     // Replay refuses it with `OpaqueStatement`; the allowlist does not take it.
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
-    // Shared objects, which replay leaves `NotModelledYet`.
-    ...["DATABASE d", "TABLESPACE t", "LARGE OBJECT 1"].flatMap((target) => [
-      `SECURITY LABEL ON ${target} IS 'x'`,
-      `SECURITY LABEL FOR p ON ${target} IS 'x'`,
-      `COMMENT ON ${target} IS 'x'`,
-    ]),
+    // Large objects, which replay leaves `NotModelledYet`.
+    "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
+    "SECURITY LABEL FOR p ON LARGE OBJECT 1 IS 'x'",
+    "COMMENT ON LARGE OBJECT 1 IS 'x'",
   ];
   for (const statement of refused) {
     assert.match(
@@ -1107,3 +1097,52 @@ test("the allowlist takes one statement of every catalog-object form family and 
     );
   }
 });
+
+// ADR 0074 Decisions 8.5, 9.2 and 11.1: the database, tablespace and server forms.
+for (const statement of [
+  "ALTER DATABASE d RENAME TO e",
+  "ALTER DATABASE d OWNER TO CURRENT_USER",
+  "ALTER DATABASE d REFRESH COLLATION VERSION",
+  "ALTER DATABASE d WITH ALLOW_CONNECTIONS true CONNECTION LIMIT 2 IS_TEMPLATE false",
+  "ALTER DATABASE d SET work_mem = 1",
+  "ALTER DATABASE d SET tablespace.x = 1",
+  "ALTER DATABASE d RESET ALL",
+  "ALTER TABLESPACE s RENAME TO u",
+  "ALTER TABLESPACE s OWNER TO CURRENT_USER",
+  "ALTER TABLESPACE s SET (random_page_cost = 2)",
+  "ALTER TABLESPACE s RESET (random_page_cost)",
+  "COMMENT ON DATABASE d IS 'x'",
+  "COMMENT ON TABLESPACE s IS NULL",
+  "SECURITY LABEL ON DATABASE d IS 'x'",
+  "SECURITY LABEL FOR p ON TABLESPACE s IS NULL",
+  "GRANT CONNECT ON DATABASE d TO PUBLIC",
+  "REVOKE CREATE ON TABLESPACE s FROM PUBLIC",
+]) {
+  test(`the allowlist accepts ${statement}`, () => {
+    assert.deepEqual(
+      body(wrap(`${statement};`)).map(({ sql }) => sql),
+      [statement],
+    );
+  });
+}
+
+for (const [statement, form] of [
+  ["CREATE DATABASE d", "CREATE DATABASE"],
+  ["DROP DATABASE IF EXISTS d WITH (FORCE)", "DROP DATABASE"],
+  ["ALTER DATABASE d SET TABLESPACE s", "ALTER DATABASE ... SET TABLESPACE"],
+  ["ALTER DATABASE d WITH TABLESPACE = s", "ALTER DATABASE ... SET TABLESPACE"],
+  ["CREATE TABLESPACE s LOCATION '/x'", "CREATE TABLESPACE"],
+  ["DROP TABLESPACE IF EXISTS s", "DROP TABLESPACE"],
+  ["ALTER SYSTEM SET work_mem = '8MB'", "ALTER SYSTEM"],
+  ["ALTER SYSTEM RESET ALL", "ALTER SYSTEM"],
+] as const) {
+  test(`the driver refuses ${statement} before anything runs`, () => {
+    const reason = `${form} cannot run in a transaction block${
+      form === "ALTER SYSTEM" ? ", and it changes the server for every database" : ""
+    }`;
+    assert.equal(
+      failure(wrap(`${statement};`)),
+      `Invalid migration script: statement 2 is not allowed in a migration: ${reason}: ${excerpt(statement)}`,
+    );
+  });
+}
