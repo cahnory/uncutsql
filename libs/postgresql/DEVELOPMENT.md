@@ -4518,9 +4518,9 @@ Generate placement (`placeDomains`, `deferCalls` in `migration/domain-changes.ts
 
 ## CREATE SCHEMA (ADR 0061 Decision 6.1, PGO-03-2)
 
-`CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role_spec] [element …]` keeps its elements (`CREATE TABLE`, `VIEW`, `INDEX`, `SEQUENCE`, `TRIGGER`, and a typed `Grant` from `codecs/grant.ts`, read only here) in written order. `IF NOT EXISTS` with elements is a parse error: PostgreSQL 18.7 answers 0A000 `CREATE SCHEMA IF NOT EXISTS cannot include schema elements`, not 42601.
+`CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role_spec] [element …]` keeps its elements (`CREATE TABLE`, `VIEW`, `INDEX`, `SEQUENCE`, `TRIGGER`, and `GRANT`, a `GrantPrivileges` from `codecs/grant.ts`) in written order. `IF NOT EXISTS` with elements is a parse error: PostgreSQL 18.7 answers 0A000 `CREATE SCHEMA IF NOT EXISTS cannot include schema elements`, not 42601.
 
-Replay expands a statement with elements before the walk (`expandSchemaElements` in `database.ts`, `schemaPlan` in `model/schema-elements.ts`): the schema without elements, then the elements by kind (sequences, tables, views, indexes, triggers), each with its schema written. A name that an element creates and another writes bare is qualified by the new schema, as `search_path` puts it first (`FROM`, `REFERENCES`, `INHERITS`, `LIKE`, `OWNED BY`, and a literal argument of `nextval`, `currval`, `setval`). Expanded statements keep the location of the `CREATE SCHEMA` (`expandStatements` in `documents.ts`). An element naming another schema (`public` included) is refused as a whole with `IncompatibleChange` and PostgreSQL's 42P15 message, on the element. A `GRANT` element and an unnamed `AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` are `NotModelledYet`, and apply nothing. The owner is `postgresql:owner` in the namespace `options` (`ownerOption`), a role word leaves it absent; `CREATE SCHEMA IF NOT EXISTS` over a schema with other options reports `IgnoredIfNotExists`.
+Replay expands a statement with elements before the walk (`expandSchemaElements` in `database.ts`, `schemaPlan` in `model/schema-elements.ts`): the schema without elements, then the elements by kind (sequences, tables, views, indexes, triggers), each with its schema written. A name that an element creates and another writes bare is qualified by the new schema, as `search_path` puts it first (`FROM`, `REFERENCES`, `INHERITS`, `LIKE`, `OWNED BY`, and a literal argument of `nextval`, `currval`, `setval`). Expanded statements keep the location of the `CREATE SCHEMA` (`expandStatements` in `documents.ts`). An element naming another schema (`public` included) is refused as a whole with `IncompatibleChange` and PostgreSQL's 42P15 message, on the element. `GRANT` elements run last, as written ([PGP-05-6](#expansions-owners-and-roles-pgp-05-6)). An unnamed `AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `NotModelledYet`, and applies nothing. The owner is `postgresql:owner` in the namespace `options` (`ownerOption`), a role word leaves it absent; `CREATE SCHEMA IF NOT EXISTS` over a schema with other options reports `IgnoredIfNotExists`.
 
 Tests: `tests/create-schema.test.ts`; `tests/native/create-schema.ts` (creation order, 42P15, 0A000).
 
@@ -5753,6 +5753,38 @@ Limits:
 Breaking changes: these statements no longer answer `NotModelledYet`; `fromDatabaseSchema` writes
 `privileges` instead of refusing them; `label-slots.ts` exports `readAttachedSlot` and
 `pruneAttached` in place of `pruneLabels`.
+
+### Expansions, owners and roles (PGP-05-6)
+
+Every privilege statement is modelled. Checked natively by `tests/native/object-privileges.ts`.
+
+- `ALL … IN SCHEMA` (F8) is expanded in `model/object-privileges.ts` into the subjects of named
+  targets. In `pg_catalog`, routines are the built-in catalog's plus those of extensions installed
+  there; `pg_temp` expands to nothing.
+- Schema elements (F9): `GRANT`s run last. A relation or row type written without schema is
+  qualified when an element creates it (serial and identity sequences included), else it is
+  `public`'s.
+- Owners (F10): `listOwners` and `followOwners` compare each list's owner before and after a
+  statement, only when a list is recorded. An owned sequence has its table's owner
+  (`sequenceOwner`). `ALTER TABLE … OWNER TO` rewrites a recorded sequence owner, and lowering no
+  longer writes `ALTER SEQUENCE … OWNER TO` for it. `ALTER SEQUENCE … OWNED BY NONE` records the
+  table's owner when the sequence has a list.
+- Roles: a rename renames grantees and grantors; `DROP ROLE` adds `privileges for …` lines.
+- Column privileges on identity sequences are modelled (slot kind `identitySequence:<column>`).
+
+Limits:
+
+- `ALL … IN SCHEMA` misses what the extension catalog does not list (type input and output
+  functions, unlisted extensions), and external and temporary objects.
+- Schema elements record no owner for what they create, also under `AUTHORIZATION`, so their lists
+  name the migration role (PGP-07).
+- `ALTER SCHEMA public OWNER TO CURRENT_USER` records no owner, which reads as
+  `pg_database_owner`.
+- `DROP ROLE` names owners first, then lists by object kind and order in the replay. PostgreSQL
+  orders by OID, so with several dependents its first line may differ.
+
+Breaking changes: `GRANT` schema elements, `ALL … IN SCHEMA` and identity sequence column
+privileges no longer answer `NotModelledYet`; `DROP ROLE` is refused for a role these lists name.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

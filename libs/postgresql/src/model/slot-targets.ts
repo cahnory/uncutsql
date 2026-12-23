@@ -5,16 +5,8 @@ import type { DatabaseSchema, CommentTarget as ModelTarget, TableIdentity } from
 
 import { identitySequenceNameOf } from "../migration/names.ts";
 import { serverId, wrapperId } from "./foreign-data.ts";
-import { namespaceIdentity } from "./identity.ts";
-
-const identityOf = (key: string): TableIdentity => {
-  const [catalog, schema, name] = JSON.parse(key) as [string | null, string | null, string];
-  return {
-    ...(catalog === null ? {} : { catalog }),
-    ...(schema === null ? {} : { schema }),
-    name,
-  };
-};
+import { identityOfKey, namespaceIdentity } from "./identity.ts";
+import { identitySequenceColumnOf } from "./label-slots.ts";
 
 /** The function a `functionKey` names. */
 const functionSlotTarget = (key: string): ModelTarget => {
@@ -25,7 +17,7 @@ const functionSlotTarget = (key: string): ModelTarget => {
     ModelTarget extends { signature: infer S } ? S : never,
   ];
   return {
-    identity: identityOf(JSON.stringify([catalog, schema, name])),
+    identity: identityOfKey(JSON.stringify([catalog, schema, name])),
     kind: "function",
     signature,
   };
@@ -64,6 +56,17 @@ export const slotTargets = (database: DatabaseSchema) => {
   const extensions = named(database.extensions);
   const targetOf = (slot: readonly string[]): ModelTarget | undefined => {
     const [kind, key, member] = slot as [string, string, string];
+    const sequenceColumn = identitySequenceColumnOf(kind);
+    if (sequenceColumn !== undefined) {
+      const table = tables.get(key);
+      return table === undefined
+        ? undefined
+        : {
+            column: sequenceColumn,
+            kind: "column",
+            table: { ...table.identity, name: identitySequenceNameOf(table, member) },
+          };
+    }
     switch (kind) {
       case "namespace":
         return names.namespace.has(key)
@@ -153,13 +156,13 @@ export const slotTargets = (database: DatabaseSchema) => {
           case "foreignDataWrapper":
             return { kind: "foreignDataWrapper", name: id };
           case "type":
-            return { identity: identityOf(id), kind: "type" };
+            return { identity: identityOfKey(id), kind: "type" };
           case "table":
           case "view":
           case "sequence":
-            return { identity: identityOf(id), kind: provided };
+            return { identity: identityOfKey(id), kind: provided };
           case "column":
-            return { column: slot[4]!, kind: "column", table: identityOf(id) };
+            return { column: slot[4]!, kind: "column", table: identityOfKey(id) };
           default:
             return functionSlotTarget(id);
         }

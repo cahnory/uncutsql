@@ -55,6 +55,23 @@ export const readPrivilegeSlot = (slot: string): readonly string[] | undefined =
   return parts[0] === listKind ? parts.slice(1) : undefined;
 };
 
+/** The slot kind of an identity column's sequence, `["identitySequence", table key, column]`. */
+export const identitySequenceKind = "identitySequence";
+
+/** The slot kind of a column of that sequence: the sequence column is part of the kind. */
+export const identitySequenceColumnKind = (column: string): string =>
+  `${identitySequenceKind}:${column}`;
+
+/** The column of an identity sequence that `kind` names, if it is the kind of one. */
+export const identitySequenceColumnOf = (kind: string): string | undefined =>
+  kind.startsWith(identitySequenceColumnKind(""))
+    ? kind.slice(identitySequenceColumnKind("").length)
+    : undefined;
+
+/** Whether the slot kind is that of an identity column's sequence or of one of its columns. */
+export const isIdentitySequenceKind = (kind: string): boolean =>
+  kind === identitySequenceKind || identitySequenceColumnOf(kind) !== undefined;
+
 /** The slot of an object that the extension `extension` provides. */
 export const providedSlot = (extension: string, slot: readonly string[]): readonly string[] => [
   "provided",

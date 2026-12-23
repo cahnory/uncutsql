@@ -622,7 +622,15 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
-import { labelSlot, moveSlot, pruneAttached, readAttachedSlot } from "./model/label-slots.ts";
+import {
+  identitySequenceColumnKind,
+  labelSlot,
+  moveSlot,
+  privilegeSlot,
+  pruneAttached,
+  readAttachedSlot,
+  readPrivilegeSlot,
+} from "./model/label-slots.ts";
 import {
   languageFunctionNames,
   languageModel,
@@ -651,7 +659,14 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
-import { changeObjectPrivileges, isObjectPrivileges } from "./model/object-privileges.ts";
+import { objectOwner } from "./model/object-access.ts";
+import {
+  changeObjectPrivileges,
+  followOwners,
+  isObjectPrivileges,
+  listOwners,
+  sequenceColumnNames,
+} from "./model/object-privileges.ts";
 import {
   classChanges,
   dropClassUses,
@@ -3327,13 +3342,7 @@ const replayWalk = (
           refused(identity, verb, linkedSequenceOwner(identity, sequence.owner.table));
           return;
         }
-        const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
-        sequences.set(key, {
-          ...sequence,
-          definition: (isOwnerWord(statement.role)
-            ? rest
-            : { ...rest, [ownerOption]: statement.role }) as DatabaseSequence["definition"],
-        });
+        recordSequenceOwner(key, statement.role);
         return;
       }
       // The options apply together, in PostgreSQL's order: the values, then `OWNED BY`.
@@ -3353,8 +3362,13 @@ const replayWalk = (
         return;
       }
       if (written === "NONE") {
-        const { owner: _owner, ...unowned } = sequence;
+        const { owner: held, ...unowned } = sequence;
         sequences.set(key, { ...unowned, definition });
+        // It keeps the owner of its table, which its access lists name.
+        const role = held === undefined ? undefined : relations.get(tableKey(held.table));
+        if (role !== undefined && hasSequenceList(key)) {
+          recordSequenceOwner(key, objectOwner(role));
+        }
         return;
       }
       const owner = sequenceOwner(identity, written, verb);
@@ -3371,6 +3385,37 @@ const replayWalk = (
         return;
       }
       sequences.set(key, { ...sequence, definition, owner });
+    };
+    const hasSequenceList = (key: string) =>
+      [
+        slotOf("sequence", key),
+        ...sequenceColumnNames.map((name) => slotOf("sequenceColumn", key, name)),
+      ].some((slot) => comments.has(privilegeSlot(slot)));
+    /** Records `role` as the owner of a sequence; a word for the running role records none. */
+    const recordSequenceOwner = (key: string, role: string) => {
+      const sequence = sequences.get(key)!;
+      const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
+      sequences.set(key, {
+        ...sequence,
+        definition: (isOwnerWord(role)
+          ? rest
+          : { ...rest, [ownerOption]: role }) as DatabaseSequence["definition"],
+      });
+    };
+    /**
+     * `ALTER TABLE … OWNER TO` also gives the sequences the table owns the new owner: a recorded one
+     * follows. An unrecorded one is read from the table (`sequenceOwner`).
+     */
+    const followTableOwner = (table: string, role: string) => {
+      for (const [key, sequence] of sequences) {
+        if (
+          sequence.owner !== undefined &&
+          tableKey(sequence.owner.table) === table &&
+          (sequence.definition as Record<string, unknown>)[ownerOption] !== undefined
+        ) {
+          recordSequenceOwner(key, role);
+        }
+      }
     };
     /** `ALTER SEQUENCE … OWNER TO` of a sequence that a column owns (tablecmds.c, ATExecChangeOwner). */
     const linkedSequenceOwner = (identity: TableIdentity, table: TableIdentity): Refusal => ({
@@ -7016,6 +7061,9 @@ const replayWalk = (
           ? identitiesAfterPersistence({ ...table, options: next.options }, created, unlogged)
           : { ...table, options: next.options },
       );
+      if (action._tag === "OwnerTo") {
+        followTableOwner(tableKey(target), action.role);
+      }
       if (changesPersistence) {
         for (const [name, sequence] of ownedSequencesAfterPersistence(
           sequences,
@@ -13288,6 +13336,8 @@ const replayWalk = (
     });
     /** Whether a label or a list was recorded, so that their objects are checked. */
     let attached = [...comments.keys()].some((slot) => readAttachedSlot(slot) !== undefined);
+    /** Whether a list was recorded, so that owner changes are followed. */
+    let listed = [...comments.keys()].some((slot) => readPrivilegeSlot(slot) !== undefined);
     /**
      * A label or a list goes with its object: the objects that no drop removes by slot are checked
      * after each statement.
@@ -13301,6 +13351,9 @@ const replayWalk = (
           case "rowType":
             return relations.has(key) || views.has(key);
           case "identitySequence":
+          case identitySequenceColumnKind("is_called"):
+          case identitySequenceColumnKind("last_value"):
+          case identitySequenceColumnKind("log_cnt"):
             return (
               relations
                 .get(key)
@@ -13376,6 +13429,7 @@ const replayWalk = (
         report(statementIdentity(statement), refusal.code, refusal.message);
       } else {
         attached = true;
+        listed = true;
       }
     };
     const commentOn = (statement: CommentOn) => {
@@ -14483,6 +14537,7 @@ const replayWalk = (
           ? listMembers(memberView)
           : undefined;
       const undo = held === undefined ? undefined : saved(memberView);
+      const owners = listed ? listOwners(comments, commentState()) : undefined;
       switch (statement._tag) {
         case "Begin":
           break;
@@ -14928,17 +14983,13 @@ const replayWalk = (
             clusterStatement(statement, changePrivileges);
           } else if (statement.target.kind === "LARGE OBJECT") {
             largeObject(statement, privilegeVerb(statement));
-          } else if (isObjectPrivileges(statement)) {
+          } else if (
+            isObjectPrivileges(statement) &&
             // A signature type that does not resolve is reported above.
-            if (!extended.problems.length && !problems.length) {
-              objectPrivileges(statement);
-            }
-          } else {
-            report(
-              statementIdentity(statement),
-              NotModelledYet,
-              `${privilegeVerb(statement)}: the statement is not modelled yet`,
-            );
+            !extended.problems.length &&
+            !problems.length
+          ) {
+            objectPrivileges(statement);
           }
           break;
         case "AlterLargeObject":
@@ -15056,6 +15107,9 @@ const replayWalk = (
       }
       if (attached) {
         pruneGoneAttachments();
+      }
+      if (owners !== undefined) {
+        followOwners(comments, commentState(), owners);
       }
       // PostgreSQL looks the object up first, so a statement already refused is not checked.
       if (diagnostics.length === before && !userMapping && checkTablespaces(asWritten)) {

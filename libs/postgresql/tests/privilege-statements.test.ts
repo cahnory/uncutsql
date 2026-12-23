@@ -135,9 +135,9 @@ test("statements on large objects check their roles, then are refused", () => {
   );
 });
 
-test("ALL … IN SCHEMA is not modelled yet", () => {
+test("ALL … IN SCHEMA needs its schemas", () => {
   assert.deepEqual(refused("REVOKE ALL ON ALL TABLES IN SCHEMA a, b FROM PUBLIC"), [
-    ["NotModelledYet", "REVOKE ON ALL TABLES IN SCHEMA a, b: the statement is not modelled yet"],
+    ["UndeclaredNamespace", 'REVOKE ON ALL TABLES IN SCHEMA a, b: schema "a" does not exist'],
   ]);
 });
 

@@ -857,8 +857,11 @@ your statements did not create, and of a parameter, only what they grant is know
 schemas, languages, foreign data wrappers and servers are checked, with PostgreSQL's refusals, and
 recorded: the model lists each object whose privileges are not PostgreSQL's default. Built-in objects
 and those of a declared extension are accepted; an external or unmanaged object is
-`ExternalObjectPrivilege`. `ALL … IN SCHEMA` is `NotModelledYet`. A schema model with privileges is
-written back to SQL, but a migration that would change them is not generated yet.
+`ExternalObjectPrivilege`. `ALL … IN SCHEMA` covers what the schema holds at that statement: with
+several documents, those loaded before it. `GRANT` as a `CREATE SCHEMA` element is applied after the
+other elements. Owner changes and role renames move the privileges, and `DROP ROLE` is refused for a
+role they name. A schema model with privileges is written back to SQL, but a migration that would
+change them is not generated yet.
 
 Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
 `SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change
@@ -1279,9 +1282,9 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
   PostgreSQL, and replay does not ask for one.
 - **Privileges.** The grantor of every grant is the object's owner, also where the running role only
-  holds a grant option. `OWNER TO`, `ALTER ROLE … RENAME TO` and `DROP ROLE` do not yet move or check
-  the privileges of these objects. Column privileges on the sequence of an identity column are
-  `NotModelledYet`.
+  holds a grant option. `ALL … IN SCHEMA` does not cover external or temporary objects, type input
+  and output functions of extensions, or extensions the catalog does not list. Objects that a
+  `CREATE SCHEMA` element creates are not recorded as owned by the `AUTHORIZATION` role.
 - **Roles of the catalog objects.** `OWNER TO` of operators, operator classes and families,
   conversions, languages, text search objects, wrappers, servers, foreign tables, publications and
   subscriptions, and user mappings for a named role, are recorded as written.
@@ -1295,9 +1298,8 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   connection string is part of your schema files and of the generated migrations and their
   history. Keep such files out of public repositories, or leave the secret to a tool that sets it
   after the migration.
-- **`CREATE SCHEMA` elements.** `GRANT` as a `CREATE SCHEMA` element, and
-  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` without a name, are
-  `NotModelledYet`.
+- **`CREATE SCHEMA` without a name.**
+  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `NotModelledYet`.
 - **Languages.** String bodies are never read, in any language. A language of an extension the catalog
   does not list is recorded as written and not checked.
 - **Extension members.** Dropping a member that the catalog provides for a listed extension is

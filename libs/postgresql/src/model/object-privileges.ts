@@ -4,21 +4,28 @@
 // 18.7: `GRANTED BY`, every target, every grantee, the privileges, then each list, where PostgreSQL
 // also refuses what it only sees once it opens the object. All targets change, or none.
 import { functionKey, tableKey } from "@uncutsql/core";
-import type { TableIdentity } from "@uncutsql/core";
+import type { DatabaseSequence, DatabaseTable, TableIdentity } from "@uncutsql/core";
 
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { GrantPrivileges, PrivilegeTarget, RevokePrivileges } from "../codecs/grant.ts";
 import type { TypeName } from "../codecs/type-name.ts";
-import { identitySequenceOf } from "../migration/names.ts";
+import { identitySequenceOf, identitySequences } from "../migration/names.ts";
 import {
   accessPrivileges,
   privilegesOfColumn,
   privilegesOfRelation,
   relationPrivileges,
+  replaceAccessRole,
   sameAccess,
 } from "./access-lists.ts";
 import type { AccessItem, AccessKind, AccessRefusal, RelationPrivileges } from "./access-lists.ts";
-import { builtinInitialAccess, builtinLanguages, builtinTypes } from "./builtin-catalog.ts";
+import {
+  builtinFunctions,
+  builtinInitialAccess,
+  builtinLanguages,
+  builtinTypes,
+} from "./builtin-catalog.ts";
+import type { BuiltinFunction } from "./builtin-catalog.ts";
 import { relationKind, resolveComment, slotOf } from "./comments.ts";
 import type { CommentState } from "./comments.ts";
 import { dataTypeLabel } from "./data-type.ts";
@@ -31,9 +38,16 @@ import {
 } from "./extensions/catalog.ts";
 import { extensionSchema } from "./extensions/declarations.ts";
 import { isExternalForeignData, serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
-import { functionModel, resolveRoutine } from "./functions.ts";
+import { functionModel, isProcedure, resolveRoutine, typeSyntax } from "./functions.ts";
 import { relationIdentity } from "./identity.ts";
-import { privilegeSlot, providedSlot, readPrivilegeSlot } from "./label-slots.ts";
+import {
+  identitySequenceColumnKind,
+  identitySequenceColumnOf,
+  identitySequenceKind,
+  privilegeSlot,
+  providedSlot,
+  readPrivilegeSlot,
+} from "./label-slots.ts";
 import { languageSource } from "./languages.ts";
 import {
   accessOf,
@@ -44,6 +58,7 @@ import {
   namespaceAccess,
   objectOwner,
   providedAccess,
+  sequenceOwner,
   signatureLabel,
   typeOfLabel,
 } from "./object-access.ts";
@@ -95,6 +110,9 @@ interface Subject {
   readonly slot: string;
 }
 
+const ownerOfSequence = (state: CommentState, sequence: DatabaseSequence): string =>
+  sequenceOwner(sequence, (table) => state.tables.get(tableKey(table)));
+
 const external = (what: string): Problem =>
   problem(
     "ExternalObjectPrivilege",
@@ -116,7 +134,10 @@ const systemColumns: ReadonlySet<string> = new Set([
   "xmin",
 ]);
 
-const sequenceColumns: ReadonlySet<string> = new Set(["is_called", "last_value", "log_cnt"]);
+/** The columns of a sequence, which column privileges may name. */
+export const sequenceColumnNames: readonly string[] = ["is_called", "last_value", "log_cnt"];
+
+const sequenceColumns: ReadonlySet<string> = new Set(sequenceColumnNames);
 
 interface Written {
   readonly name: string;
@@ -212,7 +233,7 @@ const resolveRelation = (
     return relation(
       "SEQUENCE",
       slotOf("sequence", key),
-      accessOf("SEQUENCE", objectOwner(sequence)),
+      accessOf("SEQUENCE", ownerOfSequence(state, sequence)),
       columnsOf("sequenceColumn", (name) => sequenceColumns.has(name)),
       holds("sequenceColumn"),
     );
@@ -224,16 +245,16 @@ const resolveRelation = (
       if (column !== undefined) {
         return relation(
           "SEQUENCE",
-          slotOf("identitySequence", tableKey(holder.identity), column),
+          slotOf(identitySequenceKind, tableKey(holder.identity), column),
           accessOf("SEQUENCE", objectOwner(holder)),
           (name) =>
             sequenceColumns.has(name)
-              ? problem(
-                  "NotModelledYet",
-                  "column privileges on the sequence of an identity column are not modelled yet",
-                )
+              ? slotOf(identitySequenceColumnKind(name), tableKey(holder.identity), column)
               : undeclaredColumn(written.name, name),
-          () => false,
+          (slot) =>
+            identitySequenceColumnOf(slot[0]!) !== undefined &&
+            slot[1] === tableKey(holder.identity) &&
+            slot[2] === column,
         );
       }
     }
@@ -368,6 +389,20 @@ const resolveType = (
 
 type RoutineKind = "FUNCTION" | "PROCEDURE" | "ROUTINE";
 
+const routineSubject = (slot: string, access: Access): Subject => ({
+  access,
+  kind: "FUNCTION",
+  slot,
+});
+
+const builtinSubject = (builtin: BuiltinFunction): Subject => {
+  const key = functionKey({
+    identity: relationIdentity("pg_catalog", builtin.name),
+    signature: builtinSignature(builtin),
+  });
+  return routineSubject(slotOf("builtin", "function", key), builtinRoutineAccess(builtin));
+};
+
 /** A routine of `ON FUNCTION`, `PROCEDURE` or `ROUTINE`. */
 const resolveRoutineTarget = (
   state: CommentState,
@@ -399,7 +434,6 @@ const resolveRoutineTarget = (
     kind === "ROUTINE" || (kind === "PROCEDURE") === procedure
       ? undefined
       : problem("WrongObjectKind", `${written} is not a ${noun}`);
-  const subject = (slot: string, access: Access): Subject => ({ access, kind: "FUNCTION", slot });
   const notFound = () =>
     problem(
       "UndeclaredFunction",
@@ -419,7 +453,10 @@ const resolveRoutineTarget = (
     kind,
   );
   if ("found" in lookup) {
-    return subject(slotOf("function", lookup.key), accessOf("FUNCTION", objectOwner(lookup.found)));
+    return routineSubject(
+      slotOf("function", lookup.key),
+      accessOf("FUNCTION", objectOwner(lookup.found)),
+    );
   }
   const { code, reason } = lookup.problem;
   if (code !== "UndeclaredFunction") {
@@ -454,7 +491,7 @@ const resolveRoutineTarget = (
       identity: wanted.identity,
       signature: signature ?? value.arguments.map(typeOfLabel),
     });
-    return subject(
+    return routineSubject(
       slotOf(...providedSlot(extension.name, ["function", key])),
       providedAccess(extension.name, "FUNCTION", name, value.arguments),
     );
@@ -474,11 +511,7 @@ const resolveRoutineTarget = (
       if (wrong !== undefined) {
         return wrong;
       }
-      const key = functionKey({
-        identity: relationIdentity("pg_catalog", name),
-        signature: inSignature,
-      });
-      return subject(slotOf("builtin", "function", key), builtinRoutineAccess(builtin));
+      return builtinSubject(builtin);
     }
   }
   return state.schemas.has(schema) ? notFound() : unmanaged(schema);
@@ -601,11 +634,23 @@ const resolveNamed = (
 
 type ObjectTarget = Exclude<
   PrivilegeTarget,
-  | { readonly kind: "DATABASE" | "LARGE OBJECT" | "PARAMETER" | "TABLESPACE" }
-  | { readonly schemas: readonly string[] }
+  { readonly kind: "DATABASE" | "LARGE OBJECT" | "PARAMETER" | "TABLESPACE" }
 >;
 
-const targetKinds: Readonly<Record<Exclude<ObjectTarget["kind"], "TABLE">, AccessKind>> = {
+type SchemaTarget = Extract<ObjectTarget, { readonly schemas: readonly string[] }>;
+
+type NamedKind = Exclude<ObjectTarget, SchemaTarget>["kind"];
+
+/** The kind of the objects an `ALL … IN SCHEMA` covers, as a named target writes it. */
+const schemaKinds: Readonly<Record<SchemaTarget["kind"], NamedKind>> = {
+  "ALL FUNCTIONS": "FUNCTION",
+  "ALL PROCEDURES": "PROCEDURE",
+  "ALL ROUTINES": "ROUTINE",
+  "ALL SEQUENCES": "SEQUENCE",
+  "ALL TABLES": "TABLE",
+};
+
+const targetKinds: Readonly<Record<Exclude<NamedKind, "TABLE">, AccessKind>> = {
   DOMAIN: "TYPE",
   "FOREIGN DATA WRAPPER": "FOREIGN DATA WRAPPER",
   "FOREIGN SERVER": "FOREIGN SERVER",
@@ -622,13 +667,116 @@ const targetKinds: Readonly<Record<Exclude<ObjectTarget["kind"], "TABLE">, Acces
 export const isObjectPrivileges = (
   statement: PrivilegeStatement,
 ): statement is PrivilegeStatement & { readonly target: ObjectTarget } =>
-  !["DATABASE", "LARGE OBJECT", "PARAMETER", "TABLESPACE"].includes(statement.target.kind) &&
-  !("schemas" in statement.target);
+  !["DATABASE", "LARGE OBJECT", "PARAMETER", "TABLESPACE"].includes(statement.target.kind);
+
+/** The catalog entries of the managed extensions installed in `schema`. */
+const managedIn = (state: CommentState, schema: string) =>
+  state.extensions.flatMap((item) => {
+    const entry = extensionSchema(item) === schema ? extensionByName(item.name) : undefined;
+    return entry === undefined ? [] : [entry];
+  });
+
+/** A catalog argument type as a statement writes it; an extension's type has its plain name. */
+const writtenType = (label: string): TypeName =>
+  (typeSyntax(typeOfLabel(label)) ??
+    (label.endsWith("[]")
+      ? { dimensions: [{}], name: label.slice(0, -2) }
+      : { name: label })) as TypeName;
+
+/** The routines of `ALL FUNCTIONS | PROCEDURES | ROUTINES IN SCHEMA`. */
+const schemaRoutines = (
+  state: CommentState,
+  kind: RoutineKind,
+  schema: string,
+): readonly (Problem | Subject)[] => {
+  const keeps = (procedure: boolean) => kind === "ROUTINE" || (kind === "PROCEDURE") === procedure;
+  const declared =
+    schema === "pg_catalog"
+      ? builtinFunctions()
+          .filter((fn) => keeps(fn.kind === "procedure"))
+          .map(builtinSubject)
+      : [...state.functions]
+          .filter(([, fn]) => fn.identity.schema === schema && keeps(isProcedure(fn)))
+          .map(([key, fn]) =>
+            routineSubject(slotOf("function", key), accessOf("FUNCTION", objectOwner(fn))),
+          );
+  // An extension of the catalog provides functions and aggregates only.
+  const provided = keeps(false)
+    ? managedIn(state, schema).flatMap((extension) =>
+        extension.functions.map((value) =>
+          resolveRoutineTarget(state, "FUNCTION", {
+            arguments: value.arguments.map((label) => ({ type: writtenType(label) })),
+            name: value.name,
+            schema,
+          }),
+        ),
+      )
+    : [];
+  return [...declared, ...provided];
+};
+
+/** The relations of `ALL TABLES | SEQUENCES IN SCHEMA`. */
+const schemaRelations = (
+  state: CommentState,
+  kind: "SEQUENCE" | "TABLE",
+  schema: string,
+): readonly (Problem | Subject)[] => {
+  const inSchema = (items: Iterable<{ readonly identity: TableIdentity }>) =>
+    [...items].filter((item) => item.identity.schema === schema);
+  const declared =
+    kind === "TABLE"
+      ? inSchema([...state.tables.values(), ...state.views.values()]).map(
+          (item) => item.identity.name,
+        )
+      : [
+          ...inSchema(state.sequences.values()).map((item) => item.identity.name),
+          ...identitySequences(inSchema(state.tables.values()) as DatabaseTable[]).map(
+            (item) => item.name,
+          ),
+        ];
+  const provided = managedIn(state, schema).flatMap((extension) =>
+    extension.relations
+      .filter((value) => (value.kind === "sequence") === (kind === "SEQUENCE"))
+      .map((value) => value.name),
+  );
+  return [...new Set([...declared, ...provided])].map((name) =>
+    resolveRelation(state, kind, { name, schema }),
+  );
+};
+
+/** What `ALL … IN SCHEMA` covers: the objects the schema holds at the statement (F8). */
+const resolveSchemaObjects = (
+  state: CommentState,
+  kind: SchemaTarget["kind"],
+  schema: string,
+): readonly (Problem | Subject)[] => {
+  const named = schemaKinds[kind] as RoutineKind | "SEQUENCE" | "TABLE";
+  const routines = named !== "SEQUENCE" && named !== "TABLE";
+  // Replay records no privilege on a temporary object.
+  if (schema === "pg_temp") {
+    return [];
+  }
+  if (systemSchemas.has(schema) && !(routines && schema === "pg_catalog")) {
+    return [external(`the objects of schema ${schema} belong to the system`)];
+  }
+  if (schema !== "pg_catalog") {
+    const found = resolveNamed(state, "SCHEMA", schema);
+    if ("code" in found) {
+      return [found];
+    }
+  }
+  return named === "SEQUENCE" || named === "TABLE"
+    ? schemaRelations(state, named, schema)
+    : schemaRoutines(state, named, schema);
+};
 
 const resolveTargets = (
   state: CommentState,
   target: ObjectTarget,
 ): readonly (Problem | Subject)[] => {
+  if ("schemas" in target) {
+    return target.schemas.flatMap((schema) => resolveSchemaObjects(state, target.kind, schema));
+  }
   switch (target.kind) {
     case "SEQUENCE":
     case "TABLE": {
@@ -780,11 +928,12 @@ export const changeObjectPrivileges = (
   if ("code" in resolved) {
     return resolved;
   }
+  const kind = "schemas" in target ? schemaKinds[target.kind] : target.kind;
   // `ON TABLE` reads the privileges of relations, every other target those of its kind.
   const written =
-    target.kind === "TABLE"
+    kind === "TABLE"
       ? relationPrivileges(statement.privileges)
-      : accessPrivileges(targetKinds[target.kind], statement.privileges);
+      : accessPrivileges(targetKinds[kind], statement.privileges);
   if ("code" in written) {
     return refused(problem(written.code, written.message));
   }
@@ -796,7 +945,7 @@ export const changeObjectPrivileges = (
   for (const subject of subjects) {
     const refusal =
       subject.check?.() ??
-      (target.kind === "TABLE"
+      (kind === "TABLE"
         ? changeRelation(change, subject.slot, subject.relation!, written as RelationPrivileges)
         : changeSlot(change, subject.slot, subject.access, written as readonly string[]));
     if (refusal !== undefined) {
@@ -812,4 +961,102 @@ export const changeObjectPrivileges = (
   }
   resolved.external.forEach(context.useRole);
   return undefined;
+};
+
+/**
+ * The owner and the default list of the object of a list slot, as the state has it; none for a
+ * built-in or extension object, which no statement gives another owner.
+ */
+const slotAccess = (state: CommentState, slot: readonly string[]): Access | undefined => {
+  const [kind, key] = slot as [string, string];
+  const owned = (of: AccessKind, item: Parameters<typeof objectOwner>[0]) =>
+    item === undefined ? undefined : accessOf(of, objectOwner(item));
+  const column = (access: Access | undefined) =>
+    access === undefined ? undefined : columnAccess(access.owner);
+  const sequence = () => {
+    const item = state.sequences.get(key);
+    return item === undefined ? undefined : accessOf("SEQUENCE", ownerOfSequence(state, item));
+  };
+  if (identitySequenceColumnOf(kind) !== undefined) {
+    return column(owned("SEQUENCE", state.tables.get(key)));
+  }
+  switch (kind) {
+    case "table":
+      return owned("TABLE", state.tables.get(key));
+    case "view":
+      return owned("TABLE", state.views.get(key));
+    case "column":
+      return column(owned("TABLE", state.tables.get(key)));
+    case "viewColumn":
+      return column(owned("TABLE", state.views.get(key)));
+    case "sequence":
+      return sequence();
+    case "sequenceColumn":
+      return column(sequence());
+    case identitySequenceKind:
+      return owned("SEQUENCE", state.tables.get(key));
+    case "rowType":
+      return owned("TYPE", state.tables.get(key) ?? state.views.get(key));
+    case "enum":
+    case "type":
+    case "domain":
+      return owned(
+        "TYPE",
+        { domain: state.domains, enum: state.enums, type: state.types }[kind].get(key),
+      );
+    case "function":
+      return owned("FUNCTION", state.functions.get(key));
+    case "language":
+      return owned("LANGUAGE", state.languages.get(key));
+    case "foreignDataWrapper":
+      return owned("FOREIGN DATA WRAPPER", state.foreignData.get(key));
+    case "server":
+      return owned("FOREIGN SERVER", state.foreignData.get(key));
+    case "namespace": {
+      const item = state.namespaces.get(key);
+      return item === undefined ? undefined : namespaceAccess(key, item);
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** The owner of the target of every recorded list, by the key of the list. */
+export const listOwners = (
+  comments: ReadonlyMap<string, string>,
+  state: CommentState,
+): ReadonlyMap<string, string> => {
+  const owners = new Map<string, string>();
+  for (const key of comments.keys()) {
+    const slot = readPrivilegeSlot(key);
+    const access = slot === undefined ? undefined : slotAccess(state, slot);
+    if (access !== undefined) {
+      owners.set(key, access.owner);
+    }
+  }
+  return owners;
+};
+
+/**
+ * Rewrites the lists of the targets whose owner a statement changed, as `aclnewowner` does (F10).
+ * A list equal to the new owner's default goes.
+ */
+export const followOwners = (
+  comments: Map<string, string>,
+  state: CommentState,
+  before: ReadonlyMap<string, string>,
+): void => {
+  for (const [key, owner] of before) {
+    const text = comments.get(key);
+    const access = text === undefined ? undefined : slotAccess(state, readPrivilegeSlot(key)!);
+    if (access === undefined || access.owner === owner) {
+      continue;
+    }
+    const items = replaceAccessRole(JSON.parse(text!) as AccessItem[], owner, access.owner);
+    if (sameAccess(items, access.fallback)) {
+      comments.delete(key);
+    } else {
+      comments.set(key, JSON.stringify(items));
+    }
+  }
 };

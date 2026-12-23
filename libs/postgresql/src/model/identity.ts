@@ -61,3 +61,13 @@ export const reservedNamespaceName = (name: string): boolean =>
 /** Whether a namespace exists in every database (`public`): no `CREATE SCHEMA` is written. */
 export const isPredefined = (namespace: DatabaseNamespace): boolean =>
   predefinedNamespaces.includes(namespace.name) || namespace.options?.[predefinedOption] === true;
+
+/** The identity a `tableKey` names. */
+export const identityOfKey = (key: string): TableIdentity => {
+  const [catalog, schema, name] = JSON.parse(key) as [string | null, string | null, string];
+  return {
+    ...(catalog === null ? {} : { catalog }),
+    ...(schema === null ? {} : { schema }),
+    name,
+  };
+};

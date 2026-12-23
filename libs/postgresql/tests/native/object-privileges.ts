@@ -1,4 +1,4 @@
-// ADR 0074 Decision 5 (PGP-05-5) against PostgreSQL 18.7: GRANT and REVOKE on the objects of the
+// ADR 0074 Decision 5 (PGP-05-5, PGP-05-6) against PostgreSQL 18.7: GRANT and REVOKE on the objects of the
 // database. After a sequence of statements, the lists of replay are the engine's, compared as sets;
 // each refusal carries PostgreSQL's SQLSTATE and message. Roles reach the whole cluster: on the
 // embedded cluster only, and every check removes its own. Registered by `native.test.ts`.
@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { Effect } from "effect";
 
 import { privilegesKey } from "@uncutsql/core";
+import type { DatabaseSchema } from "@uncutsql/core";
 
 import type { AccessItem } from "../../src/model/access-lists.ts";
 import { shownItems as shown } from "./builtin-catalog.ts";
@@ -212,15 +213,19 @@ const refusals: readonly Refusal[] = [
   ["GRANT USAGE ON FOREIGN DATA WRAPPER nosuch TO pgv_r", "UndeclaredForeignDataWrapper", "42704"],
 ];
 
-const withRoles = async (client: Client, body: () => Promise<void>): Promise<void> => {
-  for (const name of roles) {
+const withRoles = async (
+  client: Client,
+  body: () => Promise<void>,
+  names: readonly string[] = roles,
+): Promise<void> => {
+  for (const name of names) {
     await client.query(`CREATE ROLE ${name}`);
   }
   try {
     await body();
   } finally {
     await client.query("ROLLBACK");
-    for (const name of roles) {
+    for (const name of names) {
       await client.query(`DROP OWNED BY ${name}`);
       await client.query(`DROP ROLE ${name}`);
     }
@@ -235,6 +240,273 @@ const serverList = async (client: Client, probe: string, which: "acl" | "fallbac
   );
   return shown(rows as AccessItem[]);
 };
+
+/**
+ * After `statements`, the lists of replay are those of the objects of `probed`, and replay keeps
+ * no other. Runs in the transaction of the caller.
+ */
+const sameLists = async (
+  client: Client,
+  external: readonly string[],
+  statements: readonly string[],
+  probed: Readonly<Record<string, string>>,
+): Promise<readonly string[]> => {
+  await client.query("BEGIN");
+  for (const statement of statements) {
+    await client.query(statement);
+  }
+  const model = await Effect.runPromise(replay([...external, ...statements]));
+  const lists = new Map(
+    (model.privileges ?? []).map((list) => [privilegesKey(list.target), list.items]),
+  );
+  for (const key of lists.keys()) {
+    assert.ok(key in probed, key);
+  }
+  for (const [key, probe] of Object.entries(probed)) {
+    const items = lists.get(key);
+    assert.deepEqual(
+      items === undefined ? await serverList(client, probe, "fallback") : shown(items),
+      await serverList(client, probe, "acl"),
+      `${key}: ${statements.join("; ")}`,
+    );
+  }
+  return [...lists.keys()];
+};
+
+const owners = ["pgv_a", "pgv_b", "pgv_c"];
+const declaredOwners = owners.map((name) => `DECLARE EXTERNAL ROLE ${name}`);
+
+/** The cases of ADR 0074 native check 2, on tables, then every other object that changes owner. */
+const ownerCases: readonly (readonly [
+  statements: readonly string[],
+  probed: Readonly<Record<string, string>>,
+])[] = [
+  ...["pgv_b", "pgv_c"].map(
+    (next) =>
+      [
+        [
+          "CREATE TABLE t (a int)",
+          "ALTER TABLE t OWNER TO pgv_a",
+          "GRANT SELECT ON t TO pgv_c WITH GRANT OPTION",
+          "GRANT UPDATE ON t TO PUBLIC",
+          "GRANT DELETE ON t TO pgv_b",
+          `ALTER TABLE t OWNER TO ${next}`,
+        ],
+        { "table public.t": relation("t") },
+      ] as const,
+  ),
+  [["CREATE TABLE t (a int)", "ALTER TABLE t OWNER TO pgv_a"], { "table public.t": relation("t") }],
+  [
+    ["CREATE TABLE t (a int)", "REVOKE ALL ON t FROM CURRENT_USER", "ALTER TABLE t OWNER TO pgv_a"],
+    { "table public.t": relation("t") },
+  ],
+  // The new owner's default: the list goes.
+  [
+    [
+      "CREATE TABLE t (a int)",
+      "GRANT SELECT ON t TO pgv_a",
+      "REVOKE ALL ON t FROM CURRENT_USER",
+      "ALTER TABLE t OWNER TO pgv_a",
+    ],
+    { "table public.t": relation("t") },
+  ],
+  [
+    [
+      "CREATE TABLE t (a int)",
+      "CREATE VIEW v AS SELECT a FROM t",
+      "CREATE MATERIALIZED VIEW m AS SELECT 1 AS a",
+      "CREATE SEQUENCE s",
+      "CREATE TYPE e AS ENUM ('a')",
+      "CREATE DOMAIN d AS int",
+      "CREATE SCHEMA app",
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'select 1'",
+      "GRANT SELECT (a) ON t TO pgv_a",
+      "GRANT SELECT (a) ON v TO pgv_c",
+      "GRANT SELECT ON v, m TO pgv_c",
+      "GRANT USAGE ON SEQUENCE s TO pgv_c",
+      "GRANT USAGE ON TYPE t, e, d TO pgv_c",
+      "GRANT USAGE ON SCHEMA app, public TO pgv_c",
+      "GRANT EXECUTE ON FUNCTION f() TO pgv_c",
+      "ALTER TABLE t OWNER TO pgv_a",
+      "ALTER VIEW v OWNER TO pgv_a",
+      "ALTER MATERIALIZED VIEW m OWNER TO pgv_a",
+      "ALTER SEQUENCE s OWNER TO pgv_a",
+      "ALTER TYPE e OWNER TO pgv_a",
+      "ALTER DOMAIN d OWNER TO pgv_a",
+      "ALTER SCHEMA app OWNER TO pgv_a",
+      "ALTER SCHEMA public OWNER TO pgv_a",
+      "ALTER FUNCTION f() OWNER TO pgv_a",
+    ],
+    {
+      "column public.t.a": column("t", "a"),
+      "domain public.d": type("d"),
+      "enum public.e": type("e"),
+      "function public.f()": routine("f()"),
+      "schema app": namespace("app"),
+      "schema public": `SELECT nspacl AS acl, NULL::aclitem[] AS fallback
+        FROM pg_namespace WHERE nspname = 'public'`,
+      "sequence public.s": relation("s"),
+      "type public.t": type("t"),
+      "view column public.v.a": column("v", "a"),
+      "view public.m": relation("m"),
+      "view public.v": relation("v"),
+    },
+  ],
+  // Owned and identity sequences follow their table.
+  [
+    [
+      "CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY, b serial, c int)",
+      "CREATE SEQUENCE os",
+      "ALTER SEQUENCE os OWNED BY t.c",
+      "GRANT USAGE ON SEQUENCE t_a_seq, t_b_seq, os TO pgv_c",
+      "GRANT SELECT (last_value) ON t_a_seq, os TO pgv_c",
+      "ALTER TABLE t OWNER TO pgv_a",
+      "GRANT SELECT ON SEQUENCE os TO pgv_b",
+    ],
+    {
+      "column public.os.last_value": column("os", "last_value"),
+      "column public.t_a_seq.last_value": column("t_a_seq", "last_value"),
+      "sequence public.os": relation("os"),
+      "sequence public.t_a_seq": relation("t_a_seq"),
+      "sequence public.t_b_seq": relation("t_b_seq"),
+    },
+  ],
+  // A released sequence keeps the owner of its table.
+  [
+    [
+      "CREATE TABLE t (c int)",
+      "ALTER TABLE t OWNER TO pgv_a",
+      "CREATE SEQUENCE os",
+      "ALTER SEQUENCE os OWNER TO pgv_a",
+      "ALTER SEQUENCE os OWNED BY t.c",
+      "GRANT USAGE ON SEQUENCE os TO pgv_c",
+      "ALTER TABLE t OWNER TO pgv_b",
+      "ALTER SEQUENCE os OWNED BY NONE",
+    ],
+    { "sequence public.os": relation("os") },
+  ],
+  [
+    [
+      "CREATE TABLE t (a int)",
+      "GRANT SELECT ON t TO pgv_a WITH GRANT OPTION",
+      "GRANT SELECT (a) ON t TO pgv_c",
+      "ALTER ROLE pgv_a RENAME TO pgv_d",
+      "ALTER TABLE t OWNER TO pgv_b",
+    ],
+    { "column public.t.a": column("t", "a"), "table public.t": relation("t") },
+  ],
+];
+
+/**
+ * Who holds a privilege: the noun and name of every object whose list names `grantee`. The catalog
+ * does not list type input and output functions (planner decision F8, a known limit).
+ */
+const holders = (grantee: string) => `
+  SELECT CASE relkind WHEN 'S' THEN 'sequence' ELSE 'relation' END AS noun, relname AS name
+    FROM pg_class c WHERE EXISTS (SELECT FROM aclexplode(relacl) x WHERE x.grantee = '${grantee}'::regrole)
+  UNION ALL SELECT 'routine', proname FROM pg_proc
+    WHERE proname NOT IN ('citextin', 'citextout', 'citextrecv', 'citextsend')
+      AND EXISTS (SELECT FROM aclexplode(proacl) x WHERE x.grantee = '${grantee}'::regrole)`;
+
+const expansionSetup = [
+  "CREATE SCHEMA app",
+  "CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY, b serial)",
+  "CREATE TABLE p (a int) PARTITION BY RANGE (a)",
+  "CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (1)",
+  "CREATE VIEW v AS SELECT 1 AS a",
+  "CREATE MATERIALIZED VIEW m AS SELECT 1 AS a",
+  "CREATE FOREIGN DATA WRAPPER w",
+  "CREATE SERVER sv FOREIGN DATA WRAPPER w",
+  "CREATE FOREIGN TABLE ft (a int) SERVER sv",
+  "CREATE SEQUENCE s",
+  "CREATE TYPE c AS (x int)",
+  "CREATE INDEX t_b ON t (b)",
+  "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'select 1'",
+  "CREATE AGGREGATE total (int) (SFUNC = int4pl, STYPE = int)",
+  "CREATE PROCEDURE pr() LANGUAGE sql AS 'select 1'",
+  "CREATE EXTENSION citext",
+  "CREATE EXTENSION pg_stat_statements",
+];
+
+const expansions: readonly string[] = [
+  "GRANT SELECT ON ALL TABLES IN SCHEMA public, app TO pgv_r",
+  "GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO pgv_r",
+  "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO pgv_r",
+  "GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA public TO pgv_r",
+  "GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO pgv_r",
+  "GRANT EXECUTE ON ALL ROUTINES IN SCHEMA pg_catalog TO pgv_r",
+];
+
+/** The noun and name of each target of the model that names `grantee`. */
+const modelHolders = (model: DatabaseSchema, grantee: string) =>
+  (model.privileges ?? []).flatMap(({ items, target }) => {
+    if (!items.some((item) => item.grantee === grantee)) {
+      return [];
+    }
+    if (target.kind === "function") {
+      return [`routine ${target.identity.name}`];
+    }
+    assert.ok("identity" in target, target.kind);
+    return [`${target.kind === "sequence" ? "sequence" : "relation"} ${target.identity.name}`];
+  });
+
+/** The elements of a `CREATE SCHEMA`, with names the elements create and names `public` holds. */
+const schemaElements = [
+  "CREATE TABLE t (a int)",
+  "CREATE TABLE u (a int)",
+  "CREATE SCHEMA sc GRANT SELECT ON t, u TO pgv_r GRANT USAGE ON SEQUENCE x_a_seq TO pgv_r " +
+    "GRANT INSERT ON x TO pgv_q GRANT USAGE ON SCHEMA sc TO pgv_r GRANT USAGE ON TYPE x TO pgv_r " +
+    "CREATE TABLE x (a serial) CREATE TABLE t (a int)",
+];
+
+const schemaElementProbes: Readonly<Record<string, string>> = {
+  "schema sc": namespace("sc"),
+  "sequence sc.x_a_seq": relation("sc.x_a_seq"),
+  "table public.u": relation("public.u"),
+  "table sc.t": relation("sc.t"),
+  "table sc.x": relation("sc.x"),
+  "type sc.x": type("sc.x"),
+};
+
+/** One privilege each, so that PostgreSQL's one detail line is the one replay names. */
+const drops: readonly (readonly string[])[] = [
+  ["CREATE TABLE t (a int)", "GRANT SELECT ON t TO pgv_r"],
+  ["CREATE TABLE t (a int)", "GRANT SELECT (a) ON t TO pgv_r"],
+  ["CREATE VIEW v AS SELECT 1 AS a", "GRANT SELECT ON v TO pgv_r"],
+  ["CREATE VIEW v AS SELECT 1 AS a", "GRANT SELECT (a) ON v TO pgv_r"],
+  ["CREATE MATERIALIZED VIEW m AS SELECT 1 AS a", "GRANT SELECT ON m TO pgv_r"],
+  ["CREATE SEQUENCE s", "GRANT USAGE ON SEQUENCE s TO pgv_r"],
+  ["CREATE TABLE t (a serial)", "GRANT USAGE ON SEQUENCE t_a_seq TO pgv_r"],
+  [
+    "CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY)",
+    "GRANT USAGE ON SEQUENCE t_a_seq TO pgv_r",
+  ],
+  [
+    "CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY)",
+    "GRANT SELECT (last_value) ON t_a_seq TO pgv_r",
+  ],
+  ["CREATE TABLE t (a int)", "GRANT USAGE ON TYPE t TO pgv_r"],
+  ["CREATE TYPE e AS ENUM ('a')", "GRANT USAGE ON TYPE e TO pgv_r"],
+  ["CREATE DOMAIN d AS int", "GRANT USAGE ON DOMAIN d TO pgv_r"],
+  [
+    "CREATE FUNCTION f(int, text) RETURNS int LANGUAGE sql AS 'select 1'",
+    "GRANT EXECUTE ON FUNCTION f(int, text) TO pgv_r",
+  ],
+  ["CREATE PROCEDURE pr() LANGUAGE sql AS 'select 1'", "GRANT EXECUTE ON PROCEDURE pr() TO pgv_r"],
+  ["CREATE SCHEMA app", "GRANT USAGE ON SCHEMA app TO pgv_r"],
+  ["CREATE SCHEMA app", "CREATE TABLE app.t (a int)", "GRANT SELECT ON app.t TO pgv_r"],
+  ["GRANT USAGE ON LANGUAGE sql TO pgv_r"],
+  ["GRANT EXECUTE ON FUNCTION abs(int) TO pgv_r"],
+  ["GRANT USAGE ON TYPE int4 TO pgv_r"],
+  ["CREATE EXTENSION citext", "GRANT USAGE ON TYPE citext TO pgv_r"],
+  ["CREATE EXTENSION citext", "GRANT EXECUTE ON FUNCTION citext_eq(citext, citext) TO pgv_r"],
+  ["CREATE FOREIGN DATA WRAPPER w", "GRANT USAGE ON FOREIGN DATA WRAPPER w TO pgv_r"],
+  [
+    "CREATE FOREIGN DATA WRAPPER w",
+    "CREATE SERVER sv FOREIGN DATA WRAPPER w",
+    "GRANT USAGE ON FOREIGN SERVER sv TO pgv_r",
+  ],
+];
 
 export const objectPrivilegeTests = (native: Native, server: NativeServer): void => {
   const check = clusterChecks(native, server, "creates roles");
@@ -252,28 +524,82 @@ export const objectPrivilegeTests = (native: Native, server: NativeServer): void
     const reached = new Set<string>();
     for (const statements of scripts) {
       await withRoles(client, async () => {
-        await client.query("BEGIN");
-        for (const statement of [...objects, ...statements]) {
-          await client.query(statement);
-        }
-        const model = await Effect.runPromise(replay([...declared, ...objects, ...statements]));
-        const lists = new Map(
-          (model.privileges ?? []).map((list) => [privilegesKey(list.target), list.items]),
-        );
-        for (const key of lists.keys()) {
-          assert.ok(key in probes, key);
+        const found = await sameLists(client, declared, [...objects, ...statements], probes);
+        for (const key of found) {
           reached.add(key);
-        }
-        for (const [key, probe] of Object.entries(probes)) {
-          const items = lists.get(key);
-          assert.deepEqual(
-            items === undefined ? await serverList(client, probe, "fallback") : shown(items),
-            await serverList(client, probe, "acl"),
-            `${key}: ${statements.join("; ")}`,
-          );
         }
       });
     }
     assert.deepEqual([...reached].toSorted(), Object.keys(probes).toSorted());
+  });
+
+  check("object privileges: owner changes and role renames move the lists", async (client) => {
+    for (const [statements, probed] of ownerCases) {
+      await withRoles(
+        client,
+        async () => {
+          await sameLists(client, declaredOwners, statements, probed);
+        },
+        owners,
+      );
+    }
+  });
+
+  check("object privileges: ALL … IN SCHEMA covers what PostgreSQL covers", async (client) => {
+    for (const expansion of expansions) {
+      await withRoles(client, async () => {
+        const statements = [...expansionSetup, expansion];
+        await client.query("BEGIN");
+        for (const statement of statements) {
+          await client.query(statement);
+        }
+        const model = await Effect.runPromise(replay([...declared, ...statements]));
+        const { rows } = await client.query(holders("pgv_r"));
+        assert.deepEqual(
+          modelHolders(model, "pgv_r").toSorted(),
+          (rows as { name: string; noun: string }[])
+            .map(({ name, noun }) => `${noun} ${name}`)
+            .toSorted(),
+          expansion,
+        );
+      });
+    }
+  });
+
+  check("object privileges: the GRANT elements of CREATE SCHEMA", (client) =>
+    withRoles(client, async () => {
+      await sameLists(client, declared, schemaElements, schemaElementProbes);
+    }),
+  );
+
+  check("object privileges: DROP ROLE names a privilege as PostgreSQL does", async (client) => {
+    for (const statements of drops) {
+      await withRoles(client, async () => {
+        await client.query("BEGIN");
+        for (const statement of statements) {
+          await client.query(statement);
+        }
+        const failure = await client.query("DROP ROLE pgv_r").then(
+          () => assert.fail(statements.join("; ")),
+          (error: { readonly detail?: string }) => error,
+        );
+        const result = await Effect.runPromise(
+          Effect.flip(replay(["CREATE ROLE pgv_r", ...statements, "DROP ROLE pgv_r"])),
+        );
+        const { diagnostics } = result as unknown as {
+          diagnostics: { code: string; message: string }[];
+        };
+        assert.deepEqual(
+          diagnostics.map(({ code, message }) => [code, message]),
+          [
+            [
+              "DependentObject",
+              `DROP ROLE pgv_r: role "pgv_r" cannot be dropped because some objects depend on it (${failure.detail})`,
+            ],
+          ],
+          statements.join("; "),
+        );
+      });
+    }
   });
 };

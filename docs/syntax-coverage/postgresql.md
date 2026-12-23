@@ -8,7 +8,7 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 Coverage: **89.9%**. Of 1856 forms, 1667 are covered, 3 partial and 186 missing; 3472 of 3989 probes parse.
 
-Modelled: **89.2%**. Of 3989 probes, 3433 are modelled, 13 refused by design, 17 not modelled yet, 9 blocked by setup and 0 defects; 517 do not parse.
+Modelled: **89.4%**. Of 3989 probes, 3446 are modelled, 13 refused by design, 4 not modelled yet, 9 blocked by setup and 0 defects; 517 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -32,7 +32,7 @@ Model defects: none.
 | [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 100.0% | 47 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 100.0% | 27 | 27 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 100.0% | 61 / 61 | 0 | 0 | 0 | 0 |
-| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 87.5% | 27 / 30 | 0 | 3 | 0 | 0 |
+| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 94.6% | 28 / 30 | 0 | 2 | 0 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 100.0% | 44 / 44 | 0 | 0 | 0 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -66,8 +66,8 @@ Model defects: none.
 | [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 100.0% | 105 / 105 | 0 | 0 | 0 | 0 |
 | [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
 | [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
-| [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 90.5% | 87 / 94 | 4 | 7 | 0 | 0 |
-| [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 95.4% | 59 / 64 | 3 | 5 | 0 | 0 |
+| [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 100.0% | 94 / 94 | 4 | 0 | 0 | 0 |
+| [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 100.0% | 64 / 64 | 3 | 0 | 0 | 0 |
 | [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 89.9% | 1856 | 1667 | 3 | 186 | 3472 / 3989 | 89.2% | 3446 / 3989 | 13 | 17 | 9 | 0 |
+| **All** | 89.9% | 1856 | 1667 | 3 | 186 | 3472 / 3989 | 89.4% | 3459 / 3989 | 13 | 4 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -517,7 +517,7 @@ Model defects: none.
 | [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 4 / 4 | modelled | 4 / 4 |
@@ -527,7 +527,6 @@ Model defects: none.
 
 - CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — NotModelledYet: CREATE SCHEMA AUTHORIZATION CURRENT_USER is named after the role, which UncutSQL does not know; this is not supported yet
 - CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — NotModelledYet: CREATE SCHEMA AUTHORIZATION CURRENT_ROLE is named after the role, which UncutSQL does not know; this is not supported yet
-- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC` — NotModelledYet: a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet
 
 </details>
 
@@ -1253,18 +1252,18 @@ Model defects: none.
 | [GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 9 / 9 | modelled | 9 / 9 |
 | [GRANT ALL [ PRIVILEGES ] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT … ON [ TABLE ] table_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT … TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-OBJECTS) | covered | 6 / 6 | modelled | 6 / 6 |
 | [GRANT … WITH GRANT OPTION](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | modelled | 7 / 7 |
-| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | partial | 5 / 7 |
+| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | modelled | 7 / 7 |
 | [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
-| [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
@@ -1274,18 +1273,6 @@ Model defects: none.
 | [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | modelled | 4 / 4 |
 | [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | modelled | 9 / 9 |
 | [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT SELECT ON ALL TABLES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL TABLES IN SCHEMA public: the statement is not modelled yet
-- GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL TABLES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL TABLES IN SCHEMA public, obj_s: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL SEQUENCES IN SCHEMA public: the statement is not modelled yet
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE ON ALL SEQUENCES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL SEQUENCES IN SCHEMA public, obj_s: the statement is not modelled yet
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL FUNCTIONS IN SCHEMA public: the statement is not modelled yet
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA public TO cov_obj_g` — NotModelledYet: GRANT ON ALL PROCEDURES IN SCHEMA public: the statement is not modelled yet
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL ROUTINES IN SCHEMA public, obj_s TO cov_obj_g` — NotModelledYet: GRANT ON ALL ROUTINES IN SCHEMA public, obj_s: the statement is not modelled yet
-
-</details>
 
 <details><summary>Refused by design</summary>
 
@@ -1300,18 +1287,18 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | partial | 5 / 6 |
+| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [REVOKE GRANT OPTION FOR](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [REVOKE … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
-| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | partial | 2 / 3 |
+| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 7 / 7 | partial | 4 / 7 |
+| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 7 / 7 | modelled | 7 / 7 |
 | [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE … ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -1320,16 +1307,6 @@ Model defects: none.
 | [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE SELECT ON ALL TABLES IN SCHEMA public, obj_s FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL TABLES IN SCHEMA public, obj_s: the statement is not modelled yet
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL SEQUENCES IN SCHEMA public: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL FUNCTIONS IN SCHEMA public: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL PROCEDURES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL PROCEDURES IN SCHEMA public: the statement is not modelled yet
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM cov_obj_g` — NotModelledYet: REVOKE ON ALL ROUTINES IN SCHEMA public: the statement is not modelled yet
-
-</details>
 
 <details><summary>Refused by design</summary>
 

@@ -2,15 +2,20 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { CreateSchema, SchemaElement } from "../codecs/create-schema.ts";
+import type { CreateTable } from "../codecs/create-table/types.ts";
+import type { GrantPrivileges } from "../codecs/grant.ts";
 import type { Statement } from "../codecs/schema.ts";
+import { serialSpelling } from "../codecs/type-name.ts";
+import { identitySequenceName } from "../migration/names.ts";
 import { parseRegclass, regclassLiteral } from "./sequences.ts";
 
 /*
  * The elements of `CREATE SCHEMA` (ADR 0061 Decision 6.1). PostgreSQL's `CreateSchemaCommand` runs
  * them as statements of the new schema, after it, in the order of their kind and not as written,
- * with the new schema first on `search_path`. The plan is those statements: the schema without its
- * elements, then each element with its schema written and the names it takes from the new schema
- * qualified.
+ * with the new schema first on `search_path`; the `GRANT`s run last, as written. The plan is those
+ * statements: the schema without its elements, then each element with its schema written and the
+ * names it takes from the new schema qualified. A name the elements do not create is read from
+ * `public`, which follows the new schema on `search_path`.
  */
 
 type Json = Readonly<Record<string, unknown>>;
@@ -36,10 +41,6 @@ export const schemaName = (statement: CreateSchema): string | undefined =>
 
 /** The order PostgreSQL runs the elements in: sequences, tables, views, indexes, triggers. */
 const kindOrder = ["CreateSequence", "CreateTable", "CreateView", "CreateIndex", "CreateTrigger"];
-
-/** The schema an element is written in (an index and a trigger take their table's). */
-const writtenSchema = (element: Exclude<SchemaElement, { readonly _tag: "GrantPrivileges" }>) =>
-  element.schema;
 
 const sequenceFunctions = ["currval", "nextval", "setval"];
 
@@ -123,17 +124,54 @@ const qualifyNames = (
   );
 };
 
+/** The sequences the serial and identity columns of a table element create. */
+const columnSequences = (table: CreateTable): readonly string[] =>
+  table.elements.flatMap((item) => {
+    if (item._tag !== "ColumnDefinition") {
+      return [];
+    }
+    const identity = item.constraints.find((constraint) => constraint._tag === "Identity");
+    const written = identity?.options?.find((option) => option._tag === "SequenceName");
+    return identity !== undefined || serialSpelling(item.type) !== undefined
+      ? [written?.name ?? identitySequenceName(table.name, item.name)]
+      : [];
+  });
+
 /** The names, written without schema, of the relations the elements create. */
 const createdNames = (elements: readonly SchemaElement[]): ReadonlySet<string> =>
   new Set(
-    elements.flatMap((element) =>
-      element._tag === "CreateSequence" ||
-      element._tag === "CreateTable" ||
-      element._tag === "CreateView"
-        ? [element.name]
-        : [],
-    ),
+    elements.flatMap((element) => {
+      switch (element._tag) {
+        case "CreateTable":
+          return [element.name, ...columnSequences(element)];
+        case "CreateSequence":
+        case "CreateView":
+          return [element.name];
+        default:
+          return [];
+      }
+    }),
   );
+
+/** A `GRANT` element, its relations and row types of the new schema qualified by it. */
+const qualifiedGrant = (
+  grant: GrantPrivileges,
+  schema: string,
+  local: ReadonlySet<string>,
+): Statement => {
+  const { target } = grant;
+  return "objects" in target
+    ? {
+        ...grant,
+        target: {
+          ...target,
+          objects: target.objects.map((item) =>
+            item.schema === undefined && local.has(item.name) ? { ...item, schema } : item,
+          ),
+        },
+      }
+    : grant;
+};
 
 const qualified = (element: SchemaElement, schema: string, local: ReadonlySet<string>) => {
   const walked = qualifyNames({ ...element, schema }, schema, local, new Set()) as Json;
@@ -178,7 +216,8 @@ export const schemaPlan = (statement: CreateSchema): SchemaPlan | undefined => {
   const schema = schemaName(statement)!;
   for (const element of elements) {
     if (element._tag !== "GrantPrivileges") {
-      const written = writtenSchema(element);
+      // The schema it is written in (an index and a trigger take their table's).
+      const written = element.schema;
       if (written !== undefined && written !== schema) {
         return {
           element,
@@ -188,18 +227,17 @@ export const schemaPlan = (statement: CreateSchema): SchemaPlan | undefined => {
       }
     }
   }
-  if (elements.some((element) => element._tag === "GrantPrivileges")) {
-    return {
-      kind: "unmodelled",
-      message: "a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet",
-    };
-  }
   const local = createdNames(elements);
-  const ordered = kindOrder.flatMap((tag) =>
-    elements
-      .filter((element) => element._tag === tag)
-      .map((item) => qualified(item, schema, local)),
-  );
+  const ordered = [
+    ...kindOrder.flatMap((tag) =>
+      elements
+        .filter((element) => element._tag === tag)
+        .map((item) => qualified(item, schema, local)),
+    ),
+    ...elements.flatMap((element) =>
+      element._tag === "GrantPrivileges" ? [qualifiedGrant(element, schema, local)] : [],
+    ),
+  ];
   const { elements: _elements, ...head } = statement;
   return { kind: "expand", statements: [{ ...head, name: schema } as Statement, ...ordered] };
 };

@@ -520,6 +520,11 @@ const sequenceRole = (sequence: DatabaseSequence): string | undefined => {
   return typeof role === "string" ? role : undefined;
 };
 
+/** The role a table of `model` records as its owner, or `undefined`. */
+const tableRole = (model: DatabaseSchema, identity: TableIdentity): unknown =>
+  model.tables.find((item) => resolvedTableKey(item.identity) === resolvedTableKey(identity))
+    ?.options?.[ownerOption];
+
 /** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
 const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
   identitySequence(definition, { name: String(definition["dataType"]) });
@@ -3980,8 +3985,16 @@ export const lowerMigration = (
         owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
         sequenceUnlogged(next),
       );
-      // A changed owner; one removed from the model is the running role again.
-      if (sequenceRole(old) !== sequenceRole(next)) {
+      // A changed owner; one removed from the model is the running role again. An owned sequence
+      // already has it when `ALTER TABLE … OWNER TO` gives its table the same new owner.
+      const followsTable =
+        old.owner !== undefined &&
+        next.owner !== undefined &&
+        ownerKeyOf(old) === ownerKeyOf(next) &&
+        sequenceRole(old) !== undefined &&
+        tableRole(after, next.owner.table) === sequenceRole(next) &&
+        tableRole(renamedBefore, old.owner.table) !== sequenceRole(next);
+      if (sequenceRole(old) !== sequenceRole(next) && !followsTable) {
         sequencePersistenceOps.push({
           _tag: "AlterSequence",
           action: { _tag: "OwnerTo", role: sequenceRole(next) ?? "CURRENT_USER" },

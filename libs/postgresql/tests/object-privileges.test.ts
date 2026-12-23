@@ -9,6 +9,9 @@ import { privilegesKey } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schemaParts } from "../src/index.ts";
+import { extensionCatalog } from "../src/model/extensions/catalog.ts";
+import { fixedExtensionSchema } from "../src/model/extensions/declarations.ts";
+import { script, upMigration } from "./workflow.ts";
 
 const replay = (sql: string) =>
   Effect.runSync(
@@ -492,4 +495,156 @@ test("a model with lists is written in parts", () => {
   const database = model(...objects, ...grants);
   const parts = Effect.runSync(schemaParts(database));
   assert.deepEqual(model(parts.map((part) => part.sql).join("\n")).privileges, database.privileges);
+});
+
+test("ALL … IN SCHEMA covers what the schema holds at the statement", () => {
+  const setup = [
+    roles,
+    "CREATE SCHEMA app",
+    "CREATE TABLE app.t (a int GENERATED ALWAYS AS IDENTITY)",
+    "CREATE VIEW app.v AS SELECT 1 AS a",
+    "CREATE SEQUENCE app.s",
+    "CREATE FUNCTION app.f(int) RETURNS int LANGUAGE sql AS 'select 1'",
+    "CREATE PROCEDURE app.pr() LANGUAGE sql AS 'select 1'",
+  ];
+  assert.deepEqual(
+    keys(...setup, "GRANT SELECT ON ALL TABLES IN SCHEMA app TO r", "CREATE TABLE app.u (a int)"),
+    ["table app.t", "view app.v"],
+  );
+  assert.deepEqual(keys(...setup, "GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO r"), [
+    "sequence app.s",
+    "sequence app.t_a_seq",
+  ]);
+  const f = 'function app.f({"name":"integer"})';
+  const pr = "function app.pr()";
+  for (const [word, expected] of [
+    ["FUNCTIONS", [f]],
+    ["PROCEDURES", [pr]],
+    ["ROUTINES", [f, pr]],
+  ] as const) {
+    assert.deepEqual(
+      keys(...setup, `GRANT EXECUTE ON ALL ${word} IN SCHEMA app TO r`),
+      expected,
+      word,
+    );
+  }
+  assert.deepEqual(
+    keys(roles, "CREATE SCHEMA app", "GRANT SELECT ON ALL TABLES IN SCHEMA app TO r"),
+    [],
+  );
+});
+
+test("ALL … IN SCHEMA refuses a schema outside the managed scope", () => {
+  for (const [sql, code] of [
+    ["GRANT SELECT ON ALL TABLES IN SCHEMA nosuch TO r", "UndeclaredNamespace"],
+    ["GRANT SELECT ON ALL TABLES IN SCHEMA pg_catalog TO r", "ExternalObjectPrivilege"],
+    ["GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA information_schema TO r", "ExternalObjectPrivilege"],
+    ["GRANT USAGE ON ALL TABLES IN SCHEMA public TO nobody", "UndeclaredRole"],
+  ] as const) {
+    assert.equal(refused(roles, sql)[0]?.[0], code, sql);
+  }
+});
+
+test("the GRANT elements of CREATE SCHEMA run last and read public after the new schema", () => {
+  assert.deepEqual(
+    keys(
+      roles,
+      "CREATE TABLE t (a int)",
+      "CREATE TABLE u (a int)",
+      "CREATE SCHEMA sc GRANT SELECT ON t, u TO r GRANT USAGE ON SEQUENCE x_a_seq TO r " +
+        "CREATE TABLE x (a serial) CREATE TABLE t (a int)",
+    ),
+    ["sequence sc.x_a_seq", "table public.u", "table sc.t"],
+  );
+});
+
+test("an owner change moves the lists, owned sequences included", () => {
+  const sql = [
+    "DECLARE EXTERNAL ROLE o",
+    roles,
+    "CREATE TABLE t (a int, b serial)",
+    "GRANT SELECT ON t TO r WITH GRANT OPTION",
+    "GRANT SELECT (a) ON t TO q",
+    "GRANT USAGE ON SEQUENCE t_b_seq TO q",
+    "ALTER TABLE t OWNER TO o",
+  ];
+  const database = model(...sql);
+  assert.deepEqual(
+    Object.fromEntries(
+      (database.privileges ?? []).map(({ items, target }) => [
+        privilegesKey(target),
+        [...new Set(items.map((item) => item.grantor))],
+      ]),
+    ),
+    { "column public.t.a": ["o"], "sequence public.t_b_seq": ["o"], "table public.t": ["o"] },
+  );
+  assert.deepEqual(model(written(database)).privileges, database.privileges);
+  // The new owner's default is no list.
+  assert.deepEqual(
+    keys(roles, "CREATE TABLE t (a int)", "GRANT SELECT ON t TO r", "ALTER TABLE t OWNER TO r"),
+    [],
+  );
+});
+
+test("an owned sequence with a recorded owner follows its table", () => {
+  const database = model(
+    roles,
+    "CREATE TABLE t (a int)",
+    "ALTER TABLE t OWNER TO r",
+    "CREATE SEQUENCE os",
+    "ALTER SEQUENCE os OWNER TO r",
+    "ALTER SEQUENCE os OWNED BY t.a",
+    "ALTER TABLE t OWNER TO q",
+  );
+  assert.equal(database.sequences?.[0]?.definition["postgresql:owner"], "q");
+});
+
+test("ALTER ROLE renames the lists and DROP ROLE names them", () => {
+  const sql = ["CREATE ROLE a", "CREATE TABLE t (a int)", "GRANT SELECT (a) ON t TO a"];
+  assert.deepEqual(lists(...sql, "ALTER ROLE a RENAME TO b"), {
+    "column public.t.a": ["b=SELECT"],
+  });
+  assert.deepEqual(refused(...sql, "DROP ROLE a"), [
+    [
+      "DependentObject",
+      'DROP ROLE a: role "a" cannot be dropped because some objects depend on it (privileges for column a of table t)',
+    ],
+  ]);
+  assert.deepEqual(refused(...sql, "REVOKE SELECT (a) ON t FROM a", "DROP ROLE a"), []);
+});
+
+test("every catalog extension's routines and relations are covered", () => {
+  for (const { name } of extensionCatalog) {
+    for (const kind of ["TABLES", "SEQUENCES", "ROUTINES"]) {
+      const fixed = fixedExtensionSchema(name);
+      const schema = fixed ?? "app";
+      // Relations of the system schema are refused.
+      if (schema === "pg_catalog" && kind !== "ROUTINES") {
+        continue;
+      }
+      model(
+        roles,
+        "CREATE SCHEMA app",
+        `CREATE EXTENSION "${name}"${fixed === undefined ? " SCHEMA app" : ""}`,
+        `GRANT ALL ON ALL ${kind} IN SCHEMA ${schema} TO r`,
+      );
+    }
+  }
+});
+
+test("a migration does not set the owner an owned sequence gets from its table", () => {
+  const state = (owner: string) =>
+    model(
+      roles,
+      "CREATE TABLE t (a int)",
+      `ALTER TABLE t OWNER TO ${owner}`,
+      "CREATE SEQUENCE os",
+      `ALTER SEQUENCE os OWNER TO ${owner}`,
+      "ALTER SEQUENCE os OWNED BY t.a",
+    );
+  const before = state("r");
+  const after = state("q");
+  const text = Effect.runSync(script(upMigration(before, after), before, after));
+  assert.match(text, /ALTER TABLE public\.t OWNER TO q;/);
+  assert.doesNotMatch(text, /ALTER SEQUENCE/);
 });

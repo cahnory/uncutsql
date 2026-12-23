@@ -1,7 +1,7 @@
 // The owner and the default access list of the objects of the database (ADR 0074 Decision 5.2,
 // planner decisions F5 and F6), and the built-in and extension routines a privilege names. Replay
 // reads them for its statements and the writing of a model for the statements it writes.
-import type { SchemaValue } from "@uncutsql/core";
+import type { SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import { modelTypeName } from "../codecs/type-name.ts";
 import { defaultAccess, objectDefaultAccess, publicSchemaInitialList } from "./access-lists.ts";
@@ -26,6 +26,18 @@ export const objectOwner = (item: Owned | undefined): string => {
   const definition = item?.definition as { readonly [key: string]: SchemaValue } | undefined;
   return (options?.[ownerOption] ?? definition?.[ownerOption] ?? "CURRENT_USER") as string;
 };
+
+/**
+ * The owner of a sequence: PostgreSQL gives an owned sequence its table's owner, whatever
+ * statement changes it.
+ */
+export const sequenceOwner = (
+  sequence: Owned & { readonly owner?: { readonly table: TableIdentity } },
+  tableOf: (table: TableIdentity) => Owned | undefined,
+): string =>
+  objectOwner(
+    sequence.owner === undefined ? sequence : (tableOf(sequence.owner.table) ?? sequence),
+  );
 
 /** The owner and the default list of an object. */
 export interface Access {

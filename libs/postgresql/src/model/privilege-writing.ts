@@ -35,6 +35,7 @@ import {
   namespaceAccess,
   objectOwner,
   providedAccess,
+  sequenceOwner,
   signatureLabel,
 } from "./object-access.ts";
 import type { Access } from "./object-access.ts";
@@ -105,7 +106,13 @@ const subjectOf = (model: DatabaseSchema, target: CommentTarget): EncodeError | 
       find(model.sequences, identity) ??
       identityTable(identity);
     if (item !== undefined) {
-      return accessOf(kind, objectOwner(item));
+      const sequence = find(model.sequences, identity);
+      return accessOf(
+        kind,
+        item === sequence
+          ? sequenceOwner(sequence, (table) => find(model.tables, table))
+          : objectOwner(item),
+      );
     }
     const provided = extensionRelation(identity.name);
     return provided !== undefined && declares(provided.extension.name, identity.schema)

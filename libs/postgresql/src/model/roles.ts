@@ -3,24 +3,31 @@
 // model holds, which a rename follows and a drop is refused for.
 import type {
   DatabaseForeignData,
+  DatabaseFunction,
   DatabasePolicy,
   DatabasePublication,
   DatabaseStatistics,
   DatabaseSubscription,
+  DatabaseTable,
   SchemaValue,
+  TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { Statement } from "../codecs/schema.ts";
-import { namesRole } from "./access-lists.ts";
+import { modelTypeName } from "../codecs/type-name.ts";
+import { identitySequenceNameOf } from "../migration/names.ts";
+import { namesRole, replaceAccessRole } from "./access-lists.ts";
+import type { AccessItem } from "./access-lists.ts";
 import { builtinRoles } from "./builtin-catalog.ts";
 import { recordedAccess, renameAccessRole } from "./cluster-privileges.ts";
-import { labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
+import { functionLabel, labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
 import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
 import { userMappingId } from "./foreign-data.ts";
-import { ownerOption } from "./identity.ts";
+import { defaultNamespace, identityOfKey, ownerOption } from "./identity.ts";
+import { identitySequenceColumnOf, readPrivilegeSlot } from "./label-slots.ts";
 import { privilegeVerb } from "./privilege-targets.ts";
 import type { RoleMembership } from "./role-statements.ts";
 
@@ -320,6 +327,8 @@ export interface RoleHolders extends ExtensionStructure {
   readonly clusterDatabases: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   readonly clusterParameters: Map<string, { readonly [key: string]: SchemaValue }>;
   readonly clusterTablespaces: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
+  /** The replay's comments, which hold the access lists of the objects of the database. */
+  readonly comments: Map<string, string>;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
   readonly publications: Map<string, DatabasePublication>;
@@ -423,6 +432,138 @@ function* clusterDefinitions(state: RoleHolders) {
   }
 }
 
+/** Every access list of an object of the database: its slot key, its object and its items. */
+const objectLists = (state: RoleHolders) =>
+  [...state.comments].flatMap(([key, text]) => {
+    const slot = readPrivilegeSlot(key);
+    return slot === undefined ? [] : [{ items: JSON.parse(text) as AccessItem[], key, slot }];
+  });
+
+/** An object with a list, as a detail line words it, and where it sorts among the others. */
+interface Listed {
+  readonly label: string;
+  readonly order: readonly [kind: number, object: number, column: number];
+}
+
+/** A function as `getObjectDescription` writes it, from its `functionKey`. */
+const functionKeyLabel = (key: string): string => {
+  const [, schema, name, signature] = JSON.parse(key) as [
+    string | null,
+    string,
+    string,
+    DatabaseFunction["signature"],
+  ];
+  return functionLabel({
+    identity: { name, schema: schema === "pg_catalog" ? defaultNamespace : schema },
+    signature,
+  } as DatabaseFunction);
+};
+
+const relationName = (identity: TableIdentity): string => shown(qualifiedName(identity));
+
+const listStates: Readonly<Record<string, Slot>> = {
+  column: "relations",
+  domain: "domains",
+  enum: "enums",
+  foreignDataWrapper: "foreignData",
+  function: "functions",
+  language: "languages",
+  namespace: "namespaces",
+  rowType: "relations",
+  sequence: "sequences",
+  sequenceColumn: "sequences",
+  server: "foreignData",
+  table: "relations",
+  type: "types",
+  view: "views",
+  viewColumn: "views",
+};
+
+/** A list of a built-in or extension object, which sorts after the objects of the state. */
+const catalogListed = (slot: readonly string[]): Listed => {
+  const [kind, id, member] = (slot[0] === "builtin" ? slot.slice(1) : slot.slice(2)) as [
+    string,
+    string,
+    string?,
+  ];
+  const name = () => relationName(identityOfKey(id));
+  const label =
+    kind === "function"
+      ? functionKeyLabel(id)
+      : kind === "column"
+        ? `column ${member} of table ${name()}`
+        : kind === "type"
+          ? `type ${slot[0] === "builtin" ? (modelTypeName(id) ?? id) : name()}`
+          : kind === "foreignDataWrapper"
+            ? `foreign-data wrapper ${id}`
+            : kind === "language"
+              ? `language ${id}`
+              : `${kind} ${name()}`;
+  return { label, order: [slots.length, 0, 0] };
+};
+
+const listedObject = (state: RoleHolders, slot: readonly string[]): Listed | undefined => {
+  const [kind, key, member] = slot as [string, string, string];
+  if (kind === "builtin" || kind === "provided") {
+    return catalogListed(slot);
+  }
+  const sequenceColumn = identitySequenceColumnOf(kind);
+  const held =
+    sequenceColumn !== undefined || kind === "identitySequence"
+      ? "relations"
+      : kind === "rowType" && !state.relations.has(key)
+        ? "views"
+        : listStates[kind];
+  const map = held === undefined ? undefined : mapOf(state, held);
+  const item = map?.get(key) as Item | undefined;
+  if (held === undefined || item === undefined) {
+    return undefined;
+  }
+  const object = [...map!.keys()].indexOf(key);
+  const columns = (item as { readonly columns?: readonly { readonly name: string }[] }).columns;
+  const at = (column: string) => (columns?.findIndex((one) => one.name === column) ?? 0) + 1;
+  const listed = (label: string, column = 0): Listed => ({
+    label,
+    order: [slots.indexOf(held), object, column],
+  });
+  if (sequenceColumn !== undefined || kind === "identitySequence") {
+    const table = item as unknown as DatabaseTable;
+    const sequence = relationName({
+      ...table.identity,
+      name: identitySequenceNameOf(table, member),
+    });
+    return sequenceColumn === undefined
+      ? listed(`sequence ${sequence}`)
+      : listed(`column ${sequenceColumn} of sequence ${sequence}`, at(member));
+  }
+  if (kind === "rowType") {
+    return listed(`type ${relationName(item.identity!)}`);
+  }
+  const label = labelOf(held, item);
+  return kind === "column" || kind === "viewColumn" || kind === "sequenceColumn"
+    ? listed(`column ${member} of ${label}`, at(member))
+    : listed(label);
+};
+
+/** PostgreSQL writes an argument type of `public` without its schema. */
+const publicArgument = /(?<=[(,])public\./g;
+
+/** The `privileges for …` lines of the objects of the database whose lists name `role`. */
+const listDependents = (state: RoleHolders, role: string): readonly string[] =>
+  objectLists(state)
+    .flatMap(({ items, slot }) => {
+      const found = namesRole(items, role) ? listedObject(state, slot) : undefined;
+      return found === undefined ? [] : [found];
+    })
+    .toSorted(
+      (left, right) =>
+        left.order[0] - right.order[0] ||
+        left.order[1] - right.order[1] ||
+        left.order[2] - right.order[2] ||
+        compareCodePoints(left.label, right.label),
+    )
+    .map(({ label }) => `privileges for ${label.replace(publicArgument, "")}`);
+
 /**
  * What depends on `role`, each as a detail line of PostgreSQL's `DROP ROLE` words it (ADR 0074
  * Decision 4.4): the objects it owns, the access lists that name it, its user mappings, the policies
@@ -439,6 +580,7 @@ export const roleDependents = (
   ...[...clusterDefinitions(state)].flatMap(({ definition, label }) =>
     namesRole(recordedAccess(definition) ?? [], role) ? [`privileges for ${label}`] : [],
   ),
+  ...listDependents(state, role),
   ...[...state.foreignData.values()].flatMap((item) =>
     item.kind === "userMapping" && item.role === role
       ? [`owner of user mapping for ${role} on server ${item.server}`]
@@ -462,6 +604,9 @@ export const renameRoleReferences = (state: RoleHolders, from: string, to: strin
     if (item.owner === from) {
       item.replace(to);
     }
+  }
+  for (const { items, key } of objectLists(state)) {
+    state.comments.set(key, JSON.stringify(replaceAccessRole(items, from, to)));
   }
   // Read again: the owners are already renamed.
   for (const { definition, replace } of clusterDefinitions(state)) {

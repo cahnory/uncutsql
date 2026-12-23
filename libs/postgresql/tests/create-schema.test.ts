@@ -177,9 +177,7 @@ test("the owner is an option, and a role word leaves it absent", () => {
   );
 });
 
-test("a GRANT element and an unnamed role word are not modelled yet", () => {
-  const [grant] = diagnostics("CREATE SCHEMA s CREATE TABLE t (a int) GRANT SELECT ON t TO PUBLIC");
-  assert.equal(grant?.code, "NotModelledYet");
+test("an unnamed role word is not modelled yet", () => {
   for (const word of ["CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"]) {
     assert.equal(diagnostics(`CREATE SCHEMA AUTHORIZATION ${word}`)[0]?.code, "NotModelledYet");
   }

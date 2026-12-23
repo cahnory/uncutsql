@@ -116,6 +116,7 @@ import {
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
+import { isIdentitySequenceKind } from "./label-slots.ts";
 import { readAttachedSlot } from "./label-slots.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
@@ -3333,7 +3334,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     if (owner !== key) {
       return slot(kind, owner, name);
     }
-    if (kind === "column" || kind === "identitySequence") {
+    if (kind === "column" || isIdentitySequenceKind(kind)) {
       return slot(kind, next, renamedColumn(name!));
     }
     return kind === "table" || kind === "rowType" || kind === "constraint" || kind === "trigger"
@@ -3737,7 +3738,7 @@ export const dropColumn = (
   }
   moveComments(state, (kind, owner, item) =>
     (owner === key &&
-      (((kind === "column" || kind === "identitySequence") && item === name) ||
+      (((kind === "column" || isIdentitySequenceKind(kind!)) && item === name) ||
         (kind === "constraint" && removed.has(item!)))) ||
     ((kind === "index" || kind === "sequence") && gone.has(owner))
       ? undefined
@@ -4277,7 +4278,7 @@ export const alterColumn = (
   // The sequence goes, with its access list: a later identity column gets a new one.
   if (change._tag === "DropIdentity") {
     moveComments(state, (kind, owner, member) =>
-      kind === "identitySequence" && owner === key && member === name
+      isIdentitySequenceKind(kind) && owner === key && member === name
         ? undefined
         : slot(kind, owner, member),
     );
