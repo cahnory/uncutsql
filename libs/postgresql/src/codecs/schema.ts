@@ -52,6 +52,7 @@ import type {
   DeclareExternalTablespace,
   DeclareExternalType,
 } from "./declare-external.ts";
+import type { AlterDefaultPrivileges } from "./default-privileges.ts";
 import type {
   DropExtension,
   DropFunction,
@@ -170,6 +171,7 @@ export type Statement =
   | DropTablespace
   | AlterSystem
   | RevokeRole
+  | AlterDefaultPrivileges
   | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
@@ -293,6 +295,8 @@ export interface PostgresqlStatementMembers {
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly ALTER_DATABASE: StatementMember<AlterDatabaseStatement>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
+  /** Under `ALTER_DEFAULT`, the key of the statements read after `ALTER DEFAULT`. */
+  readonly ALTER_DEFAULT: StatementMember<AlterDefaultPrivileges>;
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
   readonly ALTER_EVENT: StatementMember<AlterEventTrigger>;
@@ -721,6 +725,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterConversion: Codec<AlterConversion>;
   readonly alterDatabase: Codec<AlterDatabaseStatement>;
+  readonly alterDefaultPrivileges: Codec<AlterDefaultPrivileges>;
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtension>;
@@ -885,6 +890,11 @@ export const postgresqlStatementMembers = (codecs: {
         AlterDatabaseSetting: true,
         AlterDatabaseTablespace: true,
       },
+    },
+    ALTER_DEFAULT: {
+      codec: codecs.alterDefaultPrivileges,
+      modifiers: [],
+      tags: { AlterDefaultPrivileges: true },
     },
     ALTER_DOMAIN: {
       codec: codecs.alterDomain,

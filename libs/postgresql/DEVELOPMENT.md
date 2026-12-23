@@ -5833,6 +5833,27 @@ G8. Writing a model. `fromDatabaseSchema` writes the entries last, after the acc
 
 G9. Load order and driver. `ALTER DEFAULT PRIVILEGES` needs only the schemas it names (`schema-dependencies.ts`, as F14). It affects the objects of the documents loaded after it: a limit the README states. `canonicalDatabaseSchema` drops `defaultPrivileges` until PGP-08, as it drops `privileges` (F12), and fixtures of default privileges stay in `migrations-driver-pending`.
 
+### ALTER DEFAULT PRIVILEGES (PGP-06-3)
+
+- Node `AlterDefaultPrivileges { clauses, action, objects }` (`codecs/default-privileges.ts`).
+  `clauses` are `ForRoles` and `InSchemas` as written; `action` is a `GrantPrivileges` or
+  `RevokePrivileges` without target. `USER` reads as `ROLE` and `ROUTINES` as `FUNCTIONS`.
+- State: the entries, a map of their own (`model/default-privilege-entries.ts`); the statement is
+  `model/default-privileges.ts`. Checked natively by `tests/native/default-privileges.ts`.
+- Checks, per PostgreSQL: repeated clause, grantees, privileges, then for each role: the role, and
+  for each schema its existence, `IN SCHEMA` against the kind, and the grant option.
+- Write-back: `defaultPrivilegeEntryStatements` (`model/privilege-writing.ts`) turns one entry from
+  one list into another, for PGP-06-5.
+
+Limits:
+
+- Created objects do not take the entries yet (PGP-06-4); lowering refuses the list (PGP-06-5).
+- A `DROP ROLE` detail line names the migration role `CURRENT_USER`.
+
+Breaking changes: `ALTER DEFAULT PRIVILEGES` parses; `ALTER` expected lists name `DEFAULT`;
+`fromDatabaseSchema` writes `defaultPrivileges` instead of refusing them; the `AccessKind` list
+gains `LARGE OBJECT`; `schemaParts` has a `99-default-privileges` part.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

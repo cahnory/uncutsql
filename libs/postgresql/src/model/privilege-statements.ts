@@ -158,7 +158,7 @@ export const grantedByProblem = (
 
 /** The grantees as access items name them, with the external roles among them. */
 export const resolveGrantees = (
-  statement: PrivilegeStatement,
+  statement: Pick<PrivilegeStatement, "grantees">,
   scope: RoleScope,
   verb: string,
 ):
@@ -184,7 +184,9 @@ export const resolveGrantees = (
 
 /** The list `statement` makes of `items`, the owner of the target being the grantor (F5). */
 export const changeList = (
-  statement: PrivilegeStatement,
+  statement:
+    | Pick<GrantPrivileges, "_tag" | "grantOption">
+    | Pick<RevokePrivileges, "_tag" | "cascade" | "grantOptionFor">,
   items: readonly AccessItem[],
   change: {
     readonly grantees: readonly string[];

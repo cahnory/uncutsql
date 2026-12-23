@@ -1,4 +1,4 @@
-// ADR 0074 Decision 6: PostgreSQL refuses default privileges until it writes them.
+// ADR 0074 Decision 6: PostgreSQL migrations refuse default privileges until they write them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -7,16 +7,15 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
-import { fromDatabaseSchema, lowerMigration } from "../src/index.ts";
+import { lowerMigration } from "../src/index.ts";
 
 const empty: DatabaseSchema = { namespaces: [], tables: [] };
 
-test("PostgreSQL refuses default privileges with EncodeError", () => {
+test("a migration with default privileges is refused with EncodeError", () => {
   const entry = { items: [], objects: "tables", role: "owner" } as const;
   const declared: DatabaseSchema = { ...empty, defaultPrivileges: [entry] };
   const procedure = { _tag: "SetDefaultPrivileges", after: [], objects: "tables", role: "owner" };
   for (const effect of [
-    fromDatabaseSchema(declared),
     lowerMigration({ procedures: [] }, empty, declared),
     lowerMigration({ procedures: [procedure as never] }, empty, empty),
   ]) {

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **89.9%**. Of 1856 forms, 1667 are covered, 3 partial and 186 missing; 3472 of 3989 probes parse.
+Coverage: **90.5%**. Of 1856 forms, 1678 are covered, 3 partial and 175 missing; 3512 of 3989 probes parse.
 
-Modelled: **89.4%**. Of 3989 probes, 3446 are modelled, 13 refused by design, 4 not modelled yet, 9 blocked by setup and 0 defects; 517 do not parse.
+Modelled: **90.0%**. Of 3989 probes, 3486 are modelled, 13 refused by design, 4 not modelled yet, 9 blocked by setup and 0 defects; 477 do not parse.
 
 Rejection probes: the dialect refuses 1100 of 1100.
 
@@ -68,7 +68,7 @@ Model defects: none.
 | [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 100.0% | 94 / 94 | 4 | 0 | 0 | 0 |
 | [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 100.0% | 64 / 64 | 3 | 0 | 0 | 0 |
-| [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
+| [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 100.0% | 11 | 11 | 0 | 0 | 40 / 40 | 100.0% | 40 / 40 | 0 | 0 | 0 | 0 |
 | [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
 | [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 66.7% | 6 | 4 | 0 | 2 | 12 / 27 | 66.7% | 12 / 27 | 4 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 89.9% | 1856 | 1667 | 3 | 186 | 3472 / 3989 | 89.4% | 3459 / 3989 | 13 | 4 | 9 | 0 |
+| **All** | 90.5% | 1856 | 1678 | 3 | 175 | 3512 / 3989 | 90.0% | 3499 / 3989 | 13 | 4 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -1320,62 +1320,17 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON TABLES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON TYPES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR USER cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp, cov_obj_g GRANT SELECT ON TABLES TO PUBLIC`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s, obj_s2 GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT INSERT, UPDATE, DELETE ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO GROUP cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g, cov_obj_dp`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g WITH GRANT OPTION`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT SELECT, UPDATE ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON ROUTINES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON FUNCTIONS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TYPES: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TYPES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON TYPES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT USAGE, CREATE ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT ALL ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT SELECT, UPDATE ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT ALL ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE ALL ON TABLES FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE ON SEQUENCES FROM GROUP cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE ALL PRIVILEGES ON ROUTINES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE, CREATE ON SCHEMAS FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE SELECT, UPDATE ON LARGE OBJECTS FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR SELECT ON TABLES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g CASCADE`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s REVOKE GRANT OPTION FOR ALL ON SEQUENCES FROM cov_obj_g RESTRICT`
-
-</details>
+| [ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON TABLES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON TYPES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 8 / 8 | modelled | 8 / 8 |
+| [ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
 ## COMMENT ON
 

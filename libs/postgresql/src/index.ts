@@ -434,6 +434,12 @@ export type {
   RoleOption,
 } from "./codecs/role.ts";
 export type { RoleSetting } from "./codecs/settings.ts";
+export type {
+  AlterDefaultPrivileges,
+  DefaultPrivilegesAction,
+  DefaultPrivilegesClause,
+  DefaultPrivilegesTarget,
+} from "./codecs/default-privileges.ts";
 export type { AlterSystem } from "./codecs/alter-system.ts";
 export type {
   AlterDatabase,

@@ -113,7 +113,6 @@ import { hasDerivedName, indexWritings, writingKey } from "../model/partition-in
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
 import { isPartitioned } from "../model/partitioning.ts";
-import { defaultPrivilegesNotWritten } from "../model/privilege-writing.ts";
 import { transformId, transformText, transformUsers } from "../model/routine-transforms.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
@@ -292,6 +291,10 @@ import type { ViewInPlace } from "./view-changes.ts";
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
+/** The refusal of a migration with default privileges, until PGP-06 writes them. */
+const defaultPrivilegesNotWritten =
+  "Database model declares default privileges, which PostgreSQL migrations do not write yet";
+
 const reservedPrefix = "__uncutsql_";
 
 /**

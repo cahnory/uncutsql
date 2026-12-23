@@ -33,7 +33,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`           | 5       | 5           |
-| 2    | `model: UndeclaredRole`           | 2       | 127         |
+| 2    | `model: UndeclaredRole`           | 2       | 143         |
 | 3    | `model: UndeclaredType`           | 2       | 20          |
 | 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 5    | `model: AmbiguousFunctionCall`    | 1       | 5           |
@@ -48,7 +48,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `DO`                              | 4       | 115         |
 | 3    | `model: UndeclaredType`           | 4       | 37          |
-| 4    | `model: UndeclaredRole`           | 2       | 127         |
+| 4    | `model: UndeclaredRole`           | 2       | 143         |
 | 5    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 6    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 7    | `model: AmbiguousFunctionCall`    | 1       | 5           |
@@ -62,11 +62,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`, psql meta-commands), all kinds.
 
-| Rank | Form                       | Schemas | Occurrences |
-| ---- | -------------------------- | ------- | ----------- |
-| 1    | `SET`                      | 5       | 57          |
-| 2    | `ALTER DEFAULT PRIVILEGES` | 1       | 16          |
-| 3    | `psql meta-command`        | 1       | 2           |
+| Rank | Form                | Schemas | Occurrences |
+| ---- | ------------------- | ------- | ----------- |
+| 1    | `SET`               | 5       | 57          |
+| 2    | `psql meta-command` | 1       | 2           |
 
 ## Schemas
 
@@ -76,7 +75,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 12       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
-| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 27       | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
+| graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 28       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 0        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |

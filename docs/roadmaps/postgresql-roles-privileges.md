@@ -165,7 +165,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGP-06 — Default privileges
 
 - [x] Core: the `defaultPrivileges` list; `diff` compares it (ADR 0074 Decision 6.1). Every dialect refuses it, PostgreSQL until it writes it ([record](../../libs/core/DEVELOPMENT.md#default-privileges)).
-- [ ] `ALTER DEFAULT PRIVILEGES [FOR ROLE | USER …] [IN SCHEMA …] GRANT | REVOKE … ON` every kind, with grant options, `CASCADE` and `RESTRICT`; `IN SCHEMA` with `ON SCHEMAS` refused (Decision 6.1).
+- [x] `ALTER DEFAULT PRIVILEGES [FOR ROLE | USER …] [IN SCHEMA …] GRANT | REVOKE … ON` every kind, with grant options, `CASCADE` and `RESTRICT`; `IN SCHEMA` with `ON SCHEMAS` refused (Decision 6.1). Parsed, replayed and written back; not yet applied to created objects or migrated ([record](../../libs/postgresql/DEVELOPMENT.md#alter-default-privileges-pgp-06-3)).
 - [ ] Replay applies the entries of the migration role at each creation (Decisions 6.2, 6.3).
 - [ ] `generate`: changed entries before the creations they affect; new objects' access lists computed from the entries in effect (Decision 6.4). Migration fixtures applied natively, compared on `pg_default_acl` and the created objects' access lists.
 

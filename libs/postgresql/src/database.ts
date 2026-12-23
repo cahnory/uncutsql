@@ -24,6 +24,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -430,6 +431,12 @@ import {
 } from "./model/declared-casts.ts";
 import type { CastTable, CastTypes } from "./model/declared-casts.ts";
 import {
+  foldDefaultPrivileges,
+  orderDefaultPrivileges,
+} from "./model/default-privilege-entries.ts";
+import type { DefaultPrivilegesState } from "./model/default-privilege-entries.ts";
+import { changeDefaultPrivileges } from "./model/default-privileges.ts";
+import {
   alteredDomain,
   baseOf,
   dependencyOrder,
@@ -772,7 +779,7 @@ import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/popu
 import { changePrivileges, isClusterPrivileges } from "./model/privilege-statements.ts";
 import { privilegeVerb, targetObjects } from "./model/privilege-targets.ts";
 import {
-  defaultPrivilegesNotWritten,
+  defaultPrivilegeStatements,
   foldPrivileges,
   orderPrivileges,
   privilegeStatements,
@@ -2380,6 +2387,15 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         ? relationIdentity(object.schema, object.name)
         : object;
     }
+    case "AlterDefaultPrivileges": {
+      const [clause] = statement.clauses;
+      return {
+        name:
+          clause === undefined
+            ? "CURRENT_USER"
+            : (clause._tag === "ForRoles" ? clause.roles : clause.schemas)[0]!,
+      };
+    }
     case "AlterLargeObject":
       return { name: statement.oid };
     default:
@@ -2676,6 +2692,7 @@ interface ReplayCopy {
   readonly comments: ReadonlyMap<string, string>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
   readonly dataFacts: readonly DataFact[];
+  readonly defaultPrivileges: ReadonlyMap<string, DatabaseDefaultPrivileges>;
   readonly diagnostics: readonly DiffDiagnostic[];
   readonly documentEnums: readonly DatabaseEnum[];
   readonly documentTables: readonly DatabaseTable[];
@@ -10154,6 +10171,7 @@ const replayWalk = (
             clusterTablespaces: cluster.tablespaces,
             collations,
             databaseDefinitions: [cluster.databases, cluster.databaseFacts],
+            defaultPrivileges,
             extensions,
             externalExtensions,
             foreignData,
@@ -13293,6 +13311,7 @@ const replayWalk = (
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
     const comments = new Map<string, string>(from?.comments);
+    const defaultPrivileges: DefaultPrivilegesState = new Map(from?.defaultPrivileges);
     const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [
       ...(from?.unresolved ?? []),
     ];
@@ -14248,6 +14267,7 @@ const replayWalk = (
       conversions,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
+      defaultPrivileges,
       domains,
       enums,
       eventTriggers,
@@ -14532,6 +14552,7 @@ const replayWalk = (
       const memberView = {
         ...structure,
         collations,
+        defaultPrivileges,
         extensions,
         externalExtensions,
         languages,
@@ -14997,6 +15018,20 @@ const replayWalk = (
             objectPrivileges(statement);
           }
           break;
+        case "AlterDefaultPrivileges": {
+          const refusal = changeDefaultPrivileges(
+            {
+              entries: defaultPrivileges,
+              state: commentState(),
+              useRole: (name) => uses.role(name),
+            },
+            statement,
+          );
+          if (refusal !== undefined) {
+            report(statementIdentity(statement), refusal.code, refusal.message);
+          }
+          break;
+        }
         case "AlterLargeObject":
           largeObject(statement, `ALTER LARGE OBJECT ${statement.oid}`);
           break;
@@ -15134,6 +15169,7 @@ const replayWalk = (
       comments,
       conversions,
       dataFacts,
+      defaultPrivileges,
       diagnostics,
       documentEnums,
       documentTables,
@@ -15342,9 +15378,12 @@ const replayWalk = (
       // Casts keep their type names while the statements are read; the model holds enum values.
       const declarations = declaredSchema();
       const database = modelUserTypes<DatabaseSchema>(
-        foldPrivileges(
-          foldSecurityLabels(applyComments(declarations, comments), comments),
-          comments,
+        foldDefaultPrivileges(
+          foldPrivileges(
+            foldSecurityLabels(applyComments(declarations, comments), comments),
+            comments,
+          ),
+          defaultPrivileges,
         ),
       );
       for (const { column, identity, message } of unknownEnumValues(database)) {
@@ -15579,6 +15618,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderPrivileges(model.privileges ?? []) as unknown as SchemaValue,
       orderPrivileges(restored.privileges ?? []) as unknown as SchemaValue,
     ) &&
+    // Default privileges are written by role, schema and kind.
+    schemaValueEqual(
+      orderDefaultPrivileges(model.defaultPrivileges ?? []) as unknown as SchemaValue,
+      orderDefaultPrivileges(restored.defaultPrivileges ?? []) as unknown as SchemaValue,
+    ) &&
     // Wrappers and servers are written by kind and name.
     schemaValueEqual(
       orderForeignData(model.foreignData ?? []) as unknown as SchemaValue,
@@ -15666,12 +15710,13 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    if (model.defaultPrivileges?.length) {
-      return yield* refuse(defaultPrivilegesNotWritten);
-    }
     const privilegeWritten = privilegeStatements(model);
     if (privilegeWritten instanceof EncodeError) {
       return yield* Effect.fail(privilegeWritten);
+    }
+    const defaultPrivilegeWritten = defaultPrivilegeStatements(model);
+    if (defaultPrivilegeWritten instanceof EncodeError) {
+      return yield* Effect.fail(defaultPrivilegeWritten);
     }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
@@ -16227,6 +16272,8 @@ export const fromDatabaseSchema = (
       ...securityLabelStatements(model),
       // Lists follow the objects, their owners and their members (planner decision F11).
       ...privilegeWritten,
+      // Default privileges come last: they affect no object written before them (planner decision G8).
+      ...defaultPrivilegeWritten,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

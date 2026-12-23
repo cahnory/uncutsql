@@ -22,6 +22,11 @@ import { namesRole, replaceAccessRole } from "./access-lists.ts";
 import type { AccessItem } from "./access-lists.ts";
 import { builtinRoles } from "./builtin-catalog.ts";
 import { recordedAccess, renameAccessRole } from "./cluster-privileges.ts";
+import {
+  defaultPrivilegeDependents,
+  renameRoleDefaultPrivileges,
+} from "./default-privilege-entries.ts";
+import type { DefaultPrivilegesState } from "./default-privilege-entries.ts";
 import { functionLabel, labelOf, qualifiedName, shown, slots } from "./extension-members.ts";
 import { bagName, mapOf, setItem } from "./extension-structure.ts";
 import type { ExtensionStructure, Item, Slot } from "./extension-structure.ts";
@@ -208,6 +213,9 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
     case "AlterLargeObject":
       return [owner(`ALTER LARGE OBJECT ${statement.oid}`, statement.role)];
     // A large object is refused after its roles; other targets resolve theirs with their objects.
+    // The command resolves them, in the order PostgreSQL does.
+    case "AlterDefaultPrivileges":
+      return [];
     case "GrantPrivileges":
     case "RevokePrivileges": {
       if (statement.target.kind !== "LARGE OBJECT") {
@@ -329,6 +337,7 @@ export interface RoleHolders extends ExtensionStructure {
   readonly clusterTablespaces: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   /** The replay's comments, which hold the access lists of the objects of the database. */
   readonly comments: Map<string, string>;
+  readonly defaultPrivileges: DefaultPrivilegesState;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
   readonly publications: Map<string, DatabasePublication>;
@@ -581,6 +590,7 @@ export const roleDependents = (
     namesRole(recordedAccess(definition) ?? [], role) ? [`privileges for ${label}`] : [],
   ),
   ...listDependents(state, role),
+  ...defaultPrivilegeDependents(state.defaultPrivileges, role),
   ...[...state.foreignData.values()].flatMap((item) =>
     item.kind === "userMapping" && item.role === role
       ? [`owner of user mapping for ${role} on server ${item.server}`]
@@ -605,6 +615,7 @@ export const renameRoleReferences = (state: RoleHolders, from: string, to: strin
       item.replace(to);
     }
   }
+  renameRoleDefaultPrivileges(state.defaultPrivileges, from, to);
   for (const { items, key } of objectLists(state)) {
     state.comments.set(key, JSON.stringify(replaceAccessRole(items, from, to)));
   }

@@ -4,12 +4,17 @@ import { EncodeError } from "@uncutsql/codec";
 import { functionKey, privilegesKey, tableKey } from "@uncutsql/core";
 import type {
   CommentTarget,
+  DatabaseDefaultPrivileges,
   DatabasePrivileges,
   DatabaseSchema,
   SchemaValue,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import type {
+  AlterDefaultPrivileges,
+  DefaultPrivilegesAction,
+} from "../codecs/default-privileges.ts";
 import type {
   GrantPrivileges,
   PrivilegeRoutine,
@@ -21,6 +26,11 @@ import { identitySequenceOf } from "../migration/names.ts";
 import { inPrivilegeOrder } from "./access-lists.ts";
 import type { AccessItem, AccessKind } from "./access-lists.ts";
 import { builtinInitialAccess } from "./builtin-catalog.ts";
+import {
+  absentDefaultPrivileges,
+  defaultPrivilegeObjects,
+  orderDefaultPrivileges,
+} from "./default-privilege-entries.ts";
 import { extensionFunctions, extensionRelation, extensionType } from "./extensions/catalog.ts";
 import { extensionSchema } from "./extensions/declarations.ts";
 import { typeSyntax } from "./functions.ts";
@@ -40,10 +50,6 @@ import {
 } from "./object-access.ts";
 import type { Access } from "./object-access.ts";
 import { slotTargets } from "./slot-targets.ts";
-
-/** The refusal of a model or a migration with default privileges, until PGP-06 writes them. */
-export const defaultPrivilegesNotWritten =
-  "Database model declares default privileges, which PostgreSQL migrations do not write yet";
 
 /** The lists in the order of the model: by `privilegesKey`. */
 export const orderPrivileges = (
@@ -273,14 +279,14 @@ const subjectOf = (model: DatabaseSchema, target: CommentTarget): EncodeError | 
 };
 
 /**
- * The statements that turn the list `before` of `subject` into `after` (F11): revokes, option
+ * What turns the list `before` of objects of `kind` into `after` (F11): revokes, option
  * revokes, grants and grants with option, one per grantee, privileges in PostgreSQL's order.
  */
-const listStatements = (
-  { column, kind, target }: Subject,
+const listActions = (
+  { column, kind }: Pick<Subject, "column" | "kind">,
   before: readonly AccessItem[],
   after: readonly AccessItem[],
-): readonly (GrantPrivileges | RevokePrivileges)[] => {
+): readonly DefaultPrivilegesAction[] => {
   const key = (item: AccessItem) => JSON.stringify([item.grantee, item.privilege]);
   const old = new Map(before.map((item) => [key(item), item]));
   const wanted = new Map(after.map((item) => [key(item), item]));
@@ -289,7 +295,7 @@ const listStatements = (
     write: (
       grantee: GrantPrivileges["grantees"][number],
       privileges: GrantPrivileges["privileges"],
-    ) => GrantPrivileges | RevokePrivileges,
+    ) => DefaultPrivilegesAction,
   ) =>
     [...new Set(items.map((item) => item.grantee))].sort(compareCodePoints).map((grantee) =>
       write(
@@ -305,24 +311,22 @@ const listStatements = (
     (
       grantee: GrantPrivileges["grantees"][number],
       privileges: GrantPrivileges["privileges"],
-    ): GrantPrivileges => ({
+    ): DefaultPrivilegesAction => ({
       _tag: "GrantPrivileges",
       grantees: [grantee],
       ...(grantOption ? { grantOption: true } : {}),
       privileges,
-      target,
     });
   const revoke =
     (grantOptionFor: boolean) =>
     (
       grantee: GrantPrivileges["grantees"][number],
       privileges: GrantPrivileges["privileges"],
-    ): RevokePrivileges => ({
+    ): DefaultPrivilegesAction => ({
       _tag: "RevokePrivileges",
       grantees: [grantee],
       ...(grantOptionFor ? { grantOptionFor: true } : {}),
       privileges,
-      target,
     });
   return [
     ...statements(
@@ -372,7 +376,10 @@ export const accessStatements = (
       message: `The privileges of ${privilegesKey(target)} have a grantor other than its owner, which a migration cannot write`,
     });
   }
-  return listStatements(subject, before ?? fallback, items);
+  return listActions(subject, before ?? fallback, items).map((action) => ({
+    ...action,
+    target: subject.target,
+  }));
 };
 
 /**
@@ -389,6 +396,51 @@ export const privilegeStatements = (
     (left, right) => column(left) - column(right),
   )) {
     const statements = accessStatements(model, list.target, undefined, list.items);
+    if (statements instanceof EncodeError) {
+      return statements;
+    }
+    written.push(...statements);
+  }
+  return written;
+};
+
+/**
+ * The statements that turn one default privileges entry, whose items are `before`, into `after`;
+ * absent items are what no entry stands for. `FOR ROLE` is written for a named role only.
+ */
+export const defaultPrivilegeEntryStatements = (
+  entry: Pick<DatabaseDefaultPrivileges, "objects" | "role" | "schema">,
+  before: readonly AccessItem[] | undefined,
+  after: readonly AccessItem[] | undefined,
+): readonly AlterDefaultPrivileges[] | EncodeError => {
+  const { objects, role, schema } = entry;
+  const absent = absentDefaultPrivileges(entry);
+  const items = after ?? absent;
+  if (items.some((item) => item.grantor !== role)) {
+    return new EncodeError({
+      message: `The default privileges of role ${role} have a grantor other than the role, which a migration cannot write`,
+    });
+  }
+  const { kind, target } = defaultPrivilegeObjects[objects];
+  const clauses: AlterDefaultPrivileges["clauses"] = [
+    ...(role === "CURRENT_USER" ? [] : [{ _tag: "ForRoles" as const, roles: [role] }]),
+    ...(schema === undefined ? [] : [{ _tag: "InSchemas" as const, schemas: [schema] }]),
+  ];
+  return listActions({ kind }, before ?? absent, items).map((action) => ({
+    _tag: "AlterDefaultPrivileges" as const,
+    action,
+    clauses,
+    objects: target,
+  }));
+};
+
+/** The statements of a model's default privileges entries, from the defaults. */
+export const defaultPrivilegeStatements = (
+  model: DatabaseSchema,
+): readonly AlterDefaultPrivileges[] | EncodeError => {
+  const written: AlterDefaultPrivileges[] = [];
+  for (const entry of orderDefaultPrivileges(model.defaultPrivileges ?? [])) {
+    const statements = defaultPrivilegeEntryStatements(entry, undefined, entry.items);
     if (statements instanceof EncodeError) {
       return statements;
     }

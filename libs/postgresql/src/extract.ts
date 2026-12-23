@@ -866,7 +866,8 @@ export interface SchemaPart {
  * `7-partition-indexes` and `8-views`: the layout table of ADR 0031 Decision 5 as ADR 0062 amends it.
  * `9-late-functions` holds the functions whose `RETURN` body reads a relation (`lateFunctionKeys`),
  * after the tables and views they read. `9-subscriptions` holds the subscriptions, last of all
- * (ADR 0073 Decision 12.4).
+ * (ADR 0073 Decision 12.4), and `99-default-privileges` the default privileges, which affect only
+ * what is loaded after them (ADR 0074, planner decision G8).
  */
 type Category =
   | "0-schemas"
@@ -879,7 +880,8 @@ type Category =
   | "7-partition-indexes"
   | "8-views"
   | "9-late-functions"
-  | "9-subscriptions";
+  | "9-subscriptions"
+  | "99-default-privileges";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -1301,6 +1303,8 @@ const assignment = (
       case "RefreshMaterializedView":
       case "Truncate":
         return category("0-schemas");
+      case "AlterDefaultPrivileges":
+        return category("99-default-privileges");
       case "CreateCollation":
       case "CreateCollationFrom":
       case "AlterCollationOwner":

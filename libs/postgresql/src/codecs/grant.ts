@@ -97,7 +97,7 @@ const privilegeWords = [
 ];
 
 /** `ALL [PRIVILEGES] [(column, …)]`, or `privilege [(column, …)] [, …]`. */
-const readPrivileges = (
+export const readPrivileges = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<PrivilegeList, ParseError> =>
@@ -133,7 +133,7 @@ const readPrivileges = (
     return list;
   });
 
-const encodePrivileges = (
+export const encodePrivileges = (
   names: PostgresNames,
   privileges: PrivilegeList,
 ): Effect.Effect<string, EncodeError> =>
@@ -201,7 +201,7 @@ const readGrantees = (
     return grantees;
   });
 
-const encodeGrantees = (names: PostgresNames, grantees: readonly Grantee[]) =>
+export const encodeGrantees = (names: PostgresNames, grantees: readonly Grantee[]) =>
   Effect.gen(function* () {
     const written: string[] = [];
     for (const grantee of grantees) {
@@ -734,7 +734,7 @@ const encodePrivilegesOn = (
   });
 
 /** A grantee of a statement: `GROUP` takes any `role_spec`, as PostgreSQL does. */
-const statementGrantees = (names: PostgresNames, state: Reader) =>
+export const statementGrantees = (names: PostgresNames, state: Reader) =>
   readGrantees(names, state, (at) => publicOrRole(names, at));
 
 /** Builds `GRANT … ON … TO …`. */

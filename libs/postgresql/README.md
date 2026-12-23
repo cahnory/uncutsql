@@ -863,6 +863,13 @@ other elements. Owner changes and role renames move the privileges, and `DROP RO
 role they name. A schema model with privileges is written back to SQL, but a migration that would
 change them is not generated yet.
 
+`ALTER DEFAULT PRIVILEGES` is checked, with PostgreSQL's refusals, and recorded: the model holds one
+entry per role, schema and object kind, as `pg_default_acl` does, and a schema model writes them back
+last. Objects created afterwards do not get these privileges yet, and a migration that would change
+the entries is refused. In a schema split over several documents, the statement applies to the
+objects of the documents loaded after it. Write `FOR ROLE CURRENT_USER`, or no `FOR ROLE`, for the
+role that runs the migrations: its name is not known.
+
 Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
 `SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change
 them from the application, not from a migration`), after their role names are checked.

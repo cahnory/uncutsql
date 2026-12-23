@@ -36,6 +36,10 @@ import {
 import type { Refusal } from "./alterations.ts";
 import { domainCollationSchemaKey } from "./collation-keys.ts";
 import { qualifyPublicCollations } from "./collations.ts";
+import {
+  dropSchemaDefaultPrivileges,
+  renameSchemaDefaultPrivileges,
+} from "./default-privilege-entries.ts";
 import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
 import { writtenName } from "./extensions/declarations.ts";
@@ -323,6 +327,9 @@ export const dropNamespaces = (
     state.namespaces.delete(name);
     forgetSlot(state.comments, JSON.stringify(["namespace", name]));
   }
+  if (state.defaultPrivileges !== undefined) {
+    dropSchemaDefaultPrivileges(state.defaultPrivileges, schemas);
+  }
   return undefined;
 };
 
@@ -547,6 +554,9 @@ export const renameNamespace = (
     return refusal;
   }
   const { [predefinedOption]: _predefined, ...options } = namespace.options ?? {};
+  if (state.defaultPrivileges !== undefined) {
+    renameSchemaDefaultPrivileges(state.defaultPrivileges, from, to);
+  }
   state.namespaces.delete(from);
   state.namespaces.set(to, { ...namespace, identity: namespaceIdentity(to), name: to, options });
   return undefined;

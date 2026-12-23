@@ -20,6 +20,7 @@ export type AccessKind =
   | "FOREIGN SERVER"
   | "FUNCTION"
   | "LANGUAGE"
+  | "LARGE OBJECT"
   | "PARAMETER"
   | "SCHEMA"
   | "SEQUENCE"
@@ -58,6 +59,7 @@ const kinds: Readonly<Record<AccessKind, KindData>> = {
   "FOREIGN SERVER": { noun: "foreign server", privileges: ["USAGE"], publicDefault: [] },
   FUNCTION: { noun: "function", privileges: ["EXECUTE"], publicDefault: ["EXECUTE"] },
   LANGUAGE: { noun: "language", privileges: ["USAGE"], publicDefault: ["USAGE"] },
+  "LARGE OBJECT": { noun: "large object", privileges: ["SELECT", "UPDATE"], publicDefault: [] },
   PARAMETER: { noun: "parameter", privileges: ["SET", "ALTER SYSTEM"] },
   SCHEMA: { noun: "schema", privileges: ["USAGE", "CREATE"], publicDefault: [] },
   SEQUENCE: { noun: "sequence", privileges: ["SELECT", "UPDATE", "USAGE"], publicDefault: [] },
@@ -87,11 +89,12 @@ export interface AccessRefusal {
 /**
  * The privileges a statement writes, `ALL` being every privilege of the kind. A column list is
  * refused, at the privilege that has it, as PostgreSQL does for what is not a relation: a caller
- * with a relation takes the column lists out first.
+ * with a relation takes the column lists out first. `columnRefusal` is the message for a column list.
  */
 export const accessPrivileges = (
   kind: AccessKind,
   written: PrivilegeList,
+  columnRefusal = "column privileges are only valid for relations",
 ): readonly string[] | AccessRefusal => {
   const { noun, privileges } = kinds[kind];
   if (written === "ALL") {
@@ -99,7 +102,7 @@ export const accessPrivileges = (
   }
   const columns: AccessRefusal = {
     code: "IncompatibleChange",
-    message: "column privileges are only valid for relations",
+    message: columnRefusal,
   };
   if ("columns" in written) {
     return columns;

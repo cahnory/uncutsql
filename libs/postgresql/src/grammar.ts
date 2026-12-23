@@ -115,6 +115,8 @@ import type {
   DeclareExternalTablespace,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import { alterDefaultPrivilegesRule } from "./codecs/default-privileges.ts";
+import type { AlterDefaultPrivileges } from "./codecs/default-privileges.ts";
 import {
   dropExtensionRule,
   dropFunctionRule,
@@ -304,6 +306,8 @@ export interface PostgresqlGrammar {
   readonly alterConversion: Codec<AlterConversion>;
   /** `GRANT role, … TO role_spec, … [WITH …] [GRANTED BY …]`. */
   readonly alterDatabase: Codec<AlterDatabaseStatement>;
+  /** `ALTER DEFAULT PRIVILEGES [FOR ROLE …] [IN SCHEMA …] GRANT | REVOKE …`. */
+  readonly alterDefaultPrivileges: Codec<AlterDefaultPrivileges>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
@@ -807,6 +811,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createRole = createRoleRule(names);
   const dropRole = dropRoleRule(names);
   const alterDatabase = alterDatabaseRule(names);
+  const alterDefaultPrivileges = alterDefaultPrivilegesRule(names);
   const alterSystem = alterSystemRule(names);
   const alterTablespace = alterTablespaceRule(names);
   const createDatabase = createDatabaseRule(names);
@@ -923,6 +928,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterCollation,
       alterConversion,
       alterDatabase,
+      alterDefaultPrivileges,
       alterDomain,
       alterEventTrigger,
       alterExtension,
@@ -1054,6 +1060,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterCollation,
     alterConversion,
     alterDatabase,
+    alterDefaultPrivileges,
     alterDomain,
     alterEventTrigger,
     alterExtension,

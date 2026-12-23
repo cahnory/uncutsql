@@ -518,7 +518,7 @@ const resolveRoutineTarget = (
 };
 
 /** A schema, language, wrapper or server. */
-const resolveNamed = (
+export const resolveNamed = (
   state: CommentState,
   kind: "FOREIGN DATA WRAPPER" | "FOREIGN SERVER" | "LANGUAGE" | "SCHEMA",
   name: string,

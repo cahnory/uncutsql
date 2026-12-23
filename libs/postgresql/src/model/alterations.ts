@@ -90,6 +90,7 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import type { DefaultPrivilegesState } from "./default-privilege-entries.ts";
 import {
   serverId,
   serverMappings,
@@ -204,6 +205,8 @@ export interface Structure {
   readonly conversions?: Map<string, DatabaseConversion>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
+  /** The default privileges, which follow their schema and are attached to no object. */
+  readonly defaultPrivileges?: DefaultPrivilegesState;
   /** The domains, where the statement reads them (`TypeStructure`). */
   readonly domains?: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;

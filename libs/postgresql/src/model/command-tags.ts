@@ -14,6 +14,8 @@ export const commandTag = (statement: Statement): string => {
   switch (statement._tag) {
     case "CommentOn":
       return "COMMENT";
+    case "AlterDefaultPrivileges":
+      return "ALTER DEFAULT PRIVILEGES";
     case "AlterLargeObject":
       return "ALTER LARGE OBJECT";
     case "GrantPrivileges":

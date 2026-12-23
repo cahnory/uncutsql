@@ -60,6 +60,7 @@ const defaultCodes: Readonly<Record<AccessKind, string>> = {
   "FOREIGN SERVER": "S",
   FUNCTION: "f",
   LANGUAGE: "l",
+  "LARGE OBJECT": "L",
   PARAMETER: "p",
   SCHEMA: "n",
   SEQUENCE: "s",

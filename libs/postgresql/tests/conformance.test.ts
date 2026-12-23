@@ -901,6 +901,24 @@ const alterLargeObject = {
   accepted: ["ALTER LARGE OBJECT 16400 OWNER TO r", "alter large object +1 owner to current_user"],
   rejected: ["ALTER LARGE OBJECT OWNER TO r", "ALTER LARGE OBJECT 1 OWNER r"],
 };
+const alterDefaultPrivileges = {
+  accepted: [
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES FOR USER a, b IN SCHEMA s, t GRANT ALL PRIVILEGES ON SEQUENCES TO GROUP g, PUBLIC",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA s FOR ROLE CURRENT_USER IN SCHEMA t GRANT USAGE ON TYPES TO r WITH GRANT OPTION",
+    "alter default privileges revoke grant option for execute on routines from r cascade",
+    "ALTER DEFAULT PRIVILEGES REVOKE ALL ON LARGE OBJECTS FROM PUBLIC RESTRICT",
+    "ALTER DEFAULT PRIVILEGES REVOKE CREATE ON SCHEMAS FROM r",
+  ],
+  rejected: [
+    "ALTER DEFAULT PRIVILEGES",
+    "ALTER DEFAULT PRIVILEGES FOR r GRANT SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLE TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO r GRANTED BY r",
+    "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON t TO r",
+  ],
+};
 const alterSystem = {
   accepted: ["ALTER SYSTEM SET a.b = 1, 'c'", "ALTER SYSTEM RESET ALL"],
   rejected: ["ALTER SYSTEM", "ALTER SYSTEM SET x FROM CURRENT"],
@@ -1759,6 +1777,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterConversion,
   alterDatabase,
+  alterDefaultPrivileges,
   alterDomain,
   alterEventTrigger,
   alterExtension,
@@ -2449,6 +2468,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_CONVERSION.codec": alterConversion,
   "statements.ALTER_DATABASE.codec": alterDatabase,
+  "statements.ALTER_DEFAULT.codec": alterDefaultPrivileges,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,

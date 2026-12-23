@@ -560,6 +560,14 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
           }
           break;
         }
+        // Default privileges need the schemas they name (planner decision G9).
+        case "AlterDefaultPrivileges":
+          for (const clause of current.clauses) {
+            if (clause._tag === "InSchemas") {
+              clause.schemas.forEach(needSchema);
+            }
+          }
+          break;
         // A privilege statement needs the relation, type or schema it names; `ALL … IN SCHEMA` needs
         // the schema only (ADR 0062 invariant 12).
         case "GrantPrivileges":

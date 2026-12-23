@@ -213,7 +213,7 @@ const refusals: readonly Refusal[] = [
   ["GRANT USAGE ON FOREIGN DATA WRAPPER nosuch TO pgv_r", "UndeclaredForeignDataWrapper", "42704"],
 ];
 
-const withRoles = async (
+export const withRoles = async (
   client: Client,
   body: () => Promise<void>,
   names: readonly string[] = roles,

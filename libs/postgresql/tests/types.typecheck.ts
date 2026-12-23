@@ -21,6 +21,7 @@ import type {
   AlterCollation,
   AlterConversion,
   AlterDatabaseStatement,
+  AlterDefaultPrivileges,
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
@@ -237,6 +238,7 @@ assertType<
     | CreateTablespace
     | AlterTablespaceStatement
     | DropTablespace
+    | AlterDefaultPrivileges
     | AlterSystem
     | AlterLargeObject
     | CreateRole
