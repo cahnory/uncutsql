@@ -5811,6 +5811,28 @@ Coverage at close: 89.9%, modelled 89.4%. `GRANT` 94 of 94 probes modelled (4 re
 - Changed message: `FunctionRecreated` ends "its owner and privileges are written again as the schema
   files declare them".
 
+## Default privileges (ADR 0074 Decision 6, PGP-06)
+
+### Planner decisions (PGP-06-1)
+
+G1. Core list. `DatabaseSchema.defaultPrivileges` holds `DatabaseDefaultPrivileges { role, schema?, objects, items }`, one per role, schema (absent: every schema) and object kind. `objects` is `tables`, `sequences`, `functions`, `types`, `schemas` or `largeObjects`. `items` are `DatabasePrivilegeItem`s, compared as a set. `role` is a role as access items name it: `CURRENT_USER` is the migration role. An entry holds what `pg_default_acl` holds (native check 3 of ADR 0074): without `schema`, the whole list, the role's own items included; with `schema`, only the added items. An entry without `schema` that equals the built-in default, and one with `schema` that is empty, are absent; `items: []` without `schema` is kept (everything was revoked). The list is absent when it has no entry. A change is added, removed or changed per entry and gives one procedure, `SetDefaultPrivileges { role, schema?, objects, before?, after? }`, where an absent side is the default. Core interprets no role and no privilege.
+
+G2. No new code. SQLite, MySQL, MariaDB and DuckDB refuse a model with `defaultPrivileges` and a `SetDefaultPrivileges` procedure with `EncodeError`, as they refuse `privileges` (F2).
+
+G3. Replay state. The entries are a map of the replay state of their own, keyed by role, schema and kind, copied and restored with the other maps. They are not slots of `comments`: they are attached to no object. Dropping a schema removes its entries, without `CASCADE`, and renaming it renames them. `ALTER ROLE … RENAME TO` renames the role, the grantees and the grantors. `DROP ROLE` is refused for a role that an entry belongs to (`owner of default privileges on new relations belonging to role r`) or names (`privileges for default privileges on new relations belonging to role r`), with ` in schema s` added for an entry of a schema.
+
+G4. The statement. The grantor of every item is the target role, so no dependent grant exists and `CASCADE` changes nothing. Checks run in PostgreSQL's order, checked natively. A schema resolves as `GRANT … ON SCHEMA` resolves it (F4): a missing one is `UndeclaredNamespace`, an external, unmanaged or system one is `ExternalObjectPrivilege`. Column lists, a repeated `FOR ROLE` or `IN SCHEMA`, and `IN SCHEMA` with `ON SCHEMAS` are `IncompatibleChange` with PostgreSQL's messages.
+
+G5. Which entries apply. PostgreSQL selects them by the owner of the new object at its creation (native check 3). Replay does the same with the owner it records at the creation: the migration role for every creation, the named role for `CREATE SCHEMA … AUTHORIZATION r`. The list is the entry without schema, or the built-in default when there is none, merged with the entry of the object's schema; it is recorded when it is not the default (F1). A later `OWNER TO` moves it (F10). Until PGP-07 records the owner of what `CREATE SCHEMA … AUTHORIZATION r` elements create, and the current role of a document, those objects take the entries of the migration role, their recorded owner.
+
+G6. Which objects. What PostgreSQL gives default privileges, checked natively per creation: tables, partitions, views, materialized views, foreign tables and `CREATE TABLE AS` (`tables`); sequences, serial and identity sequences included (`sequences`); functions, procedures and aggregates (`functions`); types and domains (`types`); schemas (`schemas`). `CREATE OR REPLACE` of an existing object keeps its list. Objects that `CREATE EXTENSION` creates are a known limit: replay gives them their initial privileges only, because whether the migration role or the bootstrap superuser owns them depends on the extension and on the role's attributes, which only the server knows.
+
+G7. Generate. The changed entries are written before every creation of the plan: those without `schema` before `CREATE SCHEMA`, those with `schema` just after the schemas exist. An entry of a schema that the plan drops gets no statement. Phase 12e then starts, for each object that the plan creates or creates again, from the list the after entries give it, moved to its after owner, and visits every such object when the after model has entries: an object whose wanted list is the default then gets `REVOKE`s. `FOR ROLE` is written for a named role only.
+
+G8. Writing a model. `fromDatabaseSchema` writes the entries last, after the access lists, so they affect no object it writes. `schemaParts` puts them in a last part of their own, `99-default-privileges`.
+
+G9. Load order and driver. `ALTER DEFAULT PRIVILEGES` needs only the schemas it names (`schema-dependencies.ts`, as F14). It affects the objects of the documents loaded after it: a limit the README states. `canonicalDatabaseSchema` drops `defaultPrivileges` until PGP-08, as it drops `privileges` (F12), and fixtures of default privileges stay in `migrations-driver-pending`.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from
