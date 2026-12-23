@@ -857,6 +857,17 @@ it, and objects outside the managed scope (external and temporary objects, membe
 large objects, databases and tablespaces the migrations did not create) are not seen. A schema file
 where it reaches a database or tablespace is `UnmanagedClusterObject`.
 
+`DROP OWNED BY role, … [CASCADE | RESTRICT]` drops the objects, extensions and user mappings the
+listed roles own, then removes the privileges and default privileges granted to them, takes them out
+of policies (a policy left without role goes) and drops the memberships they granted. Databases,
+tablespaces and subscriptions stay, as do privileges granted by a role other than the object's owner.
+Without `CASCADE` it is refused when something else depends on what goes. Dropped tables and columns
+ask the loss questions of `DROP TABLE`; `generate` writes the resulting statements and `apply` does
+not run `DROP OWNED` itself. Known limits: objects outside the managed scope (external and temporary
+objects, large objects, databases and tablespaces the migrations did not create) are not seen, and an
+object the model attributes to the migration role is not seen as the role's even if the migration role
+is that role.
+
 `ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
 `UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
 are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created databases and those

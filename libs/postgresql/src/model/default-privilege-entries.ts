@@ -6,7 +6,7 @@ import type { DatabaseDefaultPrivileges, DatabaseSchema } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import type { DefaultPrivilegesTarget } from "../codecs/default-privileges.ts";
-import { defaultAccess, namesRole, replaceAccessRole } from "./access-lists.ts";
+import { defaultAccess, namesRole, replaceAccessRole, sameAccess } from "./access-lists.ts";
 import type { AccessItem, AccessKind } from "./access-lists.ts";
 
 /** The entries of a replay, by `defaultPrivilegesKey`. */
@@ -91,6 +91,22 @@ export const renameRoleDefaultPrivileges = (
     items: replaceAccessRole(entry.items, from, to),
     role: entry.role === from ? to : entry.role,
   }));
+
+/**
+ * `DROP OWNED`: the entries of `role` go, and its items in those of others. An entry left as its
+ * absent form goes.
+ */
+export const dropRoleDefaultPrivileges = (entries: DefaultPrivilegesState, role: string): void =>
+  rekey(entries, (entry) => {
+    if (entry.role === role) {
+      return undefined;
+    }
+    const items = entry.items.filter((item) => item.grantee !== role);
+    if (items.length === entry.items.length) {
+      return entry;
+    }
+    return sameAccess(items, absentDefaultPrivileges(entry)) ? undefined : { ...entry, items };
+  });
 
 /**
  * The `DROP ROLE` detail lines of the entries of `role` and of those that name it, as PostgreSQL

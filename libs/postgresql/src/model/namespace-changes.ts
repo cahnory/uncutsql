@@ -22,6 +22,7 @@ import {
   bodyReadersOf,
   describedOperator,
   dropFunctions,
+  dropLosses,
   dropOperators,
   dropTables,
   moveComments,
@@ -42,6 +43,7 @@ import {
 } from "./default-privilege-entries.ts";
 import { dropExtension } from "./extension-changes.ts";
 import type { MemberDrops } from "./extension-members.ts";
+import { classSlotKey } from "./extension-structure.ts";
 import { writtenName } from "./extensions/declarations.ts";
 import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
 import { forgetSlot } from "./label-slots.ts";
@@ -131,22 +133,38 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
 }
 
-/** What a schema holds, as the keys of `map` whose object is in one of `schemas`. */
+/**
+ * Which objects a cascading drop takes, by the list that holds them (a `Slot`, `statistics object`
+ * or `extensions`, whose key is the name) and their key.
+ */
+export type Selected = (
+  list: string,
+  key: string,
+  item: { readonly identity?: TableIdentity; readonly schema?: string },
+) => boolean;
+
+/** The objects that live in one of `schemas`. */
+const inSchemas =
+  (schemas: ReadonlySet<string>): Selected =>
+  (_list, _key, item) =>
+    schemas.has((item.identity?.schema ?? item.schema)!);
+
+/** The keys of the objects of `map`, the list `list`, that `selected` takes. */
 const keysIn = <T extends { readonly identity: TableIdentity }>(
   map: ReadonlyMap<string, T>,
-  schemas: ReadonlySet<string>,
-): string[] =>
-  [...map].filter(([, item]) => schemas.has(item.identity.schema!)).map(([key]) => key);
+  list: string,
+  selected: Selected,
+): string[] => [...map].filter(([key, item]) => selected(list, key, item)).map(([key]) => key);
 
 const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
-/** The collations, then the extensions of `schemas`, once everything that depends on them is gone. */
+/** The selected collations to extensions, once everything that depends on them is gone. */
 const dropHeld = (
   state: NamespaceStructure,
-  schemas: ReadonlySet<string>,
+  selected: Selected,
   collationUsers: (identity: TableIdentity) => readonly string[],
 ): Refusal | undefined => {
-  for (const key of keysIn(state.collations, schemas)) {
+  for (const key of keysIn(state.collations, "collations", selected)) {
     const identity = state.collations.get(key)!.identity;
     const users = collationUsers(identity);
     if (users.length > 0) {
@@ -158,24 +176,28 @@ const dropHeld = (
     state.collations.delete(key);
   }
   if (state.conversions !== undefined) {
-    keysIn(state.conversions, schemas).forEach((key) => state.conversions!.delete(key));
+    keysIn(state.conversions, "conversions", selected).forEach((key) =>
+      state.conversions!.delete(key),
+    );
   }
   if (state.textSearch !== undefined) {
     // A template takes the dictionaries that name it, in whatever schema.
-    keysIn(state.textSearch, schemas).forEach((key) => removeTextSearch(state, key));
+    keysIn(state.textSearch, "textSearch", selected).forEach((key) => removeTextSearch(state, key));
   }
-  // The families and classes of the schemas go with the members that name them as a sort family.
+  // The selected families and classes go with the members that name them as a sort family.
   const methods = state.accessMethods ?? new Map();
   // What uses a class that goes (an index, an exclusion constraint, a partition key, a range type) goes too.
+  const classGoes = (familyKey: string, item: { readonly identity: TableIdentity }) =>
+    selected("operatorClasses", classSlotKey(familyKey, item.identity), item);
   dropClassUses(
     state,
     classRefs(
-      [...(state.operatorFamilies?.values() ?? [])].map((family) =>
-        schemas.has(family.identity.schema!)
+      [...(state.operatorFamilies ?? [])].map(([key, family]) =>
+        selected("operatorFamilies", key, family)
           ? family
           : {
               ...family,
-              classes: (family.classes ?? []).filter((item) => schemas.has(item.identity.schema!)),
+              classes: (family.classes ?? []).filter((item) => classGoes(key, item)),
             },
       ),
     ),
@@ -183,20 +205,19 @@ const dropHeld = (
     true,
   );
   for (const [key, family] of state.operatorFamilies ?? []) {
-    if (schemas.has(family.identity.schema!)) {
+    if (selected("operatorFamilies", key, family)) {
       state.operatorFamilies!.delete(key);
       withoutSortFamily(state.operatorFamilies!, methods, family);
       continue;
     }
     const kept = (family.classes ?? []).reduce<DatabaseOperatorFamily>(
-      (current, item) =>
-        schemas.has(item.identity.schema!) ? withoutClass(current, item, methods) : current,
+      (current, item) => (classGoes(key, item) ? withoutClass(current, item, methods) : current),
       family,
     );
     state.operatorFamilies!.set(key, kept);
   }
   if (state.operators !== undefined) {
-    const gone = keysIn(state.operators, schemas);
+    const gone = keysIn(state.operators, "operators", selected);
     const refused =
       gone.length === 0
         ? undefined
@@ -209,7 +230,9 @@ const dropHeld = (
       return refused;
     }
   }
-  for (const extension of state.extensions.filter((item) => schemas.has(item.schema!))) {
+  for (const extension of state.extensions.filter((item) =>
+    selected("extensions", item.name, item),
+  )) {
     const refusal = dropExtension(state, extension.name, schemaDropper(state, collationUsers));
     if (refusal !== undefined) {
       return refusal;
@@ -219,27 +242,27 @@ const dropHeld = (
 };
 
 /**
- * `DROP SCHEMA … CASCADE`: every object of the schemas goes, with what depends on it elsewhere.
- * Each kind goes through the helper of its own `DROP … CASCADE`, tables first.
+ * `DROP SCHEMA … CASCADE` and `DROP OWNED`: every selected object goes, with what depends on it
+ * elsewhere. Each kind goes through the helper of its own `DROP … CASCADE`, tables first.
  */
-const cascadeResidents = (
+export const cascadeResidents = (
   state: NamespaceStructure,
-  schemas: ReadonlySet<string>,
+  selected: Selected,
   collationUsers: (identity: TableIdentity) => readonly string[],
 ): Refusal | undefined => {
-  const tables = keysIn(state.relations, schemas);
+  const tables = keysIn(state.relations, "relations", selected);
   const droppedTables = tables.length > 0 ? dropTables(state, tables, true) : undefined;
   if (droppedTables !== undefined) {
     return droppedTables;
   }
   // The functions that read a view go with it.
   const functions = new Map<string, string>();
-  const views = keysIn(state.views, schemas);
+  const views = keysIn(state.views, "views", selected);
   for (const key of views) {
     bodyReadersOf(state, key).forEach((written, name) => functions.set(name, written));
   }
   removeViews(state, views);
-  const sequences = new Set(keysIn(state.sequences, schemas));
+  const sequences = new Set(keysIn(state.sequences, "sequences", selected));
   for (const key of sequences) {
     releaseSequence(state, key);
     state.sequences.delete(key);
@@ -247,21 +270,23 @@ const cascadeResidents = (
   moveComments(state, (kind, owner, name) =>
     kind === "sequence" && sequences.has(owner) ? undefined : slot(kind, owner, name),
   );
-  keysIn(state.functions, schemas).forEach((key) =>
+  keysIn(state.functions, "functions", selected).forEach((key) =>
     functions.set(key, label(state.functions.get(key)!.identity)),
   );
   const droppedFunctions = functions.size > 0 ? dropFunctions(state, functions, true) : undefined;
   if (droppedFunctions !== undefined) {
     return droppedFunctions;
   }
-  // The statistics of the schemas, whatever their table: tables and views took their own already.
+  // The selected statistics, whatever their table: tables and views took their own already.
   if (state.statistics !== undefined) {
-    keysIn(state.statistics, schemas).forEach((key) => state.statistics!.delete(key));
+    keysIn(state.statistics, "statistics object", selected).forEach((key) =>
+      state.statistics!.delete(key),
+    );
   }
-  const domains = keysIn(state.domains, schemas);
+  const domains = keysIn(state.domains, "domains", selected);
   const types = [
-    ...keysIn(state.enums, schemas).map((key) => state.enums.get(key)!.identity),
-    ...keysIn(state.types, schemas).map((key) => state.types.get(key)!.identity),
+    ...keysIn(state.enums, "enums", selected).map((key) => state.enums.get(key)!.identity),
+    ...keysIn(state.types, "types", selected).map((key) => state.types.get(key)!.identity),
     ...domains.map((key) => state.domains.get(key)!.identity),
   ];
   const droppedTypes = types.length > 0 ? dropTypes(state, types, true) : undefined;
@@ -272,7 +297,7 @@ const cascadeResidents = (
     state.domains.delete(key);
     forgetSlot(state.comments, JSON.stringify(["domain", key]));
   }
-  return dropHeld(state, schemas, collationUsers);
+  return dropHeld(state, selected, collationUsers);
 };
 
 /** What `DROP SCHEMA` takes: the names, `IF EXISTS`, `CASCADE`, and where a collation is used. */
@@ -308,7 +333,7 @@ export const dropNamespaces = (
     }
   }
   const restore = saved(state);
-  const refusal = cascade ? cascadeResidents(state, schemas, collationUsers) : undefined;
+  const refusal = cascade ? cascadeResidents(state, inSchemas(schemas), collationUsers) : undefined;
   if (refusal !== undefined) {
     restore();
     return refusal;
@@ -391,20 +416,20 @@ const moveResidents = (
   from: string,
   to: string,
 ): Refusal | undefined => {
-  const schemas = new Set([from]);
+  const inFrom = inSchemas(new Set([from]));
   // The terms that write a class of the schema write its new name.
   for (const ref of classRefs(state.operatorFamilies?.values() ?? [])) {
     if (ref.schema === from) {
       renameClassUses(state, ref, { ...ref, schema: to });
     }
   }
-  for (const key of keysIn(state.relations, schemas)) {
+  for (const key of keysIn(state.relations, "relations", inFrom)) {
     const refusal = moveTable(state, key, to);
     if (refusal !== undefined) {
       return refusal;
     }
   }
-  for (const key of keysIn(state.sequences, schemas)) {
+  for (const key of keysIn(state.sequences, "sequences", inFrom)) {
     const identity = state.sequences.get(key)!.identity;
     const refusal = relocateSequence(
       state,
@@ -429,7 +454,7 @@ const moveResidents = (
   }
   const publicCollations = new Set(
     from === defaultNamespace
-      ? keysIn(state.collations, schemas).map((key) => state.collations.get(key)!.name)
+      ? keysIn(state.collations, "collations", inFrom).map((key) => state.collations.get(key)!.name)
       : [],
   );
   const value = <T>(item: T): T =>
@@ -576,12 +601,7 @@ export const schemaDropTables = (
   state: NamespaceStructure,
   drop: SchemaDrop,
 ): readonly TableIdentity[] => {
-  const before = [...state.relations];
-  const restore = saved(state);
-  const refusal = dropNamespaces(state, drop);
-  const gone = refusal === undefined ? before.filter(([key]) => !state.relations.has(key)) : [];
-  restore();
-  return gone.map(([, table]) => table.identity);
+  return dropLosses(state, () => dropNamespaces(state, drop)).tables;
 };
 
 /** What `DROP EXTENSION` asks of its caller for `state`: who uses a collation, and `DROP SCHEMA`. */

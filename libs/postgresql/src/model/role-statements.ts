@@ -155,7 +155,7 @@ const isPredefinedName = (role: string): boolean => role.startsWith("pg_");
 const isKeywordName = (role: string): boolean => role === "public" || role === "none";
 
 /** The role as the model records it: one word for the running role. */
-const recorded = (role: string): string => (isOwnerWord(role) ? "CURRENT_USER" : role);
+export const recorded = (role: string): string => (isOwnerWord(role) ? "CURRENT_USER" : role);
 
 /** Records the `environment.changes` entry of a statement. */
 export const recordChange = (
@@ -612,6 +612,33 @@ const changeMemberships = (
   used.forEach(context.use);
   roles.forEach((role) => change(cluster, "alter", role));
   return undefined;
+};
+
+/**
+ * `DROP OWNED`: the memberships `grantor` granted go, with what depends on them. Those that name it
+ * as member or as granted role stay (PostgreSQL 18.7).
+ */
+export const dropGrantedMemberships = (cluster: ClusterState, grantor: string): void => {
+  const granted = cluster.memberships.filter((item) => item.grantor === grantor);
+  for (const role of new Set(granted.map((item) => item.role))) {
+    const next = revokeMemberships(
+      cluster.memberships,
+      role,
+      {
+        cascade: true,
+        grant: false,
+        grantor,
+        members: granted.filter((item) => item.role === role).map((item) => item.member),
+        options: {},
+      },
+      "DROP OWNED",
+    );
+    // With `cascade`, a revoke is never refused.
+    if (!("code" in next)) {
+      cluster.memberships = next;
+      change(cluster, "alter", role);
+    }
+  }
 };
 
 /** Membership `GRANT` and `REVOKE`: the grantor, then the members, then each role resolves. */

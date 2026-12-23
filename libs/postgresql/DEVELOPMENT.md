@@ -5918,7 +5918,7 @@ H6. The current role and session user cannot be dropped or renamed: `Incompatibl
 
 H7. `REASSIGN OWNED`. Every object of the model that the listed roles own gets the new owner, as its `OWNER TO` does, access lists included (F10). The listed word for the migration role takes the objects without recorded owner, except the `public` schema without a recorded owner (its owner is `pg_database_owner`) and the default `plpgsql`. Databases and tablespaces that replay created follow in the cluster state, each with an `environment.changes` entry, so a schema file that reaches one is `UnmanagedClusterObject`; the owner of one that replay did not create is not known. Extensions follow. User mappings, policies, granted privileges and default privileges stay.
 
-H8. `DROP OWNED`. As PostgreSQL does (`shdepDropOwned`): it drops the objects of the database that the listed roles own, extensions and user mappings included, all together; it revokes with `CASCADE` every privilege granted to them, on objects of the database, databases, tablespaces and parameters; it deletes their default privileges and their items in the entries of others; it takes them out of the policies that target them and drops a policy left without role; and it drops the memberships that PostgreSQL 18.7 drops for them: those they granted, and those that name them as member or as granted role if the native check shows it (the task that models DROP OWNED checks it natively and records the result here). Databases, tablespaces and what else lives in a shared catalog are not dropped. Without `CASCADE` it is refused, `DependentObject`, when an object outside the set depends on one of it (`cannot drop desired object(s) because other objects depend on them`). A change to a cluster object records its `environment.changes` entry. It gives a `TableDropped` step for each table and a `ColumnDropped` step for each column of a table that stays. `DROP OWNED BY CURRENT_USER` as the migration role takes the objects without recorded owner, as H7; replay does not refuse it although PostgreSQL refuses the bootstrap superuser (ADR 0074 Decision 7.5).
+H8. `DROP OWNED`. As PostgreSQL does (`shdepDropOwned`): it drops the objects of the database that the listed roles own, extensions and user mappings included, all together; it revokes with `CASCADE` every privilege granted to them, on objects of the database, databases, tablespaces and parameters; it deletes their default privileges and their items in the entries of others; it takes them out of the policies that target them and drops a policy left without role; and it drops the memberships that PostgreSQL 18.7 drops for them: those they granted, and those that name them as member or as granted role if the native check shows it (PGP-07-6: it drops only those they granted). Databases, tablespaces and what else lives in a shared catalog are not dropped. Without `CASCADE` it is refused, `DependentObject`, when an object outside the set depends on one of it (`cannot drop desired object(s) because other objects depend on them`). A change to a cluster object records its `environment.changes` entry. It gives a `TableDropped` step for each table and a `ColumnDropped` step for each column of a table that stays. `DROP OWNED BY CURRENT_USER` as the migration role takes the objects without recorded owner, as H7; replay does not refuse it although PostgreSQL refuses the bootstrap superuser (ADR 0074 Decision 7.5).
 
 H9. Both OWNED statements. Roles resolve first, each in written order (`UndeclaredRole`; `PUBLIC` is the missing role `public`); then a predefined role in the `BY` list is `DependentObject` with PostgreSQL's message. In load order they name no object, so they need none: they act on the documents loaded before them, a limit the README states.
 
@@ -5970,7 +5970,6 @@ changed.
 
 Limits:
 
-- `DROP OWNED` is `NotModelledYet` (H12).
 - `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
   after `OWNER TO`.
 - `DROP ROLE` names extensions after the other owned objects.
@@ -6035,6 +6034,41 @@ Limits:
 - The driver allowlist still refuses the statement in a migration (H11).
 
 Breaking changes: `REASSIGN OWNED` no longer answers `NotModelledYet`.
+
+### DROP OWNED (PGP-07-6)
+
+`dropOwned` in `model/owned.ts` (H8, H9), all or none. Checked natively by `tests/native/owned.ts`.
+
+- **Goes:** the objects of the database the listed roles own, their extensions and user mappings,
+  with what depends on them as PostgreSQL drops it silently (indexes, constraints, triggers, rules,
+  policies and statistics of a dropped table, partitions, owned sequences). Schemas and extensions
+  go as their own `DROP … CASCADE`; `cascadeResidents` takes a predicate that `DROP SCHEMA` shares.
+- **Then, per role:** the privileges the owner of the target granted it, with what depends on them
+  (objects, columns, databases, tablespaces, parameters); its default privileges and its items in
+  those of others; its place in policies (a policy left without role goes); the memberships it
+  granted. Changed databases, tablespaces, parameters and granted roles record an
+  `environment.changes` entry.
+- **Stays:** databases, tablespaces and subscriptions (shared catalogs).
+- **Engine facts (18.7), following H8:** memberships that name the role as member or as granted role
+  stay; a privilege granted to it by a role other than the owner of the target stays, unless that
+  grantor is listed too; a partition of another role goes with its parent without `CASCADE`.
+- **Refusals:** an undeclared role; a predefined role; a member of an extension that stays
+  (`cannot drop … because extension … requires it`, also with `CASCADE`); without `CASCADE`, a
+  dependent outside the set (`cannot drop desired object(s) because other objects depend on them`,
+  naming the first).
+- **Flows:** `TableDropped` per table (foreign tables excepted) and `ColumnDropped` per column of a
+  table that stays (`dropOwnedLosses`; `dropLosses` in `model/alterations.ts` is shared with
+  `DROP SCHEMA` and `DROP EXTENSION`). Locks are those of `DROP TABLE` of the same tables.
+
+Limits:
+
+- What the cascade cannot drop (a domain constraint that calls a dropped function, a used
+  collation) refuses, with `CASCADE` too, as for `DROP SCHEMA`.
+- Objects the model does not hold are not seen, as for `REASSIGN OWNED`; the bootstrap superuser is
+  not refused (ADR 0074 Decision 7.5).
+- The driver allowlist still refuses the statement in a migration (H11).
+
+Breaking changes: `DROP OWNED` no longer answers `NotModelledYet`.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

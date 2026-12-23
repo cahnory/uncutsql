@@ -732,7 +732,8 @@ import {
   withOperatorOwner,
 } from "./model/operators.ts";
 import type { OperatorProblem, OperatorReference } from "./model/operators.ts";
-import { reassignOwned } from "./model/owned.ts";
+import { dropOwned, reassignOwned } from "./model/owned.ts";
+import type { OwnedDropContext } from "./model/owned.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -10195,14 +10196,6 @@ const replayWalk = (
       list.push({ name: statement.name });
       shadow(statement.name);
     };
-    /** A statement that replay does not model yet: it changes nothing. */
-    const notModelled = (statement: Statement, verb: string) => {
-      report(
-        statementIdentity(statement),
-        NotModelledYet,
-        `${verb}: the statement is not modelled yet`,
-      );
-    };
     /** Runs a statement on the cluster state and reports its refusal. */
     /** The lists of the state that hold a role. */
     const roleHolders = (): RoleHolders => ({
@@ -10223,6 +10216,20 @@ const replayWalk = (
       publications,
       statistics,
       subscriptions,
+    });
+    /** What `DROP OWNED` takes objects out of. */
+    const ownedDrop = (): OwnedDropContext => ({
+      cluster,
+      collationUsers: (identity) => collationUsers(identity, declaredSchema()),
+      holders: {
+        ...structure,
+        ...roleHolders(),
+        collations,
+        extensions,
+        externalEnums,
+        externalExtensions,
+        namespaces,
+      },
     });
     /** `SET ROLE` and `SET SESSION AUTHORIZATION`: the role must exist (H2). */
     const switchRole = (statement: SetRole | SetSessionAuthorization) => {
@@ -14495,6 +14502,7 @@ const replayWalk = (
       collations,
       extensions: { external: externalExtensions, managed: extensions },
       namespaces,
+      ownedDrop,
       resolve: (item) =>
         resolveUserTypes(
           resolveExtensionTypes(item, extensionScope).statement,
@@ -15128,10 +15136,28 @@ const replayWalk = (
             reassignOwned({ ...context, followTableOwner }, reassign),
           );
           break;
-        // Interim (PGP-07): refused until the task that models it lands.
-        case "DropOwned":
-          notModelled(statement, "DROP OWNED");
+        case "DropOwned": {
+          const keys = keysBefore();
+          const refusal = dropOwned(
+            {
+              ...ownedDrop(),
+              commentState,
+              externals: [...externalRoles, ...declaredRoles],
+              use: (name) => uses.role(name),
+            },
+            statement,
+          );
+          if (refusal !== undefined) {
+            refused(
+              statementIdentity(statement),
+              `DROP OWNED BY ${statement.roles.join(", ")}`,
+              refusal,
+            );
+          } else {
+            forgetDropped(keys, position);
+          }
           break;
+        }
         case "SetRole":
         case "SetSessionAuthorization":
           switchRole(statement);
@@ -15216,6 +15242,7 @@ const replayWalk = (
         statement._tag === "AlterTable" ||
         statement._tag === "AlterTableMoveAll" ||
         statement._tag === "DropForeignTable" ||
+        statement._tag === "DropOwned" ||
         statement._tag === "DropTable" ||
         statement._tag === "DropTrigger"
       ) {

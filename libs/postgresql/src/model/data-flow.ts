@@ -122,6 +122,8 @@ import { isForeignTable } from "./foreign-tables.ts";
 import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
 import { schemaDropper, schemaDropTables } from "./namespace-changes.ts";
+import { dropOwnedLosses } from "./owned.ts";
+import type { OwnedDropContext } from "./owned.ts";
 import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -150,6 +152,8 @@ export interface ReplayState {
     readonly managed: DatabaseExtension[];
   };
   readonly namespaces?: Map<string, DatabaseNamespace>;
+  /** The objects with their owners, and the owners of the extensions, which `DROP OWNED` reads. */
+  readonly ownedDrop?: () => OwnedDropContext;
   /** A statement as the replay reads it, with its type names resolved. */
   readonly resolve: (statement: Statement) => Statement;
   readonly structure: TypeStructure;
@@ -704,6 +708,17 @@ const attributeSteps = (
 };
 
 /** The content steps of a structural statement, to call once it applied. */
+/** The steps of the columns and tables a drop takes; a foreign table holds no local data. */
+const lossSteps = (
+  structure: TypeStructure,
+  { columns, tables }: ReturnType<typeof extensionDropLosses>,
+): StructureStep[] => [
+  ...columns.map(({ column, table }): StructureStep => ({ _tag: "ColumnDropped", column, table })),
+  ...tables
+    .filter((table) => !isForeignTable(structure.relations.get(tableKey(table))))
+    .map((table): StructureStep => ({ _tag: "TableDropped", table })),
+];
+
 const structureSteps = (
   statement: Statement,
   written: Statement,
@@ -828,22 +843,21 @@ const structureSteps = (
         externalExtensions: state.extensions.external,
         namespaces: state.namespaces ?? new Map(),
       };
-      const { columns, tables } = extensionDropLosses(dropping, {
-        cascade: statement.cascade === true,
-        ...schemaDropper(dropping, () => []),
-        ifExists: statement.ifExists === true,
-        names: statement.extensions.map((item) => item.name),
-      });
-      const steps = [
-        ...columns.map(({ column, table }): StructureStep => ({
-          _tag: "ColumnDropped",
-          column,
-          table,
-        })),
-        ...tables
-          .filter((table) => !isForeignTable(structure.relations.get(tableKey(table))))
-          .map((table): StructureStep => ({ _tag: "TableDropped", table })),
-      ];
+      const steps = lossSteps(
+        structure,
+        extensionDropLosses(dropping, {
+          cascade: statement.cascade === true,
+          ...schemaDropper(dropping, () => []),
+          ifExists: statement.ifExists === true,
+          names: statement.extensions.map((item) => item.name),
+        }),
+      );
+      return () => steps;
+    }
+    case "DropOwned": {
+      const context = state.ownedDrop?.();
+      const steps =
+        context === undefined ? [] : lossSteps(structure, dropOwnedLosses(context, statement));
       return () => steps;
     }
     case "AlterExtensionSetSchema": {
@@ -2619,7 +2633,22 @@ export const flowLowering = (statements: readonly Statement[]) => {
       }
       default: {
         const steps = structureSteps(statement, statements[position]!, state);
-        const costs = structureCosts(statement, state.structure, state.temporaries);
+        // `DROP OWNED` locks as `DROP TABLE` of the tables it takes does.
+        const costs = structureCosts(
+          statement._tag === "DropOwned"
+            ? {
+                _tag: "DropTable",
+                ...(statement.cascade === true ? { cascade: true as const } : {}),
+                tables: steps().flatMap((step) =>
+                  step._tag === "TableDropped"
+                    ? [{ name: step.table.name, schema: step.table.schema! }]
+                    : [],
+                ),
+              }
+            : statement,
+          state.structure,
+          state.temporaries,
+        );
         const touches = touched(statement, state);
         // `COMMIT` empties the `ON COMMIT DELETE ROWS` tables (ADR 0056 Decision 2.7).
         const emptied: readonly DataStatement[] =

@@ -302,12 +302,14 @@ export interface LostMembers {
  * The members that `statement` removed from extensions that are still there. PostgreSQL refuses a
  * `DROP` that names a member, and a cascade that reaches one drops its extension (and with it every
  * member and what depends on them), as `findDependentObjects` does (checked on 18.7): the refusal,
- * or the extensions to drop with `CASCADE`. `before` is the members before the statement.
+ * or the extensions to drop with `CASCADE`. `before` is the members before the statement, and
+ * `targeted` the objects (`slot\\0key`) that `DROP OWNED` names by their owner.
  */
 export const lostMembers = (
   before: readonly Member[],
   after: ExtensionStructure,
   statement: { readonly _tag: string },
+  targeted?: ReadonlySet<string>,
 ): LostMembers => {
   const now = listMembers(after);
   const declared = new Set(after.extensions.map((item) => item.name));
@@ -340,13 +342,14 @@ export const lostMembers = (
     (member) =>
       extensions.includes(member.extension) &&
       !kept.has(`${member.slot}\u0000${member.key}`) &&
-      (dropTagOf[member.slot] !== undefined
-        ? statement._tag === dropTagOf[member.slot]
-        : names.some(
-            (item) =>
-              item.name === member.name &&
-              (member.schema === undefined || extensionSchema(item) === member.schema),
-          )),
+      (targeted?.has(`${member.slot}\u0000${member.key}`) === true ||
+        (dropTagOf[member.slot] !== undefined
+          ? statement._tag === dropTagOf[member.slot]
+          : names.some(
+              (item) =>
+                item.name === member.name &&
+                (member.schema === undefined || extensionSchema(item) === member.schema),
+            ))),
   );
   return named === undefined
     ? { extensions: extensions.filter((name) => gone.has(name)) }
@@ -585,7 +588,7 @@ const locate = (
   }
 };
 
-const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => {
+export const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => {
   const kinds: Partial<Record<Slot, readonly string[]>> = {
     accessMethods: ["accessMethod"],
     casts: ["cast"],

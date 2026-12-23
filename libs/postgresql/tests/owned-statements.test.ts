@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { schema, toDatabaseSchema } from "../src/index.ts";
+import { schema } from "../src/index.ts";
 import { commandTag } from "../src/model/command-tags.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -120,16 +120,7 @@ test("other forms and every other SET and RESET are refused by name", () => {
   }
 });
 
-test("replay does not model DROP OWNED yet and changes nothing", () => {
+test("the OWNED statements have their command tags", () => {
   assert.equal(commandTag(parse("REASSIGN OWNED BY a TO b")[0]!), "REASSIGN OWNED");
-  const sql = "DROP OWNED BY a CASCADE";
-  assert.equal(commandTag(parse(sql)[0]!), "DROP OWNED");
-  const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(parse(`CREATE TABLE t (a int); ${sql}`))),
-  );
-  assert.ok(Result.isFailure(result));
-  assert.deepEqual(
-    result.failure.diagnostics.map((item) => [item.code, item.message]),
-    [["NotModelledYet", "DROP OWNED: the statement is not modelled yet"]],
-  );
+  assert.equal(commandTag(parse("DROP OWNED BY a CASCADE")[0]!), "DROP OWNED");
 });

@@ -63,7 +63,7 @@ export interface Item {
 }
 
 /** The key of an operator class in the slot `operatorClasses`: its family's key, then its own. */
-const classSlotKey = (familyKey: string, identity: TableIdentity): string =>
+export const classSlotKey = (familyKey: string, identity: TableIdentity): string =>
   `${familyKey}\u0001${tableKey(identity)}`;
 
 /**

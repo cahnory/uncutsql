@@ -7,7 +7,12 @@ import type { ClusterPrivilegeTarget, GrantPrivileges, RevokePrivileges } from "
 import type { RunningRole } from "../documents.ts";
 import { accessPrivileges, grantAccess, revokeAccess } from "./access-lists.ts";
 import type { AccessItem, AccessRefusal } from "./access-lists.ts";
-import { knownAccess, ownerOfDefinition, writeAccess } from "./cluster-privileges.ts";
+import {
+  knownAccess,
+  ownerOfDefinition,
+  recordedAccess,
+  writeAccess,
+} from "./cluster-privileges.ts";
 import { clusterDatabaseScope, isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import { privilegeVerb } from "./privilege-targets.ts";
 import { parameterName } from "./role-settings.ts";
@@ -317,4 +322,63 @@ export const changePrivileges = (
     );
   }
   return undefined;
+};
+
+/**
+ * `DROP OWNED`: `items` without the privileges the owner of the target granted `role`, and what
+ * depends on them. A grant by another role stays, as in PostgreSQL. `undefined`: nothing to revoke.
+ */
+export const revokedFromRole = (
+  items: readonly AccessItem[],
+  role: string,
+  owner: string,
+): readonly AccessItem[] | undefined => {
+  const granted = items.filter((item) => item.grantee === role && item.grantor === owner);
+  if (role === owner || granted.length === 0) {
+    return undefined;
+  }
+  const next = revokeAccess(items, {
+    cascade: true,
+    grantees: [role],
+    grantor: owner,
+    optionOnly: false,
+    owner,
+    privileges: granted.map((item) => item.privilege),
+  });
+  // With `cascade`, a revoke is never refused.
+  return "code" in next ? undefined : next;
+};
+
+/** `DROP OWNED` on the databases, tablespaces and parameters; each changed one is recorded. */
+export const revokeClusterRole = (cluster: ClusterState, role: string): void => {
+  const kinds = [
+    ["DATABASE", cluster.databases, isCreatedDatabase],
+    ["TABLESPACE", cluster.tablespaces, isCreatedTablespace],
+    ["PARAMETER", cluster.parameters, () => false],
+  ] as const;
+  for (const [kind, definitions, isComplete] of kinds) {
+    // A snapshot: writing a parameter may re-insert its entry.
+    for (const [name, definition] of Array.from(definitions)) {
+      const items = recordedAccess(definition);
+      const next =
+        items === undefined
+          ? undefined
+          : revokedFromRole(items, role, ownerOfDefinition(definition));
+      if (next === undefined) {
+        continue;
+      }
+      const written = writeAccess(kind, definition, isComplete(definition), next);
+      if (kind === "PARAMETER") {
+        writeParameter(cluster, name, written);
+      } else {
+        definitions.set(name, written);
+      }
+      recordChange(
+        cluster,
+        kind.toLowerCase() as "database" | "parameter" | "tablespace",
+        "alter",
+        kind === "PARAMETER" ? name.toLowerCase() : name,
+      );
+    }
+  }
 };

@@ -1,7 +1,8 @@
 // ADR 0074 Decision 7.3 and planner decisions H7 and H9 (PGP-07-5) against PostgreSQL 18.7: after
 // REASSIGN OWNED, the owners and access lists of the objects of every kind that has an owner are
 // replay's, and the refusals are PostgreSQL's. Roles reach the whole cluster: on the embedded
-// cluster only, and every check removes its own. Registered by `native.test.ts`.
+// cluster only, and every check removes its own. PGP-07-6: after DROP OWNED (Decision 7.4, H8), the
+// remaining catalog is that of replay's model written back. Registered by `native.test.ts`.
 import assert from "node:assert/strict";
 
 import { Effect } from "effect";
@@ -10,7 +11,8 @@ import { privilegesKey } from "@uncutsql/core";
 
 import type { AccessItem } from "../../src/model/access-lists.ts";
 import { shownItems } from "./builtin-catalog.ts";
-import { clusterChecks, diagnosed, replay, sameRefusals } from "./cluster-check.ts";
+import { catalogSnapshot } from "./catalog.ts";
+import { clusterChecks, diagnosed, replay, sameRefusals, serverError } from "./cluster-check.ts";
 import { kindProbes, kinds, owner, recorded, relationOwner } from "./current-role.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import {
@@ -24,6 +26,7 @@ import {
   withRoles,
 } from "./object-privileges.ts";
 import type { NativeServer } from "./server.ts";
+import { throughModel } from "./table-properties.ts";
 
 /** `pgv_a` owns, `pgv_b` receives, `pgv_q` holds grants and `pgv_c` owns a second set. */
 const roles = ["pgv_a", "pgv_b", "pgv_c", "pgv_q"];
@@ -190,8 +193,190 @@ const superusers = (client: Client, body: () => Promise<void>) =>
     roles,
   );
 
+/** What `pgv_a` owns, with what depends on it within the set, and what names it elsewhere. */
+const dropSetup: readonly string[] = [
+  "CREATE TABLE kept (a int, b int)",
+  "ALTER TABLE kept ENABLE ROW LEVEL SECURITY",
+  "CREATE POLICY one ON kept TO pgv_a",
+  "CREATE POLICY two ON kept TO pgv_a, pgv_b",
+  "GRANT SELECT ON kept TO pgv_a, pgv_b",
+  "GRANT UPDATE (b) ON kept TO pgv_a",
+  "GRANT USAGE ON SCHEMA public TO pgv_a",
+  "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO pgv_a, pgv_b",
+  "ALTER DEFAULT PRIVILEGES FOR ROLE pgv_a GRANT SELECT ON TABLES TO pgv_b",
+  "CREATE SCHEMA own AUTHORIZATION pgv_a",
+  "SET SESSION AUTHORIZATION pgv_a",
+  "CREATE TYPE e AS ENUM ('x')",
+  "CREATE TABLE own.t (a serial PRIMARY KEY, b e)",
+  "CREATE TABLE u (a int REFERENCES own.t)",
+  "CREATE VIEW v AS SELECT a FROM u",
+  "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'select 1'",
+  "CREATE SEQUENCE s",
+  "CREATE DOMAIN d AS int",
+  "CREATE EXTENSION hstore",
+  "RESET SESSION AUTHORIZATION",
+];
+
+/** What another role keeps that depends on the set. */
+const dependents: readonly string[] = [
+  "CREATE VIEW kv AS SELECT a FROM own.t",
+  "CREATE TABLE k2 (a int REFERENCES own.t, b e, c int DEFAULT f(), d hstore)",
+  "CREATE TABLE own.theirs (x int)",
+  "ALTER TABLE own.theirs OWNER TO pgv_b",
+];
+
+const drops: readonly (readonly [name: string, setup: readonly string[], drop: string])[] = [
+  ["objects of several kinds, depending on one another", dropSetup, "DROP OWNED BY pgv_a"],
+  [
+    "dependents of another role",
+    [...dropSetup, ...dependents],
+    "DROP OWNED BY pgv_a, pgv_c CASCADE",
+  ],
+];
+
+/** Runs `sql` on a database and replay's model of it on another: the catalogs are the same. */
+const sameCatalog = async (client: Client, server: NativeServer, statements: readonly string[]) => {
+  const sql = [...declared, ...statements].join(";\n");
+  for (const statement of statements) {
+    await client.query(statement);
+  }
+  const remaining = await catalogSnapshot(client);
+  const written = await throughModel(sql);
+  await server.withDatabase(async (other) => {
+    await other.query(written);
+    assert.deepEqual(await catalogSnapshot(other), remaining, written);
+  });
+};
+
+const rows = async (client: Client, sql: string) =>
+  ((await client.query(sql)).rows as object[]).map((row) => ({ ...row }));
+
+const dropTests = (check: ReturnType<typeof clusterChecks>, server: NativeServer): void => {
+  for (const [name, setup, drop] of drops) {
+    check(`owned: DROP OWNED leaves replay's catalog: ${name}`, (client) =>
+      superusers(client, () => sameCatalog(client, server, [...setup, drop])),
+    );
+  }
+
+  check("owned: DROP OWNED takes user mappings and keeps the others", (client) =>
+    superusers(client, async () => {
+      const statements = [
+        "CREATE FOREIGN DATA WRAPPER w",
+        "CREATE SERVER sv FOREIGN DATA WRAPPER w",
+        "CREATE USER MAPPING FOR pgv_a SERVER sv",
+        "CREATE USER MAPPING FOR pgv_b SERVER sv",
+        "DROP OWNED BY pgv_a",
+      ];
+      await sameCatalog(client, server, statements);
+      const model = await Effect.runPromise(replay([...declared, ...statements]));
+      assert.deepEqual(
+        model.foreignData?.flatMap((item) => (item.kind === "userMapping" ? [item.role] : [])),
+        (await rows(client, "SELECT usename FROM pg_user_mappings ORDER BY 1")).map(
+          (row) => (row as { usename: string }).usename,
+        ),
+      );
+    }),
+  );
+
+  check("owned: the refusals of DROP OWNED are PostgreSQL's", (client) =>
+    superusers(client, async () => {
+      const cases: readonly (readonly [setup: readonly string[], sql: string])[] = [
+        [[...dropSetup, ...dependents], "DROP OWNED BY pgv_a"],
+        [
+          [
+            "CREATE EXTENSION hstore",
+            "CREATE FUNCTION mf() RETURNS int LANGUAGE sql AS 'select 1'",
+            "ALTER EXTENSION hstore ADD FUNCTION mf()",
+            "ALTER FUNCTION mf() OWNER TO pgv_a",
+          ],
+          "DROP OWNED BY pgv_a CASCADE",
+        ],
+        [[], "DROP OWNED BY pgv_a, pg_monitor"],
+      ];
+      for (const [setup, sql] of cases) {
+        await client.query("BEGIN");
+        for (const statement of setup) {
+          await client.query(statement);
+        }
+        const error = await serverError(client, sql);
+        await client.query("ROLLBACK");
+        await client.query("RESET SESSION AUTHORIZATION");
+        const found = await diagnosed([...declared, ...setup, sql]);
+        assert.equal(error?.code, "2BP01", sql);
+        assert.equal(found?.code, "DependentObject", sql);
+        const reason = found!.message.replace(/^.*?: /, "");
+        assert.ok(reason.startsWith(error!.message), `${reason} / ${error!.message}`);
+      }
+    }),
+  );
+
+  check("owned: DROP OWNED drops the memberships the role granted, and no other", (client) =>
+    withRoles(client, async () => {
+      const statements = [
+        "GRANT pgv_g TO pgv_x WITH ADMIN OPTION",
+        "GRANT pgv_x TO pgv_m",
+        "GRANT pgv_g TO pgv_m GRANTED BY pgv_x",
+        "DROP OWNED BY pgv_x",
+      ];
+      for (const statement of statements) {
+        await client.query(statement);
+      }
+      const model = await Effect.runPromise(
+        replay(["CREATE ROLE pgv_g", "CREATE ROLE pgv_x", "CREATE ROLE pgv_m", ...statements]),
+      );
+      const replayed = new Set(
+        model.environment!.roles!.flatMap((role) =>
+          (
+            ((role.definition as Record<string, unknown>)["postgresql:memberships"] as
+              | readonly { member: string; role: string }[]
+              | undefined) ?? []
+          ).map((item) => `${item.role}/${item.member}`),
+        ),
+      );
+      const found = await rows(
+        client,
+        `SELECT r.rolname || '/' || m.rolname AS pair FROM pg_auth_members a
+            JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
+            WHERE m.rolname LIKE 'pgv\\_%' ORDER BY 1`,
+      );
+      assert.deepEqual(
+        [...replayed].toSorted(),
+        found.map((row) => (row as { pair: string }).pair),
+      );
+    }, ["pgv_g", "pgv_x", "pgv_m"]),
+  );
+
+  check("owned: DROP OWNED keeps databases and subscriptions, and revokes on them", (client) =>
+    superusers(client, async () => {
+      const statements = [
+        "SET SESSION AUTHORIZATION pgv_a",
+        "CREATE SUBSCRIPTION sub1 CONNECTION 'dbname=nowhere' PUBLICATION p WITH (connect = false)",
+        "RESET SESSION AUTHORIZATION",
+        "CREATE DATABASE pgv_db OWNER pgv_b",
+        "GRANT CONNECT ON DATABASE pgv_db TO pgv_a, pgv_q",
+        "DROP OWNED BY pgv_a",
+      ];
+      for (const statement of statements) {
+        await client.query(statement);
+      }
+      const model = await Effect.runPromise(replay([...declared, ...statements]));
+      assert.deepEqual(
+        model.subscriptions?.map((item) => item.name),
+        ["sub1"],
+      );
+      assert.equal((await rows(client, "SELECT FROM pg_subscription")).length, 1);
+      const definition = model.environment!.databases![0]!.definition as Record<string, unknown>;
+      assert.deepEqual(
+        shownItems(definition["postgresql:privileges"] as readonly AccessItem[]),
+        await serverList(client, clusterProbes.databases, "acl"),
+      );
+    }),
+  );
+};
+
 export const ownedTests = (native: Native, server: NativeServer): void => {
   const check = clusterChecks(native, server, "creates roles");
+  dropTests(check, server);
 
   check("owned: REASSIGN OWNED gives the owners and lists PostgreSQL gives", (client) =>
     superusers(client, async () => {

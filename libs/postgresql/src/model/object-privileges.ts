@@ -4,7 +4,7 @@
 // 18.7: `GRANTED BY`, every target, every grantee, the privileges, then each list, where PostgreSQL
 // also refuses what it only sees once it opens the object. All targets change, or none.
 import { functionKey, tableKey } from "@uncutsql/core";
-import type { DatabaseSequence, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import type { DatabaseSequence, DatabaseTable, SchemaValue, TableIdentity } from "@uncutsql/core";
 
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { GrantPrivileges, PrivilegeTarget, RevokePrivileges } from "../codecs/grant.ts";
@@ -40,7 +40,7 @@ import {
 import { extensionSchema } from "./extensions/declarations.ts";
 import { isExternalForeignData, serverId, wrapperId, wrapperSource } from "./foreign-data.ts";
 import { functionModel, isProcedure, resolveRoutine, typeSyntax } from "./functions.ts";
-import { relationIdentity } from "./identity.ts";
+import { identityOfKey, relationIdentity } from "./identity.ts";
 import {
   identitySequenceColumnKind,
   identitySequenceColumnOf,
@@ -988,10 +988,49 @@ export const changeObjectPrivileges = (
   return undefined;
 };
 
-/**
- * The owner and the default list of the object of a list slot, as the state has it; none for a
- * built-in or extension object, which no statement gives another owner.
- */
+/** The access of a built-in or extension object, from the catalogs. */
+const catalogAccess = (slot: readonly string[]): Access | undefined => {
+  if (slot[0] === "builtin") {
+    const [, kind, id] = slot as [string, string, string];
+    if (kind === "language") {
+      return accessOf("LANGUAGE", "CURRENT_USER", builtinInitialAccess("LANGUAGE", id));
+    }
+    if (kind === "type") {
+      return accessOf("TYPE", "CURRENT_USER", builtinInitialAccess("TYPE", id));
+    }
+    const [, , name, signature] = JSON.parse(id) as [null, string, string, readonly SchemaValue[]];
+    const [builtin] = builtinRoutines(name, signature);
+    return builtin === undefined ? undefined : builtinRoutineAccess(builtin);
+  }
+  const [, extension, kind, id] = slot as [string, string, string, string];
+  switch (kind) {
+    case "column":
+      return columnAccess("CURRENT_USER");
+    case "language":
+      return providedAccess(extension, "LANGUAGE", id);
+    case "foreignDataWrapper":
+      return providedAccess(extension, "FOREIGN DATA WRAPPER", id);
+    case "function": {
+      const [, , name, signature] = JSON.parse(id) as [
+        null,
+        string,
+        string,
+        readonly SchemaValue[],
+      ];
+      return providedAccess(extension, "FUNCTION", name, signature.map(signatureLabel));
+    }
+    case "type":
+      return providedAccess(extension, "TYPE", identityOfKey(id).name);
+    default:
+      return providedAccess(
+        extension,
+        kind === "sequence" ? "SEQUENCE" : "TABLE",
+        identityOfKey(id).name,
+      );
+  }
+};
+
+/** The owner and the default list of the object of a list slot, as the state has it. */
 export const slotAccess = (state: CommentState, slot: readonly string[]): Access | undefined => {
   const [kind, key] = slot as [string, string];
   const owned = (of: AccessKind, item: Parameters<typeof objectOwner>[0]) =>
@@ -1006,6 +1045,9 @@ export const slotAccess = (state: CommentState, slot: readonly string[]): Access
     return column(owned("SEQUENCE", state.tables.get(key)));
   }
   switch (kind) {
+    case "builtin":
+    case "provided":
+      return catalogAccess(slot);
     case "table":
       return owned("TABLE", state.tables.get(key));
     case "view":

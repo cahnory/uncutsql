@@ -5060,6 +5060,40 @@ export const addedConstraintProblem = (
   return undefined;
 };
 
+/**
+ * The tables and columns that `drop` takes from `state`, which is left as it was. None when it
+ * refuses.
+ */
+export const dropLosses = (
+  state: { readonly relations: ReadonlyMap<string, DatabaseTable> },
+  drop: () => object | undefined,
+): {
+  readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+  readonly tables: readonly TableIdentity[];
+} => {
+  const before = [...state.relations];
+  const restore = saved(state);
+  const refusal = drop();
+  const kept = state.relations;
+  const losses =
+    refusal === undefined
+      ? {
+          columns: before.flatMap(([key, table]) =>
+            kept.has(key)
+              ? table.columns
+                  .filter(
+                    (column) => !kept.get(key)!.columns.some((item) => item.name === column.name),
+                  )
+                  .map((column) => ({ column: column.name, table: table.identity }))
+              : [],
+          ),
+          tables: before.filter(([key]) => !kept.has(key)).map(([, table]) => table.identity),
+        }
+      : { columns: [], tables: [] };
+  restore();
+  return losses;
+};
+
 /** The maps and lists of `state`, with their content, to put back when a change is refused. */
 export const saved = (state: object): (() => void) => {
   const copies = Object.values(state).flatMap((value): (() => void)[] => {

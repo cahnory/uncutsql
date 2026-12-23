@@ -28,6 +28,7 @@ import {
   dropDependentTriggers,
   dropFunctions,
   dropIndexes,
+  dropLosses,
   dropViews,
   indexHolder,
   removeServer,
@@ -791,32 +792,5 @@ export const dropExtension = (
   dropExtensions(state, { cascade: true, ...drops, ifExists: false, names: [name] });
 
 /** The columns and tables that a `DROP EXTENSION` drops from `state`, which is left as it was. */
-export const extensionDropLosses = (
-  state: ExtensionStructure,
-  drop: ExtensionDrop,
-): {
-  readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
-  readonly tables: readonly TableIdentity[];
-} => {
-  const before = [...state.relations].map(([key, table]) => [key, table] as const);
-  const restore = saved(state);
-  const refusal = dropExtensions(state, drop);
-  const kept = state.relations;
-  const losses =
-    refusal === undefined
-      ? {
-          columns: before.flatMap(([key, table]) =>
-            kept.has(key)
-              ? table.columns
-                  .filter(
-                    (column) => !kept.get(key)!.columns.some((item) => item.name === column.name),
-                  )
-                  .map((column) => ({ column: column.name, table: table.identity }))
-              : [],
-          ),
-          tables: before.filter(([key]) => !kept.has(key)).map(([, table]) => table.identity),
-        }
-      : { columns: [], tables: [] };
-  restore();
-  return losses;
-};
+export const extensionDropLosses = (state: ExtensionStructure, drop: ExtensionDrop) =>
+  dropLosses(state, () => dropExtensions(state, drop));
