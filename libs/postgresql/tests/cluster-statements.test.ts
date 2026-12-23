@@ -232,10 +232,6 @@ test("forms PostgreSQL refuses, or that are another roadmap's, do not parse", ()
 
 test("replay does not model the new statements yet, and changes nothing", () => {
   for (const sql of [
-    "CREATE DATABASE d",
-    "ALTER DATABASE d RENAME TO e",
-    "DROP DATABASE d",
-    "ALTER SYSTEM RESET ALL",
     "GRANT CONNECT ON DATABASE d TO PUBLIC",
     "REVOKE CREATE ON TABLESPACE t FROM PUBLIC",
   ]) {

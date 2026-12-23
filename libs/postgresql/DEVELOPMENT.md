@@ -5566,9 +5566,38 @@ Order of checks:
 
 `RESET` checks no name and refuses a value, as PostgreSQL does.
 
-Limits: the location is not checked; a use by another database is not known, and a database's default tablespace counts as a use only once databases are modelled.
+Limits: the location is not checked; a use by another database is known only for databases of the cluster state and those a statement moved.
 
 Breaking changes: these statements no longer answer `NotModelledYet`; `environment.tablespaces` is written; a real storage parameter of `nan` (tables and columns too) is now refused.
+
+### Databases (PGP-04-5)
+
+`CREATE`, `ALTER` and `DROP DATABASE` are modelled: `model/database-statements.ts`, checked natively by `tests/native/databases.ts`. A refused statement changes nothing.
+
+State, in `ClusterState`: `databases` (a created one with `postgresql:allowConnections`, `connectionLimit`, `isTemplate`, `owner`, `tablespace`, `settings`, and as written `encoding` (canonical), `strategy`, `locale`, `lcCollate`, `lcCtype`, `builtinLocale`, `icuLocale`, `icuRules`, `localeProvider`, `collationVersion`, `oid`; a renamed one replay did not create with an empty definition), `removedDatabases`, and `databaseFacts`, outside `environment`: the template flag and tablespace that statements set on a database replay did not create, for `DROP DATABASE` and `DROP TABLESPACE`. `environment.databases` lists the first. `ALTER DATABASE d SET` and `ALTER ROLE ALL IN DATABASE d SET` write the same `postgresql:settings` (E6).
+
+Order of checks:
+
+- `CREATE`: each option in written order (repeated; `OID`); encoding; locale provider; `IS_TEMPLATE`, `ALLOW_CONNECTIONS`, `CONNECTION LIMIT`; owner; template; strategy; `BUILTIN_LOCALE`, `ICU_LOCALE`, `ICU_RULES` against a written provider; tablespace; duplicate name; `OID` in use.
+- `ALTER` options: repeated; the three values; missing database. `DEFAULT` sets the default. In `CREATE` it is as if not written, except `OID DEFAULT`, which PostgreSQL refuses.
+- `OWNER TO`: role; database. `SET TABLESPACE`: database; missing tablespace; `pg_global`. `SET | RESET`: database, then as for a role. `RENAME TO`: missing; duplicate.
+- `DROP`: missing (`IF EXISTS` records the change); template.
+
+`OID` in use is refused although ADR 0074's refusal table does not list it: the cluster state decides it.
+
+Limits: locale names, encoding and locale agreement, a missing locale of a provider, a provider not written, databases in use and the current database are not checked. An `OID` of a database replay did not create is not known. The owner of such a database is not kept, so `DROP ROLE` accepts its role.
+
+Breaking changes: these statements no longer answer `NotModelledYet`; `environment.databases` is written; `ALTER ROLE ALL IN DATABASE` on a created database changes its definition.
+
+### ALTER SYSTEM (PGP-04-5)
+
+Modelled in `model/system-settings.ts`. State: `ClusterState.parameters`, listed in `environment.parameters` with `postgresql:value`, the text `postgresql.auto.conf` holds. `TO DEFAULT` and `RESET` remove it, `RESET ALL` all of them.
+
+Order of checks: value count; name (`UndeclaredParameter`, also for `RESET`); whether the configuration file can hold it (context `internal` and one list, checked natively over every built-in setting).
+
+Limits: values are not checked, nor rewritten as some check hooks rewrite them; a value with a newline is accepted.
+
+Breaking changes: no longer `NotModelledYet`; `environment.parameters` is written.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

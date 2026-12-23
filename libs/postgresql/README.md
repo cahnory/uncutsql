@@ -837,8 +837,15 @@ still owns something. Passwords are never kept. A schema file cannot hold these 
 
 `ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
 `UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
-are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1` and databases declared with
-`DECLARE EXTERNAL DATABASE`, including the one you migrate; otherwise it is `UndeclaredDatabase`.
+are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created databases and those
+declared with `DECLARE EXTERNAL DATABASE`, including the one you migrate; otherwise it is
+`UndeclaredDatabase`.
+
+Migrations can also `CREATE`, `ALTER` and `DROP DATABASE`, and `ALTER SYSTEM SET | RESET`. Replay
+checks them; `apply` does not run them yet. Refusals are PostgreSQL's, such as
+`DuplicateDatabase`, `cannot drop a template database` or `parameter "x" cannot be changed`. What
+depends on the server (locale names, the template's contents, databases in use, setting values) is
+not checked.
 
 `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
 `UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.

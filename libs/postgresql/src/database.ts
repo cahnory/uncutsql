@@ -407,6 +407,17 @@ import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
 import {
+  alterDatabase,
+  alterDatabaseOwner,
+  alterDatabaseSetting,
+  alterDatabaseTablespace,
+  createDatabase,
+  dropDatabase,
+  refreshDatabaseCollationVersion,
+  renameDatabase,
+} from "./model/database-statements.ts";
+import { clusterDatabaseScope } from "./model/databases.ts";
+import {
   castKey,
   castStatements,
   createCast,
@@ -827,6 +838,7 @@ import {
   statisticsTargetOption,
   withoutQualifiers,
 } from "./model/statistics.ts";
+import { alterSystem } from "./model/system-settings.ts";
 import {
   accessMethodOf,
   alteredTableOptions,
@@ -10069,7 +10081,7 @@ const replayWalk = (
         `${verb} ${identity.name}: the statement is not modelled yet`,
       );
     };
-    /** Runs a role or tablespace statement on the cluster state and reports its refusal. */
+    /** Runs a statement on the cluster state and reports its refusal. */
     const clusterStatement = <S extends Statement>(
       statement: S,
       run: (context: TablespaceContext, statement: S) => ClusterRefusal | undefined,
@@ -10077,13 +10089,15 @@ const replayWalk = (
       const problem = run(
         {
           cluster,
-          databases: { environment: [], externals: [...externalDatabases, ...declaredDatabases] },
+          databases: clusterDatabaseScope(cluster, [...externalDatabases, ...declaredDatabases]),
           externals: [...externalRoles, ...declaredRoles],
           externalTablespaces: [...externalTablespaces, ...declaredTablespaces],
           holders: {
             ...structure,
+            clusterDatabases: cluster.databases,
             clusterTablespaces: cluster.tablespaces,
             collations,
+            databaseDefinitions: [cluster.databases, cluster.databaseFacts],
             extensions,
             externalExtensions,
             foreignData,
@@ -14797,20 +14811,30 @@ const replayWalk = (
         case "AlterRoleSetting":
           clusterStatement(statement, alterRoleSetting);
           break;
-        // Interim (PGP-04): each form is refused until the task that models it lands.
         case "CreateDatabase":
-          clusterNotModelled(statement, "CREATE DATABASE");
+          clusterStatement(statement, createDatabase);
           break;
         case "AlterDatabase":
+          clusterStatement(statement, alterDatabase);
+          break;
         case "AlterDatabaseOwner":
+          clusterStatement(statement, alterDatabaseOwner);
+          break;
         case "AlterDatabaseRefreshCollationVersion":
+          clusterStatement(statement, refreshDatabaseCollationVersion);
+          break;
         case "AlterDatabaseRename":
+          clusterStatement(statement, renameDatabase);
+          break;
         case "AlterDatabaseSetting":
+          clusterStatement(statement, alterDatabaseSetting);
+          break;
         case "AlterDatabaseTablespace":
-          clusterNotModelled(statement, "ALTER DATABASE");
+          // As written: a renamed `pg_default` is looked up under its new name.
+          clusterStatement(asWritten as typeof statement, alterDatabaseTablespace);
           break;
         case "DropDatabase":
-          clusterNotModelled(statement, "DROP DATABASE");
+          clusterStatement(statement, dropDatabase);
           break;
         case "CreateTablespace":
           clusterStatement(statement, createTablespace);
@@ -14828,7 +14852,7 @@ const replayWalk = (
           clusterStatement(statement, dropTablespace);
           break;
         case "AlterSystem":
-          clusterNotModelled(statement, "ALTER SYSTEM");
+          clusterStatement(statement, alterSystem);
           break;
         case "GrantPrivileges":
           clusterNotModelled(statement, `GRANT ON ${statement.target.kind}`);

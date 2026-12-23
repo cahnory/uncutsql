@@ -261,8 +261,13 @@ export const declaredNames = (statements: readonly Statement[]) => {
         roles.add(statement.name);
         break;
       }
-      case "DeclareExternalDatabase": {
+      case "DeclareExternalDatabase":
+      case "CreateDatabase": {
         databases.add(statement.name);
+        break;
+      }
+      case "AlterDatabaseRename": {
+        databases.add(statement.newName);
         break;
       }
       case "DeclareExternalTablespace":
@@ -432,7 +437,7 @@ const external = (statements: readonly Statement[]) => {
     }
     if (code === "UndeclaredDatabase") {
       // The database may be declared by another document: `DECLARE EXTERNAL DATABASE` there.
-      const named = /: database "(.*)" does not exist$/.exec(message)?.[1];
+      const named = /: (?:template )?database "(.*)" does not exist$/.exec(message)?.[1];
       return named !== undefined && !names.databases.has(named);
     }
     if (code === "UndeclaredTablespace") {

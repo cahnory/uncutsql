@@ -47,7 +47,6 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
-import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -80,7 +79,7 @@ import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { languageSource, routineLanguage } from "./languages.ts";
 import { findClass, findFamily } from "./operator-families.ts";
 import { operatorOperands, operatorSignature, operatorSource, operatorText } from "./operators.ts";
-import { resolveRole } from "./roles.ts";
+import { resolvePlainRole } from "./roles.ts";
 import type { RoleScope } from "./roles.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
 import { textSearchSource } from "./text-search.ts";
@@ -752,9 +751,7 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       label = target.name;
       // PostgreSQL reads a plain name here, not a role specification: a word for a role is only a
       // role that does not exist. The comment or label is kept in the cluster state, not in a slot.
-      const word = isOwnerWord(target.name) || target.name === "USER" || target.name === "none";
-      return word ||
-        "code" in resolveRole({ allowsPublic: false, role: target.name, verb: "" }, state.roles)
+      return resolvePlainRole(target.name, state.roles) === undefined
         ? fail("UndeclaredRole", `role ${JSON.stringify(target.name)} does not exist`)
         : found("role", target.name);
     }

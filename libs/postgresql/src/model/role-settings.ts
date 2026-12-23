@@ -43,7 +43,8 @@ const incompatible = (message: string): RoleSettingRefusal => ({
   message,
 });
 
-const parameterName = (written: string): { readonly name: string } | RoleSettingRefusal => {
+/** The stored name of a written parameter, or why it names none; `ALTER SYSTEM` reads it too. */
+export const parameterName = (written: string): { readonly name: string } | RoleSettingRefusal => {
   const hidden = written.toLowerCase();
   if (hiddenContexts.has(hidden)) {
     return { name: hidden };

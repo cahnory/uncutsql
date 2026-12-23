@@ -83,6 +83,21 @@ export const resolveRole = (reference: RoleReference, scope: RoleScope): RoleRes
   return { code: "UndeclaredRole", message: `${reference.verb}: role "${role}" does not exist` };
 };
 
+/**
+ * A role PostgreSQL reads as a plain name rather than a role specification: a word for a role is
+ * only a role that does not exist. `undefined` when none resolves.
+ */
+export const resolvePlainRole = (
+  role: string,
+  scope: RoleScope,
+): "environment" | "external" | "predefined" | undefined => {
+  if (isOwnerWord(role) || role === "USER" || role === "none") {
+    return undefined;
+  }
+  const found = resolveRole({ allowsPublic: false, role, verb: "" }, scope);
+  return "code" in found ? undefined : (found.kind as "environment" | "external" | "predefined");
+};
+
 export const schemaQualified = (name: string, schema: string | undefined) =>
   schema === undefined ? name : `${schema}.${name}`;
 
@@ -282,7 +297,8 @@ export const roleReferences = (statement: Statement): readonly RoleReference[] =
 
 /** The lists of a replay state that hold a role: the owners, the policies and the user mappings. */
 export interface RoleHolders extends ExtensionStructure {
-  /** The tablespaces of the cluster state, whose definitions record an owner. */
+  /** The databases and tablespaces of the cluster state, whose definitions record an owner. */
+  readonly clusterDatabases: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   readonly clusterTablespaces: Map<string, { readonly [key: string]: SchemaValue } | undefined>;
   readonly foreignData: Map<string, DatabaseForeignData>;
   readonly policies: Map<string, DatabasePolicy>;
@@ -343,15 +359,20 @@ function* ownedObjects(state: RoleHolders): Generator<Owned> {
       );
     }
   }
-  for (const [name, definition] of state.clusterTablespaces) {
-    if (definition !== undefined) {
-      yield {
-        key: ownerOption,
-        label: () => `tablespace ${name}`,
-        owner: definition[ownerOption],
-        replace: (owner) =>
-          state.clusterTablespaces.set(name, { ...definition, [ownerOption]: owner }),
-      };
+  const cluster = [
+    ["database", state.clusterDatabases],
+    ["tablespace", state.clusterTablespaces],
+  ] as const;
+  for (const [noun, definitions] of cluster) {
+    for (const [name, definition] of definitions) {
+      if (definition !== undefined) {
+        yield {
+          key: ownerOption,
+          label: () => `${noun} ${name}`,
+          owner: definition[ownerOption],
+          replace: (owner) => definitions.set(name, { ...definition, [ownerOption]: owner }),
+        };
+      }
     }
   }
 }

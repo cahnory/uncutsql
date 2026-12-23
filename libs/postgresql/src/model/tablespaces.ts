@@ -2,7 +2,13 @@
 // names goes through, the list of the tablespace references of each statement, and the places the
 // model holds a tablespace, which a rename follows and a drop is refused for. `pg_default` stays
 // absent from the model.
-import type { Constraint, DatabaseIndex, DatabaseTable, DatabaseView } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseIndex,
+  DatabaseTable,
+  DatabaseView,
+  SchemaValue,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterTableStatementAction } from "../codecs/alter-table.ts";
@@ -266,6 +272,11 @@ export const withSystemNames = (statement: Statement, system: SystemTablespaces)
 
 /** The lists of a replay state that hold a tablespace. */
 export interface TablespaceHolders {
+  /** The definitions of the databases of the cluster state, and of those replay did not create. */
+  readonly databaseDefinitions: readonly Map<
+    string,
+    { readonly [key: string]: SchemaValue } | undefined
+  >[];
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
@@ -350,6 +361,18 @@ export const visitTablespaces = (state: TablespaceHolders, rewrite: Rewrite): vo
     const index = renamed.get(entry.index);
     if (index !== undefined) {
       state.indexes.set(key, { ...entry, index });
+    }
+  }
+  for (const definitions of state.databaseDefinitions) {
+    for (const [name, definition] of definitions) {
+      const tablespace = definition?.[tablespaceOption];
+      if (typeof tablespace !== "string") {
+        continue;
+      }
+      const next = rewrite(tablespace, true);
+      if (next !== tablespace) {
+        definitions.set(name, { ...definition, [tablespaceOption]: next });
+      }
     }
   }
 };

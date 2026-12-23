@@ -20,7 +20,7 @@ import type {
 } from "./role-statements.ts";
 import { tablespaceAttributeOptions } from "./storage-parameters.ts";
 import { tablespaceKind, visitTablespaces } from "./tablespaces.ts";
-import type { TablespaceScope } from "./tablespaces.ts";
+import type { TablespaceHolders, TablespaceScope } from "./tablespaces.ts";
 
 const locationKey = "postgresql:location";
 const optionsKey = "postgresql:options";
@@ -29,6 +29,7 @@ const optionsKey = "postgresql:options";
 export interface TablespaceContext extends RoleContext {
   /** The external tablespaces, seeded or declared, the removed ones included. */
   readonly externalTablespaces: readonly { readonly name: string }[];
+  readonly holders: RoleContext["holders"] & TablespaceHolders;
   /** Told each external tablespace the statement resolved. */
   readonly useTablespace: (name: string) => void;
 }
@@ -66,7 +67,7 @@ const withOptions = (
 };
 
 /** `definition` owned by `owner` as the model records it: no key for the running role. */
-const withOwner = (definition: ClusterDefinition, owner: string): ClusterDefinition => {
+export const withOwner = (definition: ClusterDefinition, owner: string): ClusterDefinition => {
   const { [ownerOption]: _, ...rest } = definition;
   return isOwnerWord(owner) ? rest : { ...rest, [ownerOption]: owner };
 };

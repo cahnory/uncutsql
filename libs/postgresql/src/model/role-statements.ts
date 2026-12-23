@@ -18,7 +18,7 @@ import type {
   DropRole,
   RoleOption,
 } from "../codecs/role.ts";
-import { resolveDatabase } from "./databases.ts";
+import { isCreatedDatabase, resolveDatabase } from "./databases.ts";
 import type { DatabaseScope } from "./databases.ts";
 import { roleSetting } from "./role-settings.ts";
 import type { RoleSettingValue } from "./role-settings.ts";
@@ -54,10 +54,17 @@ type RoleDefinition = ClusterDefinition;
 /** The cluster state of replay (planner decisions D2, D3, E2 and E3). */
 export interface ClusterState {
   readonly changes: EnvironmentChange[];
+  /** What the statements tell of a database replay did not create: its template flag and tablespace. */
+  readonly databaseFacts: Map<string, ClusterDefinition>;
+  /** By name. `undefined`: a database renamed to the name that replay did not create. */
+  readonly databases: Map<string, ClusterDefinition | undefined>;
   memberships: readonly RoleMembership[];
+  /** The values `ALTER SYSTEM` wrote, by stored parameter name. */
+  readonly parameters: Map<string, ClusterDefinition>;
   /** External role names a statement dropped or renamed away, which no longer resolve. */
   readonly removed: Set<string>;
-  /** The same for tablespace names. */
+  /** The same for database and tablespace names. */
+  readonly removedDatabases: Set<string>;
   readonly removedTablespaces: Set<string>;
   /** By name. `undefined`: an external role renamed to the name, of which nothing is known. */
   readonly roles: Map<string, RoleDefinition | undefined>;
@@ -68,8 +75,12 @@ export interface ClusterState {
 
 export const clusterState = (from?: ClusterState): ClusterState => ({
   changes: [...(from?.changes ?? [])],
+  databaseFacts: new Map(from?.databaseFacts),
+  databases: new Map(from?.databases),
   memberships: from?.memberships ?? [],
+  parameters: new Map(from?.parameters),
   removed: new Set(from?.removed),
+  removedDatabases: new Set(from?.removedDatabases),
   removedTablespaces: new Set(from?.removedTablespaces),
   roles: new Map(from?.roles),
   systemTablespaces: from?.systemTablespaces ?? initialSystemTablespaces,
@@ -103,6 +114,7 @@ export interface RoleContext {
 export interface ClusterRefusal {
   readonly code:
     | "DependentObject"
+    | "DuplicateDatabase"
     | "DuplicateRole"
     | "DuplicateTablespace"
     | "IncompatibleChange"
@@ -761,32 +773,16 @@ const withSettings = (
 };
 
 /**
- * `ALTER ROLE | USER { role | ALL } [IN DATABASE d] SET | RESET`: the role, then the database, then
- * the parameter. Only a role replay created keeps its settings (planner decision D6).
+ * The setting clause of `ALTER ROLE` or `ALTER DATABASE` applied to the settings `definition` stores
+ * for `database` (planner decisions D6 and E6): the parameter it names, or `ALL`, with the new
+ * definition. Without a definition, of which nothing is known, only the parameter is checked.
  */
-export const alterRoleSetting = (
-  context: RoleContext,
-  statement: AlterRoleSetting,
-): ClusterRefusal | undefined => {
-  const { cluster } = context;
-  const { database, role, setting } = statement;
-  const verb = `ALTER ${statement.kind} ${role ?? "ALL"}`;
-  const used = new Set<string>();
-  if (role !== undefined) {
-    if (!isOwnerWord(role) && isPredefinedName(role)) {
-      return reserved(verb, role, "Cannot alter reserved roles.");
-    }
-    const found = namedRole(context, verb, role, used);
-    if (typeof found !== "string") {
-      return found;
-    }
-  }
-  const resolution =
-    database === undefined ? undefined : resolveDatabase(database, verb, context.databases);
-  if (resolution !== undefined && "code" in resolution) {
-    return resolution;
-  }
-  const definition = role === undefined ? undefined : cluster.roles.get(role);
+export const alterSettings = (
+  definition: ClusterDefinition | undefined,
+  database: string | undefined,
+  setting: AlterRoleSetting["setting"],
+  verb: string,
+): { readonly definition?: ClusterDefinition; readonly name: string } | ClusterRefusal => {
   const stored = (definition?.[settingsKey] ?? []) as unknown as readonly StoredRoleSetting[];
   const inScope = (item: StoredRoleSetting) => item.database === database;
   let name = "ALL";
@@ -810,15 +806,85 @@ export const alterRoleSetting = (
             { ...(database === undefined ? {} : { database }), name, value: result.value },
           ];
   }
-  if (definition !== undefined) {
-    cluster.roles.set(role!, withSettings(definition, next));
+  return definition === undefined ? { name } : { definition: withSettings(definition, next), name };
+};
+
+/** The settings `IN DATABASE from` of the created roles follow its rename, or go with its drop. */
+export const followDatabaseSettings = (cluster: ClusterState, from: string, to?: string): void => {
+  for (const [role, definition] of cluster.roles) {
+    const stored = (definition?.[settingsKey] ?? []) as unknown as readonly StoredRoleSetting[];
+    if (definition === undefined || !stored.some((item) => item.database === from)) {
+      continue;
+    }
+    cluster.roles.set(
+      role,
+      withSettings(
+        definition,
+        stored.flatMap((item) =>
+          item.database !== from ? [item] : to === undefined ? [] : [{ ...item, database: to }],
+        ),
+      ),
+    );
+  }
+};
+
+/**
+ * `ALTER ROLE | USER { role | ALL } [IN DATABASE d] SET | RESET`: the role, then the database, then
+ * the parameter. Only a role replay created keeps its settings (planner decision D6); those of
+ * `ALL IN DATABASE d` are the settings of the database (E6).
+ */
+export const alterRoleSetting = (
+  context: RoleContext,
+  statement: AlterRoleSetting,
+): ClusterRefusal | undefined => {
+  const { cluster } = context;
+  const { database, role, setting } = statement;
+  const verb = `ALTER ${statement.kind} ${role ?? "ALL"}`;
+  const used = new Set<string>();
+  if (role !== undefined) {
+    if (!isOwnerWord(role) && isPredefinedName(role)) {
+      return reserved(verb, role, "Cannot alter reserved roles.");
+    }
+    const found = namedRole(context, verb, role, used);
+    if (typeof found !== "string") {
+      return found;
+    }
+  }
+  const resolution =
+    database === undefined ? undefined : resolveDatabase(database, verb, context.databases);
+  if (resolution !== undefined && "code" in resolution) {
+    return resolution;
+  }
+  const forAll = role === undefined && database !== undefined;
+  const shared = forAll ? cluster.databases.get(database) : undefined;
+  const result = alterSettings(
+    forAll
+      ? isCreatedDatabase(shared)
+        ? shared
+        : undefined
+      : role === undefined
+        ? undefined
+        : cluster.roles.get(role),
+    forAll ? undefined : database,
+    setting,
+    verb,
+  );
+  if ("code" in result) {
+    return result;
+  }
+  if (result.definition !== undefined) {
+    if (forAll) {
+      cluster.databases.set(database, result.definition);
+    } else {
+      cluster.roles.set(role!, result.definition);
+    }
   }
   used.forEach(context.use);
   if (resolution?.kind === "external") {
     context.useDatabase(database!);
   }
   if (role === undefined) {
-    cluster.changes.push({ action: "alter", kind: "parameter", name });
+    recordChange(cluster, "parameter", "alter", result.name);
   } else {
     change(cluster, "alter", role);
   }
@@ -954,11 +1020,17 @@ export const environmentOf = (cluster: ClusterState): DatabaseEnvironment => {
         name,
       };
     });
-  const tablespaces = [...cluster.tablespaces]
-    .toSorted(([left], [right]) => compareCodePoints(left, right))
-    .map(([name, definition]) => ({ definition: definition ?? {}, name }));
+  const objects = (definitions: ReadonlyMap<string, ClusterDefinition | undefined>) =>
+    [...definitions]
+      .toSorted(([left], [right]) => compareCodePoints(left, right))
+      .map(([name, definition]) => ({ definition: definition ?? {}, name }));
+  const databases = objects(cluster.databases);
+  const parameters = objects(cluster.parameters);
+  const tablespaces = objects(cluster.tablespaces);
   return {
     changes: [...cluster.changes],
+    ...(databases.length === 0 ? {} : { databases }),
+    ...(parameters.length === 0 ? {} : { parameters }),
     ...(roles.length === 0 ? {} : { roles }),
     ...(tablespaces.length === 0 ? {} : { tablespaces }),
   };

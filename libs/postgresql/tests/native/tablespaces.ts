@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import pg from "pg";
 
 import { dialect } from "../../src/index.ts";
+import { clusterChecks } from "./cluster-check.ts";
 import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -210,18 +211,7 @@ const placed = `SELECT c.relname AS name, t.spcname AS tablespace FROM pg_class 
   WHERE c.relname IN ('pgt_t', 'pgt_t_pkey', 'pgt_u') ORDER BY c.relname`;
 
 export const tablespaceTests = (native: Native, server: NativeServer): void => {
-  /** A check on the embedded cluster, which `CREATE TABLESPACE` may write to. */
-  const check = (name: string, body: (client: Client) => Promise<void>) =>
-    native(name, async (t) => {
-      if (server.config.kind !== "embedded") {
-        t.skip("creates tablespaces: the embedded server only");
-        return;
-      }
-      await server.withDatabase(async (client) => {
-        await client.query("SET allow_in_place_tablespaces = on");
-        await body(client);
-      });
-    });
+  const check = clusterChecks(native, server, "creates tablespaces");
 
   const cleaned = async (client: Client, body: () => Promise<void>): Promise<void> => {
     try {
