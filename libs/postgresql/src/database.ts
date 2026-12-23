@@ -9041,13 +9041,17 @@ const replayWalk = (
           return;
         }
       }
+      // A completed shell keeps its key, so the current role is recorded here (H3).
       const retained =
         existing === undefined
           ? model
-          : [commutatorKey, negatorKey].reduce((made, linkKey) => {
-              const kept = operatorReference(existing, linkKey);
-              return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
-            }, model);
+          : withOperatorOwner(
+              [commutatorKey, negatorKey].reduce((made, linkKey) => {
+                const kept = operatorReference(existing, linkKey);
+                return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
+              }, model),
+              running?.current,
+            );
       let next: ReadonlyMap<string, DatabaseOperator> = new Map(operators).set(key, retained);
       for (const [which, link] of [
         ["commutator", statement.commutator],
@@ -12765,7 +12769,12 @@ const replayWalk = (
           return;
         }
       }
-      types.set(key, item);
+      // A completed shell is no new key for `ownCreated`, so its owner is recorded here (H3).
+      const owned =
+        (completes || completesShell) && running?.current !== undefined
+          ? { ...item, definition: { ...item.definition, [ownerOption]: running.current } }
+          : item;
+      types.set(key, owned);
       enumTypes.removed.delete(key);
     };
     /** `DROP TYPE` of enums, composite and shell types, in a list. */

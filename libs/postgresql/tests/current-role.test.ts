@@ -5,13 +5,17 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { document } from "@uncutsql/codec";
 import { privilegesKey } from "@uncutsql/core";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { replayAfter } from "../src/database.ts";
-import { dialect, fromDatabaseSchema } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { commandTag } from "../src/model/command-tags.ts";
 import { schemaDependencies } from "../src/schema-dependencies.ts";
+import { trivia } from "../src/tokens.ts";
+
+const schemaDocument = document(schema, trivia);
 
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
 
@@ -538,4 +542,100 @@ test("REASSIGN OWNED to the migration role leaves a table and a schema as create
     [model(setup).namespaces, model(setup).tables],
   );
   Effect.runSync(fromDatabaseSchema(after));
+});
+
+// PGP-07-8 (planner decision H3): an object that completes a shell keeps the shell's key, so the
+// current role is recorded where it is completed.
+const operatorOwners = (database: DatabaseSchema) =>
+  Object.fromEntries(
+    (database.operators ?? []).map((item) => [
+      item.identity.name,
+      item.definition[ownerKey] ?? item.definition["owner"],
+    ]),
+  );
+
+const pairs = [
+  "CREATE OPERATOR <<< (leftarg = int4, rightarg = int4, function = int4lt, commutator = >>>)",
+  "CREATE OPERATOR >>> (leftarg = int4, rightarg = int4, function = int4gt, commutator = <<<)",
+];
+
+const baseType = [
+  "CREATE TYPE b",
+  "CREATE FUNCTION b_in(cstring) RETURNS b LANGUAGE internal IMMUTABLE STRICT AS 'int4in'",
+  "CREATE FUNCTION b_out(b) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out'",
+  "CREATE TYPE b (INPUT = b_in, OUTPUT = b_out, INTERNALLENGTH = 4, PASSEDBYVALUE, ALIGNMENT = int4)",
+];
+
+test("a base, range or composite type that completes a shell records the current role", () => {
+  const database = model(
+    [
+      "CREATE ROLE r SUPERUSER",
+      "SET ROLE r",
+      ...baseType,
+      "CREATE TYPE rg; CREATE TYPE rg AS RANGE (subtype = integer)",
+      "CREATE TYPE c; CREATE TYPE c AS (x integer)",
+    ].join(";\n"),
+  );
+  assert.deepEqual(owners(database), { b: "r", b_in: "r", b_out: "r", c: "r", rg: "r" });
+});
+
+test("both operators of a commutator pair record the current role", () => {
+  const database = model(["CREATE ROLE r SUPERUSER", "SET ROLE r", ...pairs].join(";\n"));
+  assert.deepEqual(operatorOwners(database), { "<<<": "r", ">>>": "r" });
+});
+
+test("a shell the migration role made and nobody completed records no owner", () => {
+  const database = model(
+    "CREATE ROLE r SUPERUSER; CREATE TYPE sh; SET ROLE r; CREATE TABLE x (a int)",
+  );
+  assert.equal(owners(database)["sh"], undefined);
+});
+
+test("a completed base type and its operators follow the role through the statements", () => {
+  const setup = `${roles}; ALTER DEFAULT PRIVILEGES FOR ROLE r GRANT USAGE ON TYPES TO q; SET ROLE r`;
+  const database = model([setup, ...baseType, ...pairs].join(";\n"));
+  assert.equal(owners(database)["b"], "r");
+  assert.deepEqual(operatorOwners(database), { "<<<": "r", ">>>": "r" });
+  // The default privilege of `r` for `q` is on the completed base type.
+  const usage = (value: DatabaseSchema) =>
+    (value.privileges ?? []).flatMap(({ items }) =>
+      items.filter((item) => item.privilege === "USAGE").map((item) => item.grantee),
+    );
+  assert.ok(usage(database).includes("q"));
+  // REASSIGN OWNED after the switch gives the completed type and the pair to the new owner.
+  const moved = model(
+    [setup, ...baseType, ...pairs, "RESET ROLE", "REASSIGN OWNED BY r TO q"].join(";\n"),
+  );
+  assert.equal(owners(moved)["b"], "q");
+  assert.deepEqual(operatorOwners(moved), { "<<<": "q", ">>>": "q" });
+});
+
+test("fromDatabaseSchema writes OWNER TO the switched role for a completed base type and its operators", () => {
+  // The functions are declared externally: a managed base type's functions are written after it.
+  const database = model(
+    [
+      roles,
+      "SET ROLE r",
+      "CREATE TYPE b",
+      "DECLARE EXTERNAL FUNCTION ext.b_in(cstring) RETURNS b",
+      "DECLARE EXTERNAL FUNCTION ext.b_out(b) RETURNS cstring",
+      "CREATE TYPE b (INPUT = ext.b_in, OUTPUT = ext.b_out, INTERNALLENGTH = 4, PASSEDBYVALUE, ALIGNMENT = int4)",
+      ...pairs,
+    ].join(";\n"),
+  );
+  const written = Effect.runSync(
+    Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(database))), schemaDocument.encode),
+  );
+  assert.match(written, /ALTER TYPE public\.b OWNER TO r/);
+  assert.match(written, /ALTER OPERATOR public\.<<<\(INTEGER, INTEGER\) OWNER TO r/);
+  assert.match(written, /ALTER OPERATOR public\.>>>\(INTEGER, INTEGER\) OWNER TO r/);
+});
+
+test("DROP ROLE is refused while the role owns only a completed base type or operator", () => {
+  const typeOnly = ["CREATE ROLE r SUPERUSER", "SET ROLE r", ...baseType, "RESET ROLE"].join(";\n");
+  assert.equal(refused(`${typeOnly}; DROP ROLE r`)[0]![0], "DependentObject");
+  const operatorsOnly = ["CREATE ROLE r SUPERUSER", "SET ROLE r", ...pairs, "RESET ROLE"].join(
+    ";\n",
+  );
+  assert.equal(refused(`${operatorsOnly}; DROP ROLE r`)[0]![0], "DependentObject");
 });

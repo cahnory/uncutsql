@@ -94,11 +94,17 @@ export const kinds: readonly string[] = [
   "CREATE DOMAIN d1 AS int",
   "CREATE TYPE c1 AS (x int)",
   "CREATE TYPE rg1 AS RANGE (subtype = int4)",
+  "CREATE TYPE b1",
+  "CREATE FUNCTION b1_in(cstring) RETURNS b1 LANGUAGE internal IMMUTABLE STRICT AS 'int4in'",
+  "CREATE FUNCTION b1_out(b1) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out'",
+  "CREATE TYPE b1 (INPUT = b1_in, OUTPUT = b1_out, INTERNALLENGTH = 4, PASSEDBYVALUE, ALIGNMENT = int4)",
   "CREATE FUNCTION f1() RETURNS int LANGUAGE sql AS 'select 1'",
   "CREATE AGGREGATE ag1(int) (sfunc = int4pl, stype = int)",
   'CREATE COLLATION col1 FROM "C"',
   "CREATE CONVERSION conv1 FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
   "CREATE OPERATOR === (leftarg = int4, rightarg = int4, function = int4eq)",
+  "CREATE OPERATOR <<< (leftarg = int4, rightarg = int4, function = int4lt, commutator = >>>)",
+  "CREATE OPERATOR >>> (leftarg = int4, rightarg = int4, function = int4gt, commutator = <<<)",
   "CREATE OPERATOR FAMILY fam1 USING btree",
   "CREATE TEXT SEARCH CONFIGURATION cfg1 (COPY = english)",
   "CREATE TEXT SEARCH DICTIONARY dict1 (TEMPLATE = simple)",
@@ -116,9 +122,14 @@ export const kindProbes: Readonly<Record<string, string>> = {
     ["t1", "v1", "m1", "cta", "s1", "ft1"].map((name) => [name, relationOwner(name)]),
   ),
   ...Object.fromEntries(
-    ["e1", "d1", "c1", "rg1"].map((name) => [name, owner("pg_type", "typowner", "typname", name)]),
+    ["e1", "d1", "c1", "rg1", "b1"].map((name) => [
+      name,
+      owner("pg_type", "typowner", "typname", name),
+    ]),
   ),
+  "<<<": owner("pg_operator", "oprowner", "oprname", "<<<"),
   "===": owner("pg_operator", "oprowner", "oprname", "==="),
+  ">>>": owner("pg_operator", "oprowner", "oprname", ">>>"),
   ag1: owner("pg_proc", "proowner", "proname", "ag1"),
   app: owner("pg_namespace", "nspowner", "nspname", "app"),
   cfg1: owner("pg_ts_config", "cfgowner", "cfgname", "cfg1"),
@@ -555,5 +566,20 @@ export const currentRoleTests = (native: Native, server: NativeServer): void => 
         assert.ok(found?.message.endsWith(`: ${error!.message}`), `${found?.message}: ${sql}`);
       }
     }),
+  );
+
+  check("current role: completing another role's shell type is refused as PostgreSQL's", (client) =>
+    withRoles(client, async () => {
+      await client.query("CREATE TYPE pgv_sh");
+      await client.query("ALTER TYPE pgv_sh OWNER TO pgv_r");
+      await client.query("GRANT CREATE ON SCHEMA public TO pgv_q");
+      await client.query("SET ROLE pgv_q");
+      const error = await serverError(client, "CREATE TYPE pgv_sh AS (x int)");
+      await client.query("RESET ROLE");
+      assert.equal(error?.code, "42501");
+      assert.equal(error?.message, "must be owner of type pgv_sh");
+      await client.query("DROP TYPE pgv_sh");
+      await client.query("REVOKE CREATE ON SCHEMA public FROM pgv_q");
+    }, ["pgv_r", "pgv_q"]),
   );
 };

@@ -5961,7 +5961,9 @@ changed.
   to the combined replay, so the switches are applied once.
 - Replay only checks a switch's role. While a named role is current, what a `CREATE` statement adds
   and leaves without owner gets that role (`ownCreated`, `model/roles.ts`), before default
-  privileges are applied. `CREATE … IF NOT EXISTS` compares without that owner.
+  privileges are applied. An object that completes a shell keeps the shell's key, so it records the
+  current role where it is completed (`createType`, `createOperator`; PGP-07-8). `CREATE … IF NOT
+  EXISTS` compares without that owner.
 - Extension owners are `ClusterState.extensionOwners`, outside the model's `environment`.
 - Engine facts, checked natively by `tests/native/current-role.ts`: H2 and H6 hold as written
   (`LOCAL` and `SET SESSION AUTHORIZATION` clearing the role included, messages and order too); a
@@ -5973,6 +5975,9 @@ Limits:
 - `ALTER SEQUENCE … OWNED BY NONE` keeps the table's owner only for a sequence with a list (F10), as
   after `OWNER TO`.
 - `DROP ROLE` names extensions after the other owned objects.
+- Completing another role's shell type (`CREATE TYPE` of a base, range or composite type over a
+  shell) is PostgreSQL's 42501 `must be owner of type …` (`TypeCreate`); replay does not check the
+  ownership (ADR 0074 Decision 12.1), so it is not refused.
 
 Breaking changes: the role switches no longer answer `NotModelledYet`; `CREATE SCHEMA …
 AUTHORIZATION r` elements record `r` as owner and read `CURRENT_USER` as `r`; `DROP ROLE` and
