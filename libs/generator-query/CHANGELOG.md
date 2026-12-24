@@ -1,5 +1,13 @@
 # @uncutsql/generator-query
 
+## 0.2.3
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+  - @uncutsql/typescript@0.9.5
+
 ## 0.2.2
 
 ### Patch Changes
