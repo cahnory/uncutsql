@@ -1,3 +1,5 @@
+import type { AccessItem, AccessKind } from "../access-lists.ts";
+
 /** The accepted type modifiers of an extension type: none, or one integer within bounds. */
 export type ExtensionTypeModifier =
   | "none"
@@ -76,6 +78,24 @@ export interface ExtensionTextSearchObject {
   readonly name: string;
 }
 
+/** The initial access list of a member that differs from its kind's default (`pg_init_privs`). */
+export interface ExtensionInitialAccess {
+  /** The input argument types of a routine, as `ExtensionFunction.arguments`. */
+  readonly arguments?: readonly string[];
+  /** With `ownerPlaceholder` as the owner. */
+  readonly items: readonly AccessItem[];
+  readonly kind: AccessKind;
+  readonly name: string;
+}
+
+/** A relation the extension creates, listed for privileges only. */
+export interface ExtensionRelation {
+  /** The column names, for a relation PostgreSQL grants per column on. */
+  readonly columns?: readonly string[];
+  readonly kind: "materialized view" | "sequence" | "table" | "view";
+  readonly name: string;
+}
+
 /** What one declared extension makes available (ADR 0026 Decision 3). */
 export interface ExtensionEntry {
   /** The index access methods it provides (no catalog extension provides a table access method). */
@@ -87,11 +107,13 @@ export interface ExtensionEntry {
   readonly defaultVersion: string;
   readonly foreignDataWrappers: readonly ExtensionForeignDataWrapper[];
   readonly functions: readonly ExtensionFunction[];
+  readonly initialAccess: readonly ExtensionInitialAccess[];
   readonly languages: readonly ExtensionLanguage[];
   readonly name: string;
   readonly operatorClasses: readonly ExtensionOperatorClass[];
   readonly operatorFamilies: readonly ExtensionOperatorFamily[];
   readonly operators: readonly ExtensionOperator[];
+  readonly relations: readonly ExtensionRelation[];
   /** Whether `ALTER EXTENSION … SET SCHEMA` is allowed (`pg_available_extension_versions.relocatable`). */
   readonly relocatable: boolean;
   readonly requires: readonly string[];

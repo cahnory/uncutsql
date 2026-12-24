@@ -117,7 +117,7 @@ native("the fingerprint covers pg_seclabel", () =>
   }),
 );
 
-test("the allowlist accepts SECURITY LABEL of the kinds replay models, not shared objects", () => {
+test("the allowlist accepts SECURITY LABEL of the kinds replay models, not large objects", () => {
   const wrap = (statement: string) => `BEGIN; ${statement}; COMMIT;`;
   for (const [target] of labels) {
     Effect.runSync(parseScript(wrap(`SECURITY LABEL FOR dummy ON ${target} IS 'l'`)));
@@ -125,7 +125,8 @@ test("the allowlist accepts SECURITY LABEL of the kinds replay models, not share
   }
   Effect.runSync(parseScript(wrap("SECURITY LABEL FOR 'dummy' ON EVENT TRIGGER et IS 'l'")));
   Effect.runSync(parseScript(wrap("SECURITY LABEL ON MATERIALIZED VIEW m IS 'l'")));
-  for (const target of ["ROLE r", "DATABASE d", "TABLESPACE s", "LARGE OBJECT 1"]) {
-    assert.throws(() => Effect.runSync(parseScript(wrap(`SECURITY LABEL ON ${target} IS 'l'`))));
+  for (const target of ["DATABASE d", "TABLESPACE s"]) {
+    Effect.runSync(parseScript(wrap(`SECURITY LABEL ON ${target} IS 'l'`)));
   }
+  assert.throws(() => Effect.runSync(parseScript(wrap("SECURITY LABEL ON LARGE OBJECT 1 IS 'l'"))));
 });

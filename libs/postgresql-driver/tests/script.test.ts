@@ -432,12 +432,78 @@ test("the allowlist accepts aggregates, event triggers, rules, policies, OR REPL
   );
 });
 
+test("the allowlist accepts role statements, GRANT, REVOKE and role comments and labels", () => {
+  const statements = [
+    "CREATE ROLE a",
+    "CREATE USER b",
+    "CREATE GROUP c",
+    "ALTER ROLE a RENAME TO d",
+    "ALTER ROLE ALL IN DATABASE x SET work_mem = 1",
+    "ALTER USER b NOLOGIN",
+    "ALTER GROUP c ADD USER b",
+    "DROP ROLE a",
+    "DROP USER IF EXISTS b",
+    "DROP GROUP c",
+    "GRANT a TO b WITH ADMIN OPTION",
+    "REVOKE a FROM b CASCADE",
+    // The object forms reach the parse, which is the full check.
+    "GRANT ALL ON app.account TO PUBLIC",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO a",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE a IN SCHEMA app REVOKE SELECT ON TABLES FROM PUBLIC",
+    "COMMENT ON ROLE a IS 'x'",
+    "SECURITY LABEL ON ROLE a IS 'x'",
+    "SECURITY LABEL FOR p ON ROLE a IS NULL",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
+test("the allowlist takes every form family of the role, privilege and default privilege sections (ADR 0074 Decision 11.1)", () => {
+  const statements = [
+    "CREATE ROLE a LOGIN CONNECTION LIMIT 3 PASSWORD 'p' IN ROLE b ADMIN c",
+    "ALTER ROLE a WITH NOLOGIN VALID UNTIL 'infinity'",
+    "ALTER ROLE CURRENT_USER SET work_mem = 1",
+    "ALTER ROLE a RESET work_mem",
+    "ALTER ROLE a IN DATABASE d RESET ALL",
+    "ALTER USER a SET work_mem FROM CURRENT",
+    "ALTER GROUP a DROP USER b",
+    "GRANT SELECT, UPDATE ON TABLE app.t TO a WITH GRANT OPTION GRANTED BY CURRENT_USER",
+    "GRANT SELECT (a), UPDATE (b) ON app.t TO a",
+    "GRANT SELECT ON ALL TABLES IN SCHEMA app TO a",
+    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO a",
+    "GRANT EXECUTE ON ALL ROUTINES IN SCHEMA app TO a",
+    "GRANT USAGE ON SEQUENCE app.s TO a",
+    "GRANT EXECUTE ON FUNCTION app.f(int) TO a",
+    "GRANT EXECUTE ON PROCEDURE app.p TO a",
+    "GRANT EXECUTE ON ROUTINE app.f TO a",
+    "GRANT USAGE ON SCHEMA app TO a",
+    "GRANT USAGE ON TYPE app.e TO a",
+    "GRANT USAGE ON DOMAIN app.d TO a",
+    "GRANT USAGE ON LANGUAGE plpgsql TO a",
+    "GRANT USAGE ON FOREIGN DATA WRAPPER w TO a",
+    "GRANT USAGE ON FOREIGN SERVER s TO a",
+    "GRANT SET, ALTER SYSTEM ON PARAMETER work_mem TO a",
+    // The verb is taken whole: replay is what refuses a large object (Decision 10.2).
+    "GRANT SELECT ON LARGE OBJECT 1 TO a",
+    "GRANT b TO a WITH INHERIT FALSE, SET TRUE",
+    "REVOKE GRANT OPTION FOR SELECT ON app.t FROM a CASCADE",
+    "REVOKE ADMIN OPTION FOR b FROM a",
+    "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR ALL ON SEQUENCES FROM a RESTRICT",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECTS TO a",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
-    "COMMENT ON DATABASE other IS 'x'",
-    "COMMENT ON ROLE someone IS 'x'",
-    "COMMENT ON TABLESPACE s IS 'x'",
+    "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
     "COMMENT ON LARGE OBJECT 1 IS 'x'",
+    "ALTER LARGE OBJECT 1 OWNER TO a",
     "COMMENT ON FOREIGN app.t IS 'x'",
     "COMMENT ON TEXT SEARCH app.t IS 'x'",
     "COMMENT ON ACCESS app.t IS 'x'",
@@ -455,7 +521,6 @@ test("the allowlist refuses every other statement", () => {
     "DO $$ BEGIN END $$",
     "COPY app.account FROM STDIN",
     "CALL app.proc()",
-    "GRANT ALL ON app.account TO PUBLIC",
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
@@ -466,9 +531,7 @@ test("the allowlist refuses every other statement", () => {
     "CREATE OR REPLACE EVENT TRIGGER et ON ddl_command_end EXECUTE FUNCTION app.f()",
     "CREATE OR REPLACE POLICY p ON app.account USING (true)",
     "CREATE OR REPLACE SEQUENCE app.s",
-    "CREATE DATABASE other",
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
-    "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
     "DO $ BEGIN DELETE FROM app.account; END $",
@@ -896,7 +959,7 @@ test("the driver refuses the subscription forms PostgreSQL does not run in a tra
 });
 
 // ADR 0073 Decisions 12.5 and 13, ADR 0046 Decision 2.1: the allowlist takes every catalog-object form replay models.
-test("the allowlist takes one statement of every catalog-object form family and refuses the shared objects, IMPORT FOREIGN SCHEMA and the Decision 12.5 forms", () => {
+test("the allowlist takes one statement of every catalog-object form family and refuses large objects, IMPORT FOREIGN SCHEMA and the Decision 12.5 forms", () => {
   const security = [
     "AGGREGATE app.a(integer)",
     "COLUMN app.t.c",
@@ -1063,12 +1126,10 @@ test("the allowlist takes one statement of every catalog-object form family and 
     "DROP SUBSCRIPTION s",
     // Replay refuses it with `OpaqueStatement`; the allowlist does not take it.
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
-    // Shared objects, which replay leaves `NotModelledYet`.
-    ...["DATABASE d", "ROLE r", "TABLESPACE t", "LARGE OBJECT 1"].flatMap((target) => [
-      `SECURITY LABEL ON ${target} IS 'x'`,
-      `SECURITY LABEL FOR p ON ${target} IS 'x'`,
-      `COMMENT ON ${target} IS 'x'`,
-    ]),
+    // Large objects, which replay refuses with `OpaqueStatement`.
+    "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
+    "SECURITY LABEL FOR p ON LARGE OBJECT 1 IS 'x'",
+    "COMMENT ON LARGE OBJECT 1 IS 'x'",
   ];
   for (const statement of refused) {
     assert.match(
@@ -1077,4 +1138,132 @@ test("the allowlist takes one statement of every catalog-object form family and 
       statement,
     );
   }
+});
+
+// ADR 0074 Decisions 8.5, 9.2 and 11.1: the database, tablespace and server forms.
+for (const statement of [
+  "ALTER DATABASE d RENAME TO e",
+  "ALTER DATABASE d OWNER TO CURRENT_USER",
+  "ALTER DATABASE d REFRESH COLLATION VERSION",
+  "ALTER DATABASE d WITH ALLOW_CONNECTIONS true CONNECTION LIMIT 2 IS_TEMPLATE false",
+  "ALTER DATABASE d SET work_mem = 1",
+  "ALTER DATABASE d SET tablespace.x = 1",
+  "ALTER DATABASE d RESET ALL",
+  "ALTER TABLESPACE s RENAME TO u",
+  "ALTER TABLESPACE s OWNER TO CURRENT_USER",
+  "ALTER TABLESPACE s SET (random_page_cost = 2)",
+  "ALTER TABLESPACE s RESET (random_page_cost)",
+  "COMMENT ON DATABASE d IS 'x'",
+  "COMMENT ON TABLESPACE s IS NULL",
+  "SECURITY LABEL ON DATABASE d IS 'x'",
+  "SECURITY LABEL FOR p ON TABLESPACE s IS NULL",
+  "GRANT CONNECT ON DATABASE d TO PUBLIC",
+  "REVOKE CREATE ON TABLESPACE s FROM PUBLIC",
+]) {
+  test(`the allowlist accepts ${statement}`, () => {
+    assert.deepEqual(
+      body(wrap(`${statement};`)).map(({ sql }) => sql),
+      [statement],
+    );
+  });
+}
+
+for (const [statement, form] of [
+  ["CREATE DATABASE d", "CREATE DATABASE"],
+  ["DROP DATABASE IF EXISTS d WITH (FORCE)", "DROP DATABASE"],
+  ["ALTER DATABASE d SET TABLESPACE s", "ALTER DATABASE ... SET TABLESPACE"],
+  ["ALTER DATABASE d WITH TABLESPACE = s", "ALTER DATABASE ... SET TABLESPACE"],
+  ["CREATE TABLESPACE s LOCATION '/x'", "CREATE TABLESPACE"],
+  ["DROP TABLESPACE IF EXISTS s", "DROP TABLESPACE"],
+  ["ALTER SYSTEM SET work_mem = '8MB'", "ALTER SYSTEM"],
+  ["ALTER SYSTEM RESET ALL", "ALTER SYSTEM"],
+] as const) {
+  test(`the driver refuses ${statement} before anything runs`, () => {
+    const reason = `${form} cannot run in a transaction block${
+      form === "ALTER SYSTEM" ? ", and it changes the server for every database" : ""
+    }`;
+    assert.equal(
+      failure(wrap(`${statement};`)),
+      `Invalid migration script: statement 2 is not allowed in a migration: ${reason}: ${excerpt(statement)}`,
+    );
+  });
+}
+
+for (const [statement, form] of [
+  ["SET ROLE r", "SET ROLE"],
+  ["SET LOCAL ROLE NONE", "SET ROLE"],
+  ["SET SESSION ROLE 'r'", "SET ROLE"],
+  ["RESET ROLE", "RESET ROLE"],
+  ["SET SESSION AUTHORIZATION r", "SET SESSION AUTHORIZATION"],
+  ["SET LOCAL SESSION AUTHORIZATION DEFAULT", "SET SESSION AUTHORIZATION"],
+  ["SET SESSION SESSION AUTHORIZATION r", "SET SESSION AUTHORIZATION"],
+  ["RESET SESSION AUTHORIZATION", "RESET SESSION AUTHORIZATION"],
+] as const) {
+  test(`the driver refuses the role switch ${statement} before anything runs`, () => {
+    assert.equal(
+      failure(wrap("CREATE TABLE app.t (a int);", `${statement};`)),
+      `Invalid migration script: statement 3 is not allowed in a migration: ${form} changes the role of the later statements, and a migration runs as one role: ${statement}`,
+    );
+  });
+}
+
+test("the allowlist takes REASSIGN OWNED and DROP OWNED (ADR 0074 Decision 11.1)", () => {
+  const statements = ["REASSIGN OWNED BY a, b TO CURRENT_USER", "DROP OWNED BY a CASCADE"];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
+test("an excerpt masks passwords and connection strings in every string form", () => {
+  for (const [statement, masked] of [
+    ["CREATE ROLE app LOGIN PASSWORD 's3cret'", "CREATE ROLE app LOGIN PASSWORD '***'"],
+    ["ALTER ROLE app ENCRYPTED PASSWORD 's3cret'", "ALTER ROLE app ENCRYPTED PASSWORD '***'"],
+    ["alter role app password 's3cret' login", "alter role app password '***' login"],
+    ["ALTER ROLE app PASSWORD 's3''cret' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD E's3\\'cret' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD U&'s3cr\\0065t' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD $$s3'cret$$ LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD $tag$s3$$cret$tag$", "ALTER ROLE app PASSWORD '***'"],
+    [
+      "ALTER ROLE app PASSWORD -- c\n's3'\n  'cret' LOGIN",
+      "ALTER ROLE app PASSWORD -- c '***' LOGIN",
+    ],
+    ["ALTER ROLE app PASSWORD E's3'\n'cr\\'e\\'t' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    [`ALTER ROLE app PASSWORD '${"s3cret".repeat(30)}'`, "ALTER ROLE app PASSWORD '***'"],
+    [
+      "CREATE USER MAPPING FOR a SERVER s OPTIONS (password 's3cret')",
+      "CREATE USER MAPPING FOR a SERVER s OPTIONS (password '***')",
+    ],
+    [
+      `CREATE USER MAPPING FOR a SERVER s OPTIONS ("password" 's3cret')`,
+      `CREATE USER MAPPING FOR a SERVER s OPTIONS ("password" '***')`,
+    ],
+    [
+      "CREATE SUBSCRIPTION s CONNECTION 'host=h password=s3cret' PUBLICATION p",
+      "CREATE SUBSCRIPTION s CONNECTION '***' PUBLICATION p",
+    ],
+    [
+      "ALTER SYSTEM SET primary_conninfo = 'password=s3cret'",
+      "ALTER SYSTEM SET primary_conninfo = '***'",
+    ],
+    [
+      "ALTER SYSTEM SET primary_conninfo TO 'password=s3cret'",
+      "ALTER SYSTEM SET primary_conninfo TO '***'",
+    ],
+  ] as const) {
+    assert.equal(excerpt(statement), masked, statement);
+  }
+});
+
+test("an excerpt is unchanged when no string constant follows PASSWORD", () => {
+  for (const statement of ["ALTER ROLE app PASSWORD NULL", "COMMENT ON COLUMN t.password IS 'x'"]) {
+    assert.equal(excerpt(statement), statement);
+  }
+});
+
+test("the message of a refused statement does not hold a password", () => {
+  const message = failure(`${wrap()}\nALTER ROLE app PASSWORD 's3cret';`);
+  assert.match(message, /is not allowed after COMMIT: ALTER ROLE app PASSWORD '\*\*\*'$/);
+  assert.doesNotMatch(message, /s3cret/);
 });

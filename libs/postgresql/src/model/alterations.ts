@@ -90,6 +90,7 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import type { DefaultPrivilegesState } from "./default-privilege-entries.ts";
 import {
   serverId,
   serverMappings,
@@ -116,7 +117,8 @@ import {
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
-import { labelSlot, readLabelSlot } from "./label-slots.ts";
+import { isIdentitySequenceKind } from "./label-slots.ts";
+import { readAttachedSlot } from "./label-slots.ts";
 import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { removeClassWithUses } from "./operator-class-uses.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
@@ -203,6 +205,8 @@ export interface Structure {
   readonly conversions?: Map<string, DatabaseConversion>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
+  /** The default privileges, which follow their schema and are attached to no object. */
+  readonly defaultPrivileges?: DefaultPrivilegesState;
   /** The domains, where the statement reads them (`TypeStructure`). */
   readonly domains?: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
@@ -736,21 +740,19 @@ export const moveComments = (
   const entries = [...state.comments];
   state.comments.clear();
   for (const [slot, text] of entries) {
-    // A security label follows its object and keeps its provider.
-    const label = readLabelSlot(slot);
-    const parts = label?.slot ?? (JSON.parse(slot) as readonly string[]);
+    // A security label or an access list follows its object.
+    const attached = readAttachedSlot(slot);
+    const parts = attached?.slot ?? (JSON.parse(slot) as readonly string[]);
     const [kind, owner, name] = parts as [string, string, string?];
     const next =
       kind === "provided"
         ? provided === undefined
           ? parts
-          : [...parts.slice(0, 3), provided(parts[3]!)]
+          : [...parts.slice(0, 3), provided(parts[3]!), ...parts.slice(4)]
         : move(kind, owner, name);
     if (next !== undefined) {
       state.comments.set(
-        label === undefined
-          ? JSON.stringify(next)
-          : labelSlot(label.provider, JSON.stringify(next)),
+        attached === undefined ? JSON.stringify(next) : attached.on(JSON.stringify(next)),
         text,
       );
     }
@@ -1255,7 +1257,9 @@ export const dropSequences = (
   }
   dropped.forEach((key) => state.sequences.delete(key));
   moveComments(state, (kind, owner, name) =>
-    kind === "sequence" && dropped.has(owner) ? undefined : slot(kind, owner, name),
+    (kind === "sequence" || kind === "sequenceColumn") && dropped.has(owner)
+      ? undefined
+      : slot(kind, owner, name),
   );
   return undefined;
 };
@@ -1330,7 +1334,11 @@ export const relocateSequence = (
   state.sequences.delete(key);
   state.sequences.set(next, { ...sequence, identity, name: identity.name });
   moveComments(state, (kind, owner, item) =>
-    slot(kind, kind === "sequence" && owner === key ? next : owner, item),
+    slot(
+      kind,
+      (kind === "sequence" || kind === "sequenceColumn") && owner === key ? next : owner,
+      item,
+    ),
   );
   return undefined;
 };
@@ -2521,7 +2529,9 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
     if (kind === "viewColumn") {
       return slot(kind, next, name === undefined ? name : renamed(name));
     }
-    return kind === "view" || kind === "trigger" ? slot(kind, next, name) : slot(kind, owner, name);
+    return kind === "view" || kind === "rowType" || kind === "trigger"
+      ? slot(kind, next, name)
+      : slot(kind, owner, name);
   });
   return undefined;
 };
@@ -3327,10 +3337,10 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     if (owner !== key) {
       return slot(kind, owner, name);
     }
-    if (kind === "column") {
+    if (kind === "column" || isIdentitySequenceKind(kind)) {
       return slot(kind, next, renamedColumn(name!));
     }
-    return kind === "table" || kind === "constraint" || kind === "trigger"
+    return kind === "table" || kind === "rowType" || kind === "constraint" || kind === "trigger"
       ? slot(kind, next, name)
       : slot(kind, owner, name);
   });
@@ -3731,7 +3741,8 @@ export const dropColumn = (
   }
   moveComments(state, (kind, owner, item) =>
     (owner === key &&
-      ((kind === "column" && item === name) || (kind === "constraint" && removed.has(item!)))) ||
+      (((kind === "column" || isIdentitySequenceKind(kind!)) && item === name) ||
+        (kind === "constraint" && removed.has(item!)))) ||
     ((kind === "index" || kind === "sequence") && gone.has(owner))
       ? undefined
       : slot(kind, owner, item),
@@ -4266,6 +4277,14 @@ export const alterColumn = (
   });
   if (change._tag === "AlterColumnType") {
     resetRebuiltStates(state, key, name);
+  }
+  // The sequence goes, with its access list: a later identity column gets a new one.
+  if (change._tag === "DropIdentity") {
+    moveComments(state, (kind, owner, member) =>
+      isIdentitySequenceKind(kind) && owner === key && member === name
+        ? undefined
+        : slot(kind, owner, member),
+    );
   }
   return undefined;
 };
@@ -5039,6 +5058,40 @@ export const addedConstraintProblem = (
     }
   }
   return undefined;
+};
+
+/**
+ * The tables and columns that `drop` takes from `state`, which is left as it was. None when it
+ * refuses.
+ */
+export const dropLosses = (
+  state: { readonly relations: ReadonlyMap<string, DatabaseTable> },
+  drop: () => object | undefined,
+): {
+  readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+  readonly tables: readonly TableIdentity[];
+} => {
+  const before = [...state.relations];
+  const restore = saved(state);
+  const refusal = drop();
+  const kept = state.relations;
+  const losses =
+    refusal === undefined
+      ? {
+          columns: before.flatMap(([key, table]) =>
+            kept.has(key)
+              ? table.columns
+                  .filter(
+                    (column) => !kept.get(key)!.columns.some((item) => item.name === column.name),
+                  )
+                  .map((column) => ({ column: column.name, table: table.identity }))
+              : [],
+          ),
+          tables: before.filter(([key]) => !kept.has(key)).map(([, table]) => table.identity),
+        }
+      : { columns: [], tables: [] };
+  restore();
+  return losses;
 };
 
 /** The maps and lists of `state`, with their content, to put back when a change is refused. */

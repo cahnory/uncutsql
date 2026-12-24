@@ -44,6 +44,9 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const casts = new Set<string>();
   const foreignDataWrappers = new Set<string>();
   const servers = new Set<string>();
+  const roles = new Set<string>();
+  const databases = new Set<string>();
+  const tablespaces = new Set<string>();
   const userMappings = new Set<string>();
   const operatorClasses = new Set<string>();
   const operatorFamilies = new Set<string>();
@@ -254,6 +257,28 @@ export const declaredNames = (statements: readonly Statement[]) => {
         foreignDataWrappers.add(statement.to);
         break;
       }
+      case "DeclareExternalRole": {
+        roles.add(statement.name);
+        break;
+      }
+      case "DeclareExternalDatabase":
+      case "CreateDatabase": {
+        databases.add(statement.name);
+        break;
+      }
+      case "AlterDatabaseRename": {
+        databases.add(statement.newName);
+        break;
+      }
+      case "DeclareExternalTablespace":
+      case "CreateTablespace": {
+        tablespaces.add(statement.name);
+        break;
+      }
+      case "AlterTablespaceRename": {
+        tablespaces.add(statement.newName);
+        break;
+      }
       case "CreateServer": {
         servers.add(statement.name);
         break;
@@ -300,6 +325,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   }
   return {
     casts,
+    databases,
     eventTriggers,
     extensions,
     foreignDataWrappers,
@@ -312,9 +338,11 @@ export const declaredNames = (statements: readonly Statement[]) => {
     publications,
     qualified,
     relations,
+    roles,
     rules,
     servers,
     subscriptions,
+    tablespaces,
     textSearch,
     triggers,
     userMappings,
@@ -401,6 +429,21 @@ const external = (statements: readonly Statement[]) => {
         named !== undefined &&
         !(code === "UndeclaredServer" ? names.servers : names.foreignDataWrappers).has(named)
       );
+    }
+    if (code === "UndeclaredRole") {
+      // The role may be declared by another document: `DECLARE EXTERNAL ROLE` there.
+      const named = /: role "(.*)" does not exist$/.exec(message)?.[1];
+      return named !== undefined && !names.roles.has(named);
+    }
+    if (code === "UndeclaredDatabase") {
+      // The database may be declared by another document: `DECLARE EXTERNAL DATABASE` there.
+      const named = /: (?:template )?database "(.*)" does not exist$/.exec(message)?.[1];
+      return named !== undefined && !names.databases.has(named);
+    }
+    if (code === "UndeclaredTablespace") {
+      // The tablespace may be declared by another document: `DECLARE EXTERNAL TABLESPACE` there.
+      const named = /: tablespace "(.*)" does not exist$/.exec(message)?.[1];
+      return named !== undefined && !names.tablespaces.has(named);
     }
     if (code === "UndeclaredCast") {
       // The cast may be declared by another document.

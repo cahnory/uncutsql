@@ -40,12 +40,14 @@ import { partitionDeclaredPart, partitionLinkOf, partitionOfSyntax } from "./par
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 import {
+  defaultTablespace,
   isTableOption,
   partitionByOption,
   partitionOfOption,
   propertyActionsOf,
   storageParameterOf,
   tableClauses,
+  tablespaceOption,
 } from "./table-options.ts";
 import { ofTypeOf } from "./typed-tables.ts";
 
@@ -185,6 +187,25 @@ export const tableSyntax = (
       )
     : tableDefinition(table, declared, serials, byKey);
 
+/**
+ * `table` as `CREATE TABLE` writes it: a partition in the default tablespace of a parent that has
+ * one says `pg_default`, or it would take the parent's. PostgreSQL refuses that on a partitioned
+ * table, which is left as it is. `byKey` holds the parent.
+ */
+export const withWrittenTablespace = (
+  table: DatabaseTable,
+  byKey: ReadonlyMap<string, DatabaseTable> | undefined,
+): DatabaseTable => {
+  const link = partitionLinkOf(table);
+  const parent = link === undefined ? undefined : byKey?.get(tableKey(link.parent));
+  return parent?.options?.[tablespaceOption] === undefined ||
+    table.options[tablespaceOption] !== undefined ||
+    table.options[partitionByOption] !== undefined ||
+    isForeignTable(table)
+    ? table
+    : { ...table, options: { ...table.options, [tablespaceOption]: defaultTablespace } };
+};
+
 /** The `CREATE FOREIGN TABLE` statement of a foreign table model (ADR 0073 Decision 9.1). */
 export const foreignTableSyntax = (
   table: DatabaseTable,
@@ -304,7 +325,9 @@ const tableDefinition = (
       now.constraints ?? [],
       tableConstraintSyntax,
     );
-    const { parameters, tablespace, unlogged, using } = tableClauses(table.options);
+    const { parameters, tablespace, unlogged, using } = tableClauses(
+      withWrittenTablespace(table, byKey).options,
+    );
     const parents = parentsOf(table);
     const partitioned = table.options[partitionByOption];
     const partitionBy =

@@ -209,3 +209,45 @@ test("a security label without text label fails at its path", () => {
     assert.equal(result.failure.path, path);
   }
 });
+
+test("externals roles, databases and tablespaces and the environment decode", () => {
+  const model = {
+    environment: {
+      changes: [{ action: "create", kind: "role", name: "r" }],
+      parameters: [{ definition: { value: "1" }, name: "work_mem" }],
+      roles: [{ definition: { login: true }, name: "r" }],
+    },
+    externals: { databases: [{ name: "d" }], roles: [{ name: "r" }], tablespaces: [{ name: "t" }] },
+    tables: [],
+  };
+  assert.deepEqual(Effect.runSync(decodeDatabaseSchema(JSON.parse(JSON.stringify(model)))), model);
+});
+
+test("malformed externals roles and environment fail at their path", () => {
+  for (const [value, path] of [
+    [{ externals: { roles: [{ name: 1 }] }, tables: [] }, "$database.externals.roles[0].name"],
+    [
+      { externals: { databases: [{ extra: 1, name: "d" }] }, tables: [] },
+      "$database.externals.databases[0].extra",
+    ],
+    [{ externals: { tablespaces: "t" }, tables: [] }, "$database.externals.tablespaces"],
+    [{ environment: { future: [] }, tables: [] }, "$database.environment.future"],
+    [
+      { environment: { changes: [{ action: "grant", kind: "role", name: "r" }] }, tables: [] },
+      "$database.environment.changes[0].action",
+    ],
+    [
+      { environment: { changes: [{ action: "drop", kind: "schema", name: "r" }] }, tables: [] },
+      "$database.environment.changes[0].kind",
+    ],
+    [
+      { environment: { roles: [{ name: "r" }] }, tables: [] },
+      "$database.environment.roles[0].definition",
+    ],
+  ] as const) {
+    const result = Effect.runSync(Effect.result(decodeDatabaseSchema(value)));
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof SchemaModelError);
+    assert.equal(result.failure.path, path);
+  }
+});

@@ -9,9 +9,12 @@ import {
   diffDatabases,
   formatExtractOmissions,
   planDatabaseMigration,
+  SchemaDiffError,
 } from "@uncutsql/core";
 import type {
+  DatabaseExternals,
   DatabaseSchema,
+  EnvironmentChange,
   ExtractedPart,
   ExtractOmission,
   MigrationSource,
@@ -60,6 +63,79 @@ export const firstMigration = (desired: DatabaseSchema, rows: readonly string[] 
     Effect.mapError(writeFailure),
   );
 };
+
+const changeVerbs = { alter: "alters", create: "creates", drop: "drops" } as const;
+
+/**
+ * ADR 0074 Decision 11.5: refuses a prefix with environment statements, which a baseline cannot
+ * carry, before any database is opened. It names each change with the first migration that makes
+ * it.
+ */
+export const checkClusterStatements = (
+  migrations: readonly Pick<MigrationSource, "id" | "sql">[],
+  externals: DatabaseExternals | undefined,
+): Effect.Effect<void, PostgresExecutionError> =>
+  Effect.gen(function* () {
+    const head = `Cannot compact migrations 1 to ${migrations.at(-1)!.id}`;
+    const documents = yield* Effect.forEach(migrations, ({ id, sql }) =>
+      dialect.parse(sql).pipe(
+        Effect.mapError(
+          (error) =>
+            new PostgresExecutionError({
+              message: `${head}: migration ${id}: ${error.message}`,
+              migrationId: id,
+            }),
+        ),
+      ),
+    );
+    /** The environment changes of the first `count` migrations. */
+    const changesOf = (count: number) =>
+      dialect
+        .toDatabaseSchema(
+          dialect.combineSchemas!(documents.slice(0, count)),
+          "after",
+          externals === undefined ? {} : { externals },
+        )
+        .pipe(
+          Effect.map((model): readonly EnvironmentChange[] => model.environment?.changes ?? []),
+          Effect.mapError((error) => {
+            const lines =
+              error instanceof SchemaDiffError
+                ? error.diagnostics.map(
+                    ({ document, message, statement }) =>
+                      `migration ${migrations[document ?? 0]!.id}: ${statement === undefined ? "" : `statement ${statement + 1}: `}${message}`,
+                  )
+                : [error.message];
+            return new PostgresExecutionError({
+              message: [`${head}:`, ...lines, "Nothing was written."].join("\n  "),
+            });
+          }),
+        );
+    // One replay, unless the prefix is refused.
+    if (!(yield* changesOf(migrations.length)).length) {
+      return;
+    }
+    const lines = new Map<string, string>();
+    let seen = 0;
+    for (const [index, { id }] of migrations.entries()) {
+      const changes = yield* changesOf(index + 1);
+      for (const { action, kind, name } of changes.slice(seen)) {
+        const key = JSON.stringify([action, kind, name]);
+        if (!lines.has(key)) {
+          lines.set(key, `  migration ${id} ${changeVerbs[action]} ${kind} ${name}`);
+        }
+      }
+      seen = changes.length;
+    }
+    return yield* Effect.fail(
+      new PostgresExecutionError({
+        message: [
+          `${head}: they change roles, databases, tablespaces or server settings, and a baseline holds the schema only:`,
+          ...lines.values(),
+        ].join("\n"),
+      }),
+    );
+  });
 
 /** The tables whose rows a baseline holds and a restore compares, as a `FROM` and `WHERE`. */
 const managedRelations = (scope: readonly string[], kinds: string) =>

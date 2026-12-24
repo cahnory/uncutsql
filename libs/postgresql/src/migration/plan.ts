@@ -67,6 +67,7 @@ import type {
   CreateType,
 } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
+import type { AlterDefaultPrivileges } from "../codecs/default-privileges.ts";
 import type {
   AlterEventTriggerOwner,
   AlterEventTriggerState,
@@ -83,6 +84,7 @@ import type {
   CreateServer,
   CreateUserMapping,
 } from "../codecs/foreign-data.ts";
+import type { GrantPrivileges, RevokePrivileges } from "../codecs/grant.ts";
 import type { AlterLanguageOwner, CreateLanguage } from "../codecs/language.ts";
 import type {
   AlterOperatorClass,
@@ -424,6 +426,11 @@ export type MigrationOperation =
   | { readonly _tag: "DropFunctions"; readonly functions: readonly FunctionSignature[] }
   /** `COMMENT ON target IS 'text'`, or `IS NULL` without a text (ADR 0029 Decision 3). */
   | { readonly _tag: "CommentOn"; readonly target: CommentTarget; readonly text?: string }
+  /** `ALTER DEFAULT PRIVILEGES`, before the creations it affects (ADR 0074 Decision 6.4). */
+  | AlterDefaultPrivileges
+  /** `GRANT` and `REVOKE` on one object for one grantee (ADR 0074 Decision 5.6). */
+  | GrantPrivileges
+  | RevokePrivileges
   /** `SECURITY LABEL [FOR 'provider'] ON target IS 'label'`, or `IS NULL` without a label (Decision 13). */
   | {
       readonly _tag: "SecurityLabelOn";

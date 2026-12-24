@@ -226,12 +226,13 @@ test("a target that is not found is refused with the comment codes", () => {
   assert.ok(code("SECURITY LABEL ON TYPE int4 IS 'x';")[1].startsWith("SECURITY LABEL ON TYPE"));
 });
 
-test("labels on shared objects wait for the roles roadmap", () => {
-  for (const target of ["ROLE r", "DATABASE db", "TABLESPACE ts", "LARGE OBJECT 42"]) {
-    const [first] = diagnosticsOf(`SECURITY LABEL ON ${target} IS 'x';`);
-    assert.equal(first!.code, "NotModelledYet", target);
-    assert.ok(first!.message.startsWith(`SECURITY LABEL ON ${target}:`), first!.message);
-  }
+test("a label on a large object is refused: large objects are data", () => {
+  const [first] = diagnosticsOf("SECURITY LABEL ON LARGE OBJECT 42 IS 'x';");
+  assert.equal(first!.code, "OpaqueStatement");
+  assert.equal(
+    first!.message,
+    "SECURITY LABEL ON LARGE OBJECT 42: large objects are data: change them from the application, not from a migration",
+  );
 });
 
 test("an object that a declared extension provides takes a label", () => {

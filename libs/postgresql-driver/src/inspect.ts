@@ -1,13 +1,15 @@
 // Live introspection into the canonical model (ADR 0004, "Live introspection", item 1). The
 // catalogs are read directly into the shape `canonicalDatabaseSchema` gives a declared model, so
 // that the two compare with `verifySchema`. Unsupported live objects fail introspection.
-import { Data, Effect } from "effect";
+import { Data, Effect, Option } from "effect";
 
 import {
+  defaultPrivilegesKey,
   functionKey,
   tableKey as identityKey,
   operatorClassKey,
   operatorFamilyKey,
+  privilegesKey,
   publicationMemberKey,
   securityLabelKey,
   triggerKey,
@@ -19,6 +21,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
@@ -30,6 +33,7 @@ import type {
   DatabaseOperator,
   DatabaseOperatorClass,
   DatabaseOperatorFamily,
+  DatabasePrivileges,
   DatabasePublication,
   DatabasePublicationMember,
   DatabaseSchema,
@@ -48,11 +52,13 @@ import type {
 import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import {
   accessMethodExtension,
+  builtinSignature,
   columnDefaultsKey,
   dialect,
   extensionCatalog,
   extensionFunctions,
   extensionOperatorClass,
+  extensionRelation,
   extensionType,
   fixedExtensionSchema,
   identitySequenceName,
@@ -61,6 +67,9 @@ import {
   isBuiltinTypeName,
   isOperatorClassOf,
   multirangeIdentity,
+  sameAccess,
+  sortAccessItems,
+  typeOfLabel,
   viewReloptions,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
@@ -69,7 +78,7 @@ import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
 import { afterKeyExpression, partitionBound, partitionKeyText } from "./partitions.ts";
 import { castKey, noObjects, transformKey } from "./scope.ts";
-import type { HeldObjects, Scope } from "./scope.ts";
+import type { DatabaseWide, Scope } from "./scope.ts";
 
 /**
  * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
@@ -192,6 +201,36 @@ export const description = (catalog: string, oid: string, subobject = "0"): stri
   `(SELECT note.description FROM pg_description note
   WHERE note.classoid = '${catalog}'::regclass AND note.objoid = ${oid}
     AND note.objsubid = ${subobject})`;
+
+/**
+ * The role `owner` (an `oid` of `pg_authid`) names, NULL for the connected role: the migration role
+ * has no name in the model nor the fingerprint (ADR 0074 Decision 3.3).
+ */
+export const ownerRole = (owner: string): string =>
+  `NULLIF(pg_get_userbyid(${owner}), current_user)`;
+
+/** The tablespace of `relation`, NULL for the default one and for `pg_default`. */
+export const tablespaceName = (relation: string): string => `(SELECT s.spcname FROM pg_tablespace s
+  WHERE s.oid = ${relation}.reltablespace AND s.spcname <> 'pg_default')`;
+
+/** `ownerRole` of the schema `namespace`: the `pg_database_owner` of a fresh `public` reads as none. */
+export const namespaceOwnerRole = (namespace: string): string => `CASE
+    WHEN ${namespace}.nspname = 'public' AND pg_get_userbyid(${namespace}.nspowner) = 'pg_database_owner'
+    THEN NULL ELSE ${ownerRole(`${namespace}.nspowner`)} END`;
+
+/** `model` with the owner of `row` where replay records it: under `key` in `bag`. */
+const withOwner = <A extends object>(
+  row: Row,
+  model: A,
+  bag: "definition" | "options" = "definition",
+  key = "postgresql:owner",
+): A =>
+  typeof row["ownerRole"] === "string"
+    ? {
+        ...model,
+        [bag]: { ...(model as Record<string, object | undefined>)[bag], [key]: row["ownerRole"] },
+      }
+    : model;
 
 /**
  * The comment of the `pg_namespace` row `namespace`: NULL for a member of an extension and for
@@ -358,7 +397,8 @@ const subscriptionQuery = (connection: string, held: string): string => `
       s.subdisableonerr AS "disableOnError", s.subpasswordrequired AS "passwordRequired",
       s.subrunasowner AS "runAsOwner", s.subfailover AS failover, s.subslotname::text AS "slotName",
       s.subsynccommit AS "synchronousCommit", s.subpublications AS publications,
-      s.suborigin AS origin, ${description("pg_subscription", "s.oid")} AS comment
+      s.suborigin AS origin, ${ownerRole("s.subowner")} AS "ownerRole",
+      ${description("pg_subscription", "s.oid")} AS comment
     FROM pg_subscription s
     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
       AND ${held}
@@ -424,6 +464,306 @@ export const securityLabelQuery = ({ namespaces: scope, objects }: Scope): strin
     WHERE l.objsubid = 0 AND ${heldNames(objects, "subscriptions", "s.subname")}
     ORDER BY 3, 4, 5, 6, 1`;
 
+/**
+ * Not a function that belongs to a type, for the `pg_proc` row `p`: the constructors of a range or
+ * multirange type (ADR 0057 Decision 5.10) and the I/O functions of a base type, which is refused.
+ */
+const notTypeFunction = `NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_type rt ON rt.oid = d.refobjid
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+          AND d.refclassid = 'pg_type'::regclass AND d.deptype = 'i' AND rt.typtype IN ('r', 'm'))
+      AND NOT EXISTS (SELECT 1 FROM pg_type bt WHERE bt.typtype = 'b' AND p.oid IN (
+        bt.typinput, bt.typoutput, bt.typreceive, bt.typsend, bt.typmodin, bt.typmodout,
+        bt.typanalyze, bt.typsubscript))`;
+
+/** The held extension (managed or in `pg_catalog`) that owns the row `oid` of `catalog`. */
+const heldExtensionOf = (
+  catalog: string,
+  oid: string,
+  scope: readonly string[],
+): string => `(SELECT ex.extname::text FROM pg_depend dep
+  JOIN pg_extension ex ON ex.oid = dep.refobjid
+  JOIN pg_namespace en ON en.oid = ex.extnamespace
+  WHERE dep.classid = '${catalog}'::regclass AND dep.objid = ${oid}
+    AND dep.refclassid = 'pg_extension'::regclass AND dep.deptype = 'e'
+    AND (${managedNamespace("en", scope)} OR ${catalogExtension("ex")}))`;
+
+/** A built-in object of `pg_catalog`: created by initdb, and no extension's. */
+const builtinObject = (catalog: string, oid: string): string =>
+  `(${oid} < 16384 AND ${notExtensionOwned(catalog, oid)})`;
+
+/** The role `role` (an `oid`) as an item of the list of row `o` names it. */
+const accessRole = (role: string): string => `CASE
+    WHEN ${role} = 0 THEN 'public'
+    WHEN pg_get_userbyid(${role}) = current_user THEN
+      CASE WHEN o."publicSchema" AND ${role} = o.owner THEN 'pg_database_owner' ELSE 'CURRENT_USER' END
+    WHEN o.system AND ${role} = o.owner THEN 'CURRENT_USER'
+    ELSE pg_get_userbyid(${role})::text END`;
+
+/** The items of the list `list` that are state: not those of the migration role on `public`. */
+const accessState = (
+  list: string,
+): string => `SELECT x.grantor, x.grantee, x.privilege_type, x.is_grantable
+    FROM aclexplode(${list}) x
+    WHERE NOT (o."publicSchema" AND x.grantee <> o.owner AND pg_get_userbyid(x.grantee) = current_user)`;
+
+const accessJson = (
+  list: string,
+): string => `(SELECT COALESCE(json_agg(json_build_object('grantee', ${accessRole("i.grantee")},
+    'grantor', ${accessRole("i.grantor")}, 'privilege', i.privilege_type,
+    'grantable', i.is_grantable)), '[]'::json) FROM (${accessState(list)}) i)`;
+
+/**
+ * ADR 0074 Decision 11.3, planner decisions J2, J4 to J6: the access lists that differ, as sets,
+ * from their default: `pg_init_privs` when the object has a row there, else `acldefault` of the
+ * owner. One row per object or column, with its items and those of its default. Read: the objects
+ * of managed schemas, the database-wide objects the scope holds, the members of the extensions of
+ * the managed schemas and of `pg_catalog`, and every built-in object (`heldPrivilegeRows` keeps
+ * those the scope holds).
+ */
+export const privilegeQuery = ({ namespaces: scope, objects }: Scope): string => {
+  const columns = `classid, objid, objsubid, kind, owner, acl, object, schema, name, "column",
+    extension, system, builtin, "publicSchema", "argKey", "argTypes", "argNames", holder, unit`;
+  const noArguments = "NULL::text, NULL::text[], NULL::text[]";
+  const relationFilter = `c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S')
+      AND (e.extension IS NOT NULL OR (${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}))`;
+  const relation = `FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL (SELECT ${heldExtensionOf("pg_class", "c.oid", scope)} AS extension) e
+    CROSS JOIN LATERAL (SELECT (SELECT t.oid FROM pg_depend d JOIN pg_class t ON t.oid = d.refobjid
+        WHERE c.relkind = 'S' AND d.classid = 'pg_class'::regclass AND d.objid = c.oid
+          AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'i' LIMIT 1) AS oid) holder`;
+  const holder = `(SELECT t.relname::text FROM pg_class t WHERE t.oid = holder.oid)`;
+  const relationUnit = unitAddress("pg_class", "COALESCE(holder.oid, c.oid)");
+  const lists = [
+    `SELECT 'pg_class'::regclass::oid, c.oid, 0,
+      CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END::"char", c.relowner, c.relacl,
+      CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'v' THEN 'view' WHEN 'm' THEN 'view'
+        ELSE 'table' END,
+      n.nspname::text, c.relname::text, NULL::text, e.extension, e.extension IS NOT NULL, false,
+      false, ${noArguments}, ${holder}, ${relationUnit}
+    ${relation}
+    WHERE ${relationFilter}`,
+    `SELECT 'pg_class'::regclass::oid, c.oid, a.attnum::integer, 'c'::"char", c.relowner, a.attacl,
+      CASE WHEN e.extension IS NULL AND c.relkind IN ('v', 'm') THEN 'viewColumn' ELSE 'column' END,
+      n.nspname::text, c.relname::text, a.attname::text, e.extension, e.extension IS NOT NULL,
+      false, false, ${noArguments}, ${holder}, ${relationUnit}
+    ${relation}
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE ${relationFilter}`,
+    `SELECT 'pg_namespace'::regclass::oid, n.oid, 0, 'n'::"char", n.nspowner, n.nspacl, 'namespace',
+      NULL::text, n.nspname::text, NULL::text, NULL::text, false, false, n.nspname = 'public',
+      ${noArguments}, NULL::text, NULL::text
+    FROM pg_namespace n
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_namespace", "n.oid")}`,
+    `SELECT 'pg_type'::regclass::oid, t.oid, 0, 'T'::"char", t.typowner, t.typacl,
+      CASE WHEN e.extension IS NOT NULL OR n.nspname = 'pg_catalog' THEN 'type'
+        WHEN t.typtype = 'e' THEN 'enum' WHEN t.typtype = 'd' THEN 'domain' ELSE 'type' END,
+      n.nspname::text, t.typname::text, NULL::text, e.extension,
+      e.extension IS NOT NULL OR b.builtin, b.builtin, false, ${noArguments},
+      CASE WHEN r.relkind <> 'c' THEN r.relname::text END,
+      CASE WHEN r.oid IS NULL OR r.relkind = 'c' THEN ${unitAddress("pg_type", "t.oid")}
+        ELSE ${unitAddress("pg_class", "r.oid")} END
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_class r ON r.oid = t.typrelid
+    CROSS JOIN LATERAL (SELECT ${heldExtensionOf("pg_type", "t.oid", scope)} AS extension) e
+    CROSS JOIN LATERAL (SELECT n.nspname = 'pg_catalog'
+      AND ${builtinObject("pg_type", "t.oid")} AS builtin) b
+    WHERE t.typtype <> 'm' AND NOT EXISTS (SELECT 1 FROM pg_type el WHERE el.typarray = t.oid)
+      AND (e.extension IS NOT NULL OR b.builtin
+        OR (${managedNamespace("n", scope)} AND t.typtype <> 'b'
+          AND ${notExtensionOwned("pg_type", "t.oid")}
+          AND (r.oid IS NULL OR (${notHistory("n", "r")} AND ${notExtensionRelation("r")}))))`,
+    `SELECT 'pg_proc'::regclass::oid, p.oid, 0, 'f'::"char", p.proowner, p.proacl, 'function',
+      n.nspname::text, p.proname::text, NULL::text, e.extension,
+      e.extension IS NOT NULL OR b.builtin, b.builtin, false, p.proargtypes::text,
+      ARRAY(SELECT format_type(u.type, NULL) FROM unnest(p.proargtypes::oid[])
+        WITH ORDINALITY u(type, i) ORDER BY u.i),
+      ARRAY(SELECT y.typname::text FROM unnest(p.proargtypes::oid[])
+        WITH ORDINALITY u(type, i) JOIN pg_type y ON y.oid = u.type ORDER BY u.i),
+      NULL::text, ${unitAddress("pg_proc", "p.oid")}
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL (SELECT ${heldExtensionOf("pg_proc", "p.oid", scope)} AS extension) e
+    CROSS JOIN LATERAL (SELECT n.nspname = 'pg_catalog'
+      AND ${builtinObject("pg_proc", "p.oid")} AS builtin) b
+    WHERE e.extension IS NOT NULL OR b.builtin
+      OR (${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
+        AND ${notTypeFunction})`,
+    `SELECT 'pg_language'::regclass::oid, g.oid, 0, 'l'::"char", g.lanowner, g.lanacl, 'language',
+      NULL::text, g.lanname::text, NULL::text, e.extension,
+      e.extension IS NOT NULL OR b.builtin, b.builtin, false, ${noArguments}, NULL::text,
+      ${unitAddress("pg_language", "g.oid")}
+    FROM pg_language g
+    CROSS JOIN LATERAL (SELECT ${heldExtensionOf("pg_language", "g.oid", scope)} AS extension) e
+    CROSS JOIN LATERAL (SELECT ${builtinObject("pg_language", "g.oid")} AS builtin) b
+    WHERE e.extension IS NOT NULL OR b.builtin
+      OR (g.oid >= 16384 AND ${notExtensionOwned("pg_language", "g.oid")}
+        AND ${heldNames(objects, "languages", "g.lanname")})`,
+    `SELECT 'pg_foreign_data_wrapper'::regclass::oid, w.oid, 0, 'F'::"char", w.fdwowner, w.fdwacl,
+      'foreignDataWrapper', NULL::text, w.fdwname::text, NULL::text, e.extension,
+      e.extension IS NOT NULL, false, false, ${noArguments}, NULL::text,
+      ${unitAddress("pg_foreign_data_wrapper", "w.oid")}
+    FROM pg_foreign_data_wrapper w
+    CROSS JOIN LATERAL (SELECT
+      ${heldExtensionOf("pg_foreign_data_wrapper", "w.oid", scope)} AS extension) e
+    WHERE e.extension IS NOT NULL
+      OR (${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
+        AND ${heldNames(objects, "wrappers", "w.fdwname")})`,
+    `SELECT 'pg_foreign_server'::regclass::oid, s.oid, 0, 'S'::"char", s.srvowner, s.srvacl,
+      'server', NULL::text, s.srvname::text, NULL::text, NULL::text, false, false, false,
+      ${noArguments}, NULL::text, ${unitAddress("pg_foreign_server", "s.oid")}
+    FROM pg_foreign_server s
+    WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
+      AND ${heldNames(objects, "servers", "s.srvname")}`,
+  ];
+  return `
+    SELECT o.object, o.schema, o.name, o."column", o.extension, o.builtin, o."argKey",
+      o."argTypes", o."argNames", o.holder, o.unit, ${accessRole("o.owner")} AS owner,
+      ${accessJson("o.acl")} AS items, ${accessJson("d.list")} AS defaults
+    FROM (${lists.join("\n    UNION ALL\n    ")}) o(${columns})
+    CROSS JOIN LATERAL (SELECT CASE WHEN o."publicSchema"
+      THEN ARRAY[makeaclitem(o.owner, o.owner, 'USAGE, CREATE', false),
+        makeaclitem(0::oid, o.owner, 'USAGE', false)]
+      ELSE COALESCE((SELECT init.initprivs FROM pg_init_privs init
+        WHERE init.classoid = o.classid AND init.objoid = o.objid AND init.objsubid = o.objsubid),
+        acldefault(o.kind, o.owner)) END AS list) d
+    WHERE o.acl IS NOT NULL
+      AND (EXISTS (${accessState("o.acl")} EXCEPT ${accessState("d.list")})
+        OR EXISTS (${accessState("d.list")} EXCEPT ${accessState("o.acl")}))
+    ORDER BY o.object COLLATE "C", o.schema COLLATE "C", o.name COLLATE "C",
+      o."column" COLLATE "C", array_to_string(o."argTypes", ',') COLLATE "C"`;
+};
+
+type PrivilegeItem = DatabasePrivileges["items"][number];
+
+/** The items of a row of `privilegeQuery`, in the order of the model. */
+export const privilegeItems = (value: unknown): readonly PrivilegeItem[] =>
+  sortAccessItems(
+    (value as readonly PrivilegeItem[]).map(({ grantable, grantee, grantor, privilege }) => ({
+      grantable,
+      grantee,
+      grantor,
+      privilege,
+    })),
+  );
+
+/**
+ * The model's target of a row of `privilegeQuery`, as replay builds it. `functionSignature` gives
+ * that of a routine of a managed schema; none for an object the model cannot name.
+ */
+const privilegeTarget = (
+  row: Row,
+  functionSignature?: () => DatabaseFunction | undefined,
+): DatabasePrivileges["target"] | undefined => {
+  const object = text(row["object"]) as DatabasePrivileges["target"]["kind"];
+  const name = text(row["name"]);
+  const identity = { name, schema: text(row["schema"]) };
+  const extension = typeof row["extension"] === "string" ? row["extension"] : undefined;
+  switch (object) {
+    case "namespace":
+      return { identity: { name }, kind: object };
+    case "language":
+    case "foreignDataWrapper":
+    case "server":
+      return { kind: object, name };
+    case "column":
+      return { column: text(row["column"]), kind: object, table: identity };
+    case "viewColumn":
+      return { column: text(row["column"]), kind: object, view: identity };
+    case "function": {
+      if (row["builtin"] === true) {
+        const signature = builtinSignature({ argumentTypes: strings(row["argNames"]) });
+        return { identity, kind: object, signature: signature as never };
+      }
+      if (extension !== undefined) {
+        const types = strings(row["argTypes"]).join(",");
+        const found = extensionFunctions(name).find(
+          (item) => item.extension.name === extension && item.value.arguments.join(",") === types,
+        );
+        return found === undefined
+          ? undefined
+          : {
+              identity,
+              kind: object,
+              signature: found.value.arguments.map(typeOfLabel) as never,
+            };
+      }
+      const model = functionSignature?.();
+      return model === undefined
+        ? undefined
+        : { identity: model.identity, kind: object, signature: model.signature };
+    }
+    default:
+      return { identity, kind: object } as DatabasePrivileges["target"];
+  }
+};
+
+/** The key of the list of a built-in row of `privilegeQuery`. */
+const builtinListKey = (row: Row): string => privilegesKey(privilegeTarget(row)!);
+
+/** The rows of `privilegeQuery` without the lists of built-in objects the scope does not hold. */
+export const heldPrivilegeRows = (
+  rows: readonly Row[],
+  objects: Scope["objects"],
+): readonly Row[] =>
+  objects === "every"
+    ? rows
+    : rows.filter(
+        (row) => row["builtin"] !== true || objects.builtins.includes(builtinListKey(row)),
+      );
+
+/** The role `role` (an `oid`) as default privileges name it. */
+const defaultRole = (role: string): string => `CASE
+    WHEN ${role} = 0 THEN 'public'
+    WHEN pg_get_userbyid(${role}) = current_user THEN 'CURRENT_USER'
+    ELSE pg_get_userbyid(${role})::text END`;
+
+/**
+ * Planner decisions J2 and J6: the entries of `pg_default_acl` as PostgreSQL stores them, those
+ * without schema (of every role) and those of the managed schemas. `heldDefaultPrivilegeRows` keeps
+ * those the scope holds.
+ */
+export const defaultPrivilegeQuery = ({ namespaces: scope }: Scope): string => `
+  SELECT e.role, e.schema, e.objects, e.items
+  FROM (SELECT ${defaultRole("d.defaclrole")} AS role, n.nspname::text AS schema,
+      CASE d.defaclobjtype WHEN 'r' THEN 'tables' WHEN 'S' THEN 'sequences'
+        WHEN 'f' THEN 'functions' WHEN 'T' THEN 'types' WHEN 'n' THEN 'schemas'
+        WHEN 'L' THEN 'largeObjects' END AS objects,
+      (SELECT COALESCE(json_agg(json_build_object('grantee', ${defaultRole("i.grantee")},
+        'grantor', ${defaultRole("i.grantor")}, 'privilege', i.privilege_type,
+        'grantable', i.is_grantable)), '[]'::json) FROM aclexplode(d.defaclacl) i) AS items
+    FROM pg_default_acl d
+    LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+    WHERE d.defaclnamespace = 0 OR (${managedNamespace("n", scope)})) e
+  ORDER BY e.role COLLATE "C", e.schema COLLATE "C", e.objects COLLATE "C"`;
+
+/** The entry of a row of `defaultPrivilegeQuery`. */
+const defaultPrivilegeEntry = (row: Row): DatabaseDefaultPrivileges => ({
+  items: privilegeItems(row["items"]),
+  objects: text(row["objects"]) as DatabaseDefaultPrivileges["objects"],
+  role: text(row["role"]),
+  ...(typeof row["schema"] === "string" ? { schema: row["schema"] } : {}),
+});
+
+/** An entry that the scope reads only when it holds it: without schema, of another role. */
+const otherRoleEntry = (row: Row): boolean =>
+  typeof row["schema"] !== "string" && row["role"] !== "CURRENT_USER";
+
+/** The rows of `defaultPrivilegeQuery` without the entries the scope does not hold. */
+export const heldDefaultPrivilegeRows = (
+  rows: readonly Row[],
+  objects: Scope["objects"],
+): readonly Row[] =>
+  objects === "every"
+    ? rows
+    : rows.filter(
+        (row) =>
+          !otherRoleEntry(row) ||
+          objects.defaultPrivileges.includes(defaultPrivilegesKey(defaultPrivilegeEntry(row))),
+      );
+
 const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
   // OID below `FirstNormalObjectId`) nor members of an extension. `kind` is `amtype`; the handler is
@@ -473,7 +813,8 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
   // ADR 0057 Decision 5.10: the canonical form keeps a collation's identity and comment only.
   collations: `
     SELECT ${unitAddress("pg_collation", "co.oid")} AS unit, n.nspname AS schema,
-      co.collname AS name, ${description("pg_collation", "co.oid")} AS comment
+      co.collname AS name, ${ownerRole("co.collowner")} AS "ownerRole",
+      ${description("pg_collation", "co.oid")} AS comment
     FROM pg_collation co
     JOIN pg_namespace n ON n.oid = co.collnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
@@ -562,6 +903,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         LEFT JOIN pg_collation co ON co.oid = a.attcollation
         LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
         WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS attributes,
+      ${ownerRole("t.typowner")} AS "ownerRole",
       ${description("pg_type", "t.oid")} AS comment
     FROM pg_class c
     JOIN pg_type t ON t.oid = c.reltype
@@ -591,7 +933,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[k.i - 1]
         ORDER BY k.i) AS include,
       (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(ci.reloptions) o) AS parameters,
-      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = ci.reltablespace) AS tablespace,
+      ${tablespaceName("ci")} AS tablespace,
       ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
@@ -614,6 +956,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       (SELECT json_build_object('schema', fn.nspname, 'name', p.proname)
         FROM pg_proc p JOIN pg_namespace fn ON fn.oid = p.pronamespace
         WHERE p.oid = co.conproc) AS function,
+      ${ownerRole("co.conowner")} AS "ownerRole",
       ${description("pg_conversion", "co.oid")} AS comment
     FROM pg_conversion co
     JOIN pg_namespace n ON n.oid = co.connamespace
@@ -621,6 +964,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     ORDER BY n.nspname COLLATE "C", co.conname COLLATE "C"`,
   // ADR 0057 Decision 5.10: a domain has its base type, an optional collation of its own, its
   // default and its constraints. `NOT NULL` is a `pg_constraint` row of kind `n`.
+  defaultPrivileges: defaultPrivilegeQuery(full),
   domains: `
     SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
       format_type(t.typbasetype, t.typtypmod) AS type, t.typndims AS dimensions,
@@ -636,6 +980,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       (SELECT COALESCE(json_agg(json_build_object('name', k.conname, 'validated', k.convalidated)
           ORDER BY k.conname COLLATE "C"), '[]'::json)
         FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c') AS checks,
+      ${ownerRole("t.typowner")} AS "ownerRole",
       ${description("pg_type", "t.oid")} AS comment
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -652,6 +997,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       ${owningExtension("pg_type", "t.oid", "ex.extname")} AS extension,
       COALESCE(array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
         FILTER (WHERE e.oid IS NOT NULL), ARRAY[]::text[]) AS labels,
+      ${ownerRole("t.typowner")} AS "ownerRole",
       ${description("pg_type", "t.oid")} AS comment
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -676,6 +1022,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     SELECT ${unitAddress("pg_foreign_data_wrapper", "w.oid")} AS unit, w.fdwname AS name,
       ${functionRef("w.fdwhandler")} AS handler, ${functionRef("w.fdwvalidator")} AS validator,
       ${optionRows("w.fdwoptions")} AS options,
+      ${ownerRole("w.fdwowner")} AS "ownerRole",
       ${description("pg_foreign_data_wrapper", "w.oid")} AS comment
     FROM pg_foreign_data_wrapper w
     WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
@@ -685,6 +1032,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     SELECT ${unitAddress("pg_foreign_server", "s.oid")} AS unit, s.srvname AS name,
       w.fdwname AS wrapper, s.srvtype AS type, s.srvversion AS version,
       ${optionRows("s.srvoptions")} AS options,
+      ${ownerRole("s.srvowner")} AS "ownerRole",
       ${description("pg_foreign_server", "s.oid")} AS comment
     FROM pg_foreign_server s
     JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
@@ -728,24 +1076,19 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS "transformExtensionTypes",
       (SELECT json_agg(${enumTypeOf("u.type")} ORDER BY u.i)
         FROM unnest(p.protrftypes) WITH ORDINALITY u(type, i)) AS "transformEnumTypes",
+      ${ownerRole("p.proowner")} AS "ownerRole",
       ${description("pg_proc", "p.oid")} AS comment
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
-      -- The constructors of a range or multirange type belong to it (ADR 0057 Decision 5.10).
-      AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_type rt ON rt.oid = d.refobjid
-        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
-          AND d.refclassid = 'pg_type'::regclass AND d.deptype = 'i' AND rt.typtype IN ('r', 'm'))
-      -- The I/O functions of a base type are read with it, which stays refused.
-      AND NOT EXISTS (SELECT 1 FROM pg_type bt WHERE bt.typtype = 'b' AND p.oid IN (
-        bt.typinput, bt.typoutput, bt.typreceive, bt.typsend, bt.typmodin, bt.typmodout,
-        bt.typanalyze, bt.typsubscript))
+      AND ${notTypeFunction}
     ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
     SELECT ${unitAddress("pg_class", "i.oid")} AS unit,
       n.nspname AS schema, t.relname AS "table", i.relname AS name,
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
+      ${tablespaceName("i")} AS tablespace,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")} AS "methodUser",
@@ -828,13 +1171,15 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       (SELECT json_build_object('schema', n.nspname, 'name', p.proname)
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE p.oid = l.lanvalidator) AS validator,
+      ${ownerRole("l.lanowner")} AS "ownerRole",
       ${description("pg_language", "l.oid")} AS comment
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
       AND ${heldNames(objects, "languages", "l.lanname")}
     ORDER BY l.lanname COLLATE "C"`,
   namespaces: `
-    SELECT n.nspname AS name, ${namespaceComment("n")} AS comment
+    SELECT n.nspname AS name, ${namespaceOwnerRole("n")} AS "ownerRole",
+      ${namespaceComment("n")} AS comment
     FROM pg_namespace n WHERE ${managedNamespace("n", scope)}
     ORDER BY n.nspname`,
   // The user operator classes, with their family, input and storage types and the members they own.
@@ -847,6 +1192,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       CASE WHEN c.opckeytype <> 0 AND c.opckeytype <> c.opcintype
         THEN ${memberType("c.opckeytype")} END AS storage,
       ${memberQueries("c.oid", "class")} AS members,
+      ${ownerRole("c.opcowner")} AS "ownerRole",
       ${description("pg_opclass", "c.oid")} AS comment
     FROM pg_opclass c
     JOIN pg_namespace n ON n.oid = c.opcnamespace
@@ -860,6 +1206,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     SELECT ${unitAddress("pg_opfamily", "f.oid")} AS unit, n.nspname AS schema, f.opfname AS name,
       am.amname AS method,
       ${memberQueries("f.oid", "family")} AS members,
+      ${ownerRole("f.opfowner")} AS "ownerRole",
       ${description("pg_opfamily", "f.oid")} AS comment
     FROM pg_opfamily f
     JOIN pg_namespace n ON n.oid = f.opfnamespace
@@ -896,6 +1243,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         FROM pg_operator c JOIN pg_namespace on_ ON on_.oid = c.oprnamespace
         WHERE c.oid = o.oprnegate) AS negator,
       o.oprcanhash AS hashes, o.oprcanmerge AS merges,
+      ${ownerRole("o.oprowner")} AS "ownerRole",
       ${description("pg_operator", "o.oid")} AS comment
     FROM pg_operator o
     JOIN pg_namespace n ON n.oid = o.oprnamespace
@@ -910,6 +1258,8 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     ORDER BY n.nspname, c.relname, p.polname`,
   // ADR 0073 Decision 17.3: the members of the external publications that are managed tables, and
   // nothing else of those publications.
+  // ADR 0074 Decision 11.3: the access lists that differ from their default.
+  privileges: privilegeQuery(full),
   publicationMembers: `
     SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS name,
       (SELECT json_agg(a.attname ORDER BY k.at)
@@ -944,6 +1294,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         FROM pg_publication_namespace pn
         JOIN pg_namespace n ON n.oid = pn.pnnspid
         WHERE pn.pnpubid = p.oid) AS schemas,
+      ${ownerRole("p.pubowner")} AS "ownerRole",
       ${description("pg_publication", "p.oid")} AS comment
     FROM pg_publication p
     WHERE ${heldNames(objects, "publications", "p.pubname")}
@@ -977,6 +1328,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         WHERE d.classid = 'pg_proc'::regclass AND d.refclassid = 'pg_type'::regclass
           AND d.refobjid = t.oid AND d.deptype = 'i'
         ORDER BY p.oid LIMIT 1) AS constructor,
+      ${ownerRole("t.typowner")} AS "ownerRole",
       ${description("pg_type", "t.oid")} AS comment
     FROM pg_range r
     JOIN pg_type t ON t.oid = r.rngtypid
@@ -1001,8 +1353,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       -- ADR 0061 Decision 5, Keys: the properties of a materialized view.
       CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
         AS "viewMethod",
-      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
-        WHERE s.oid = c.reltablespace) END AS "viewTablespace",
+      ${tablespaceName("c")} AS tablespace,
       CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
         JOIN pg_class ci ON ci.oid = x.indexrelid
         WHERE x.indrelid = c.oid AND x.indisclustered) END AS "viewClustered",
@@ -1066,6 +1417,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind NOT IN ('r', 'p', 'f', 'i', 'I'))
         AS "inheritsOther",
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
+      ${ownerRole("c.relowner")} AS "ownerRole",
       ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1094,6 +1446,8 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
       o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment,
+      -- A sequence a column owns has its table's owner, which the model holds on the table.
+      CASE WHEN o.name IS NULL THEN ${ownerRole("c.relowner")} END AS "ownerRole",
       c.relpersistence = 'u' AS unlogged
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1114,6 +1468,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
   // ADR 0057 Decision 5.10: a shell type, `CREATE TYPE name` not yet completed.
   shells: `
     SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      ${ownerRole("t.typowner")} AS "ownerRole",
       ${description("pg_type", "t.oid")} AS comment
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -1136,6 +1491,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       (${managedNamespace("tn", scope)} AND ${notHistory("tn", "c")}
         AND ${notExtensionRelation("c")}) AS managed,
       ${unitAddress("pg_statistic_ext", "s.oid")} AS unit,
+      ${ownerRole("s.stxowner")} AS "ownerRole",
       ${description("pg_statistic_ext", "s.oid")} AS comment
     FROM pg_statistic_ext s
     JOIN pg_namespace n ON n.oid = s.stxnamespace
@@ -1165,6 +1521,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
           JOIN pg_namespace dn ON dn.oid = d.dictnamespace
           WHERE cm.mapcfg = o.oid
           GROUP BY t.tokid, t.alias) m) AS mappings,
+      ${ownerRole("o.cfgowner")} AS "ownerRole",
       ${description("pg_ts_config", "o.oid")} AS comment
     FROM pg_ts_config o
     JOIN pg_namespace n ON n.oid = o.cfgnamespace
@@ -1175,7 +1532,8 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       (SELECT json_build_object('schema', tn.nspname, 'name', t.tmplname)
         FROM pg_ts_template t JOIN pg_namespace tn ON tn.oid = t.tmplnamespace
         WHERE t.oid = o.dicttemplate) AS template,
-      o.dictinitoption AS options, ${description("pg_ts_dict", "o.oid")} AS comment
+      o.dictinitoption AS options, ${ownerRole("o.dictowner")} AS "ownerRole",
+      ${description("pg_ts_dict", "o.oid")} AS comment
     FROM pg_ts_dict o
     JOIN pg_namespace n ON n.oid = o.dictnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
@@ -1391,10 +1749,6 @@ const attributeQuery = (scope: readonly string[]): string => {
     SELECT 'replica identity', n.nspname, c.relname, NULL
     ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
     UNION ALL
-    SELECT 'tablespace ' || space.spcname, n.nspname, c.relname, NULL
-    ${indexes} JOIN pg_tablespace space ON space.oid = c.reltablespace
-    WHERE ${relations("'r', 'p', 'i', 'I'")} AND ${notHistoryIndex}
-    UNION ALL
     SELECT 'clustered index', n.nspname, c.relname, NULL
     ${indexes} WHERE x.indisclustered AND ${relations("'i', 'I'")} AND ${notHistoryIndex}
       AND t.relkind <> 'm'
@@ -1544,11 +1898,13 @@ export const heldTypeTexts = (
 
 /**
  * The database-wide objects that exist, by the keys of the scope (ADR 0073 Decision 17.1): those
- * that no extension owns and that are not built in. It never reads `subconninfo`.
+ * that no extension owns and that are not built in; and the built-in objects whose access list
+ * differs from its default, with that list, and the default privileges entries without schema of
+ * other roles (ADR 0074 planner decision J6). It never reads `subconninfo`.
  */
 export const listDatabaseWide = (
   session: PostgresSession,
-): Effect.Effect<HeldObjects, PostgresExecutionError> =>
+): Effect.Effect<DatabaseWide, PostgresExecutionError> =>
   Effect.gen(function* () {
     const names = (label: string, sql: string) =>
       Effect.map(catalogQuery(session, label, sql), (rows) => rows.map((row) => text(row["name"])));
@@ -1562,13 +1918,28 @@ export const listDatabaseWide = (
       FROM pg_user_mappings m JOIN pg_foreign_server s ON s.oid = m.srvid
       WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}`,
     );
+    const builtinLists = new Map(
+      (yield* catalogQuery(session, "privileges", privilegeQuery(scope)))
+        .filter((row) => row["builtin"] === true)
+        .map((row) => [builtinListKey(row), JSON.stringify(privilegeItems(row["items"]))]),
+    );
+    const defaultPrivilegeLists = new Map(
+      (yield* catalogQuery(session, "default privileges", defaultPrivilegeQuery(scope)))
+        .filter(otherRoleEntry)
+        .map(defaultPrivilegeEntry)
+        .map((entry) => [defaultPrivilegesKey(entry), JSON.stringify(entry.items)]),
+    );
     return {
       accessMethods: yield* names(
         "access methods",
         `SELECT am.amname::text AS name FROM pg_am am
         WHERE am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")}`,
       ),
+      builtinLists,
+      builtins: [...builtinLists.keys()],
       casts: casts.flatMap((row) => castRowKey(row) ?? []),
+      defaultPrivilegeLists,
+      defaultPrivileges: [...defaultPrivilegeLists.keys()],
       externalPublications: [],
       languages: yield* names(
         "languages",
@@ -1628,7 +1999,11 @@ const readRows = (
           ? heldRows(found, castRowKey, objects === "every" ? objects : objects.casts)
           : name === "transforms"
             ? heldRows(found, transformRowKey, objects === "every" ? objects : objects.transforms)
-            : found;
+            : name === "privileges"
+              ? heldPrivilegeRows(found, objects)
+              : name === "defaultPrivileges"
+                ? heldDefaultPrivilegeRows(found, objects)
+                : found;
     }
     return rows as Rows;
   });
@@ -2207,6 +2582,10 @@ const deferrability = (row: Row): Record<string, SchemaValue> => ({
   ...(row["deferred"] === true ? { initially: "DEFERRED" } : {}),
 });
 
+/** The `postgresql:tablespace` of the options of a relation or index row. */
+const tablespaceOptions = (row: Row): Record<string, SchemaValue> =>
+  typeof row["tablespace"] === "string" ? { "postgresql:tablespace": row["tablespace"] } : {};
+
 /** The `include`, `parameters` and `tablespace` of the index of a key. */
 const keyIndex = (row: Row): Record<string, SchemaValue> => ({
   ...(strings(row["include"]).length === 0 ? {} : { include: strings(row["include"]) }),
@@ -2487,6 +2866,7 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     const options = {
       ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
       ...(method === "btree" ? {} : { "postgresql:method": method }),
+      ...tablespaceOptions(row),
       ...(attachedTo === null
         ? {}
         : { "postgresql:attachedTo": { name: attachedTo.name, schema: attachedTo.schema } }),
@@ -2813,6 +3193,22 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     };
   });
 
+/** The model of the routine of a managed schema that `row` names; none when it is refused. */
+const routineOfRow = (
+  functionRows: readonly Row[],
+  row: Row,
+): Effect.Effect<DatabaseFunction | undefined> => {
+  const found = functionRows.find(
+    (item) =>
+      item["schema"] === row["schema"] &&
+      item["name"] === row["name"] &&
+      item["argKey"] === row["argKey"],
+  );
+  return found === undefined
+    ? Effect.succeed(undefined)
+    : Effect.map(Effect.option(functionModel(found)), Option.getOrUndefined);
+};
+
 /**
  * The `securityLabels` of the rows of `pg_seclabel` (ADR 0073 Decision 13.5): each row names its
  * object as `COMMENT ON` does, `objsubid` giving the column. An object the model does not hold is
@@ -2902,18 +3298,7 @@ const securityLabelModels = (
       };
       let target = at();
       if (kind === "function" && owner === undefined) {
-        const functionRow = held.functionRows.find(
-          (item) =>
-            item["schema"] === row["schema"] &&
-            item["name"] === row["name"] &&
-            item["argKey"] === row["argKey"],
-        );
-        const model =
-          functionRow === undefined
-            ? undefined
-            : yield* Effect.option(functionModel(functionRow)).pipe(
-                Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-              );
+        const model = yield* routineOfRow(held.functionRows, row);
         target =
           model === undefined
             ? undefined
@@ -2934,6 +3319,120 @@ const securityLabelModels = (
     );
   });
 
+/** The words that name the object of a row of `privilegeQuery` in an omission. */
+const listedName = (row: Row): string => {
+  const name = [row["schema"], row["name"], row["column"]]
+    .filter((part) => typeof part === "string")
+    .join(".");
+  return row["object"] === "function" ? `${name}(${strings(row["argTypes"]).join(", ")})` : name;
+};
+
+/**
+ * The `privileges` of the rows of `privilegeQuery`. An object the model does not hold is skipped:
+ * it is refused or omitted on its own, or is a member of an extension the catalog does not list.
+ * For `extract`, an item whose grantor is not the owner cannot be written (planner decision J8).
+ */
+const privilegeModels = (
+  rows: readonly Row[],
+  held: {
+    readonly extensions: readonly string[];
+    readonly functionRows: readonly Row[];
+    readonly names: Readonly<
+      Record<"foreignDataWrapper" | "language" | "namespace" | "server", ReadonlySet<string>>
+    >;
+    readonly relations: ReadonlySet<string>;
+    readonly types: ReadonlySet<string>;
+  },
+  collection: Collection | undefined,
+): Effect.Effect<readonly DatabasePrivileges[], RefusalError> =>
+  Effect.gen(function* () {
+    const declared = new Set(["plpgsql", ...held.extensions]);
+    const holds = (row: Row): boolean => {
+      const object = text(row["object"]);
+      const name = text(row["name"]);
+      const schema = text(row["schema"]);
+      const extension = typeof row["extension"] === "string" ? row["extension"] : undefined;
+      if (extension !== undefined) {
+        if (!declared.has(extension)) {
+          return false;
+        }
+        switch (object) {
+          case "type":
+            return extensionType(name)?.extension.name === extension;
+          case "table":
+          case "view":
+          case "sequence":
+          case "column":
+            return extensionRelation(name)?.extension.name === extension;
+          default:
+            return true;
+        }
+      }
+      if (row["builtin"] === true) {
+        return true;
+      }
+      switch (object) {
+        case "namespace":
+        case "language":
+        case "foreignDataWrapper":
+        case "server":
+          return held.names[object].has(name);
+        case "function":
+          return true;
+        case "enum":
+        case "domain":
+        case "type":
+          return typeof row["holder"] === "string"
+            ? held.relations.has(identityKey({ name: row["holder"], schema }))
+            : held.types.has(identityKey({ name, schema }));
+        default:
+          // An identity sequence and its columns go with their table.
+          return held.relations.has(
+            identityKey({ name: typeof row["holder"] === "string" ? row["holder"] : name, schema }),
+          );
+      }
+    };
+    const lists: DatabasePrivileges[] = [];
+    for (const row of rows) {
+      const unit = typeof row["unit"] === "string" ? row["unit"] : undefined;
+      if ((unit !== undefined && collection?.omitted.has(unit)) || !holds(row)) {
+        continue;
+      }
+      const model =
+        row["object"] === "function" ? yield* routineOfRow(held.functionRows, row) : undefined;
+      const target = privilegeTarget(row, () => model);
+      if (target === undefined) {
+        continue;
+      }
+      let items = privilegeItems(row["items"]);
+      if (collection?.lists !== undefined) {
+        const owner = text(row["owner"]);
+        const foreign = [
+          ...new Set(items.filter((item) => item.grantor !== owner).map((item) => item.grantor)),
+        ];
+        if (foreign.length) {
+          for (const grantor of foreign.toSorted(compareCodePoints)) {
+            collection.refusals.push({
+              category: "unsupported",
+              kind: `privileges granted by ${grantor}`,
+              name: listedName(row),
+            });
+          }
+          items = items.filter((item) => item.grantor === owner);
+          if (sameAccess(items, privilegeItems(row["defaults"]))) {
+            continue;
+          }
+        }
+      }
+      const list = { items, target };
+      collection?.lists?.set(list, unit ?? "");
+      lists.push(list);
+    }
+    return lists.toSorted((left, right) =>
+      compareCodePoints(privilegesKey(left.target), privilegesKey(right.target)),
+    );
+  });
+
 // ---------------------------------------------------------------------------
 // Refusing or collecting.
 
@@ -2947,6 +3446,11 @@ export interface ModelUnit {
 
 /** The refusals and units of `inspectForExtract`, filled while the model is built. */
 interface Collection {
+  /**
+   * Set for `extract` only: the unit of each access list, and items that no statement can write
+   * are omitted.
+   */
+  readonly lists?: Map<DatabasePrivileges, string>;
   readonly omitted: Set<string>;
   readonly refusals: Refusal[];
   readonly units: Map<string, ModelUnit>;
@@ -3087,7 +3591,9 @@ const refuseUnsupported = (
     for (const row of rows.functions) {
       const model = yield* attempt(collection, row, () => refusableWithComment(functionModel)(row));
       if (model !== undefined) {
-        functions.push(unitOf(collection, row, "function", model, row["schema"], row["name"]));
+        functions.push(
+          unitOf(collection, row, "function", withOwner(row, model), row["schema"], row["name"]),
+        );
       }
     }
     for (const row of rows.enums.filter((row) => row["extension"] !== null)) {
@@ -3216,7 +3722,7 @@ const foreignOptions = (row: Row): Pick<DatabaseForeignData, "options"> =>
       }
     : {};
 
-/** The model of a live user wrapper or server (ADR 0073 Decisions 2.1 and 8); the owner is not state. */
+/** The model of a live user wrapper or server (ADR 0073 Decisions 2.1 and 8), without its owner. */
 const foreignDataModel = (kind: "foreignDataWrapper" | "server", row: Row): DatabaseForeignData => {
   const named = (key: string, value: string) => {
     const found = reference(row[key]);
@@ -3252,8 +3758,8 @@ const userMappingModel = (row: Row): DatabaseForeignData => ({
 
 /**
  * The model of a live publication (ADR 0073 Decisions 2.1 and 11), in the shape of
- * `canonicalDatabaseSchema`: the owner is not state, a row filter is presence only and a column
- * list is sorted.
+ * `canonicalDatabaseSchema` without its owner: a row filter is presence only and a column list is
+ * sorted.
  */
 const publicationModel = (row: Row): DatabasePublication => {
   const name = text(row["name"]);
@@ -3318,7 +3824,7 @@ const synchronousCommitOf = (value: string): string => {
 
 /**
  * The model of a live subscription (ADR 0073 Decisions 2.1 and 12), in the shape of
- * `canonicalDatabaseSchema`: the owner is not state, defaults are absent. A role that cannot read
+ * `canonicalDatabaseSchema` without its owner: defaults are absent. A role that cannot read
  * the connection string (superusers only) cannot model the subscription: refused.
  */
 const subscriptionModel = (row: Row): Effect.Effect<DatabaseSubscription, RefusalError> => {
@@ -3555,7 +4061,7 @@ const liveMembers = (value: unknown): { readonly [key: string]: SchemaValue } | 
 /**
  * The model of a live user operator family or class (ADR 0073 Decision 4): a family with the
  * members of no class, each class with the type, default flag, storage type and members it owns.
- * The owner is not state. `undefined` for a type outside the model.
+ * The owner is added by the caller. `undefined` for a type outside the model.
  */
 const liveClassModel = (row: Row): DatabaseOperatorClass | undefined => {
   const members = liveMembers(row["members"]);
@@ -3794,9 +4300,7 @@ const viewOptions = (
           ? { "postgresql:accessMethod": row["viewMethod"] }
           : {}),
         ...(parameters.length === 0 ? {} : { "postgresql:parameters": parameters }),
-        ...(typeof row["viewTablespace"] === "string"
-          ? { "postgresql:tablespace": row["viewTablespace"] }
-          : {}),
+        ...tablespaceOptions(row),
         ...(typeof row["viewClustered"] === "string"
           ? { "postgresql:clusterOn": row["viewClustered"] }
           : {}),
@@ -3926,7 +4430,9 @@ const buildModel = (
     for (const row of rows.sequences) {
       const model = yield* attempt(collection, row, () => refusableWithComment(sequenceModel)(row));
       if (model !== undefined) {
-        sequences.push(unitOf(collection, row, "sequence", model, row["schema"], row["name"]));
+        sequences.push(
+          unitOf(collection, row, "sequence", withOwner(row, model), row["schema"], row["name"]),
+        );
       }
     }
     // Of every sequence: a default reading a dropped one makes its table a dependent.
@@ -4006,6 +4512,7 @@ const buildModel = (
             ...(typeof row["tableMethod"] === "string"
               ? { "postgresql:accessMethod": row["tableMethod"] }
               : {}),
+            ...tablespaceOptions(row),
             ...(row["ofType"] === null
               ? {}
               : {
@@ -4021,7 +4528,14 @@ const buildModel = (
               : {}),
           },
         };
-        return unitOf(collection, row, "table", table, row["schema"], name);
+        return unitOf(
+          collection,
+          row,
+          "table",
+          withOwner(row, table, "options"),
+          row["schema"],
+          name,
+        );
       });
     const tables = parentsFirst(named);
     const viewColumnComments = yield* groupBy(rows.viewColumnComments, (row) =>
@@ -4068,11 +4582,18 @@ const buildModel = (
           query: null,
         };
         const kind = row["kind"] === "m" ? "materialized view" : "view";
-        return unitOf(collection, row, kind, view, row["schema"], row["name"]);
+        return unitOf(
+          collection,
+          row,
+          kind,
+          withOwner(row, view, "options"),
+          row["schema"],
+          row["name"],
+        );
       });
     const namespaces = rows.namespaces
       .toSorted((left, right) => compareCodePoints(text(left["name"]), text(right["name"])))
-      .map(withComment((row) => namespaceModel(text(row["name"]))));
+      .map(withComment((row) => withOwner(row, namespaceModel(text(row["name"])), "options")));
     sequences.sort(
       (left, right) =>
         compareCodePoints(left.identity.schema!, right.identity.schema!) ||
@@ -4089,7 +4610,9 @@ const buildModel = (
     for (const row of rows.statistics.filter((row) => !isOmitted(collection, row))) {
       const model = yield* attempt(collection, row, () => statisticsModel(row));
       if (model !== undefined) {
-        statistics.push(unitOf(collection, row, "statistics", model, row["schema"], row["name"]));
+        statistics.push(
+          unitOf(collection, row, "statistics", withOwner(row, model), row["schema"], row["name"]),
+        );
       }
     }
     statistics.sort((left, right) =>
@@ -4103,7 +4626,14 @@ const buildModel = (
     const conversions = rows.conversions
       .filter((row) => row["function"] !== null && !isOmitted(collection, row))
       .map((row) =>
-        unitOf(collection, row, "conversion", conversionModel(row), row["schema"], row["name"]),
+        unitOf(
+          collection,
+          row,
+          "conversion",
+          withOwner(row, conversionModel(row)),
+          row["schema"],
+          row["name"],
+        ),
       );
     const textSearch = (
       [
@@ -4120,7 +4650,7 @@ const buildModel = (
             collection,
             row,
             `text search ${kind}`,
-            textSearchModel(kind, row),
+            withOwner(row, textSearchModel(kind, row)),
             row["schema"],
             row["name"],
           ),
@@ -4134,14 +4664,20 @@ const buildModel = (
             collection,
             row,
             "foreign data wrapper",
-            foreignDataModel("foreignDataWrapper", row),
+            withOwner(row, foreignDataModel("foreignDataWrapper", row)),
             row["name"],
           ),
         ),
       ...rows.foreignServers
         .filter((row) => !isOmitted(collection, row))
         .map((row) =>
-          unitOf(collection, row, "server", foreignDataModel("server", row), row["name"]),
+          unitOf(
+            collection,
+            row,
+            "server",
+            withOwner(row, foreignDataModel("server", row)),
+            row["name"],
+          ),
         ),
     ];
     for (const row of rows.userMappings.filter((row) => !isOmitted(collection, row))) {
@@ -4165,7 +4701,9 @@ const buildModel = (
     }
     const publications = rows.publications
       .filter((row) => !isOmitted(collection, row))
-      .map((row) => unitOf(collection, row, "publication", publicationModel(row), row["name"]));
+      .map((row) =>
+        unitOf(collection, row, "publication", withOwner(row, publicationModel(row)), row["name"]),
+      );
     // The columns of a member are sorted and its row filter is presence only, as in a managed one.
     const publicationMembers: DatabasePublicationMember[] = rows.publicationMembers.map((row) => {
       const columns = row["columns"] as readonly string[] | null;
@@ -4187,7 +4725,9 @@ const buildModel = (
     for (const row of rows.subscriptions) {
       const model = yield* attempt(collection, row, () => subscriptionModel(row));
       if (model !== undefined) {
-        subscriptions.push(unitOf(collection, row, "subscription", model, row["name"]));
+        subscriptions.push(
+          unitOf(collection, row, "subscription", withOwner(row, model), row["name"]),
+        );
       }
     }
     const operators = rows.operators
@@ -4201,7 +4741,7 @@ const buildModel = (
                 collection,
                 row,
                 "operator",
-                model,
+                withOwner(row, model),
                 row["schema"],
                 `${text(row["name"])}(${row["left"] === null ? "NONE" : text(row["left"])}, ${text(row["right"])})`,
               ),
@@ -4219,7 +4759,7 @@ const buildModel = (
                   collection,
                   row,
                   "operator class",
-                  model,
+                  withOwner(row, model),
                   row["schema"],
                   `${text(row["name"])} USING ${text(row["method"])}`,
                 ),
@@ -4257,7 +4797,14 @@ const buildModel = (
           method,
         };
         return [
-          unitOf(collection, row, "operator family", family, schema, `${name} USING ${method}`),
+          unitOf(
+            collection,
+            row,
+            "operator family",
+            withOwner(row, family),
+            schema,
+            `${name} USING ${method}`,
+          ),
         ];
       })
       .toSorted((left, right) =>
@@ -4297,7 +4844,9 @@ const buildModel = (
       });
     const languages = rows.languages
       .filter((row) => row["handler"] !== null && !isOmitted(collection, row))
-      .map((row) => unitOf(collection, row, "language", languageModel(row), row["name"]));
+      .map((row) =>
+        unitOf(collection, row, "language", withOwner(row, languageModel(row)), row["name"]),
+      );
     const extensions = rows.extensions
       .map(extensionOfRow)
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
@@ -4311,7 +4860,14 @@ const buildModel = (
           name: text(row["name"]),
           values: strings(row["labels"]),
         };
-        return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
+        return unitOf(
+          collection,
+          row,
+          "enum",
+          withOwner(row, model, "options"),
+          row["schema"],
+          row["name"],
+        );
       });
     const collations = rows.collations
       .filter((row) => !isOmitted(collection, row))
@@ -4322,14 +4878,24 @@ const buildModel = (
           identity: { name: text(row["name"]), schema: text(row["schema"]) },
           name: text(row["name"]),
         };
-        return unitOf(collection, row, "collation", model, row["schema"], row["name"]);
+        // Replay records a collation's owner under `owner`.
+        return unitOf(
+          collection,
+          row,
+          "collation",
+          withOwner(row, model, "definition", "owner"),
+          row["schema"],
+          row["name"],
+        );
       })
       .toSorted(byModelIdentity);
     const domains: DatabaseDomain[] = [];
     for (const row of rows.domains.filter((row) => !isOmitted(collection, row))) {
       const model = yield* attempt(collection, row, () => domainModel(row));
       if (model !== undefined) {
-        domains.push(unitOf(collection, row, "domain", model, row["schema"], row["name"]));
+        domains.push(
+          unitOf(collection, row, "domain", withOwner(row, model), row["schema"], row["name"]),
+        );
       }
     }
     domains.sort(byModelIdentity);
@@ -4341,7 +4907,16 @@ const buildModel = (
       for (const row of list.filter((row) => !isOmitted(collection, row))) {
         const found = yield* attempt(collection, row, () => model(row));
         if (found !== undefined) {
-          types.push(unitOf(collection, row, `${kind} type`, found, row["schema"], row["name"]));
+          types.push(
+            unitOf(
+              collection,
+              row,
+              `${kind} type`,
+              withOwner(row, found),
+              row["schema"],
+              row["name"],
+            ),
+          );
         }
       }
     }
@@ -4353,7 +4928,9 @@ const buildModel = (
         kind: "shell",
         name: text(row["name"]),
       };
-      types.push(unitOf(collection, row, "shell type", shell, row["schema"], row["name"]));
+      types.push(
+        unitOf(collection, row, "shell type", withOwner(row, shell), row["schema"], row["name"]),
+      );
     }
     types.sort(byModelIdentity);
     const securityLabels = yield* securityLabelModels(rows.securityLabels, {
@@ -4374,6 +4951,35 @@ const buildModel = (
         view: new Set(views.map(({ identity }) => identityKey(identity))),
       },
     });
+    const privileges = yield* privilegeModels(
+      rows.privileges,
+      {
+        extensions: extensions.map(({ name }) => name),
+        functionRows: rows.functions,
+        names: {
+          foreignDataWrapper: new Set(
+            foreignData.flatMap((item) => (item.kind === "foreignDataWrapper" ? [item.name] : [])),
+          ),
+          language: new Set(languages.map(({ name }) => name)),
+          namespace: new Set(namespaces.map(({ name }) => name)),
+          server: new Set(
+            foreignData.flatMap((item) => (item.kind === "server" ? [item.name] : [])),
+          ),
+        },
+        relations: new Set(
+          [...tables, ...views, ...sequences].map(({ identity }) => identityKey(identity)),
+        ),
+        types: new Set(
+          [...enums, ...types, ...domains].map(({ identity }) => identityKey(identity)),
+        ),
+      },
+      collection,
+    );
+    const defaultPrivileges = rows.defaultPrivileges
+      .map(defaultPrivilegeEntry)
+      .toSorted((left, right) =>
+        compareCodePoints(defaultPrivilegesKey(left), defaultPrivilegesKey(right)),
+      );
     return {
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
@@ -4400,6 +5006,8 @@ const buildModel = (
       ...(casts.length ? { casts } : {}),
       ...(transforms.length ? { transforms } : {}),
       ...(securityLabels.length ? { securityLabels } : {}),
+      ...(privileges.length ? { privileges } : {}),
+      ...(defaultPrivileges.length ? { defaultPrivileges } : {}),
     };
   });
 
@@ -4413,8 +5021,10 @@ const buildModel = (
  * default comments read as none, and a comment the model cannot hold is refused). Columns and functions may use enums of any namespace,
  * and with indexes the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
- * "Unsupported live schema object <kind> <schema.name>"; ownership and grants are ignored. An
- * invalid index is refused by name unless `options` exempts it.
+ * "Unsupported live schema object <kind> <schema.name>". Each object has its owner where it is not
+ * the connected role, its access list where it is not the default, and the default privileges
+ * entries of the scope (ADR 0074 Decision 11.3). An invalid index is refused by name unless
+ * `options` exempts it.
  */
 export const inspectDatabase = (
   session: PostgresSession,
@@ -4460,6 +5070,8 @@ export const inspectRefusals = (
   );
 
 export interface ExtractInspection {
+  /** The unit of each access list of `model`, by address; empty for none. */
+  readonly lists: ReadonlyMap<DatabasePrivileges, string>;
   /** The canonical model without the refused units; their dependents are still in it. */
   readonly model: DatabaseSchema;
   readonly refusals: readonly Refusal[];
@@ -4486,7 +5098,13 @@ export const inspectForExtract = (
     );
     return yield* building(
       Effect.gen(function* () {
-        const collection: Collection = { omitted: new Set(), refusals: [], units: new Map() };
+        const lists = new Map<DatabasePrivileges, string>();
+        const collection: Collection = {
+          lists,
+          omitted: new Set(),
+          refusals: [],
+          units: new Map(),
+        };
         const model = yield* buildModel(rows, {}, collection);
         for (const row of attributes) {
           const names = [row["schema"], row["name"], row["column"]].filter((name) => name !== null);
@@ -4514,7 +5132,7 @@ export const inspectForExtract = (
             );
           }
         }
-        return { model, refusals: collection.refusals, units: collection.units };
+        return { lists, model, refusals: collection.refusals, units: collection.units };
       }),
     );
   });

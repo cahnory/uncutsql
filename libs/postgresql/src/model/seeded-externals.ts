@@ -17,6 +17,7 @@ import { defaultNamespace, relationIdentity } from "./identity.ts";
 
 /** The lists of externals that reading a document keeps, which the seed is written into. */
 export interface ExternalLists {
+  readonly databases: { readonly name: string }[];
   readonly enums: readonly DatabaseEnum[][];
   /** The external enums by table key, which type names resolve against. */
   readonly enumTypes: Map<string, DatabaseEnum>;
@@ -24,12 +25,16 @@ export interface ExternalLists {
   readonly foreignData: DatabaseForeignData[];
   readonly functions: DatabaseFunction[];
   readonly publications: DatabasePublication[];
+  readonly roles: { readonly name: string }[];
   readonly tables: readonly DatabaseTable[][];
+  readonly tablespaces: { readonly name: string }[];
 }
 
 export interface Seed {
   /** Whether `item` is an external of the seed, not one the document declares. */
   readonly isSeeded: (item: object) => boolean;
+  /** Stops seeding the database, which the document declares as external from here on. */
+  readonly shadowDatabase: (name: string) => void;
   /** Stops seeding the extension, which the document declares as external from here on. */
   readonly shadowExtension: (name: string) => void;
   /** Stops seeding the wrapper or server, which the document declares as external from here on. */
@@ -38,6 +43,10 @@ export interface Seed {
   readonly shadowFunction: (fn: DatabaseFunction) => void;
   /** Stops seeding the publication, which the document declares as external from here on. */
   readonly shadowPublication: (name: string) => void;
+  /** Stops seeding the role, which the document declares as external from here on. */
+  readonly shadowRole: (name: string) => void;
+  /** Stops seeding the tablespace, which the document declares as external from here on. */
+  readonly shadowTablespace: (name: string) => void;
   /** Rewrites the seeded entries of the lists for the structure as it is now. */
   readonly sync: () => void;
 }
@@ -95,6 +104,9 @@ export const seedExternals = (
   const extensions = externals?.extensions ?? [];
   const publications = externals?.publications ?? [];
   const foreignData = externals?.foreignData ?? [];
+  const roles = externals?.roles ?? [];
+  const databases = externals?.databases ?? [];
+  const tablespaces = externals?.tablespaces ?? [];
   const seeded = new Set<object>([
     ...enums,
     ...tables,
@@ -102,11 +114,17 @@ export const seedExternals = (
     ...extensions,
     ...publications,
     ...foreignData,
+    ...roles,
+    ...databases,
+    ...tablespaces,
   ]);
   const shadowedExtensions = new Set<string>();
   const shadowedPublications = new Set<string>();
   const shadowedForeignData = new Set<string>();
   const shadowedFunctions = new Set<string>();
+  const shadowedRoles = new Set<string>();
+  const shadowedDatabases = new Set<string>();
+  const shadowedTablespaces = new Set<string>();
   const unmanaged = (schema: string | undefined) =>
     !managed.namespaces.has(schema ?? defaultNamespace);
   const enumHeads = lists.enums.map(head);
@@ -115,16 +133,22 @@ export const seedExternals = (
   const functionHead = head(lists.functions);
   const publicationHead = head(lists.publications);
   const foreignDataHead = head(lists.foreignData);
+  const roleHead = head(lists.roles);
+  const databaseHead = head(lists.databases);
+  const tablespaceHead = head(lists.tablespaces);
   const foreignDataId = (item: DatabaseForeignData) =>
     item.kind === "foreignDataWrapper" || item.kind === "server"
       ? JSON.stringify([item.kind, item.name])
       : "";
   return {
     isSeeded: (item) => seeded.has(item),
+    shadowDatabase: (name) => shadowedDatabases.add(name),
     shadowExtension: (name) => shadowedExtensions.add(name),
     shadowForeignData: (kind, name) => shadowedForeignData.add(JSON.stringify([kind, name])),
     shadowFunction: (fn) => shadowedFunctions.add(functionKey(fn)),
     shadowPublication: (name) => shadowedPublications.add(name),
+    shadowRole: (name) => shadowedRoles.add(name),
+    shadowTablespace: (name) => shadowedTablespaces.add(name),
     sync: () => {
       if (!seeded.size) {
         return;
@@ -149,6 +173,9 @@ export const seedExternals = (
           (item) => !shadowedPublications.has(item.name) && !managed.publications.has(item.name),
         ),
       );
+      roleHead(roles.filter((item) => !shadowedRoles.has(item.name)));
+      databaseHead(databases.filter((item) => !shadowedDatabases.has(item.name)));
+      tablespaceHead(tablespaces.filter((item) => !shadowedTablespaces.has(item.name)));
       foreignDataHead(
         foreignData.filter(
           (item) =>

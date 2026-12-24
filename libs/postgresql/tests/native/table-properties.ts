@@ -13,6 +13,7 @@ import type { SchemaDiffError } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withoutDeclarations, withRoles } from "../declared-roles.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -20,14 +21,14 @@ import type { NativeServer } from "./server.ts";
 const documentCodec = document(schema, trivia);
 
 export const replay = (sql: string) =>
-  Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after"));
+  Effect.flatMap(dialect.parse(withRoles(sql)), (ast) => dialect.toDatabaseSchema(ast, "after"));
 
 /** The SQL the model of `sql` writes back. */
 export const throughModel = (sql: string): Promise<string> =>
   Effect.runPromise(
     Effect.flatMap(replay(sql), (model) =>
       Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
-    ),
+    ).pipe(Effect.map(withoutDeclarations)),
   );
 
 const source = "CREATE TABLE s (a integer, b text);\n";
@@ -238,11 +239,16 @@ export const tablePropertiesTests = (native: Native, server: NativeServer): void
   );
 
   native(
-    "table properties: tablespace names are recorded, not checked; access methods are checked (ADR 0073 Decision 6.3)",
+    "table properties: a missing tablespace is refused unless declared; access methods are checked (ADR 0073 Decision 6.3, ADR 0074 Decision 8.3)",
     () =>
       server.withDatabase(async (client) => {
         const sql = "CREATE TABLE t (a integer) TABLESPACE nope";
         await assert.rejects(client.query(sql), { code: "42704" });
+        await assert.rejects(
+          Effect.runPromise(
+            Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)),
+          ),
+        );
         const model = await Effect.runPromise(replay(sql));
         assert.equal(Object.keys(model.tables[0]!.options ?? {}).length, 1);
         const unknown = "CREATE TABLE t (a integer) USING nope";

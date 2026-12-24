@@ -7,6 +7,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
 import type { AlterOperatorClass, ClassItem, DroppedMember } from "../codecs/operator-class.ts";
 import type { CreateOperatorClass, CreateOperatorFamily } from "../codecs/operator-class.ts";
 import type { OperandType } from "../codecs/operator.ts";
@@ -929,7 +930,11 @@ export const alterOperatorClass = (scope: FamilyScope, statement: AlterOperatorC
     }
     case "AlterOperatorClassOwner":
     case "AlterOperatorFamilyOwner": {
-      const definition = { ...(current ?? family).definition, [ownerOption]: statement.role };
+      // `OWNER TO` an owner word is the default, which is no property (ADR 0074 Decision 7.1).
+      const { [ownerOption]: _owner, ...unowned } = (current ?? family).definition;
+      const definition = isOwnerWord(statement.role)
+        ? unowned
+        : { ...unowned, [ownerOption]: statement.role };
       return isFamily
         ? replace({ family: { ...family, definition } })
         : replace({ moved: { ...current!, definition } });

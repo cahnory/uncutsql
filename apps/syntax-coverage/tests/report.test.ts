@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
@@ -195,6 +198,31 @@ test("the report counts refused rejection probes and lists those the dialect acc
 test("the committed reports equal the regenerated ones", () => {
   const result = spawnSync(process.execPath, [cli, "--check"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("--output writes both reports, and --check names a stale one", () => {
+  const output = mkdtempSync(join(tmpdir(), "syntax-coverage-"));
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, "--output", output, ...args], { encoding: "utf8" });
+  const committed = new URL("../../../docs/syntax-coverage/", import.meta.url);
+  try {
+    const written = run();
+    assert.equal(written.status, 0, written.stderr);
+    for (const name of ["sqlite.md", "postgresql.md"]) {
+      assert.equal(
+        readFileSync(join(output, name), "utf8"),
+        readFileSync(new URL(name, committed), "utf8"),
+      );
+    }
+
+    appendFileSync(join(output, "sqlite.md"), "stale\n");
+    const checked = run("--check");
+    assert.equal(checked.status, 1);
+    assert.match(checked.stderr, /sqlite\.md is stale/);
+    assert.doesNotMatch(checked.stderr, /postgresql\.md/);
+  } finally {
+    rmSync(output, { force: true, recursive: true });
+  }
 });
 
 test("the report counts the Modelled share and lists the probes that are not modelled", () => {

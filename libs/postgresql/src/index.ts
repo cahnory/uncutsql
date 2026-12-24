@@ -25,12 +25,15 @@ export {
   createTrigger,
   createType,
   createView,
+  declareExternalDatabase,
   declareExternalExtension,
   declareExternalForeignDataWrapper,
   declareExternalFunction,
   declareExternalPublication,
+  declareExternalRole,
   declareExternalServer,
   declareExternalTable,
+  declareExternalTablespace,
   declareExternalType,
   dropCollation,
   dropDomain,
@@ -105,6 +108,7 @@ export type {
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
+export { builtinRoles } from "./model/builtin-catalog.ts";
 export type { ReplayOptions } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { restoreDefinitions, schemaParts } from "./extract.ts";
@@ -159,14 +163,19 @@ export {
   extensionDefaultOperatorClass,
   extensionFunctions,
   extensionOperatorClass,
+  extensionRelation,
   extensionType,
 } from "./model/extensions/catalog.ts";
+export { sameAccess, sortAccessItems } from "./model/access-lists.ts";
+export { builtinSignature, typeOfLabel } from "./model/object-access.ts";
 export type { Provided } from "./model/extensions/catalog.ts";
 export { fixedExtensionSchema } from "./model/extensions/declarations.ts";
 export type {
   ExtensionEntry,
   ExtensionFunction,
+  ExtensionInitialAccess,
   ExtensionOperatorClass,
+  ExtensionRelation,
   ExtensionType,
   ExtensionTypeModifier,
   ExtensionVolatility,
@@ -401,7 +410,73 @@ export type {
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
 export type { CreateForeignTable, DropForeignTable } from "./codecs/create-foreign-table.ts";
+export type { AlterLargeObject } from "./codecs/large-object.ts";
+export type { DropOwned, ReassignOwned } from "./codecs/owned.ts";
+export type {
+  ResetRole,
+  ResetRoleStatement,
+  ResetSessionAuthorization,
+  RoleSwitchScope,
+  SetRole,
+  SetRoleStatement,
+  SetSessionAuthorization,
+} from "./codecs/session-role.ts";
+export type {
+  AllColumnPrivileges,
+  ClusterPrivilegeTarget,
+  GrantPrivileges,
+  GrantRole,
+  MembershipOption,
+  MembershipOptionName,
+  PrivilegeList,
+  PrivilegeRoutine,
+  PrivilegeTarget,
+  RevokePrivileges,
+  RevokeRole,
+} from "./codecs/grant.ts";
 export type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
+export type {
+  AlterGroupMembers,
+  AlterRole,
+  AlterRoleRename,
+  AlterRoleSetting,
+  AlterRoleStatement,
+  CreateRole,
+  DropRole,
+  RoleAttribute,
+  RoleKind,
+  RoleOption,
+} from "./codecs/role.ts";
+export type { RoleSetting } from "./codecs/settings.ts";
+export type {
+  AlterDefaultPrivileges,
+  DefaultPrivilegesAction,
+  DefaultPrivilegesClause,
+  DefaultPrivilegesTarget,
+} from "./codecs/default-privileges.ts";
+export type { AlterSystem } from "./codecs/alter-system.ts";
+export type {
+  AlterDatabase,
+  AlterDatabaseOwner,
+  AlterDatabaseRefreshCollationVersion,
+  AlterDatabaseRename,
+  AlterDatabaseSetting,
+  AlterDatabaseStatement,
+  AlterDatabaseTablespace,
+  CreateDatabase,
+  DatabaseOption,
+  DatabaseOptionName,
+  DatabaseValue,
+  DropDatabase,
+} from "./codecs/database.ts";
+export type {
+  AlterTablespaceOptions,
+  AlterTablespaceOwner,
+  AlterTablespaceRename,
+  AlterTablespaceStatement,
+  CreateTablespace,
+  DropTablespace,
+} from "./codecs/tablespace.ts";
 export type { AlterOption, CreateOption, OptionAction } from "./codecs/options.ts";
 export type {
   AlterLanguage,
@@ -551,12 +626,15 @@ export type {
 } from "./codecs/create-trigger.ts";
 export type { CreateView } from "./codecs/create-view.ts";
 export type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   ExternalColumn,
   ExternalFunctionArgument,

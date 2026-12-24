@@ -7,6 +7,7 @@ import {
   commentObjects,
   conversionObjects,
   tableKey as databaseTableKey,
+  declaresDefaultPrivileges,
   enumObjects,
   eventTriggerObjects,
   extensionObjects,
@@ -21,6 +22,7 @@ import {
   operatorObjects,
   pairedColumns,
   policyObjects,
+  privilegeObjects,
   procedureMembers,
   publicationMemberLabel,
   publicationMemberObjects,
@@ -442,6 +444,25 @@ const lowerMigrationOf = (
   next: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, SchemaDiffError | EncodeError | MigrationPlanError> =>
   Effect.gen(function* () {
+    // ADR 0074: privileges are refused, in the models and in `SetPrivileges` procedures.
+    const privileged = privilegeObjects(
+      [previous, next],
+      procedures.procedures.flatMap((procedure) =>
+        procedure._tag === "SetPrivileges" ? [procedure] : [],
+      ),
+    );
+    if (privileged.length) {
+      return yield* Effect.fail(
+        new EncodeError({ message: "Database model declares privileges unsupported by SQLite" }),
+      );
+    }
+    if (declaresDefaultPrivileges([previous, next], procedures.procedures)) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: "Database model declares default privileges unsupported by SQLite",
+        }),
+      );
+    }
     const namespaceDiagnostics = procedures.procedures.flatMap(
       (procedure): MigrationDiagnostic[] => {
         if (!("namespace" in procedure) && procedure._tag !== "AlterNamespace") {
@@ -1137,6 +1158,8 @@ const lowerMigrationOf = (
       if (
         procedure._tag === "SetComment" ||
         procedure._tag === "SetSecurityLabel" ||
+        procedure._tag === "SetPrivileges" ||
+        procedure._tag === "SetDefaultPrivileges" ||
         "sequence" in procedure ||
         procedure._tag.endsWith("Sequence") ||
         "enum" in procedure ||

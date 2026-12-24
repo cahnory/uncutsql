@@ -13,13 +13,14 @@ import type { Statement } from "../src/index.ts";
 import { commandTag } from "../src/model/command-tags.ts";
 import { eventTriggerTags, unsupportedEventTriggerTags } from "../src/model/event-trigger-tags.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const documents = document(schema, trivia);
 const parse = (sql: string) => run(documents.decode(sql));
-const convert = (sql: string): DatabaseSchema => run(toDatabaseSchema(parse(sql)));
+const convert = (sql: string): DatabaseSchema => run(toDatabaseSchema(parse(withRoles(sql))));
 const failures = (sql: string) => {
-  const result = run(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = run(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   assert.ok(Result.isFailure(result), sql);
   return result.failure.diagnostics.map((item) => [item.code, item.message]);
 };

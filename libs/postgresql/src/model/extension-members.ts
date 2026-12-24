@@ -63,7 +63,8 @@ export interface MemberDrops {
   readonly dropSchemas: (names: readonly string[], cascade: boolean) => Refusal | undefined;
 }
 
-const slots: readonly Slot[] = [
+/** Every slot: the lists of a state that hold objects. */
+export const slots: readonly Slot[] = [
   "namespaces",
   "relations",
   "views",
@@ -87,7 +88,7 @@ const slots: readonly Slot[] = [
 ];
 
 /** The kinds whose bag is `options` and absent when empty (the others hold at least one key). */
-const optionalBag: ReadonlySet<Slot> = new Set(["enums", "views"]);
+export const optionalBag: ReadonlySet<Slot> = new Set(["enums", "views"]);
 
 /** `item` with the key set to `extension`, or removed. */
 const withMember = <T extends object>(item: T, slot: Slot, extension: string | undefined): T => {
@@ -116,12 +117,14 @@ export interface Member {
   readonly slot: Slot;
 }
 
-const shown = (text: string): string => text.replace(new RegExp(`^${defaultNamespace}\\.`), "");
+/** `text` without the schema PostgreSQL's descriptions leave out. */
+export const shown = (text: string): string =>
+  text.replace(new RegExp(`^${defaultNamespace}\\.`), "");
 
-const qualified = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+export const qualifiedName = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
 export const functionText = (fn: DatabaseFunction): string =>
-  `${qualified(fn.identity)}(${fn.signature.map((type) => dataTypeLabel(type as unknown as DataType)).join(",")})`;
+  `${qualifiedName(fn.identity)}(${fn.signature.map((type) => dataTypeLabel(type as unknown as DataType)).join(",")})`;
 
 /** A function as PostgreSQL's `getObjectDescription` writes it (procedures and aggregates too). */
 export const functionLabel = (fn: DatabaseFunction): string =>
@@ -183,7 +186,7 @@ const nounOf = (slot: Slot, item: object): string => {
 };
 
 /** The object as `getObjectDescription` writes it, in the words of PostgreSQL 18.7. */
-const labelOf = (slot: Slot, item: Described): string => {
+export const labelOf = (slot: Slot, item: Described): string => {
   const noun = nounOf(slot, item);
   switch (slot) {
     case "namespaces":
@@ -201,16 +204,16 @@ const labelOf = (slot: Slot, item: Described): string => {
     case "operators": {
       const { identity } = item;
       const text = operatorDescription(
-        identity!.schema === defaultNamespace ? identity!.name : qualified(identity!),
+        identity!.schema === defaultNamespace ? identity!.name : qualifiedName(identity!),
         operatorOperands(item as never),
       );
       return `${noun} ${text}`;
     }
     case "operatorClasses":
     case "operatorFamilies":
-      return `${noun} ${shown(qualified(item.identity!))} for access method ${item.method}`;
+      return `${noun} ${shown(qualifiedName(item.identity!))} for access method ${item.method}`;
     default:
-      return `${noun} ${shown(qualified(item.identity!))}`;
+      return `${noun} ${shown(qualifiedName(item.identity!))}`;
   }
 };
 
@@ -299,12 +302,14 @@ export interface LostMembers {
  * The members that `statement` removed from extensions that are still there. PostgreSQL refuses a
  * `DROP` that names a member, and a cascade that reaches one drops its extension (and with it every
  * member and what depends on them), as `findDependentObjects` does (checked on 18.7): the refusal,
- * or the extensions to drop with `CASCADE`. `before` is the members before the statement.
+ * or the extensions to drop with `CASCADE`. `before` is the members before the statement, and
+ * `targeted` the objects (`slot\\0key`) that `DROP OWNED` names by their owner.
  */
 export const lostMembers = (
   before: readonly Member[],
   after: ExtensionStructure,
   statement: { readonly _tag: string },
+  targeted?: ReadonlySet<string>,
 ): LostMembers => {
   const now = listMembers(after);
   const declared = new Set(after.extensions.map((item) => item.name));
@@ -337,13 +342,14 @@ export const lostMembers = (
     (member) =>
       extensions.includes(member.extension) &&
       !kept.has(`${member.slot}\u0000${member.key}`) &&
-      (dropTagOf[member.slot] !== undefined
-        ? statement._tag === dropTagOf[member.slot]
-        : names.some(
-            (item) =>
-              item.name === member.name &&
-              (member.schema === undefined || extensionSchema(item) === member.schema),
-          )),
+      (targeted?.has(`${member.slot}\u0000${member.key}`) === true ||
+        (dropTagOf[member.slot] !== undefined
+          ? statement._tag === dropTagOf[member.slot]
+          : names.some(
+              (item) =>
+                item.name === member.name &&
+                (member.schema === undefined || extensionSchema(item) === member.schema),
+            ))),
   );
   return named === undefined
     ? { extensions: extensions.filter((name) => gone.has(name)) }
@@ -491,7 +497,7 @@ const locate = (
     case "COLLATION": {
       const identity = relationIdentity(member.schema, member.name);
       const key = tableKey(identity);
-      const written = shown(qualified(identity));
+      const written = shown(qualifiedName(identity));
       const view = state.views.get(key);
       const table = state.relations.get(key);
       const held: { readonly noun: string; readonly slot: Slot } | undefined =
@@ -573,7 +579,7 @@ const locate = (
         return code === "UndeclaredFunction" && provided !== undefined
           ? {
               catalog: provided.extension.name,
-              label: `function ${shown(qualified(identity))}(${provided.value.arguments.join(",")})`,
+              label: `function ${shown(qualifiedName(identity))}(${provided.value.arguments.join(",")})`,
             }
           : { code, reason };
       }
@@ -582,7 +588,7 @@ const locate = (
   }
 };
 
-const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => {
+export const forgetsComments = (state: ExtensionStructure, slot: Slot, key: string) => {
   const kinds: Partial<Record<Slot, readonly string[]>> = {
     accessMethods: ["accessMethod"],
     casts: ["cast"],
@@ -769,7 +775,7 @@ export const dropMembers = (
     if (users.length > 0) {
       return {
         code: "DependentObject",
-        reason: `collation ${qualified(identity)} is used by ${users.join(", ")}; CASCADE would drop them, which is not modelled`,
+        reason: `collation ${qualifiedName(identity)} is used by ${users.join(", ")}; CASCADE would drop them, which is not modelled`,
       };
     }
     state.collations!.delete(key);

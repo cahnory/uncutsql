@@ -227,6 +227,9 @@ const securityLabel = {
   schema: "s",
 };
 
+const owner = { kind: "table", name: "t", role: "a", schema: "s" };
+const list = { arguments: null, column: null, items: "a", name: "t", object: "table", schema: "s" };
+
 const cases: readonly Case[] = [
   { entry: "schemas", object: "schema s", row: { name: "s" } },
   {
@@ -468,6 +471,30 @@ const cases: readonly Case[] = [
     object: "security label on table s.t",
     row: securityLabel,
   },
+  {
+    changed: { line: "role b instead of a", row: { ...owner, role: "b" } },
+    entry: "owners",
+    object: "table s.t",
+    row: owner,
+  },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { ...list, items: "no privilege" },
+    },
+    entry: "privileges",
+    object: "privileges on table s.t",
+    row: list,
+  },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { items: "no privilege", objects: "tables", role: "r", schema: "s" },
+    },
+    entry: "defaultPrivileges",
+    object: "default privileges for role r in schema s on tables",
+    row: { items: "a", objects: "tables", role: "r", schema: "s" },
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -483,7 +510,23 @@ for (const { changed, context, entry, object, row } of cases) {
     const withRow = state({ ...context, [entry]: [row] });
     assert.deepEqual(describeDifferences(withRow, withRow), []);
     // A view row alone has no line: its relation row stands for it.
-    if (entry !== "views") {
+    if (entry === "owners") {
+      // An object without a row belongs to the migration role: a change, not a missing object.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: role none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: role a instead of none`,
+      ]);
+    } else if (entry === "privileges" || entry === "defaultPrivileges") {
+      // Without a row, a list is the default: a change too.
+      assert.deepEqual(describeDifferences(withRow, without), [
+        `changed ${object}: privileges none instead of a`,
+      ]);
+      assert.deepEqual(describeDifferences(without, withRow), [
+        `changed ${object}: privileges a instead of none`,
+      ]);
+    } else if (entry !== "views") {
       assert.deepEqual(describeDifferences(withRow, without), [`missing ${object}`]);
       assert.deepEqual(describeDifferences(without, withRow), [`unexpected ${object}`]);
     }
@@ -624,6 +667,9 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "statistics s.st",
       "trigger s.t.g",
       "view s.v",
+      "changed table s.t: role a instead of none",
+      "changed privileges on table s.t: privileges a instead of none",
+      "changed default privileges for role r in schema s on tables: privileges a instead of none",
       "comment on table s.t",
       "security label on table s.t",
     ],

@@ -88,7 +88,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
     `CREATE TABLE p (a integer, b integer) PARTITION BY RANGE (a); CREATE STATISTICS sp ON a, b FROM p`,
   ],
   [
-    "an owner, which the model leaves out",
+    "an owner",
     `${base} CREATE STATISTICS s1 ON a, b FROM t; ALTER STATISTICS s1 OWNER TO pg_monitor`,
   ],
 ];

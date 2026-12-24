@@ -1,8 +1,12 @@
 // Native check of the PostgreSQL catalog: each probe runs in a fresh database created from
 // template0, after its item's setup. A rejection probe must fail when run: the server checks most
 // utility statements only then. Cleanup runs on the admin database, for cluster-wide objects.
+// A setup and a cleanup run statement by statement in one session, split as the driver splits
+// scripts; a probe is one query. Every connection allows in-place tablespaces.
+import { Effect } from "effect";
 import pg from "pg";
 
+import { splitScript } from "@uncutsql/postgresql-driver";
 import type { Cluster } from "@uncutsql/postgresql/native-testing";
 import { resolveServerConfig, startEmbedded } from "@uncutsql/postgresql/native-testing";
 
@@ -11,6 +15,25 @@ import type { Catalog, Item } from "./catalog.ts";
 const database = "uncutsql_syntax_probe";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const newClient = (cluster: Cluster, name: string) =>
+  new pg.Client({ ...cluster.connection(name), options: "-c allow_in_place_tablespaces=on" });
+
+/**
+ * Runs each statement of `text` as its own query, so that none is in a transaction block unless
+ * the text writes `BEGIN`. Stops at the first refusal, whose message names the statement.
+ */
+const runStatements = (client: pg.Client, text: string): Promise<void> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      for (const { sql } of yield* splitScript(text)) {
+        yield* Effect.tryPromise({
+          catch: (error) => new Error(`${message(error)} in statement ${sql}`, { cause: error }),
+          try: () => client.query(sql),
+        });
+      }
+    }),
+  );
 
 interface NativeCheck {
   readonly failures: readonly string[];
@@ -60,7 +83,7 @@ const runSetup = async (client: pg.Client, item: Item): Promise<string | undefin
   if (item.setup === undefined) {
     return undefined;
   }
-  await client.query(item.setup);
+  await runStatements(client, item.setup);
   const open = await inTransaction(client);
   if (open === (item.openTransaction === true)) {
     return undefined;
@@ -76,7 +99,7 @@ const postgresqlCheck = async (
   catalog: Catalog,
   progress: (done: number, total: number) => void,
 ): Promise<NativeCheck> => {
-  const admin = new pg.Client(cluster.connection(cluster.adminDatabase));
+  const admin = newClient(cluster, cluster.adminDatabase);
   await admin.connect();
   const failures: string[] = [];
   try {
@@ -93,7 +116,7 @@ const postgresqlCheck = async (
         if (item.setup !== undefined) {
           await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
           await admin.query(`CREATE DATABASE ${database} TEMPLATE template0`);
-          const client = new pg.Client(cluster.connection(database));
+          const client = newClient(cluster, database);
           await client.connect();
           try {
             const mismatch = await runSetup(client, item);
@@ -107,7 +130,7 @@ const postgresqlCheck = async (
           }
           await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
           if (item.cleanup !== undefined) {
-            await admin.query(item.cleanup).catch((error: unknown) => {
+            await runStatements(admin, item.cleanup).catch((error: unknown) => {
               failures.push(`${section} / ${item.form}: cleanup: ${message(error)}`);
             });
           }
@@ -121,7 +144,7 @@ const postgresqlCheck = async (
       for (const { rejection, sql } of statements) {
         await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
         await admin.query(`CREATE DATABASE ${database} TEMPLATE template0`);
-        const client = new pg.Client(cluster.connection(database));
+        const client = newClient(cluster, database);
         await client.connect();
         let step = "setup";
         try {
@@ -148,7 +171,7 @@ const postgresqlCheck = async (
         if (item.cleanup !== undefined) {
           try {
             await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-            await admin.query(item.cleanup);
+            await runStatements(admin, item.cleanup);
           } catch (error) {
             failures.push(`${section} / ${item.form}: cleanup: ${message(error)}`);
           }

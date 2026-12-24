@@ -13,6 +13,7 @@ import type { DatabaseFunction, SchemaDiffError } from "@uncutsql/core";
 import { schema, toDatabaseSchema } from "../../src/index.ts";
 import { builtinInternalNames } from "../../src/model/builtin-catalog.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -21,7 +22,7 @@ const schemaDocument = document(schema, trivia);
 export const diagnosticsOf = (
   sql: string,
 ): { readonly functions: readonly DatabaseFunction[]; readonly refusals: readonly string[][] } => {
-  const parsed = Effect.runSync(Effect.result(schemaDocument.decode(sql)));
+  const parsed = Effect.runSync(Effect.result(schemaDocument.decode(withRoles(sql))));
   if (Result.isFailure(parsed)) {
     return { functions: [], refusals: [["InvalidFunctionDefinition", String(parsed.failure)]] };
   }

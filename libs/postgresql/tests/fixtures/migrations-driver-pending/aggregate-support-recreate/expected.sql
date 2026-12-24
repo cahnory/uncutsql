@@ -1,5 +1,5 @@
--- WARNING: Function public.big_plus(bigint, integer) is dropped and created: privileges and ownership set outside uncutsql are lost
--- WARNING: Function public.big_total(integer) is dropped and created: privileges and ownership set outside uncutsql are lost
+-- WARNING: Function public.big_plus(bigint, integer) is dropped and created: its owner and privileges are written again as the schema files declare them
+-- WARNING: Function public.big_total(integer) is dropped and created: its owner and privileges are written again as the schema files declare them
 BEGIN;
 DROP AGGREGATE public.big_total(INTEGER) RESTRICT;
 DROP FUNCTION public.big_plus(BIGINT, INTEGER) RESTRICT;

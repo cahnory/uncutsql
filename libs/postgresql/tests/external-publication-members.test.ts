@@ -17,12 +17,13 @@ import {
   toDatabaseSchema,
 } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 import { modelOf } from "./workflow.ts";
 
 const documents = document(schema, trivia);
 const parse = (sql: string) => Effect.runSync(documents.decode(sql));
 const diagnosticsOf = (sql: string): readonly (readonly [string, string])[] => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   if (Result.isSuccess(result)) {
     return [];
   }
@@ -244,9 +245,13 @@ test("an external publication's other forms stay refused", () => {
 test("the table forms report the external publication as a use", () => {
   const uses: ExternalUse[] = [];
   Effect.runSync(
-    toDatabaseSchema(parse(`${base}ALTER PUBLICATION supabase_realtime ADD TABLE t;`), "after", {
-      onExternalUse: (use) => uses.push(use),
-    }),
+    toDatabaseSchema(
+      parse(withRoles(`${base}ALTER PUBLICATION supabase_realtime ADD TABLE t;`)),
+      "after",
+      {
+        onExternalUse: (use) => uses.push(use),
+      },
+    ),
   );
   assert.deepEqual(
     uses.map((use) => use.externals),

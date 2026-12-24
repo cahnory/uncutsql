@@ -11,6 +11,7 @@ import type { DatabaseSchema, DataFlow, SchemaDiffError } from "@uncutsql/core";
 import { dialect, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { orderCollations } from "../src/model/collations.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -80,7 +81,8 @@ test("a qualified COLLATE keeps its schema in columns, attributes and index term
 
 // Replay (ADR 0057 Decision 8): the model, the resolver and the refusals. The native checks of the
 // same facts are in `native/collations.ts`.
-const toModel = (sql: string) => Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
+const toModel = (sql: string) =>
+  Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
 const model = (sql: string): DatabaseSchema => {
   const result = toModel(sql);
   assert.ok(Result.isSuccess(result), `${sql} is accepted`);

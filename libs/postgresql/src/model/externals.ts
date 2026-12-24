@@ -16,11 +16,14 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type {
+  DeclareExternalDatabase,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   ExternalTableElement,
 } from "../codecs/declare-external.ts";
@@ -319,9 +322,12 @@ export const externalStatements = (
   readonly (
     | DeclareExternalForeignDataWrapper
     | DeclareExternalFunction
+    | DeclareExternalDatabase
     | DeclareExternalPublication
+    | DeclareExternalRole
     | DeclareExternalServer
     | DeclareExternalTable
+    | DeclareExternalTablespace
     | DeclareExternalType
   )[],
   EncodeError
@@ -331,7 +337,16 @@ export const externalStatements = (
     if (
       externals !== undefined &&
       (!isRecord(externals) ||
-        ["enums", "foreignData", "functions", "publications", "tables"].some(
+        [
+          "databases",
+          "enums",
+          "foreignData",
+          "functions",
+          "publications",
+          "roles",
+          "tables",
+          "tablespaces",
+        ].some(
           (key) =>
             externals[key] !== undefined &&
             !(Array.isArray(externals[key]) && (externals[key] as unknown[]).every(isRecord)),
@@ -342,8 +357,11 @@ export const externalStatements = (
     // Wrappers, then servers, then publications, each by name (ADR 0073 Decision 17.2).
     const named: (
       | DeclareExternalForeignDataWrapper
+      | DeclareExternalDatabase
       | DeclareExternalPublication
+      | DeclareExternalRole
       | DeclareExternalServer
+      | DeclareExternalTablespace
     )[] = [];
     const foreign = model.externals?.foreignData ?? [];
     for (const [kind, tag] of [
@@ -370,6 +388,19 @@ export const externalStatements = (
         return yield* refuse("Database model contains a malformed external publication");
       }
       named.push({ _tag: "DeclareExternalPublication", name });
+    }
+    // Then roles, databases and tablespaces, each by name (ADR 0074 Decisions 3.1, 8.1, 8.2).
+    for (const [list, tag, noun] of [
+      [model.externals?.roles, "DeclareExternalRole", "role"],
+      [model.externals?.databases, "DeclareExternalDatabase", "database"],
+      [model.externals?.tablespaces, "DeclareExternalTablespace", "tablespace"],
+    ] as const) {
+      for (const name of (list ?? []).map((item) => item.name).toSorted(compareCodePoints)) {
+        if (typeof name !== "string") {
+          return yield* refuse(`Database model contains a malformed external ${noun}`);
+        }
+        named.push({ _tag: tag, name });
+      }
     }
     for (const table of model.externals?.tables ?? []) {
       yield* identityOf("table", table);

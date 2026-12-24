@@ -168,6 +168,7 @@ native("apply creates, alters and drops operators and compares the catalog rows"
     const second = [
       ...first.slice(0, 3),
       "CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq, RESTRICT = eqsel, JOIN = eqjoinsel, HASHES)",
+      change[1]!,
       change[2]!,
     ];
     await Effect.runPromise(

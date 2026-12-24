@@ -12,6 +12,7 @@ import type { DatabaseSchema, DatabaseView, SchemaDiffError } from "@uncutsql/co
 
 import { canonicalDatabaseSchema, dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -21,14 +22,18 @@ const base =
 
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(
-    Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+      dialect.toDatabaseSchema(ast),
+    ),
   );
 
 const diagnostics = (sql: string): readonly { code: string; message: string }[] =>
   (
     Effect.runSync(
       Effect.flip(
-        Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+        Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+          dialect.toDatabaseSchema(ast),
+        ),
       ),
     ) as SchemaDiffError
   ).diagnostics;
@@ -89,7 +94,7 @@ test("the properties of CREATE MATERIALIZED VIEW are keys, and table defaults ar
     Effect.runSync(
       Effect.flatMap(
         dialect.parse(
-          `CREATE EXTENSION unlisted_ext; CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`,
+          `DECLARE EXTERNAL TABLESPACE ts; CREATE EXTENSION unlisted_ext; CREATE MATERIALIZED VIEW m ${sql} AS SELECT 1 AS a;`,
         ),
         (ast) => dialect.toDatabaseSchema(ast),
       ),
@@ -427,10 +432,10 @@ test("viewSyntax takes these keys on materialized views only", () => {
   }
 });
 
-test("canonicalDatabaseSchema keeps the properties and leaves the owner out", () => {
+test("canonicalDatabaseSchema keeps the properties and the owner", () => {
   const kept = Effect.runSync(canonicalDatabaseSchema(model(everything)));
   const found = kept.views!.find((item) => item.name === "v")!.options!;
-  assert.equal(found["postgresql:owner"], undefined);
+  assert.equal(found["postgresql:owner"], "bob");
   for (const key of [
     "postgresql:accessMethod",
     "postgresql:parameters",

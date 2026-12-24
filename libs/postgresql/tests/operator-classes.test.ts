@@ -93,12 +93,13 @@ test("operator class and family statements parse and are written back", () => {
   );
 });
 
-const sequence = `CREATE OPERATOR FAMILY f USING btree;
+const sequence = `DECLARE EXTERNAL ROLE app;
+CREATE OPERATOR FAMILY f USING btree;
 CREATE OPERATOR CLASS c DEFAULT FOR TYPE point USING btree FAMILY f AS FUNCTION 1 btint4cmp(int, int), STORAGE point;
 CREATE OPERATOR CLASS d FOR TYPE int USING btree AS OPERATOR 1 < (int, bigint), OPERATOR 2 <=, STORAGE int;
 ALTER OPERATOR FAMILY f USING btree ADD OPERATOR 1 < (int, int), FUNCTION 1 (bigint, bigint) btint8cmp;
 ALTER OPERATOR FAMILY d USING btree OWNER TO CURRENT_USER;
-ALTER OPERATOR CLASS c USING btree OWNER TO SESSION_USER;`;
+ALTER OPERATOR CLASS c USING btree OWNER TO app;`;
 
 test("replay builds the families with their classes, sorted, with the defaults absent", () => {
   const families = model(sequence).operatorFamilies!;
@@ -127,10 +128,10 @@ test("replay builds the families with their classes, sorted, with the defaults a
   // A STORAGE equal to the type is not kept; a default class says so.
   assert.equal(d!.classes![0]!.definition["postgresql:storage"], undefined);
   assert.equal(d!.classes![0]!.definition["postgresql:default"], undefined);
-  assert.equal(d!.definition["postgresql:owner"], "CURRENT_USER");
+  assert.equal(d!.definition["postgresql:owner"], undefined);
   assert.equal(f!.classes![0]!.definition["postgresql:default"], true);
   assert.equal(f!.classes![0]!.definition["postgresql:storage"], undefined);
-  assert.equal(f!.classes![0]!.definition["postgresql:owner"], "SESSION_USER");
+  assert.equal(f!.classes![0]!.definition["postgresql:owner"], "app");
   assert.deepEqual(f!.definition["postgresql:operators"], [
     {
       left: { name: "integer" },
@@ -153,10 +154,7 @@ test("fromDatabaseSchema writes families, classes and loose members and reads th
   );
   assert.ok(text.includes("FAMILY public.f AS"), text);
   assert.ok(text.includes("ALTER OPERATOR FAMILY public.f USING btree ADD OPERATOR 1"), text);
-  assert.ok(
-    text.includes("ALTER OPERATOR CLASS public.c USING btree OWNER TO SESSION_USER;"),
-    text,
-  );
+  assert.ok(text.includes("ALTER OPERATOR CLASS public.c USING btree OWNER TO app;"), text);
   assert.deepEqual(model(text).operatorFamilies, database.operatorFamilies);
   // A class that no statement rebuilds is refused.
   assert.ok(

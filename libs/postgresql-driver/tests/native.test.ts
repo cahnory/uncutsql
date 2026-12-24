@@ -366,10 +366,11 @@ native("introspection reads an UNLOGGED identity sequence of a logged table", ()
   }),
 );
 
-native("introspection ignores grants", async () => {
-  const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
-  const { model } = await live(`${text};
-    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`);
+native("introspection reads grants", async () => {
+  const text = `CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY);
+    GRANT USAGE ON SCHEMA app TO PUBLIC; GRANT SELECT ON app.t TO PUBLIC`;
+  const { model } = await live(text);
+  assert.equal(model.privileges?.length, 2);
   assert.deepEqual(model, declared(text));
 });
 

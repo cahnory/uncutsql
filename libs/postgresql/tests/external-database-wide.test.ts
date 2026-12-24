@@ -18,6 +18,7 @@ import {
 } from "../src/index.ts";
 import { languageService } from "../src/language-service.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 import { modelOf } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -35,7 +36,7 @@ const diagnosticsOf = (
 ): readonly (readonly [string, string])[] => {
   const result = Effect.runSync(
     Effect.result(
-      Effect.flatMap(schemaDocument.decode(sql), (items) =>
+      Effect.flatMap(schemaDocument.decode(withRoles(sql)), (items) =>
         toDatabaseSchema(items, "after", externals === undefined ? {} : { externals }),
       ),
     ),

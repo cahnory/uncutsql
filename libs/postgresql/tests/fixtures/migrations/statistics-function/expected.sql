@@ -1,4 +1,4 @@
--- WARNING: Function public.bucket(integer) is dropped and created: privileges and ownership set outside uncutsql are lost
+-- WARNING: Function public.bucket(integer) is dropped and created: its owner and privileges are written again as the schema files declare them
 BEGIN;
 DROP STATISTICS public.st_fn;
 DROP FUNCTION public.bucket(INTEGER) RESTRICT;

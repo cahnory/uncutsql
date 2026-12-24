@@ -826,6 +826,223 @@ const dropUserMapping = {
     "DROP USER bob",
   ],
 };
+const createRole = {
+  accepted: [
+    "CREATE ROLE r",
+    "create user r with login nocreatedb connection limit -1",
+    "CREATE GROUP g IN ROLE a, b ADMIN c USER d SYSID 1",
+    "CREATE ROLE r IN GROUP a ROLE b",
+    "CREATE ROLE r ENCRYPTED PASSWORD 'p' VALID UNTIL 'infinity'",
+    "CREATE ROLE r PASSWORD NULL",
+    "CREATE ROLE r LOGIN NOLOGIN",
+  ],
+  rejected: [
+    "CREATE ROLE",
+    "CREATE ROLE r IN",
+    "CREATE ROLE r CONNECTION LIMIT",
+    "CREATE ROLE r ENCRYPTED PASSWORD NULL",
+    "CREATE ROLE r NO LOGIN",
+    "CREATE ROLE r SYSID x",
+    "CREATE ROLE CURRENT_USER",
+    "CREATE USER MAPPING FOR r SERVER s",
+  ],
+};
+const alterRole = {
+  accepted: [
+    "ALTER ROLE r",
+    "alter user current_user with nologin connection limit 2 valid until 'infinity'",
+    "ALTER ROLE r RENAME TO s",
+    "ALTER GROUP g RENAME TO h",
+    "ALTER ROLE r SET work_mem = '4MB'",
+    "ALTER ROLE ALL IN DATABASE d SET work_mem TO DEFAULT",
+    "ALTER ROLE r SET p FROM CURRENT",
+    "ALTER USER session_user RESET ALL",
+    "ALTER ROLE ALL RESET work_mem",
+    "ALTER GROUP g ADD USER a, b",
+    "ALTER GROUP current_role DROP USER a",
+  ],
+  rejected: [
+    "ALTER ROLE",
+    "ALTER ROLE IF EXISTS r",
+    "ALTER ROLE r SYSID 1",
+    "ALTER ROLE r IN ROLE a",
+    "ALTER ROLE r ADMIN a",
+    "ALTER ROLE ALL LOGIN",
+    "ALTER ROLE ALL RENAME TO s",
+    "ALTER ROLE r IN DATABASE d LOGIN",
+    "ALTER GROUP g LOGIN",
+    "ALTER GROUP g SET p TO 1",
+    "ALTER GROUP g ADD",
+    "ALTER USER MAPPING FOR r SERVER s OPTIONS (a '1')",
+  ],
+};
+const dropRole = {
+  accepted: ["DROP ROLE r", "drop user if exists a, b", "DROP GROUP current_user"],
+  rejected: [
+    "DROP ROLE",
+    "DROP ROLE IF EXISTS",
+    "DROP ROLE r CASCADE",
+    "DROP USER MAPPING FOR r SERVER s",
+  ],
+};
+const alterDatabase = {
+  accepted: [
+    "ALTER DATABASE d",
+    "ALTER DATABASE d IS_TEMPLATE true",
+    "ALTER DATABASE d RENAME TO e",
+    "ALTER DATABASE d OWNER TO CURRENT_USER",
+    "ALTER DATABASE d SET TABLESPACE t",
+    "ALTER DATABASE d REFRESH COLLATION VERSION",
+    "ALTER DATABASE d SET work_mem TO DEFAULT",
+  ],
+  rejected: ["ALTER DATABASE", "ALTER DATABASE d OWNER o"],
+};
+const alterLargeObject = {
+  accepted: ["ALTER LARGE OBJECT 16400 OWNER TO r", "alter large object +1 owner to current_user"],
+  rejected: ["ALTER LARGE OBJECT OWNER TO r", "ALTER LARGE OBJECT 1 OWNER r"],
+};
+const reassignOwned = {
+  accepted: ["REASSIGN OWNED BY a TO b", "reassign owned by current_user, a to session_user"],
+  rejected: ["REASSIGN OWNED BY a", "REASSIGN OWNED a TO b", "REASSIGN OWNED BY a TO b, c"],
+};
+const dropOwned = {
+  accepted: [
+    "DROP OWNED BY a",
+    "drop owned by a, current_role cascade",
+    "DROP OWNED BY a RESTRICT",
+  ],
+  rejected: ["DROP OWNED BY", "DROP OWNED a", "DROP OWNED BY a CASCADE RESTRICT"],
+};
+const setRole = {
+  accepted: [
+    "SET ROLE r",
+    "set local role none",
+    "SET SESSION AUTHORIZATION 'r'",
+    "SET SESSION SESSION AUTHORIZATION DEFAULT",
+  ],
+  rejected: ["SET ROLE", "SET ROLE CURRENT_USER", "SET work_mem = 1", "SET role TO r"],
+};
+const resetRole = {
+  accepted: ["RESET ROLE", "reset session authorization"],
+  rejected: ["RESET ALL", "RESET SESSION", "RESET ROLE r"],
+};
+const alterDefaultPrivileges = {
+  accepted: [
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES FOR USER a, b IN SCHEMA s, t GRANT ALL PRIVILEGES ON SEQUENCES TO GROUP g, PUBLIC",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA s FOR ROLE CURRENT_USER IN SCHEMA t GRANT USAGE ON TYPES TO r WITH GRANT OPTION",
+    "alter default privileges revoke grant option for execute on routines from r cascade",
+    "ALTER DEFAULT PRIVILEGES REVOKE ALL ON LARGE OBJECTS FROM PUBLIC RESTRICT",
+    "ALTER DEFAULT PRIVILEGES REVOKE CREATE ON SCHEMAS FROM r",
+  ],
+  rejected: [
+    "ALTER DEFAULT PRIVILEGES",
+    "ALTER DEFAULT PRIVILEGES FOR r GRANT SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLE TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO r GRANTED BY r",
+    "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES TO r",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON t TO r",
+  ],
+};
+const alterSystem = {
+  accepted: ["ALTER SYSTEM SET a.b = 1, 'c'", "ALTER SYSTEM RESET ALL"],
+  rejected: ["ALTER SYSTEM", "ALTER SYSTEM SET x FROM CURRENT"],
+};
+const alterTablespace = {
+  accepted: [
+    "ALTER TABLESPACE t RENAME TO u",
+    "ALTER TABLESPACE t OWNER TO o",
+    "ALTER TABLESPACE t SET (seq_page_cost = 2)",
+    "ALTER TABLESPACE t RESET (seq_page_cost)",
+  ],
+  rejected: ["ALTER TABLESPACE t", "ALTER TABLESPACE t SET ()"],
+};
+const createDatabase = {
+  accepted: ["CREATE DATABASE d", "CREATE DATABASE d OWNER o CONNECTION LIMIT -1"],
+  rejected: ["CREATE DATABASE", "CREATE DATABASE d colour 'red'"],
+};
+const createTablespace = {
+  accepted: ["CREATE TABLESPACE t OWNER o LOCATION '/d' WITH (seq_page_cost = 1)"],
+  rejected: ["CREATE TABLESPACE t", "CREATE TABLESPACE t LOCATION d"],
+};
+const dropDatabase = {
+  accepted: ["DROP DATABASE d", "DROP DATABASE IF EXISTS d WITH (FORCE)"],
+  rejected: ["DROP DATABASE", "DROP DATABASE d FORCE"],
+};
+const dropTablespace = {
+  accepted: ["DROP TABLESPACE t", "DROP TABLESPACE IF EXISTS t"],
+  rejected: ["DROP TABLESPACE", "DROP TABLESPACE t CASCADE"],
+};
+const grantPrivileges = {
+  accepted: [
+    "GRANT CONNECT, TEMP ON DATABASE d TO PUBLIC, GROUP g WITH GRANT OPTION",
+    "GRANT ALL ON PARAMETER a.b TO r GRANTED BY CURRENT_USER",
+    "GRANT SELECT (a), UPDATE ON TABLE s.t TO r",
+    "GRANT EXECUTE ON FUNCTION f(integer), g TO r",
+    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA s TO r",
+  ],
+  rejected: ["GRANT CONNECT ON DATABASE d", "GRANT SELECT ON TO r"],
+};
+const revokePrivileges = {
+  accepted: [
+    "REVOKE CREATE ON TABLESPACE t FROM r CASCADE",
+    "REVOKE GRANT OPTION FOR SET ON PARAMETER x FROM r",
+  ],
+  rejected: ["REVOKE CREATE ON TABLESPACE t", "REVOKE USAGE ON ALL TYPES IN SCHEMA s FROM r"],
+};
+const grantRole = {
+  accepted: [
+    "GRANT a TO b",
+    "grant a, select TO public, current_user",
+    "GRANT a TO b WITH ADMIN OPTION, INHERIT FALSE, SET TRUE GRANTED BY c",
+  ],
+  rejected: [
+    "GRANT a",
+    "GRANT a TO",
+    "GRANT a TO GROUP g",
+    "GRANT a TO b WITH",
+    "GRANT a TO b WITH GRANT OPTION",
+    "GRANT a TO b WITH CREATEDB OPTION",
+    "GRANT SELECT ON t TO r",
+    "GRANT ALL ON t TO r",
+  ],
+};
+const revokeRole = {
+  accepted: [
+    "REVOKE a FROM b",
+    "revoke admin option for a, b from c, current_user granted by d cascade",
+    "REVOKE SET OPTION FOR a FROM b",
+  ],
+  rejected: [
+    "REVOKE a",
+    "REVOKE a FROM",
+    "REVOKE a FROM GROUP g",
+    "REVOKE CREATEDB OPTION FOR a FROM b",
+    "REVOKE GRANT OPTION FOR a FROM b",
+    "REVOKE SELECT ON t FROM r",
+  ],
+};
+/** A key shared with the user mappings accepts both. */
+const sharedKey = (
+  mapping: typeof createUserMapping,
+  role: typeof createRole,
+  rejected: string[],
+) => ({
+  accepted: [...mapping.accepted, ...role.accepted],
+  rejected,
+});
+const sharedCreate = sharedKey(createUserMapping, createRole, [
+  "CREATE ROLE",
+  "CREATE USER MAPPING FOR r",
+]);
+const sharedAlter = {
+  accepted: [...alterUserMapping.accepted, ...alterRole.accepted],
+  rejected: ["ALTER ROLE", "ALTER USER MAPPING FOR r SERVER s"],
+};
+const sharedDrop = {
+  accepted: [...dropUserMapping.accepted, ...dropRole.accepted],
+  rejected: ["DROP ROLE", "DROP USER MAPPING FOR r"],
+};
 const createForeignTable = {
   accepted: [
     "CREATE FOREIGN TABLE ft () SERVER s",
@@ -1537,6 +1754,26 @@ const declareExternalServer = {
   accepted: ["DECLARE EXTERNAL SERVER s"],
   rejected: ["DECLARE EXTERNAL SERVER", "DECLARE EXTERNAL SERVER s TYPE 'x'", "CREATE SERVER s"],
 };
+const declareExternalRole = {
+  accepted: ["DECLARE EXTERNAL ROLE r"],
+  rejected: ["DECLARE EXTERNAL ROLE", "DECLARE EXTERNAL ROLE r LOGIN", "CREATE ROLE r"],
+};
+const declareExternalDatabase = {
+  accepted: ["DECLARE EXTERNAL DATABASE d"],
+  rejected: [
+    "DECLARE EXTERNAL DATABASE",
+    "DECLARE EXTERNAL DATABASE d OWNER o",
+    "CREATE DATABASE d",
+  ],
+};
+const declareExternalTablespace = {
+  accepted: ["DECLARE EXTERNAL TABLESPACE t"],
+  rejected: [
+    "DECLARE EXTERNAL TABLESPACE",
+    "DECLARE EXTERNAL TABLESPACE t LOCATION '/x'",
+    "CREATE TABLESPACE t",
+  ],
+};
 const declareExternalType = {
   accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
   rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
@@ -1564,16 +1801,20 @@ const alterRoutine = (word: string) => ({
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterConversion,
+  alterDatabase,
+  alterDefaultPrivileges,
   alterDomain,
   alterEventTrigger,
   alterExtension,
   alterForeignDataWrapper,
   alterForeignTable,
   alterLanguage,
+  alterLargeObject,
   alterMaterializedView,
   alterOperator,
   alterPolicy,
   alterPublication,
+  alterRole,
   alterRule,
   alterSchema,
   alterSequence: {
@@ -1605,6 +1846,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterServer,
   alterStatistics,
   alterSubscription,
+  alterSystem,
   alterTable: {
     accepted: [
       "ALTER TABLE t ADD PRIMARY KEY (a)",
@@ -1680,6 +1922,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterTablespace,
   alterTextSearch,
   alterTrigger,
   alterType,
@@ -1836,6 +2079,7 @@ const postgresqlCorpus: RuleCorpus = {
   createCast,
   createCollation,
   createConversion,
+  createDatabase,
   createDomain,
   createEventTrigger,
   createExtension: {
@@ -1917,6 +2161,7 @@ const postgresqlCorpus: RuleCorpus = {
   createOperator,
   createPolicy,
   createPublication,
+  createRole,
   createRule,
   createSchema: {
     accepted: [
@@ -1930,7 +2175,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SCHEMA",
       "CREATE SCHEMA AUTHORIZATION",
       "CREATE SCHEMA IF NOT EXISTS s CREATE TABLE t ()",
-      "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r",
+      "CREATE SCHEMA s GRANT a TO r",
       "CREATE SCHEMA a.b",
     ],
   },
@@ -2001,6 +2246,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE GLOBAL UNLOGGED TABLE t AS SELECT 1",
     ],
   },
+  createTablespace,
   createTemporaryTable,
   createTextSearch,
   createTransform,
@@ -2045,6 +2291,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalDatabase,
   declareExternalExtension: {
     accepted: [
       "DECLARE EXTERNAL EXTENSION citext SCHEMA extensions",
@@ -2066,6 +2313,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   declareExternalPublication,
+  declareExternalRole,
   declareExternalServer,
   declareExternalTable: {
     accepted: [
@@ -2079,6 +2327,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  declareExternalTablespace,
   declareExternalType,
   defaultExpression: {
     accepted: ["1 + 2 * 3", "(a AND b)", "'x'::text"],
@@ -2089,6 +2338,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropCast,
   dropCollation,
   dropConversion,
+  dropDatabase,
   dropDomain,
   dropEventTrigger,
   dropExtension,
@@ -2098,8 +2348,10 @@ const postgresqlCorpus: RuleCorpus = {
   dropIndex,
   dropLanguage,
   dropOperator,
+  dropOwned,
   dropPolicy,
   dropPublication,
+  dropRole,
   dropRule,
   dropSchema,
   dropSequence,
@@ -2107,6 +2359,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropStatistics,
   dropSubscription,
   dropTable,
+  dropTablespace,
   dropTextSearch,
   dropTransform,
   dropTrigger,
@@ -2122,6 +2375,8 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["a AND", "(SELECT 1", "1 +", "a = ANY (SELECT 1"],
   },
+  grantPrivileges,
+  grantRole,
   importForeignSchema,
   insert,
   lockTable,
@@ -2167,7 +2422,11 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM LATERAL t",
     ],
   },
+  reassignOwned,
   refreshMaterializedView,
+  resetRole,
+  revokePrivileges,
+  revokeRole,
   schema: {
     accepted: [
       "",
@@ -2185,6 +2444,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   securityLabel,
   sequencePositionCopy,
+  setRole,
   statement: {
     accepted: [
       table,
@@ -2207,7 +2467,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
-      "DROP ROLE s",
+      "DROP OWNER s",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
@@ -2236,11 +2496,14 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_CONVERSION.codec": alterConversion,
+  "statements.ALTER_DATABASE.codec": alterDatabase,
+  "statements.ALTER_DEFAULT.codec": alterDefaultPrivileges,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_FOREIGN.codec": alterForeignDataWrapper,
   "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
+  "statements.ALTER_GROUP.codec": sharedAlter,
   "statements.ALTER_INDEX.codec": {
     accepted: [
       "ALTER INDEX i RENAME TO j",
@@ -2256,12 +2519,14 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_LANGUAGE.codec": alterLanguage,
+  "statements.ALTER_LARGE.codec": alterLargeObject,
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
   "statements.ALTER_OPERATOR.codec": alterOperator,
   "statements.ALTER_POLICY.codec": alterPolicy,
   "statements.ALTER_PROCEDURAL.codec": alterLanguage,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_PUBLICATION.codec": alterPublication,
+  "statements.ALTER_ROLE.codec": sharedAlter,
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_RULE.codec": alterRule,
   "statements.ALTER_SCHEMA.codec": alterSchema,
@@ -2272,6 +2537,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_SERVER.codec": alterServer,
   "statements.ALTER_STATISTICS.codec": alterStatistics,
   "statements.ALTER_SUBSCRIPTION.codec": alterSubscription,
+  "statements.ALTER_SYSTEM.codec": alterSystem,
   "statements.ALTER_TABLE.codec": {
     accepted: [
       "ALTER TABLE ONLY s.t ADD CONSTRAINT k PRIMARY KEY (a)",
@@ -2282,15 +2548,18 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
+  "statements.ALTER_TABLESPACE.codec": alterTablespace,
   "statements.ALTER_TEXT.codec": alterTextSearch,
   "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
-  "statements.ALTER_USER.codec": alterUserMapping,
+  "statements.ALTER_USER.codec": sharedAlter,
   "statements.ALTER_VIEW.codec": alterView,
   "statements.CAST.codec": createCast,
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.CONVERSION.codec": createConversion,
+  "statements.DATABASE.codec": createDatabase,
+  "statements.DECLARE_DATABASE.codec": declareExternalDatabase,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL EXTENSION citext"],
@@ -2301,11 +2570,13 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL FUNCTION f()"],
   },
   "statements.DECLARE_PUBLICATION.codec": declareExternalPublication,
+  "statements.DECLARE_ROLE.codec": declareExternalRole,
   "statements.DECLARE_SERVER.codec": declareExternalServer,
   "statements.DECLARE_TABLE.codec": {
     accepted: ["DECLARE EXTERNAL TABLE s.t (a int)"],
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
+  "statements.DECLARE_TABLESPACE.codec": declareExternalTablespace,
   "statements.DECLARE_TYPE.codec": declareExternalType,
   "statements.DOMAIN.codec": createDomain,
   "statements.DROP_ACCESS.codec": dropAccessMethod,
@@ -2325,17 +2596,21 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_CAST.codec": dropCast,
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_CONVERSION.codec": dropConversion,
+  "statements.DROP_DATABASE.codec": dropDatabase,
   "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FOREIGN.codec": dropForeignDataWrapper,
   "statements.DROP_FUNCTION.codec": dropFunction,
+  "statements.DROP_GROUP.codec": sharedDrop,
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_LANGUAGE.codec": dropLanguage,
   "statements.DROP_OPERATOR.codec": dropOperator,
+  "statements.DROP_OWNED.codec": dropOwned,
   "statements.DROP_POLICY.codec": dropPolicy,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_PUBLICATION.codec": dropPublication,
+  "statements.DROP_ROLE.codec": sharedDrop,
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
   "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
@@ -2344,11 +2619,12 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_STATISTICS.codec": dropStatistics,
   "statements.DROP_SUBSCRIPTION.codec": dropSubscription,
   "statements.DROP_TABLE.codec": dropTable,
+  "statements.DROP_TABLESPACE.codec": dropTablespace,
   "statements.DROP_TEXT.codec": dropTextSearch,
   "statements.DROP_TRANSFORM.codec": dropTransform,
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
-  "statements.DROP_USER.codec": dropUserMapping,
+  "statements.DROP_USER.codec": sharedDrop,
   "statements.DROP_VIEW.codec": dropView,
   "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
@@ -2364,6 +2640,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int AS 'x'"],
   },
+  "statements.GROUP.codec": sharedCreate,
   "statements.INDEX.codec": {
     accepted: [
       "CREATE INDEX i ON t (a)",
@@ -2383,6 +2660,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
   },
   "statements.PUBLICATION.codec": createPublication,
+  "statements.ROLE.codec": sharedCreate,
   "statements.RULE.codec": createRule,
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
@@ -2396,12 +2674,22 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_BEGIN.codec": begin,
   "statements.STATEMENT_COMMIT.codec": commit,
   "statements.STATEMENT_DELETE.codec": deleteStatement,
+  "statements.STATEMENT_GRANT.codec": sharedKey(grantPrivileges, grantRole, [
+    "GRANT a",
+    "GRANT a TO",
+  ]),
   "statements.STATEMENT_IMPORT.codec": importForeignSchema,
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
+  "statements.STATEMENT_REASSIGN.codec": reassignOwned,
   "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
+  "statements.STATEMENT_RESET.codec": resetRole,
+  "statements.STATEMENT_REVOKE.codec": sharedKey(revokePrivileges, revokeRole, [
+    "REVOKE a",
+    "REVOKE a FROM",
+  ]),
   "statements.STATEMENT_SECURITY.codec": securityLabel,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
@@ -2416,6 +2704,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE SCHEMA s", "SELECT a FROM t INTO b", "SELECT 1 UNION SELECT 2 INTO b"],
   },
+  "statements.STATEMENT_SET.codec": setRole,
   "statements.STATEMENT_TRUNCATE.codec": truncate,
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.STATISTICS.codec": createStatistics,
@@ -2424,6 +2713,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [table],
     rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
   },
+  "statements.TABLESPACE.codec": createTablespace,
   "statements.TEXT.codec": createTextSearch,
   "statements.TRANSFORM.codec": createTransform,
   "statements.TRIGGER.codec": {
@@ -2431,7 +2721,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
   "statements.TYPE.codec": createType,
-  "statements.USER.codec": createUserMapping,
+  "statements.USER.codec": sharedCreate,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH NO CHECK OPTION"],

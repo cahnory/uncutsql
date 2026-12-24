@@ -12,6 +12,7 @@
   "dependencies": {
     "@uncutsql/core": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
+    "@uncutsql/postgresql-driver": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
     "effect": "4.1.4"
   },

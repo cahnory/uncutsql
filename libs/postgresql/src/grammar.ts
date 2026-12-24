@@ -12,6 +12,8 @@ import { alterSchemaRule } from "./codecs/alter-schema.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
+import { alterSystemRule } from "./codecs/alter-system.ts";
+import type { AlterSystem } from "./codecs/alter-system.ts";
 import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { alterTriggerRule } from "./codecs/alter-trigger.ts";
@@ -87,24 +89,34 @@ import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
 import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
+import { alterDatabaseRule, createDatabaseRule, dropDatabaseRule } from "./codecs/database.ts";
+import type { AlterDatabaseStatement, CreateDatabase, DropDatabase } from "./codecs/database.ts";
 import {
+  declareExternalDatabaseRule,
   declareExternalExtensionRule,
   declareExternalForeignDataWrapperRule,
   declareExternalFunctionRule,
   declareExternalPublicationRule,
+  declareExternalRoleRule,
   declareExternalServerRule,
   declareExternalTableRule,
+  declareExternalTablespaceRule,
   declareExternalTypeRule,
 } from "./codecs/declare-external.ts";
 import type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
+import { alterDefaultPrivilegesRule } from "./codecs/default-privileges.ts";
+import type { AlterDefaultPrivileges } from "./codecs/default-privileges.ts";
 import {
   dropExtensionRule,
   dropFunctionRule,
@@ -167,10 +179,19 @@ import type {
   DropServer,
   DropUserMapping,
 } from "./codecs/foreign-data.ts";
+import {
+  grantPrivilegesRule,
+  grantRoleRule,
+  revokePrivilegesRule,
+  revokeRoleRule,
+} from "./codecs/grant.ts";
+import type { GrantPrivileges, GrantRole, RevokePrivileges, RevokeRole } from "./codecs/grant.ts";
 import type { ImportForeignSchema } from "./codecs/import-foreign-schema.ts";
 import { importForeignSchemaRule } from "./codecs/import-foreign-schema.ts";
 import { alterLanguageRule, createLanguageRule, dropLanguageRule } from "./codecs/language.ts";
 import type { AlterLanguage, CreateLanguage, DropLanguage } from "./codecs/language.ts";
+import { alterLargeObjectRule } from "./codecs/large-object.ts";
+import type { AlterLargeObject } from "./codecs/large-object.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
 import { mergeRule } from "./codecs/merge.ts";
@@ -191,6 +212,8 @@ import type {
 } from "./codecs/operator-class.ts";
 import { alterOperatorRule, createOperatorRule, dropOperatorRule } from "./codecs/operator.ts";
 import type { AlterOperator, CreateOperator, DropOperator } from "./codecs/operator.ts";
+import { dropOwnedRule, reassignOwnedRule } from "./codecs/owned.ts";
+import type { DropOwned, ReassignOwned } from "./codecs/owned.ts";
 import { alterPolicyRule, createPolicyRule, dropPolicyRule } from "./codecs/policy.ts";
 import type { AlterPolicy, CreatePolicy, DropPolicy } from "./codecs/policy.ts";
 import {
@@ -207,6 +230,8 @@ import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
 import { refreshMaterializedViewRule } from "./codecs/refresh-materialized-view.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import { alterRoleRule, createRoleRule, dropRoleRule } from "./codecs/role.ts";
+import type { AlterRoleStatement, CreateRole, DropRole } from "./codecs/role.ts";
 import { alterRuleRule, createRuleRule, dropRuleRule } from "./codecs/rule.ts";
 import type { AlterRuleRename, CreateRule, DropRule } from "./codecs/rule.ts";
 import {
@@ -235,6 +260,8 @@ import type {
   Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import { resetRoleRule, setRoleRule } from "./codecs/session-role.ts";
+import type { ResetRoleStatement, SetRoleStatement } from "./codecs/session-role.ts";
 import {
   alterStatisticsRule,
   createStatisticsRule,
@@ -251,6 +278,16 @@ import type {
   CreateSubscription,
   DropSubscription,
 } from "./codecs/subscription.ts";
+import {
+  alterTablespaceRule,
+  createTablespaceRule,
+  dropTablespaceRule,
+} from "./codecs/tablespace.ts";
+import type {
+  AlterTablespaceStatement,
+  CreateTablespace,
+  DropTablespace,
+} from "./codecs/tablespace.ts";
 import {
   alterTextSearchRule,
   createTextSearchRule,
@@ -271,6 +308,10 @@ export interface PostgresqlGrammar {
   readonly alterCollation: Codec<AlterCollation>;
   /** `ALTER CONVERSION [schema.]name` with `RENAME TO`, `OWNER TO` or `SET SCHEMA`. */
   readonly alterConversion: Codec<AlterConversion>;
+  /** `GRANT role, … TO role_spec, … [WITH …] [GRANTED BY …]`. */
+  readonly alterDatabase: Codec<AlterDatabaseStatement>;
+  /** `ALTER DEFAULT PRIVILEGES [FOR ROLE …] [IN SCHEMA …] GRANT | REVOKE …`. */
+  readonly alterDefaultPrivileges: Codec<AlterDefaultPrivileges>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
@@ -281,6 +322,7 @@ export interface PostgresqlGrammar {
   /** `ALTER FOREIGN TABLE`: the `ALTER TABLE` node with `foreign`. */
   readonly alterForeignTable: Codec<AlterTable>;
   readonly alterLanguage: Codec<AlterLanguage>;
+  readonly alterLargeObject: Codec<AlterLargeObject>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER OPERATOR name (left, right)` with `SET (…)`, `SET SCHEMA` or `OWNER TO`. */
@@ -288,6 +330,9 @@ export interface PostgresqlGrammar {
   /** `ALTER POLICY name ON table` with `RENAME TO` or `[TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly alterPolicy: Codec<AlterPolicy>;
   readonly alterPublication: Codec<AlterPublication>;
+  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
+  /** `ALTER ROLE | USER | GROUP`. */
+  readonly alterRole: Codec<AlterRoleStatement>;
   /** `ALTER RULE name ON table RENAME TO new`. */
   readonly alterRule: Codec<AlterRuleRename>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
@@ -299,13 +344,14 @@ export interface PostgresqlGrammar {
   /** `ALTER STATISTICS name` with `OWNER TO`, `RENAME TO`, `SET SCHEMA` or `SET STATISTICS`. */
   readonly alterStatistics: Codec<AlterStatistics>;
   readonly alterSubscription: Codec<AlterSubscription>;
+  readonly alterSystem: Codec<AlterSystem>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
+  readonly alterTablespace: Codec<AlterTablespaceStatement>;
   /** `ALTER TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name` with one action. */
   readonly alterTextSearch: Codec<AlterTextSearch>;
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
-  /** `ALTER USER MAPPING FOR role SERVER s OPTIONS (…)`. */
   readonly alterUserMapping: Codec<AlterUserMapping>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
   readonly alterView: Codec<AlterView>;
@@ -334,6 +380,7 @@ export interface PostgresqlGrammar {
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
   /** `CREATE [DEFAULT] CONVERSION [schema.]name FOR 'source' TO 'destination' FROM function`. */
   readonly createConversion: Codec<CreateConversion>;
+  readonly createDatabase: Codec<CreateDatabase>;
   readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EVENT TRIGGER name ON event [WHEN …] EXECUTE FUNCTION f()`. */
   readonly createEventTrigger: Codec<CreateEventTrigger>;
@@ -354,6 +401,9 @@ export interface PostgresqlGrammar {
   /** `CREATE POLICY name ON table [AS …] [FOR …] [TO …] [USING (…)] [WITH CHECK (…)]`. */
   readonly createPolicy: Codec<CreatePolicy>;
   readonly createPublication: Codec<CreatePublication>;
+  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
+  /** `CREATE ROLE | USER | GROUP name [[WITH] option …]`. */
+  readonly createRole: Codec<CreateRole>;
   /** `CREATE [OR REPLACE] RULE name AS ON event TO table …`. */
   readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
@@ -369,6 +419,7 @@ export interface PostgresqlGrammar {
   readonly createTable: Codec<CreateTable>;
   /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
   readonly createTableAs: Codec<CreateTableAs>;
+  readonly createTablespace: Codec<CreateTablespace>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE TEXT SEARCH PARSER | TEMPLATE | DICTIONARY name (parameters)`. */
@@ -377,22 +428,24 @@ export interface PostgresqlGrammar {
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
-  /** `CREATE USER MAPPING [IF NOT EXISTS] FOR role SERVER s [OPTIONS (…)]`. */
   readonly createUserMapping: Codec<CreateUserMapping>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
+  /** `DECLARE EXTERNAL PUBLICATION name`. */
+  readonly declareExternalDatabase: Codec<DeclareExternalDatabase>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER name`. */
   readonly declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper>;
   /** `DECLARE EXTERNAL FUNCTION [schema.]name (arguments) RETURNS …`. */
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
-  /** `DECLARE EXTERNAL PUBLICATION name`. */
   readonly declareExternalPublication: Codec<DeclareExternalPublication>;
+  readonly declareExternalRole: Codec<DeclareExternalRole>;
   /** `DECLARE EXTERNAL SERVER name`. */
   readonly declareExternalServer: Codec<DeclareExternalServer>;
   /** `DECLARE EXTERNAL TABLE [schema.]name ( [element, …] )`. */
   readonly declareExternalTable: Codec<DeclareExternalTable>;
+  readonly declareExternalTablespace: Codec<DeclareExternalTablespace>;
   /** `DECLARE EXTERNAL TYPE schema.name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly declareExternalType: Codec<DeclareExternalType>;
   /**
@@ -411,6 +464,7 @@ export interface PostgresqlGrammar {
   readonly dropCollation: Codec<DropCollation>;
   /** `DROP CONVERSION [IF EXISTS] [schema.]name [CASCADE | RESTRICT]`. */
   readonly dropConversion: Codec<DropConversion>;
+  readonly dropDatabase: Codec<DropDatabase>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropDomain: Codec<DropDomain>;
   /** `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]`. */
@@ -427,9 +481,14 @@ export interface PostgresqlGrammar {
   readonly dropLanguage: Codec<DropLanguage>;
   /** `DROP OPERATOR [IF EXISTS] name (left, right) [, …] [CASCADE | RESTRICT]`. */
   readonly dropOperator: Codec<DropOperator | DropOperatorClass>;
+  /** `DROP OWNED BY … [CASCADE | RESTRICT]`. */
+  readonly dropOwned: Codec<DropOwned>;
   /** `DROP POLICY [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropPolicy: Codec<DropPolicy>;
   readonly dropPublication: Codec<DropPublication>;
+  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
+  /** `DROP ROLE | USER | GROUP [IF EXISTS] name, …`. */
+  readonly dropRole: Codec<DropRole>;
   /** `DROP RULE [IF EXISTS] name ON [schema.]table [CASCADE | RESTRICT]`. */
   readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
@@ -443,18 +502,20 @@ export interface PostgresqlGrammar {
   readonly dropSubscription: Codec<DropSubscription>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
+  readonly dropTablespace: Codec<DropTablespace>;
   /** `DROP TEXT SEARCH PARSER | TEMPLATE | DICTIONARY [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropTextSearch: Codec<DropTextSearch>;
   readonly dropTransform: Codec<DropTransform>;
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
-  /** `DROP USER MAPPING [IF EXISTS] FOR role SERVER s`. */
   readonly dropUserMapping: Codec<DropUserMapping>;
   /** `DROP [MATERIALIZED] VIEW [schema.]name`. */
   readonly dropView: Codec<DropView>;
   /** The full expression of ADR 0003 Decision 4, subqueries included. */
   readonly expression: Codec<Expression>;
+  readonly grantPrivileges: Codec<GrantPrivileges>;
+  readonly grantRole: Codec<GrantRole>;
   readonly importForeignSchema: Codec<ImportForeignSchema>;
   /** `INSERT INTO [schema.]name [(columns)] query | VALUES … | DEFAULT VALUES [ON CONFLICT …]`. */
   readonly insert: Codec<Insert>;
@@ -471,13 +532,22 @@ export interface PostgresqlGrammar {
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
+  /** `REASSIGN OWNED BY … TO …`. */
+  readonly reassignOwned: Codec<ReassignOwned>;
   /** `REFRESH MATERIALIZED VIEW [CONCURRENTLY] [schema.]name [WITH [NO] DATA]`. */
   readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
+  /** `RESET ROLE` and `RESET SESSION AUTHORIZATION`; no other `RESET`. */
+  readonly resetRole: Codec<ResetRoleStatement>;
+  /** `REVOKE [… OPTION FOR] role, … FROM role_spec, … [GRANTED BY …] [CASCADE | RESTRICT]`. */
+  readonly revokePrivileges: Codec<RevokePrivileges>;
+  readonly revokeRole: Codec<RevokeRole>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
   readonly securityLabel: Codec<SecurityLabel>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
+  /** `SET ROLE` and `SET SESSION AUTHORIZATION`; no other `SET`. */
+  readonly setRole: Codec<SetRoleStatement>;
   /** One statement without terminator, dispatched on the key word after `CREATE`. */
   readonly statement: Codec<Statement>;
   /** The statement kinds, by key word. A frozen record. */
@@ -703,12 +773,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = placed(createViewRule({ names, query }));
+  const grantPrivileges = grantPrivilegesRule({ names, typeName: type });
   const createSchema = createSchemaRule({
     createIndex,
     createSequence,
     createTable,
     createTrigger,
     createView,
+    grantPrivileges,
     names,
   });
   const dropTable = dropTableRule(names);
@@ -747,6 +819,25 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterServer = alterServerRule(names);
   const createServer = createServerRule(names);
   const dropServer = dropServerRule(names);
+  const alterRole = alterRoleRule(names);
+  const createRole = createRoleRule(names);
+  const dropRole = dropRoleRule(names);
+  const alterDatabase = alterDatabaseRule(names);
+  const alterDefaultPrivileges = alterDefaultPrivilegesRule(names);
+  const alterSystem = alterSystemRule(names);
+  const alterTablespace = alterTablespaceRule(names);
+  const createDatabase = createDatabaseRule(names);
+  const createTablespace = createTablespaceRule(names);
+  const dropDatabase = dropDatabaseRule(names);
+  const dropTablespace = dropTablespaceRule(names);
+  const revokePrivileges = revokePrivilegesRule({ names, typeName: type });
+  const alterLargeObject = alterLargeObjectRule(names);
+  const reassignOwned = reassignOwnedRule(names);
+  const dropOwned = dropOwnedRule(names);
+  const setRole = setRoleRule(names);
+  const resetRole = resetRoleRule();
+  const grantRole = grantRoleRule(names);
+  const revokeRole = revokeRoleRule(names);
   const alterUserMapping = alterUserMappingRule(names);
   const createUserMapping = createUserMappingRule(names);
   const dropUserMapping = dropUserMappingRule(names);
@@ -836,6 +927,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalForeignDataWrapper = declareExternalForeignDataWrapperRule(names);
   const declareExternalPublication = declareExternalPublicationRule(names);
+  const declareExternalRole = declareExternalRoleRule(names);
+  const declareExternalDatabase = declareExternalDatabaseRule(names);
+  const declareExternalTablespace = declareExternalTablespaceRule(names);
   const declareExternalServer = declareExternalServerRule(names);
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
@@ -849,6 +943,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     postgresqlStatementMembers({
       alterCollation,
       alterConversion,
+      alterDatabase,
+      alterDefaultPrivileges,
       alterDomain,
       alterEventTrigger,
       alterExtension,
@@ -857,18 +953,22 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterFunction,
       alterIndex,
       alterLanguage,
+      alterLargeObject,
       alterMaterializedView,
       alterOperator,
       alterPolicy,
       alterPublication,
+      alterRole,
       alterRule,
       alterSchema,
       alterSequence,
       alterServer,
       alterStatistics,
       alterSubscription,
+      alterSystem,
       alterTable,
       alterTableMoveAll,
+      alterTablespace,
       alterTextSearch,
       alterTrigger,
       alterType,
@@ -882,6 +982,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createCast,
       createCollation,
       createConversion,
+      createDatabase,
       createDomain,
       createEventTrigger,
       createExtension,
@@ -893,6 +994,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createOperator,
       createPolicy,
       createPublication,
+      createRole,
       createRule,
       createSchema,
       createSequence,
@@ -901,6 +1003,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSubscription,
       createTable,
       createTableAs,
+      createTablespace,
       createTemporaryTable,
       createTextSearch,
       createTransform,
@@ -908,18 +1011,22 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createType,
       createUserMapping,
       createView,
+      declareExternalDatabase,
       declareExternalExtension,
       declareExternalForeignDataWrapper,
       declareExternalFunction,
       declareExternalPublication,
+      declareExternalRole,
       declareExternalServer,
       declareExternalTable,
+      declareExternalTablespace,
       declareExternalType,
       deleteStatement,
       dropAccessMethod,
       dropCast,
       dropCollation,
       dropConversion,
+      dropDatabase,
       dropDomain,
       dropEventTrigger,
       dropExtension,
@@ -929,8 +1036,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropIndex,
       dropLanguage,
       dropOperator,
+      dropOwned,
       dropPolicy,
       dropPublication,
+      dropRole,
       dropRule,
       dropSchema,
       dropSequence,
@@ -938,21 +1047,29 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropStatistics,
       dropSubscription,
       dropTable,
+      dropTablespace,
       dropTextSearch,
       dropTransform,
       dropTrigger,
       dropType,
       dropUserMapping,
       dropView,
+      grantPrivileges,
+      grantRole,
       importForeignSchema,
       insert,
       lockTable,
       merge,
       prepare,
       queryStatement,
+      reassignOwned,
       refreshMaterializedView,
+      resetRole,
+      revokePrivileges,
+      revokeRole,
       securityLabel,
       sequencePositionCopy,
+      setRole,
       truncate,
       update: updateStatement,
       withClause,
@@ -962,23 +1079,29 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   return Object.freeze({
     alterCollation,
     alterConversion,
+    alterDatabase,
+    alterDefaultPrivileges,
     alterDomain,
     alterEventTrigger,
     alterExtension,
     alterForeignDataWrapper,
     alterForeignTable,
     alterLanguage,
+    alterLargeObject,
     alterMaterializedView,
     alterOperator,
     alterPolicy,
     alterPublication,
+    alterRole,
     alterRule,
     alterSchema,
     alterSequence,
     alterServer,
     alterStatistics,
     alterSubscription,
+    alterSystem,
     alterTable,
+    alterTablespace,
     alterTextSearch,
     alterTrigger,
     alterType,
@@ -995,6 +1118,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createCast,
     createCollation,
     createConversion,
+    createDatabase,
     createDomain,
     createEventTrigger,
     createExtension,
@@ -1006,6 +1130,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createOperator,
     createPolicy,
     createPublication,
+    createRole,
     createRule,
     createSchema,
     createSequence,
@@ -1014,6 +1139,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSubscription,
     createTable,
     createTableAs,
+    createTablespace,
     createTemporaryTable,
     createTextSearch,
     createTransform,
@@ -1021,12 +1147,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createType,
     createUserMapping,
     createView,
+    declareExternalDatabase,
     declareExternalExtension,
     declareExternalForeignDataWrapper,
     declareExternalFunction,
     declareExternalPublication,
+    declareExternalRole,
     declareExternalServer,
     declareExternalTable,
+    declareExternalTablespace,
     declareExternalType,
     defaultExpression,
     deleteStatement,
@@ -1034,6 +1163,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropCast,
     dropCollation,
     dropConversion,
+    dropDatabase,
     dropDomain,
     dropEventTrigger,
     dropExtension,
@@ -1043,8 +1173,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropIndex,
     dropLanguage,
     dropOperator,
+    dropOwned,
     dropPolicy,
     dropPublication,
+    dropRole,
     dropRule,
     dropSchema,
     dropSequence,
@@ -1052,6 +1184,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropStatistics,
     dropSubscription,
     dropTable,
+    dropTablespace,
     dropTextSearch,
     dropTransform,
     dropTrigger,
@@ -1059,6 +1192,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropUserMapping,
     dropView,
     expression,
+    grantPrivileges,
+    grantRole,
     importForeignSchema,
     insert,
     lexicon: freezeLexicon(lexicon),
@@ -1067,10 +1202,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     prepare,
     query,
+    reassignOwned,
     refreshMaterializedView,
+    resetRole,
+    revokePrivileges,
+    revokeRole,
     schema: schemaRule(statement),
     securityLabel,
     sequencePositionCopy,
+    setRole,
     statement,
     statements,
     tableConstraint,
@@ -1234,6 +1374,17 @@ export const declareExternalPublication: Codec<DeclareExternalPublication> =
 /** `DECLARE EXTERNAL FOREIGN DATA WRAPPER` of the default grammar. */
 export const declareExternalForeignDataWrapper: Codec<DeclareExternalForeignDataWrapper> =
   grammar.declareExternalForeignDataWrapper;
+
+/** `DECLARE EXTERNAL ROLE` of the default grammar. */
+export const declareExternalRole: Codec<DeclareExternalRole> = grammar.declareExternalRole;
+
+/** `DECLARE EXTERNAL DATABASE` of the default grammar. */
+export const declareExternalDatabase: Codec<DeclareExternalDatabase> =
+  grammar.declareExternalDatabase;
+
+/** `DECLARE EXTERNAL TABLESPACE` of the default grammar. */
+export const declareExternalTablespace: Codec<DeclareExternalTablespace> =
+  grammar.declareExternalTablespace;
 
 /** `DECLARE EXTERNAL SERVER` of the default grammar. */
 export const declareExternalServer: Codec<DeclareExternalServer> = grammar.declareExternalServer;

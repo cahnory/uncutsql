@@ -16,6 +16,11 @@ interface Shape {
   readonly name: (row: Row) => string;
   /** The relation whose `missing` or `unexpected` line stands for this row. */
   readonly parent?: (row: Row) => Parent | undefined;
+  /**
+   * An entry that lists only the objects with something to say: a row on one side only is a change
+   * of the object, not a missing or unexpected one, and reads against these values.
+   */
+  readonly unlisted?: Row;
 }
 
 const relationKinds: Readonly<Record<string, string>> = {
@@ -80,7 +85,22 @@ const commentName = (row: Row): string => {
   return row["sub"] === null ? name : `${name}.${row["sub"]}`;
 };
 
-/** The fourteen entries, in the order of their lines. */
+/** The objects of an access list that go with a relation. */
+const relationLists: ReadonlySet<string> = new Set([
+  "column",
+  "sequence",
+  "table",
+  "view",
+  "viewColumn",
+]);
+
+const listedKinds: Readonly<Record<string, string>> = {
+  foreignDataWrapper: "foreign data wrapper",
+  namespace: "schema",
+  viewColumn: "column",
+};
+
+/** The entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
   schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
@@ -92,7 +112,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   enums: { ...columns("schema", "name"), attributes: sameNames("labels"), kind: () => "type" },
   relations: {
     ...columns("schema", "name"),
-    attributes: sameNames("persistence", "method"),
+    attributes: sameNames("persistence", "method", "tablespace"),
     key: (row) => [row["kind"] ?? null, row["schema"] ?? null, row["name"] ?? null],
     kind: (row) => relationKinds[String(row["kind"])] ?? "relation",
   },
@@ -115,7 +135,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   },
   indexes: {
     ...columns("schema", "name"),
-    attributes: sameNames("table", "definition"),
+    attributes: sameNames("table", "definition", "tablespace"),
     kind: () => "index",
     parent: parentOf("name"),
   },
@@ -270,6 +290,44 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     kind: (row, relationKind) => relationKind(parentOf("name")(row)),
     parent: parentOf("name"),
   },
+  // The migration role owns an object that has no row.
+  owners: {
+    ...columns("kind", "schema", "name"),
+    attributes: sameNames("role"),
+    kind: (row) => String(row["kind"]),
+    name: (row) => `${row["schema"]}.${row["name"]}`,
+    // A domain or collation shares no name space with relations.
+    parent: (row) =>
+      row["kind"] === "domain" || row["kind"] === "collation" ? undefined : parentOf("name")(row),
+    unlisted: { role: null },
+  },
+  // An object that has no row has the default list.
+  privileges: {
+    attributes: { privileges: "items" },
+    key: (row) =>
+      ["object", "schema", "name", "column", "arguments"].map((name) => row[name] ?? null),
+    kind: (row) => `privileges on ${listedKinds[String(row["object"])] ?? row["object"]}`,
+    name: (row) => {
+      const name = [row["schema"], row["name"], row["column"]]
+        .filter((part) => part !== null && part !== undefined)
+        .join(".");
+      return row["object"] === "function" ? `${name}(${row["arguments"]})` : name;
+    },
+    parent: (row) => (relationLists.has(String(row["object"])) ? parentOf("name")(row) : undefined),
+    unlisted: { items: null },
+  },
+  // An entry that has no row is the built-in default, or nothing in a schema.
+  defaultPrivileges: {
+    attributes: { privileges: "items" },
+    key: (row) => ["role", "schema", "objects"].map((name) => row[name] ?? null),
+    kind: () => "default privileges",
+    name: (row) => {
+      const objects = row["objects"] === "largeObjects" ? "large objects" : row["objects"];
+      const schema = row["schema"] === null ? "" : ` in schema ${row["schema"]}`;
+      return `for role ${row["role"]}${schema} on ${objects}`;
+    },
+    unlisted: { items: null },
+  },
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
@@ -366,6 +424,13 @@ export const describeDifferences = (
     );
   const expectedKinds = kindsIn(expected);
   const actualKinds = kindsIn(actual);
+  // The enum types of one side only: their own lines stand for the owner rows.
+  const enumsBefore = keyed(expected, "enums");
+  const enumsAfter = keyed(actual, "enums");
+  const oneSidedEnum = (row: Row) => {
+    const id = identify([row["schema"] ?? null, row["name"] ?? null]);
+    return enumsBefore.has(id) !== enumsAfter.has(id);
+  };
 
   return (Object.keys(shapes) as Entry[]).flatMap((entry) => {
     const shape = shapes[entry];
@@ -402,12 +467,19 @@ export const describeDifferences = (
       const kinds = live === undefined ? expectedKinds : actualKinds;
       const name = shape.name(row);
       const object = `${shape.kind(row, (parent) => kinds.get(identify(parent)) ?? "view")} ${name}`;
-      if (live === undefined) {
+      if (entry === "owners" && row["kind"] === "type" && oneSidedEnum(row)) {
+        continue;
+      }
+      if (live === undefined && shape.unlisted === undefined) {
         lines.push({ line: `missing ${object}`, name });
-      } else if (recorded === undefined) {
+      } else if (recorded === undefined && shape.unlisted === undefined) {
         lines.push({ line: `unexpected ${object}`, name });
       } else {
-        const changes = attributeChanges(shape, recorded, live);
+        const changes = attributeChanges(
+          shape,
+          recorded ?? shape.unlisted!,
+          live ?? shape.unlisted!,
+        );
         if (changes.length) {
           lines.push({ line: `changed ${object}: ${changes.join("; ")}`, name });
         }

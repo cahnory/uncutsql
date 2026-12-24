@@ -10,13 +10,16 @@ import { document } from "@uncutsql/codec";
 
 import { schema, toDatabaseSchema } from "../../src/index.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
 const schemaDocument = document(schema, trivia);
 
 const replay = (sql: string) =>
-  Effect.runSync(Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql)))));
+  Effect.runSync(
+    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(withRoles(sql))))),
+  );
 
 /** What a statement of the script gives on the engine: nothing, or its error with its hint. */
 const outcome = async (client: pg.Client, sql: string) => {

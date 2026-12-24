@@ -81,12 +81,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   intermediate migrations create are not checked. The check also runs when nothing is pending, but
   not on `down`.
 - **External objects are checked.** `apply` fails, listing every mismatch, when a declared
-  external type, table, function, extension, publication, foreign data wrapper or server is missing
+  external type, table, function, extension, publication, foreign data wrapper, server, role, database or tablespace is missing
   or incompatible: enums need exactly the
   declared labels, in order (a label added by the type's owner fails until you declare it); columns
   need the declared types (modifiers included), `NOT NULL` and keys; functions need the declared
   argument types, result and any declared volatility; extensions need the declared schema and any
-  pinned version; publications, wrappers and servers need only exist. Extra columns and keys are
+  pinned version; publications, wrappers, servers, roles, databases and tablespaces need only exist (`role r is missing`). Extra columns and keys are
   accepted. The check also runs when nothing is pending.
   Privileges on external objects are not checked.
 - **Checked before anything runs.** On a mismatch, no migration runs and the history table is not
@@ -125,6 +125,51 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   different owner is drift too. A live database with an aggregate, a function with `TRANSFORM` or
   a function outside the supported subset is refused, and the error names it. `CALL`, `DO`,
   `EXECUTE`, `PREPARE` and `DEALLOCATE` are not allowed in a migration.
+- **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
+  grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
+  database: `inspect` does not read them. Comments and labels on large objects are not allowed.
+  Error messages show passwords, `CONNECTION` strings and `primary_conninfo` as `'***'`.
+- **State set outside UncutSQL.** Owners, privileges, default privileges and tablespaces that your
+  schema files do not declare show as drift. On a database without UncutSQL history, run `extract`,
+  then `adopt`. A database with history cannot be adopted, and `apply` is refused before it runs
+  the new migration, so:
+  1. Declare the state you want to keep in the schema files, and run `generate`.
+  2. Bring the database back to the recorded state by hand: `REVOKE` the added grants and grant
+     back what was revoked, run `ALTER … OWNER TO` the role that runs the migrations, undo the
+     `ALTER DEFAULT PRIVILEGES` entries, and move relations back to `pg_default`.
+  3. Run `apply`: the new migration writes the state again. The grants are missing between steps 2
+     and 3, so run them one after the other. State you do not want to keep only needs step 2.
+     Moving a table or an index to another tablespace copies it and locks it each time, so plan
+     both moves for a maintenance window.
+- **Owners.** The owner of each managed object is compared, so one changed outside UncutSQL is
+  drift. The role that runs the migrations has no name in a comparison: the same files verify in
+  every environment. So a role that your files name and that is in fact that role reads as the role
+  that runs the migrations, and if you change which role runs them, the objects of the former one
+  read as owned by a named role. A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses
+  before running anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
+  `RESET SESSION AUTHORIZATION`: a migration runs as one role.
+- **Privileges.** A migration may run `GRANT`, `REVOKE` and `ALTER DEFAULT PRIVILEGES`; large
+  objects are refused by the dialect. Access lists of tables, columns, views, sequences, schemas, routines, types,
+  languages, foreign data wrappers and servers are compared, so a `GRANT` or `REVOKE` run outside
+  UncutSQL is drift. A role that your files do not name is compared as the role that runs the
+  migrations. Grants on the `public` schema to that role are not compared, so it can be given
+  `CREATE` there before its first migration; this also applies to such a grant written in your
+  files. Lists of built-in objects are compared only when your schema files or a migration set
+  them.
+- **Default privileges.** `ALTER DEFAULT PRIVILEGES` entries are compared, so one set outside
+  UncutSQL is drift: every entry `IN SCHEMA` of a managed schema, and the entries without schema of
+  the role that runs the migrations. Entries without schema of another role are compared only when
+  your schema files or a migration set them. A platform that sets default privileges on `public`
+  needs `extract`, then `adopt`, so that your files hold them, on a database without UncutSQL
+  history; with history, follow the steps of **State set outside UncutSQL**. Objects that
+  `CREATE EXTENSION` creates while default privileges are in effect get grants UncutSQL does not
+  record: verification names them, and a `REVOKE` in the same migration settles it.
+- **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
+  and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
+  refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,
+  `ALTER DATABASE … SET TABLESPACE`, `CREATE TABLESPACE` and `DROP TABLESPACE`, which PostgreSQL
+  does not run in a transaction block, and `ALTER SYSTEM`, which also changes the server for every
+  database.
 - **Publications and subscriptions.** A migration may create, alter and drop publications. For
   subscriptions it may create one with `connect = false` or `create_slot = false`, and run the
   `ALTER SUBSCRIPTION` forms that PostgreSQL runs in a transaction block (`CONNECTION`, `ENABLE`,
@@ -197,7 +242,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   ```
 
   `instead of` follows the live value and precedes the expected one; long or multiline values are
-  not printed.
+  not printed. Owners, privileges and default privileges are compared too (see Owners, Privileges
+  and Default privileges).
 
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
@@ -235,11 +281,22 @@ layout. To keep using the source database, generate the first migration from the
   types and extensions. `apply` then requires them in the target database. External views,
   sequences, domains and composite types, and external functions with argument defaults, `OUT`,
   `INOUT` or `VARIADIC` arguments or unsupported types, cannot be declared yet.
-- **Ignored.** Roles, grants and ownership, the objects that extensions own, and rows.
+- **Owners.** An object whose owner is not the connected role is written with `OWNER TO`, and each
+  such role (predefined ones apart) with `DECLARE EXTERNAL ROLE`. So run `extract` as the role that
+  will run the migrations.
+- **Privileges.** Lists that differ from the default are written with `GRANT` and `REVOKE`,
+  including those of built-in objects and of members of extensions in the managed schemas. A grant
+  whose grantor is not the object's owner cannot be written: it is listed as
+  `unsupported privileges granted by <role>`, and `compact` refuses it.
+- **Default privileges.** Entries without schema, of every role, and of managed schemas are written
+  with `ALTER DEFAULT PRIVILEGES`, and each role they name is declared.
+- **Tablespaces.** Tables, indexes and materialized views keep their tablespace, and each one other
+  than `pg_default` is declared with `DECLARE EXTERNAL TABLESPACE`.
+- **Ignored.** The objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
-  parameters, replica identity, tablespaces and clustering are listed, and their object is written
+  parameters, replica identity and clustering are listed, and their object is written
   without them. Table columns' `STORAGE`, `COMPRESSION` and statistics targets are extracted;
   statistics targets of index columns are listed the same way. A materialized view keeps its
   indexes, storage parameters, access method, tablespace, clustering and column properties, which
@@ -278,6 +335,15 @@ provide the extensions your migrations use, and untrusted ones need a superuser.
 empty stand-ins for the external objects your schema files declare (an external wrapper is an
 empty wrapper, a server one on a stand-in wrapper, a publication one with no table).
 
+**Roles, tablespaces and databases in the replay.** An external role that the replay server lacks is
+created in the replay and rolled back with it, so your role there needs `CREATEROLE` or superuser; a
+role that exists is used as it is. Without superuser, PostgreSQL also requires your migrations to
+grant a new owner `CREATE` on the schema before `OWNER TO`. An external tablespace or database
+must exist on the replay server, which refuses the run by name otherwise. A supplied database that
+holds default privileges, or privileges or an owner of `public` other than the default ones, is not
+empty. If your migrations create a role that the target's server already has, the replay on that
+server fails at `CREATE ROLE`: pass `--replay-database` with a database on another server.
+
 **Compared.** The managed schemas (`public` and those the migrations create) must match migration N
 exactly, including definitions such as defaults, view queries and index expressions, comments and
 extension versions. When N is the last migration, they must also match your schema files. The
@@ -293,8 +359,11 @@ Database differs from migration 2:
   changed column public.orders.status: default 'new'::text instead of 'open'::text
 ```
 
-**Ignored.** Other schemas, objects that extensions own, roles, grants, ownership, rows and
-physical settings such as `fillfactor`, statistics targets, tablespaces or clustering.
+Owners, privileges and default privileges are compared too: the connected role stands for the one
+that runs the migrations. A `GRANT` missing from your files is a difference.
+
+**Ignored.** Other schemas, objects that extensions own, rows and physical settings such as
+`fillfactor`, statistics targets or clustering.
 
 **Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
 objects, invalid indexes, row-level security, policies and rules in the managed schemas are all
@@ -326,7 +395,8 @@ there: N itself cannot be rolled back.
 server, where your role has `CONNECT` and `CREATE` on the database and on its `public` schema.
 Everything replayed there is rolled back. It must provide the extensions your migrations use, and
 untrusted ones need a superuser. External objects your schema files declare are replaced by empty
-stand-ins.
+stand-ins, and roles, tablespaces and databases are handled as in
+[`adopt`](#adopt-an-existing-database).
 
 **The baseline** creates the schema as migration N left it, with the rows your migrations left in
 its tables. It keeps each sequence's next value, pins extension versions only where your migrations
@@ -340,6 +410,9 @@ settings.
 **What fails it.** Nothing is written when:
 
 - a migration fails to replay;
+- a migration creates, alters or drops a role, database or tablespace (a membership `GRANT`, a
+  privilege on a database or `COMMENT ON ROLE` included) or runs `ALTER SYSTEM`: a baseline holds
+  the schema only. The message names each change and its migration, and no database is opened;
 - the resulting schema holds objects a baseline cannot write (they are listed);
 - the migrations left a sequence exhausted, or a `CYCLE` sequence at its bound (about to wrap
   around);

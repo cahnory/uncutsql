@@ -18,8 +18,8 @@ import { ownerOption } from "./identity.ts";
  * property equal to PostgreSQL's default (no handler, no validator, no type, no version) is absent.
  *
  * A user mapping (Decision 8.3) is keyed by its role and server. `role` is `PUBLIC`, `CURRENT_USER`
- * for `USER`, `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` (replay models no `SET ROLE`: one
- * identity, the migration role), or a role name as written; its `definition` is empty.
+ * for `USER`, `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` of the migration role (after a role
+ * switch `current-role.ts` names the role first), or a role name as written; its `definition` is empty.
  */
 
 const handlerKey = "postgresql:handler";

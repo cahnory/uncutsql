@@ -64,6 +64,8 @@ export const resolveProcedures = (
       if (
         procedure._tag === "SetComment" ||
         procedure._tag === "SetSecurityLabel" ||
+        procedure._tag === "SetPrivileges" ||
+        procedure._tag === "SetDefaultPrivileges" ||
         "sequence" in procedure ||
         "enum" in procedure ||
         "function" in procedure ||

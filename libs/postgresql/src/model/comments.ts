@@ -4,7 +4,7 @@ import { Effect, Result } from "effect";
 
 import {
   functionKey,
-  NotModelledYet,
+  OpaqueStatement,
   operatorFamilyKey,
   operatorKey,
   policyKey,
@@ -58,6 +58,8 @@ import { hasOwnIndex } from "./constraints.ts";
 import { conversionSource } from "./conversions.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { resolveDatabase } from "./databases.ts";
+import type { DatabaseScope } from "./databases.ts";
 import { castKey, existingCast } from "./declared-casts.ts";
 import { domainChecks, domainConstraintNames, notNullOf } from "./domains.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -77,9 +79,14 @@ import {
 import type { RoutineName } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { languageSource, routineLanguage } from "./languages.ts";
+import { largeObjectRefusal } from "./large-objects.ts";
 import { findClass, findFamily } from "./operator-families.ts";
 import { operatorOperands, operatorSignature, operatorSource, operatorText } from "./operators.ts";
+import { resolvePlainRole } from "./roles.ts";
+import type { RoleScope } from "./roles.ts";
 import { transformId, typeText } from "./routine-transforms.ts";
+import { tablespaceKind } from "./tablespaces.ts";
+import type { TablespaceScope } from "./tablespaces.ts";
 import { textSearchSource } from "./text-search.ts";
 import { viewColumns } from "./triggers.ts";
 import { isMaterialized, viewIndexesOption } from "./views.ts";
@@ -90,6 +97,8 @@ export interface CommentState {
   readonly casts: ReadonlyMap<string, DatabaseCast>;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
+  /** The databases that exist at the statement. */
+  readonly databases: DatabaseScope;
   readonly domains: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
@@ -110,6 +119,8 @@ export interface CommentState {
   readonly operators: ReadonlyMap<string, DatabaseOperator>;
   readonly policies: ReadonlyMap<string, DatabasePolicy>;
   readonly publications: ReadonlyMap<string, DatabasePublication>;
+  /** The roles that exist at the statement. */
+  readonly roles: RoleScope;
   readonly rules: ReadonlyMap<string, DatabaseRule>;
   /** Every schema the whole document creates, with the predefined ones. */
   readonly schemas: ReadonlySet<string>;
@@ -117,6 +128,8 @@ export interface CommentState {
   readonly statistics: ReadonlyMap<string, DatabaseStatistics>;
   readonly subscriptions: ReadonlyMap<string, DatabaseSubscription>;
   readonly tables: ReadonlyMap<string, DatabaseTable>;
+  /** The tablespaces that exist at the statement. */
+  readonly tablespaces: TablespaceScope;
   readonly textSearch: ReadonlyMap<string, DatabaseTextSearchObject>;
   readonly transforms: ReadonlyMap<string, DatabaseTransform>;
   /** By `JSON.stringify([target table key, name])`. */
@@ -166,7 +179,10 @@ type RelationKind =
   | "the index of a constraint";
 
 /** What the relation name `identity` stands for, implicit relations included. */
-const relationKind = (identity: TableIdentity, state: CommentState): RelationKind | undefined => {
+export const relationKind = (
+  identity: TableIdentity,
+  state: CommentState,
+): RelationKind | undefined => {
   const key = tableKey(identity);
   const table = state.tables.get(key);
   if (table !== undefined) {
@@ -743,15 +759,29 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
             `server ${JSON.stringify(target.name)} does not exist, or no earlier CREATE SERVER declares it`,
           );
     }
-    case "LARGE OBJECT":
-    case "DATABASE":
-    case "ROLE":
+    case "ROLE": {
+      label = target.name;
+      // PostgreSQL reads a plain name here, not a role specification: a word for a role is only a
+      // role that does not exist. The comment or label is kept in the cluster state, not in a slot.
+      return resolvePlainRole(target.name, state.roles) === undefined
+        ? fail("UndeclaredRole", `role ${JSON.stringify(target.name)} does not exist`)
+        : found("role", target.name);
+    }
+    case "DATABASE": {
+      label = target.name;
+      return "code" in resolveDatabase(target.name, "", state.databases)
+        ? fail("UndeclaredDatabase", `database ${JSON.stringify(target.name)} does not exist`)
+        : found("database", target.name);
+    }
     case "TABLESPACE": {
-      label = target.kind === "LARGE OBJECT" ? target.oid : target.name;
-      return fail(
-        NotModelledYet,
-        `comments on ${target.kind.toLowerCase()} objects are not modelled yet; ${target.kind.toLowerCase()} is a later roadmap's object`,
-      );
+      label = target.name;
+      return tablespaceKind(target.name, state.tablespaces) === undefined
+        ? fail("UndeclaredTablespace", `tablespace ${JSON.stringify(target.name)} does not exist`)
+        : found("tablespace", target.name);
+    }
+    case "LARGE OBJECT": {
+      label = target.oid;
+      return fail(OpaqueStatement, largeObjectRefusal);
     }
     case "COLUMN": {
       const identity = relationIdentity(target.schema, target.table);

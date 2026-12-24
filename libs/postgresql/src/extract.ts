@@ -33,7 +33,7 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { derivedKeyName, namedConstraints } from "./migration/names.ts";
+import { derivedKeyName, identitySequences, namedConstraints } from "./migration/names.ts";
 import { hasOwnIndex } from "./model/constraints.ts";
 import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
@@ -866,7 +866,8 @@ export interface SchemaPart {
  * `7-partition-indexes` and `8-views`: the layout table of ADR 0031 Decision 5 as ADR 0062 amends it.
  * `9-late-functions` holds the functions whose `RETURN` body reads a relation (`lateFunctionKeys`),
  * after the tables and views they read. `9-subscriptions` holds the subscriptions, last of all
- * (ADR 0073 Decision 12.4).
+ * (ADR 0073 Decision 12.4), and `99-default-privileges` the default privileges, which affect only
+ * what is loaded after them (ADR 0074, planner decision G8).
  */
 type Category =
   | "0-schemas"
@@ -879,7 +880,8 @@ type Category =
   | "7-partition-indexes"
   | "8-views"
   | "9-late-functions"
-  | "9-subscriptions";
+  | "9-subscriptions"
+  | "99-default-privileges";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -992,6 +994,13 @@ const assignment = (
       ]),
   );
   const category = (name: Category): readonly string[] => [name];
+  const sequences = new Set((model.sequences ?? []).map((item) => tableKey(item.identity)));
+  const identitySequenceTables = new Map(
+    identitySequences(model.tables).map((item) => [
+      key(item.name, item.table.schema),
+      table(item.table.name, item.table.schema),
+    ]),
+  );
   const functionCategory = (name: string, schemaName: string | undefined): readonly string[] =>
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
@@ -1244,6 +1253,7 @@ const assignment = (
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
+      case "AlterLargeObject":
       case "ImportForeignSchema":
       case "AlterIndexMoveAll":
       case "AlterMaterializedViewMoveAll":
@@ -1253,9 +1263,39 @@ const assignment = (
       case "AlterFunctionOwner":
       case "AlterFunctionRename":
       case "AlterFunctionSetSchema":
+      // Role statements: cluster objects, written by no model yet (PGP-03 models them).
+      case "AlterGroupMembers":
+      case "AlterRole":
+      case "AlterRoleRename":
+      case "AlterRoleSetting":
+      case "CreateRole":
+      case "DropRole":
+      case "GrantRole":
+      case "RevokeRole":
+      // The statements on databases, tablespaces and the server (PGP-04), likewise.
+      case "AlterDatabase":
+      case "AlterDatabaseOwner":
+      case "AlterDatabaseRefreshCollationVersion":
+      case "AlterDatabaseRename":
+      case "AlterDatabaseSetting":
+      case "AlterDatabaseTablespace":
+      case "AlterSystem":
+      case "AlterTablespaceOptions":
+      case "AlterTablespaceOwner":
+      case "AlterTablespaceRename":
+      case "CreateDatabase":
+      case "CreateTablespace":
+      case "DropDatabase":
+      case "DropTablespace":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
+      case "ReassignOwned":
+      case "DropOwned":
+      case "SetRole":
+      case "SetSessionAuthorization":
+      case "ResetRole":
+      case "ResetSessionAuthorization":
       case "CreateTableAs":
       case "CreateTemporaryTable":
       case "Insert":
@@ -1269,6 +1309,8 @@ const assignment = (
       case "RefreshMaterializedView":
       case "Truncate":
         return category("0-schemas");
+      case "AlterDefaultPrivileges":
+        return category("99-default-privileges");
       case "CreateCollation":
       case "CreateCollationFrom":
       case "AlterCollationOwner":
@@ -1314,7 +1356,10 @@ const assignment = (
       case "DeclareExternalExtension":
       case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalDatabase":
       case "DeclareExternalPublication":
+      case "DeclareExternalRole":
+      case "DeclareExternalTablespace":
       case "DeclareExternalServer":
       case "DeclareExternalTable":
       case "DeclareExternalType":
@@ -1567,6 +1612,58 @@ const assignment = (
         return statisticsTables.get(key(statement.name, statement.schema)) ?? category("0-schemas");
       case "DropStatistics":
         return category("0-schemas");
+      case "GrantPrivileges":
+      case "RevokePrivileges": {
+        const { target } = statement;
+        switch (target.kind) {
+          case "SCHEMA":
+            return category("0-schemas");
+          case "TABLE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            return (
+              serialOwners.get(named) ??
+              identitySequenceTables.get(named) ??
+              (sequences.has(named)
+                ? category("4-sequences")
+                : relation(object!.name, object!.schema))
+            );
+          }
+          case "SEQUENCE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            return (
+              serialOwners.get(named) ??
+              identitySequenceTables.get(named) ??
+              category("4-sequences")
+            );
+          }
+          case "DOMAIN":
+          case "TYPE": {
+            const [object] = target.objects;
+            const named = key(object!.name, object!.schema);
+            // The row type of a relation goes with it.
+            return declared.has(named) || views.has(named)
+              ? relation(object!.name, object!.schema)
+              : category("2-types");
+          }
+          case "FUNCTION":
+          case "PROCEDURE":
+          case "ROUTINE": {
+            const [routine] = target.routines;
+            return functionCategory(routine!.name, routine!.schema);
+          }
+          // Built-in and extension ones are in no part: they go with the functions.
+          case "LANGUAGE":
+            return languages.get(target.names[0]!) ?? category("5-functions");
+          case "FOREIGN DATA WRAPPER":
+            return wrappers.get(target.names[0]!) ?? category("5-functions");
+          case "FOREIGN SERVER":
+            return servers.get(target.names[0]!) ?? category("5-functions");
+          default:
+            return category("0-schemas");
+        }
+      }
       case "CommentOn":
       case "SecurityLabel": {
         const target = statement.target;

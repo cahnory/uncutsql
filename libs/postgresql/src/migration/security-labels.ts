@@ -83,7 +83,10 @@ const listed = (model: DatabaseSchema, target: ModelTarget): boolean | undefined
 };
 
 /** The extension of the models that provides the object of `target`, when no model lists it. */
-const providedBy = (target: ModelTarget, models: readonly DatabaseSchema[]): string | undefined => {
+export const providedBy = (
+  target: ModelTarget,
+  models: readonly DatabaseSchema[],
+): string | undefined => {
   const extensions = new Set([
     defaultExtension.name,
     ...models.flatMap((model) => (model.extensions ?? []).map(({ name }) => name)),

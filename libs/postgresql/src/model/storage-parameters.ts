@@ -178,8 +178,9 @@ const valueRefusal = (name: string, kind: Kind, text: string): string | undefine
         : undefined;
     }
     case "real": {
+      // `parse_real` refuses NaN as it does text that is no number.
       const parsed = parseReal(text);
-      if (parsed === undefined) {
+      if (parsed === undefined || Number.isNaN(parsed)) {
         return `invalid value for floating point option "${name}": ${text}`;
       }
       return parsed < kind.min || parsed > kind.max
@@ -406,16 +407,17 @@ const attribute: Readonly<Record<string, Spec>> = {
 };
 
 /**
- * The attribute options of a column after `SET (…)` or, with `reset`, `RESET (…)` over `current`
- * (`name=value` texts as `pg_attribute.attoptions` stores them), checked in the order of
- * `transformRelOptions` and `parseRelOptions`: a namespace first, then each name, repeat and value.
- * `SET` replaces by name; `RESET` takes no value, removes by name and checks no name. A namespaced
- * name is no attribute option, so `RESET` leaves it.
+ * The options of an object that has one namespace (`current`, `name=value` texts) after `SET (…)`
+ * or, with `reset`, `RESET (…)`, checked in the order of `transformRelOptions` and
+ * `parseRelOptions`: a namespace first, then each name, repeat and value. `SET` replaces by name,
+ * appending in written order; `RESET` takes no value, removes by name and checks no name. A
+ * namespaced name is none of the options, so `RESET` leaves it.
  */
-export const columnAttributeOptions = (
+const optionsAfter = (
   current: readonly string[],
   parameters: readonly StorageParameter[],
   reset: boolean,
+  specs: Readonly<Record<string, Spec>>,
 ): TableParameters => {
   const key = (text: string) => text.slice(0, text.indexOf("="));
   if (reset) {
@@ -432,18 +434,40 @@ export const columnAttributeOptions = (
       return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
     }
   }
-  const checked = checkedItems(parameters, attribute, "");
+  const checked = checkedItems(parameters, specs, "");
   if ("refusal" in checked) {
     return checked;
   }
   const replaced = new Set(parameters.map((item) => item.name));
   return {
-    parameters: [
-      ...current.filter((text) => !replaced.has(key(text))),
-      ...checked.parameters,
-    ].toSorted(compareCodePoints),
+    parameters: [...current.filter((text) => !replaced.has(key(text))), ...checked.parameters],
   };
 };
+
+/** The attribute options of a column, as `pg_attribute.attoptions` stores them, sorted. */
+export const columnAttributeOptions = (
+  current: readonly string[],
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+): TableParameters => {
+  const next = optionsAfter(current, parameters, reset, attribute);
+  return "refusal" in next ? next : { parameters: next.parameters.toSorted(compareCodePoints) };
+};
+
+/** The options of a tablespace (`tablespace_reloptions`). */
+const tablespace: Readonly<Record<string, Spec>> = {
+  effective_io_concurrency: heapOnly(integer(0, 1000)),
+  maintenance_io_concurrency: heapOnly(integer(0, 1000)),
+  random_page_cost: heapOnly(real(0, Number.MAX_VALUE)),
+  seq_page_cost: heapOnly(real(0, Number.MAX_VALUE)),
+};
+
+/** The options of a tablespace after `SET` or `RESET`, in written order (`pg_tablespace.spcoptions`). */
+export const tablespaceAttributeOptions = (
+  current: readonly string[],
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+): TableParameters => optionsAfter(current, parameters, reset, tablespace);
 
 /** A stored `name=value` text as a parameter written with a string value, or `undefined` when it is none. */
 const textParameter = (text: unknown): StorageParameter | undefined => {

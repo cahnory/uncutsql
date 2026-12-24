@@ -131,7 +131,9 @@ const pairOf = (
   procedure._tag !== "RenameTable" &&
   procedure._tag !== "AlterNamespace" &&
   procedure._tag !== "SetComment" &&
-  procedure._tag !== "SetSecurityLabel"
+  procedure._tag !== "SetSecurityLabel" &&
+  procedure._tag !== "SetPrivileges" &&
+  procedure._tag !== "SetDefaultPrivileges"
     ? procedure
     : undefined;
 
@@ -195,6 +197,16 @@ export const schemaRename = (
     ...(before.namespaces === undefined
       ? {}
       : { namespaces: before.namespaces.map(renamedNamespace) }),
+    // A schema is named by its own name in an access list, under no `schema` key.
+    ...(before.privileges === undefined
+      ? {}
+      : {
+          privileges: renamedIn(before.privileges, from, to).map((list) =>
+            list.target.kind === "namespace" && list.target.identity.name === from
+              ? { ...list, target: { ...list.target, identity: { name: to } } }
+              : list,
+          ),
+        }),
   };
   const renamedOthers = others.map((item) => renamedIn(item, from, to));
   const kept: MigrationProcedure[] = [];

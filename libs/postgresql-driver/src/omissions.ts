@@ -251,15 +251,28 @@ export interface ExtractModel {
   readonly units: ReadonlySet<string>;
 }
 
-/** The model of `inspection` without the units at the addresses `units`. */
+/**
+ * The model of `inspection` without the units at the addresses `units`, nor their access lists.
+ * Default privileges belong to no unit.
+ */
 export const omitUnits = (
   inspection: ExtractInspection,
   units: ReadonlySet<string>,
-): DatabaseSchema =>
-  without(
+): DatabaseSchema => {
+  const model = without(
     inspection.model,
     new Set([...units].flatMap((unit) => inspection.units.get(unit)?.object ?? [])),
   );
+  const privileges = (inspection.model.privileges ?? []).filter(
+    (list) => !units.has(inspection.lists.get(list) ?? ""),
+  );
+  const { defaultPrivileges } = inspection.model;
+  return {
+    ...model,
+    ...(privileges.length ? { privileges } : {}),
+    ...(defaultPrivileges === undefined ? {} : { defaultPrivileges }),
+  };
+};
 
 /**
  * Omits the dependents of the units that `inspection` refused, read from `pg_depend`, and returns

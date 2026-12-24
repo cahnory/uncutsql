@@ -78,12 +78,18 @@ test("the down migration of a created language drops it", () => {
   ]);
 });
 
-test("the canonical model keeps a language without its owner", () => {
+test("the canonical model keeps the owner of a language", () => {
   const model = modelOf(
     `${handlers} CREATE LANGUAGE pl HANDLER h; ALTER LANGUAGE pl OWNER TO pg_monitor`,
   );
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));
   assert.deepEqual(canonical.languages, [
-    { definition: { "postgresql:handler": { name: "h", schema: "public" } }, name: "pl" },
+    {
+      definition: {
+        "postgresql:handler": { name: "h", schema: "public" },
+        "postgresql:owner": "pg_monitor",
+      },
+      name: "pl",
+    },
   ]);
 });

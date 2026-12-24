@@ -516,3 +516,17 @@ test("canonical types drop the owner and keep the rest (ADR 0057 Decision 5.10)"
   );
   assert.ok(!("types" in canonicalOf("CREATE TABLE t (a integer)")));
 });
+
+test("canonicalDatabaseSchema drops the cluster environment", () => {
+  const model = convert("CREATE TABLE t (id integer)");
+  const withEnvironment: DatabaseSchema = {
+    ...model,
+    environment: {
+      changes: [{ action: "create", kind: "role", name: "r" }],
+      roles: [{ definition: { login: true }, name: "r" }],
+    },
+  };
+  const result = canonical(withEnvironment);
+  assert.equal(Object.hasOwn(result, "environment"), false);
+  assert.deepEqual(result, canonical(model));
+});

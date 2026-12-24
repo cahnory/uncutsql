@@ -22,7 +22,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import { canonicalDatabaseSchema } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
-import { readData, renderBaseline, restoreDifferences } from "./compact.ts";
+import { checkClusterStatements, readData, renderBaseline, restoreDifferences } from "./compact.ts";
 import type { ReplayedState } from "./compact.ts";
 import { redactMessage, setUpSteps, setUpTransaction, withMigrationLock } from "./connection.ts";
 import type { MigrationLockWait } from "./connection.ts";
@@ -68,6 +68,7 @@ import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
 import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
 import type { ReplayScript } from "./replay.ts";
+import { heldObjects, withHeldLists } from "./scope.ts";
 import type { Scope } from "./scope.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
@@ -694,7 +695,12 @@ const runMigrations = <V extends Error, RV>(
                   rolledBackId: next.id,
                 } as const;
               }
-              const after = yield* executeUp(session, next.id, script, scope);
+              const executed = yield* executeUp(session, next.id, script, scope);
+              // planner decision J6: after the last migration, the lists the desired model holds count too.
+              const after =
+                next.id === lastId
+                  ? withHeldLists(executed, heldObjects(desired, desired.externals))
+                  : executed;
               const updated = yield* inspect(session, after);
               if (stepsTotal) {
                 yield* startProgress(session, next, "up", stepsTotal, stateOf(updated));
@@ -941,7 +947,7 @@ const compactSettings = [
 ];
 
 /**
- * ADR 0033: replays `migrations` on the replay database, renders the baseline of the tip there and
+ * ADR 0033: refuses a prefix with environment statements, then replays `migrations` on the replay database, renders the baseline of the tip there and
  * returns it only if replaying it as a root baseline gives the same model, fingerprint and data.
  * Both replays are rolled back.
  */
@@ -951,6 +957,7 @@ const compact: NonNullable<MigrationExecutor<PostgresExecutionError>["compact"]>
 ) =>
   Effect.gen(function* () {
     const scripts = yield* checkPrefix(migrations);
+    yield* checkClusterStatements(migrations, options.externals);
     return yield* withReplayDatabase(undefined, options, (session) => {
       /** Reads the tip and calls `read` before rolling back the replay. */
       const replayTip = <A>(

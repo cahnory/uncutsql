@@ -16,6 +16,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -28,6 +29,7 @@ import type {
   DatabaseOperatorClass,
   DatabaseOperatorFamily,
   DatabasePolicy,
+  DatabasePrivilegeItem,
   DatabasePublication,
   DatabasePublicationMember,
   DatabaseRule,
@@ -217,6 +219,22 @@ export type MigrationProcedure =
       readonly before?: string;
       readonly provider?: string;
       readonly target: CommentTarget;
+    }
+  | {
+      /** Turns the access list of an object into another; an absent side is the default list. */
+      readonly _tag: "SetPrivileges";
+      readonly after?: readonly DatabasePrivilegeItem[];
+      readonly before?: readonly DatabasePrivilegeItem[];
+      readonly target: CommentTarget;
+    }
+  | {
+      /** Turns default privileges into others; an absent side is the default. */
+      readonly _tag: "SetDefaultPrivileges";
+      readonly after?: readonly DatabasePrivilegeItem[];
+      readonly before?: readonly DatabasePrivilegeItem[];
+      readonly objects: DatabaseDefaultPrivileges["objects"];
+      readonly role: string;
+      readonly schema?: string;
     }
   | {
       readonly _tag: "CreateSubscription" | "DropSubscription";
@@ -471,6 +489,38 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           target: change.after.target,
           ...(change.after.provider === undefined ? {} : { provider: change.after.provider }),
         };
+      case "PrivilegesAdded":
+      case "PrivilegesRemoved": {
+        const { items, target } = change.privileges;
+        const added = change._tag === "PrivilegesAdded";
+        return { _tag: "SetPrivileges", target, ...(added ? { after: items } : { before: items }) };
+      }
+      case "PrivilegesChanged":
+        return {
+          _tag: "SetPrivileges",
+          after: change.after.items,
+          before: change.before.items,
+          target: change.after.target,
+        };
+      case "DefaultPrivilegesAdded":
+      case "DefaultPrivilegesRemoved": {
+        const { items, ...entry } = change.defaultPrivileges;
+        const added = change._tag === "DefaultPrivilegesAdded";
+        return {
+          _tag: "SetDefaultPrivileges",
+          ...entry,
+          ...(added ? { after: items } : { before: items }),
+        };
+      }
+      case "DefaultPrivilegesChanged": {
+        const { items, ...entry } = change.after;
+        return {
+          _tag: "SetDefaultPrivileges",
+          ...entry,
+          after: items,
+          before: change.before.items,
+        };
+      }
       case "OperatorFamilyAdded":
       case "OperatorFamilyRemoved":
         return {
@@ -605,6 +655,8 @@ const targetBeforeRenames = (up: DatabaseMigration) => {
   const columns = new Map<string, Map<string, string>>();
   const sequences = new Map<string, TableIdentity>();
   const enums = new Map<string, TableIdentity>();
+  const types = new Map<string, TableIdentity>();
+  const domains = new Map<string, TableIdentity>();
   for (const step of up.procedures) {
     if (step._tag === "AlterTable" || step._tag === "RenameTable") {
       const key = tableKey(step.after.identity);
@@ -622,6 +674,10 @@ const targetBeforeRenames = (up: DatabaseMigration) => {
       sequences.set(tableKey(step.after.identity), step.before.identity);
     } else if (step._tag === "RenameEnum") {
       enums.set(tableKey(step.after.identity), step.before.identity);
+    } else if (step._tag === "RenameType") {
+      types.set(tableKey(step.after.identity), step.before.identity);
+    } else if (step._tag === "RenameDomain") {
+      domains.set(tableKey(step.after.identity), step.before.identity);
     }
   }
   const renamed = (names: ReadonlyMap<string, TableIdentity>, identity: TableIdentity) =>
@@ -634,6 +690,11 @@ const targetBeforeRenames = (up: DatabaseMigration) => {
         return { ...target, identity: renamed(sequences, target.identity) };
       case "enum":
         return { ...target, identity: renamed(enums, target.identity) };
+      case "domain":
+        return { ...target, identity: renamed(domains, target.identity) };
+      // A type target may name the row type of a table.
+      case "type":
+        return { ...target, identity: renamed(types, renamed(tables, target.identity)) };
       case "column":
         return {
           ...target,
@@ -754,6 +815,25 @@ export const planDownMigration = (
           ...(before === undefined ? {} : { after: before }),
           ...(after === undefined ? {} : { before: after }),
           target: downTarget(target),
+        });
+        break;
+      }
+      case "SetPrivileges": {
+        const { after, before, target } = step;
+        procedures.push({
+          _tag: "SetPrivileges",
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
+          target: downTarget(target),
+        });
+        break;
+      }
+      case "SetDefaultPrivileges": {
+        const { after, before, ...entry } = step;
+        procedures.push({
+          ...entry,
+          ...(before === undefined ? {} : { after: before }),
+          ...(after === undefined ? {} : { before: after }),
         });
         break;
       }

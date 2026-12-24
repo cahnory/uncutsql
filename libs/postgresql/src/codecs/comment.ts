@@ -230,6 +230,14 @@ const expectedKind = `${kinds
 const qualifiedName = (name: string, schema: string | undefined): QualifiedName =>
   schema === undefined ? { name } : { name, schema };
 
+/** An OID as `decodeSigned` reads it: a number, with its sign. */
+export const encodeOid = (oid: string): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const negative = typeof oid === "string" && oid.startsWith("-");
+    const digits = yield* numberValue.encode(negative ? oid.slice(1) : String(oid));
+    return `${negative ? "-" : ""}${digits}`;
+  });
+
 /** The codecs of a comment target: `SECURITY LABEL ON` reads the same names (ADR 0073 Decision 13). */
 export interface CommentTargetCodecs {
   /** Reads `kind name`; with `allowed`, a kind outside it is rejected with `expected`. */
@@ -479,9 +487,7 @@ export const commentTargetCodecs = ({ names, typeName }: CommentOnRules): Commen
         }
         case "largeObject": {
           const { oid } = target as Extract<CommentTarget, { readonly kind: "LARGE OBJECT" }>;
-          const negative = typeof oid === "string" && oid.startsWith("-");
-          const digits = yield* numberValue.encode(negative ? oid.slice(1) : String(oid));
-          return `LARGE OBJECT ${negative ? "-" : ""}${digits}`;
+          return `LARGE OBJECT ${yield* encodeOid(oid)}`;
         }
         case "operator": {
           const item = target as Extract<CommentTarget, { readonly kind: "OPERATOR" }>;
@@ -533,7 +539,13 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
           }
           const text = yield* need(state, stringValue);
           if (text === "") {
-            return yield* rejectAt(at, emptyComment);
+            // ADR 0074 Decisions 4.5 and 8.4: on a role, database or tablespace, `''` removes the
+            // comment, as `NULL` does.
+            return target.kind === "DATABASE" ||
+              target.kind === "ROLE" ||
+              target.kind === "TABLESPACE"
+              ? finish(state, { _tag: "CommentOn" as const, target })
+              : yield* rejectAt(at, emptyComment);
           }
           return finish(state, { _tag: "CommentOn" as const, target, text });
         }),

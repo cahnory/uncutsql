@@ -126,3 +126,126 @@ native("apply refuses a migration that leaves a rule, and rolls it back", () =>
     }
   }),
 );
+
+native("apply runs role statements, membership, comments and drops, and leaves no role", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // Roles belong to the cluster: the names are this test's.
+    const statements = [
+      "CREATE ROLE allow_group NOLOGIN",
+      "CREATE USER allow_user",
+      "CREATE GROUP allow_other",
+      "ALTER ROLE allow_user CONNECTION LIMIT 2 NOCREATEDB",
+      "ALTER ROLE allow_user SET work_mem = '8MB'",
+      "ALTER USER allow_user RESET work_mem",
+      "GRANT allow_group TO allow_user WITH INHERIT TRUE",
+      "ALTER GROUP allow_other ADD USER allow_user",
+      "REVOKE allow_group FROM allow_user",
+      "ALTER GROUP allow_other DROP USER allow_user",
+      "COMMENT ON ROLE allow_user IS 'a user'",
+      "ALTER ROLE allow_user RENAME TO allow_renamed",
+      "DROP ROLE allow_renamed, allow_group",
+      "DROP GROUP allow_other",
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const roles = await client.query("SELECT rolname FROM pg_roles WHERE rolname LIKE 'allow\\_%'");
+    assert.deepEqual(roles.rows, []);
+    const applied = await client.query("SELECT id FROM public.__uncutsql_migrations ORDER BY id");
+    assert.deepEqual(
+      applied.rows.map((row: { id: number }) => row.id),
+      [1],
+    );
+  }),
+);
+
+native("apply runs the database and tablespace forms, and a refused form leaves nothing", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // Both belong to the cluster: they are created and dropped outside the migration.
+    const database = `allow_db_${process.pid}`;
+    const tablespace = `allow_ts_${process.pid}`;
+    await client.query(`CREATE DATABASE ${database} TEMPLATE template0`);
+    try {
+      await client.query("SET allow_in_place_tablespaces = on");
+      await client.query(`CREATE TABLESPACE ${tablespace} LOCATION ''`);
+      const declarations = [
+        `DECLARE EXTERNAL DATABASE ${database}`,
+        `DECLARE EXTERNAL TABLESPACE ${tablespace}`,
+      ];
+      const table = "CREATE TABLE public.account (id integer)";
+      for (const [refused, reason] of [
+        [`CREATE DATABASE ${database}_new`, /CREATE DATABASE cannot run/],
+        ["ALTER SYSTEM SET work_mem = '8MB'", /ALTER SYSTEM cannot run/],
+      ] as const) {
+        await assert.rejects(
+          Effect.runPromise(
+            applyMigrations(url, [source(1, table, refused)], await replayedModel(table), verify),
+          ),
+          reason,
+        );
+      }
+      const left = await client.query(
+        "SELECT to_regclass('public.account') AS account, to_regclass('public.__uncutsql_migrations') AS history",
+      );
+      assert.deepEqual(left.rows, [{ account: null, history: null }]);
+      // No label provider is loaded, so `SECURITY LABEL` is left to `script.test.ts`.
+      const statements = [
+        `ALTER DATABASE ${database} WITH CONNECTION LIMIT 3`,
+        `ALTER DATABASE ${database} SET work_mem = '8MB'`,
+        `ALTER DATABASE ${database} OWNER TO CURRENT_USER`,
+        `ALTER DATABASE ${database} RENAME TO ${database}_renamed`,
+        `ALTER DATABASE ${database}_renamed RENAME TO ${database}`,
+        `COMMENT ON DATABASE ${database} IS 'a database'`,
+        `GRANT CONNECT ON DATABASE ${database} TO PUBLIC`,
+        `ALTER TABLESPACE ${tablespace} SET (random_page_cost = 2)`,
+        `ALTER TABLESPACE ${tablespace} OWNER TO CURRENT_USER`,
+        `COMMENT ON TABLESPACE ${tablespace} IS 'a tablespace'`,
+        `GRANT CREATE ON TABLESPACE ${tablespace} TO PUBLIC`,
+        table,
+      ];
+      const model = await replayedModel([...declarations, ...statements].join(";\n"));
+      await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+      const applied = await client.query(
+        `SELECT shobj_description(d.oid, 'pg_database') AS comment, d.datconnlimit AS connections
+         FROM pg_database d WHERE d.datname = '${database}'`,
+      );
+      assert.deepEqual(applied.rows, [{ comment: "a database", connections: 3 }]);
+      const space = await client.query(
+        `SELECT shobj_description(oid, 'pg_tablespace') AS comment
+         FROM pg_tablespace WHERE spcname = '${tablespace}'`,
+      );
+      assert.deepEqual(space.rows, [{ comment: "a tablespace" }]);
+    } finally {
+      await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      await client.query(`DROP TABLESPACE IF EXISTS ${tablespace}`);
+    }
+  }),
+);
+
+native("apply runs REASSIGN OWNED and DROP OWNED, and leaves no role", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    // The roles are created and dropped by the migration, so a failure rolls them back.
+    const statements = [
+      "CREATE ROLE allow_owner NOLOGIN",
+      "CREATE ROLE allow_dropped NOLOGIN",
+      "CREATE TABLE public.kept (id integer)",
+      "CREATE TABLE public.gone (id integer)",
+      "ALTER TABLE public.kept OWNER TO allow_owner",
+      "ALTER TABLE public.gone OWNER TO allow_dropped",
+      "REASSIGN OWNED BY allow_owner TO CURRENT_USER",
+      "DROP OWNED BY allow_dropped",
+      "DROP ROLE allow_owner, allow_dropped",
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const tables = await client.query(
+      `SELECT tablename, tableowner = current_user AS owned FROM pg_tables
+       WHERE tablename IN ('kept', 'gone')`,
+    );
+    assert.deepEqual(tables.rows, [{ owned: true, tablename: "kept" }]);
+    const roles = await client.query("SELECT rolname FROM pg_roles WHERE rolname LIKE 'allow\\_%'");
+    assert.deepEqual(roles.rows, []);
+  }),
+);

@@ -14,6 +14,7 @@ import {
   builtinTextSearchConfigurations,
   builtinTextSearchDictionaries,
 } from "./model/builtin-catalog.ts";
+import { applyRoleSwitches } from "./model/current-role.ts";
 import { mapUserTypes } from "./model/enums.ts";
 import { userMappingId } from "./model/foreign-data.ts";
 import { typeValue } from "./model/functions.ts";
@@ -163,7 +164,8 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
   const needs: SchemaNeed[] = [];
   const declared = new Set<string>();
 
-  document.forEach((statement, index) => {
+  // A role switch can name the schema of an unnamed `CREATE SCHEMA AUTHORIZATION`.
+  applyRoleSwitches(document).forEach((statement, index) => {
     const seen = new Set<string>();
     const need = (kind: Kind, key: string, description: string) => {
       const id = keyId(kind, key);
@@ -557,6 +559,39 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
                 `transform for ${type.name} language ${language ?? "sql"}`,
               );
             }
+          }
+          break;
+        }
+        // Default privileges need the schemas they name (planner decision G9).
+        case "AlterDefaultPrivileges":
+          for (const clause of current.clauses) {
+            if (clause._tag === "InSchemas") {
+              clause.schemas.forEach(needSchema);
+            }
+          }
+          break;
+        // A privilege statement needs the relation, type or schema it names; `ALL … IN SCHEMA` needs
+        // the schema only (ADR 0062 invariant 12).
+        case "GrantPrivileges":
+        case "RevokePrivileges": {
+          const { target } = current;
+          switch (target.kind) {
+            case "TABLE":
+            case "SEQUENCE":
+              target.objects.forEach((object) => needIn("relation", "relation", object));
+              break;
+            case "DOMAIN":
+            case "TYPE":
+              target.objects.forEach((object) => needIn("type", "type", object));
+              break;
+            case "SCHEMA":
+              target.names.forEach(needSchema);
+              break;
+            default:
+              if ("schemas" in target) {
+                target.schemas.forEach(needSchema);
+              }
+              break;
           }
           break;
         }

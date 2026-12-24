@@ -129,6 +129,7 @@ import {
   indexPropertyStatements,
   tableAdditionConstraints,
   tableSyntax,
+  withWrittenTablespace,
 } from "../model/tables.ts";
 import { namedTextSearchKeys, textSearchScopeOf } from "../model/text-search-uses.ts";
 import {
@@ -258,6 +259,7 @@ import type {
   MigrationWarning,
 } from "./plan.ts";
 import { policyOperations } from "./policies.ts";
+import { defaultPrivilegeOperations, privilegeOperations } from "./privileges.ts";
 import { publicationOperations } from "./publications.ts";
 import { ruleOperations } from "./rules.ts";
 import { schemaRename } from "./schema-renames.ts";
@@ -289,6 +291,7 @@ import type { ViewInPlace } from "./view-changes.ts";
  */
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
+
 const reservedPrefix = "__uncutsql_";
 
 /**
@@ -518,6 +521,11 @@ const sequenceRole = (sequence: DatabaseSequence): string | undefined => {
   const role = (sequence.definition as { readonly [key: string]: unknown })[ownerOption];
   return typeof role === "string" ? role : undefined;
 };
+
+/** The role a table of `model` records as its owner, or `undefined`. */
+const tableRole = (model: DatabaseSchema, identity: TableIdentity): unknown =>
+  model.tables.find((item) => resolvedTableKey(item.identity) === resolvedTableKey(identity))
+    ?.options?.[ownerOption];
 
 /** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
 const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
@@ -2092,6 +2100,8 @@ export const lowerMigration = (
     const identityRenameOps: MigrationOperation[] = [];
     const tailRestrictions: MigrationOperation[] = [];
     const tailDrops: MigrationOperation[] = [];
+    /** `resolvedTableKey`s of the identity sequences that the tail creates. */
+    const tailSequences = new Set<string>();
     /** Before table key → name each column has after expand, where it is not its before name. */
     const expandedNames = new Map(columnRenames);
     const createdColumns = new Set<string>();
@@ -3719,6 +3729,12 @@ export const lowerMigration = (
                   options: syntax.options ?? [],
                 }),
               );
+              tailSequences.add(
+                resolvedTableKey({
+                  name: identitySequenceNameOf(afterTable, column.name),
+                  schema: newId.schema,
+                }),
+              );
               // Decision 6 (j): the old sequence leaves its name, and gives its position.
               if (findKind(copy.before, "Identity") !== undefined) {
                 const sequence = {
@@ -3965,8 +3981,16 @@ export const lowerMigration = (
         owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
         sequenceUnlogged(next),
       );
-      // A changed owner; one removed from the model is the running role again.
-      if (sequenceRole(old) !== sequenceRole(next)) {
+      // A changed owner; one removed from the model is the running role again. An owned sequence
+      // already has it when `ALTER TABLE … OWNER TO` gives its table the same new owner.
+      const followsTable =
+        old.owner !== undefined &&
+        next.owner !== undefined &&
+        ownerKeyOf(old) === ownerKeyOf(next) &&
+        sequenceRole(old) !== undefined &&
+        tableRole(after, next.owner.table) === sequenceRole(next) &&
+        tableRole(renamedBefore, old.owner.table) !== sequenceRole(next);
+      if (sequenceRole(old) !== sequenceRole(next) && !followsTable) {
         sequencePersistenceOps.push({
           _tag: "AlterSequence",
           action: { _tag: "OwnerTo", role: sequenceRole(next) ?? "CURRENT_USER" },
@@ -5014,8 +5038,9 @@ export const lowerMigration = (
       }
     }
     const createTableOps: MigrationOperation[] = [];
+    const afterByKey = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
     for (const table of createdTables) {
-      const named = namedTable(table);
+      const named = withWrittenTablespace(namedTable(table), afterByKey);
       // A foreign table has no rows to fill: it is written whole, after its server.
       createTableOps.push(
         isForeignTable(table)
@@ -5310,6 +5335,12 @@ export const lowerMigration = (
     for (const guard of guards) {
       early.push({ _tag: "CheckEmpty", ...guard });
     }
+    // Default privileges change before every creation they affect (ADR 0074 Decision 6.4).
+    const defaults = defaultPrivilegeOperations(originalModel, afterModel, procedures);
+    if (defaults instanceof EncodeError) {
+      return yield* Effect.fail(defaults);
+    }
+    early.push(...defaults.global);
     // Phase 2: create namespaces, then give them their owner (Decision 2.3).
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
@@ -5333,6 +5364,8 @@ export const lowerMigration = (
         }
       }
     }
+    // The entries of a schema, once the schemas exist.
+    early.push(...defaults.local);
     // Phase 2a: create collations, before anything that may name them.
     early.push(...collations.create);
     // Phase 2b: create and update extensions, before anything that may use their objects.
@@ -5598,7 +5631,7 @@ export const lowerMigration = (
       if (recreatedFunctions.has(functionKey(fn))) {
         warnings.push({
           code: "FunctionRecreated",
-          message: `Function ${functionText(fn)} is dropped and created: privileges and ownership set outside uncutsql are lost`,
+          message: `Function ${functionText(fn)} is dropped and created: its owner and privileges are written again as the schema files declare them`,
           table: resolvedIdentity(fn.identity),
         });
       }
@@ -6277,8 +6310,25 @@ export const lowerMigration = (
     operations.push(...comments.transaction);
     // Phase 12d: security labels, after the comments (Decision 2.5).
     operations.push(...securityLabelOperations(commentPhase));
-    // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns.
-    operations.push(...tailRestrictions, ...tailDrops);
+    // Phase 12e: access lists, once every object has its owner (ADR 0074 Decision 5.6); those on an
+    // identity sequence that the tail creates follow its statements.
+    const privileges = privilegeOperations({
+      ...commentPhase,
+      // With the inherited columns, which have their own lists.
+      after: afterModel,
+      enumRenames: carried,
+      logical: logical.procedures,
+      original: originalModel,
+      rebuiltEnums: rebuiltKeys,
+      tailSequences,
+    });
+    if (privileges instanceof EncodeError) {
+      return yield* Effect.fail(privileges);
+    }
+    operations.push(...privileges.written);
+    // ADR 0047 Decision 6: the end of a tail re-creation, NOT NULL last, then the old columns. The
+    // access lists of its identity sequences come once it has added them.
+    operations.push(...tailRestrictions, ...privileges.tail, ...tailDrops);
     // Trigger states (ADR 0056 Decision 8.4): after the last statement that creates a trigger.
     {
       const rewritten = new Map<string, Set<string>>();

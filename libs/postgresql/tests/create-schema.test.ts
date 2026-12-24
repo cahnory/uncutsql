@@ -11,6 +11,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 import { createSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { CreateSchema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const schemaDocument = document(schema, trivia);
@@ -31,7 +32,7 @@ const failure = (source: string): string => {
   return String(result.failure);
 };
 
-const replay = (sql: string) => run(Effect.result(toDatabaseSchema(parse(sql))));
+const replay = (sql: string) => run(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
 const convert = (sql: string): DatabaseSchema => {
   const result = replay(sql);
   assert.ok(
@@ -85,11 +86,18 @@ test("schema elements keep their written order and encode canonically", () => {
   );
   assert.deepEqual(
     value.elements?.map((element) => element._tag),
-    ["CreateView", "CreateTable", "CreateIndex", "CreateSequence", "CreateTrigger", "Grant"],
+    [
+      "CreateView",
+      "CreateTable",
+      "CreateIndex",
+      "CreateSequence",
+      "CreateTrigger",
+      "GrantPrivileges",
+    ],
   );
   const grant = value.elements?.at(-1);
   assert.deepEqual(grant, {
-    _tag: "Grant",
+    _tag: "GrantPrivileges",
     grantedBy: "CURRENT_USER",
     grantees: [
       { _tag: "Public" },
@@ -97,13 +105,16 @@ test("schema elements keep their written order and encode canonically", () => {
       { _tag: "Role", role: "bob" },
     ],
     grantOption: true,
-    kind: "TABLE",
-    objects: [{ name: "t" }],
     privileges: [{ name: "SELECT" }, { columns: ["a"], name: "UPDATE" }],
+    target: { kind: "TABLE", objects: [{ name: "t" }], tableKeyword: true },
   });
   roundTrip(
     "CREATE SCHEMA s CREATE TABLE t (a int) GRANT ALL PRIVILEGES ON SEQUENCE q, s.r TO bob",
     "CREATE SCHEMA s CREATE TABLE t (\n  a INTEGER\n) GRANT ALL ON SEQUENCE q, s.r TO bob",
+  );
+  roundTrip(
+    "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob",
+    "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob",
   );
 });
 
@@ -116,15 +127,7 @@ test("IF NOT EXISTS with elements, and other elements, are parse errors", () => 
     failure("CREATE SCHEMA s CREATE FUNCTION f() RETURNS int AS 'select 1' LANGUAGE sql"),
     /schema element/,
   );
-  assert.match(
-    failure("CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO bob"),
-    /GRANT ON SCHEMA is not supported/,
-  );
-  assert.match(
-    failure("CREATE SCHEMA s GRANT SELECT ON ALL TABLES IN SCHEMA s TO bob"),
-    /is not supported/,
-  );
-  assert.match(failure("CREATE SCHEMA s GRANT DELETE (a) ON t TO bob"), /./);
+  assert.match(failure("CREATE SCHEMA s GRANT r TO bob"), /schema element/);
 });
 
 test("elements replay by kind, in the new schema, which comes first for names", () => {
@@ -174,10 +177,20 @@ test("the owner is an option, and a role word leaves it absent", () => {
   );
 });
 
-test("a GRANT element and an unnamed role word are not modelled yet", () => {
-  const [grant] = diagnostics("CREATE SCHEMA s CREATE TABLE t (a int) GRANT SELECT ON t TO PUBLIC");
-  assert.equal(grant?.code, "NotModelledYet");
+test("an unnamed role word is refused: the schema's name depends on the environment", () => {
   for (const word of ["CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"]) {
-    assert.equal(diagnostics(`CREATE SCHEMA AUTHORIZATION ${word}`)[0]?.code, "NotModelledYet");
+    for (const sql of [
+      `CREATE SCHEMA AUTHORIZATION ${word}`,
+      `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION ${word}`,
+      `CREATE SCHEMA AUTHORIZATION ${word} CREATE TABLE t (a int)`,
+    ]) {
+      const [problem, ...others] = diagnostics(sql);
+      assert.equal(problem?.code, "OpaqueStatement", sql);
+      assert.equal(
+        problem?.message,
+        `CREATE SCHEMA AUTHORIZATION ${word}: write the schema's name: CREATE SCHEMA name AUTHORIZATION CURRENT_USER`,
+      );
+      assert.deepEqual(others, [], sql);
+    }
   }
 });

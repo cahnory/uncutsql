@@ -390,6 +390,38 @@ export interface DatabaseSecurityLabel {
   readonly target: CommentTarget;
 }
 
+/** One privilege a role holds on an object (PostgreSQL, ADR 0074 Decision 5). */
+export interface DatabasePrivilegeItem {
+  /** Whether the grantee may grant the privilege on. */
+  readonly grantable: boolean;
+  readonly grantee: string;
+  readonly grantor: string;
+  readonly privilege: string;
+}
+
+/**
+ * The access list of one object whose list is not the default. An empty `items` is a value:
+ * everything was revoked. An object with the default list has no entry. Core never interprets a
+ * role or a privilege.
+ */
+export interface DatabasePrivileges {
+  readonly items: readonly DatabasePrivilegeItem[];
+  /** The object, named as `COMMENT ON` names it. */
+  readonly target: CommentTarget;
+}
+
+/**
+ * The privileges a role gives by default on the objects of one kind that it creates, in one schema
+ * or (without `schema`) in all (PostgreSQL, ADR 0074 Decision 6). One per `defaultPrivilegesKey`.
+ * An empty `items` is a value. Core never interprets a role or a privilege.
+ */
+export interface DatabaseDefaultPrivileges {
+  readonly items: readonly DatabasePrivilegeItem[];
+  readonly objects: "tables" | "sequences" | "functions" | "types" | "schemas" | "largeObjects";
+  readonly role: string;
+  readonly schema?: string;
+}
+
 /** A rule (PostgreSQL): a name per table or view. */
 export interface DatabaseRule {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -494,7 +526,32 @@ export interface DatabaseCollation {
   readonly name: string;
 }
 
+/** A cluster object replay knows (ADR 0074 Decision 2.3). */
+export interface EnvironmentObject {
+  /** Dialect-normalized definition. Core never interprets its keys. */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly name: string;
+}
+
+/** One environment-class statement replay applied, for `checkManagedScope`. */
+export interface EnvironmentChange {
+  readonly action: "alter" | "create" | "drop";
+  readonly kind: "database" | "parameter" | "role" | "tablespace";
+  readonly name: string;
+}
+
+/** Absent and `[]` are the same value for each list. */
+export interface DatabaseEnvironment {
+  readonly changes?: readonly EnvironmentChange[];
+  readonly databases?: readonly EnvironmentObject[];
+  readonly parameters?: readonly EnvironmentObject[];
+  readonly roles?: readonly EnvironmentObject[];
+  readonly tablespaces?: readonly EnvironmentObject[];
+}
+
 export interface DatabaseExternals {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly databases?: readonly { readonly name: string }[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -509,7 +566,11 @@ export interface DatabaseExternals {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly publications?: readonly DatabasePublication[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly roles?: readonly { readonly name: string }[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly tables?: readonly DatabaseTable[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly tablespaces?: readonly { readonly name: string }[];
 }
 
 export interface DatabaseSchema {
@@ -522,9 +583,16 @@ export interface DatabaseSchema {
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly conversions?: readonly DatabaseConversion[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly defaultPrivileges?: readonly DatabaseDefaultPrivileges[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
+  /**
+   * Cluster state of replay (ADR 0074 Decision 2.3). Diff, procedures and lowering never read or
+   * write it; canonical models drop it. Absent and `{}` are the same value.
+   */
+  readonly environment?: DatabaseEnvironment;
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly eventTriggers?: readonly DatabaseEventTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -548,6 +616,8 @@ export interface DatabaseSchema {
   readonly operators?: readonly DatabaseOperator[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly policies?: readonly DatabasePolicy[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly privileges?: readonly DatabasePrivileges[];
   /**
    * Managed tables in external publications, one per publication and table. Absent and `[]` are
    * the same value; writers omit the field when it would be empty.
@@ -1129,6 +1199,52 @@ export const securityLabelObjects = (
   }
   return [...found.values()];
 };
+
+/** Pairs access lists by target, keyed by what its comment names. */
+export const privilegesKey = (target: CommentTarget): string => targetDescription(target).text;
+
+/** The object of an access list: `description` is what `GRANT ON` names. */
+export interface PrivilegeObject {
+  /** For example `table schema.name` or `column schema.table.column`. */
+  readonly description: string;
+  /** The relation or named object, for the location of a diagnostic. */
+  readonly identity: TableIdentity;
+}
+
+/**
+ * Every object with an access list in the models and in `targets` (for example those of
+ * `SetPrivileges` procedures), each listed once. A dialect without privileges refuses them.
+ */
+export const privilegeObjects = (
+  databases: readonly DatabaseSchema[],
+  targets: readonly Pick<DatabasePrivileges, "target">[] = [],
+): readonly PrivilegeObject[] => {
+  const found = new Map<string, PrivilegeObject>();
+  for (const item of [...databases.flatMap((database) => database.privileges ?? []), ...targets]) {
+    const { identity, text } = targetDescription(item.target);
+    found.set(privilegesKey(item.target), { description: text, identity });
+  }
+  return [...found.values()];
+};
+
+/** Pairs default privileges by role, schema and object kind. */
+export const defaultPrivilegesKey = ({
+  objects,
+  role,
+  schema,
+}: Pick<DatabaseDefaultPrivileges, "objects" | "role" | "schema">): string =>
+  JSON.stringify([role, schema ?? null, objects]);
+
+/**
+ * Whether a model has default privileges or a procedure sets them. A dialect that does not write
+ * them refuses both.
+ */
+export const declaresDefaultPrivileges = (
+  databases: readonly DatabaseSchema[],
+  procedures: readonly { readonly _tag: string }[] = [],
+): boolean =>
+  databases.some((database) => database.defaultPrivileges?.length) ||
+  procedures.some((procedure) => procedure._tag === "SetDefaultPrivileges");
 
 /** The targets of a model's own comments; externals are not included. */
 const commentTargets = (database: Partial<DatabaseSchema>): readonly CommentTarget[] => {

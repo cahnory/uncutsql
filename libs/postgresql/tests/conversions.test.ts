@@ -10,15 +10,17 @@ import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import { dialect, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const schemaDocument = document(schema, trivia);
 const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
 const format = (sql: string) => Effect.runSync(schemaDocument.encode(parse(sql)));
-const model = (sql: string): DatabaseSchema => Effect.runSync(toDatabaseSchema(parse(sql)));
+const model = (sql: string): DatabaseSchema =>
+  Effect.runSync(toDatabaseSchema(parse(withRoles(sql))));
 
 /** The diagnostics of `sql`, as `[code, message]`. */
 const refusals = (sql: string): readonly (readonly [string, string])[] => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   return Result.isFailure(result)
     ? (result.failure as SchemaDiffError).diagnostics.map((item) => [item.code, item.message])
     : [];

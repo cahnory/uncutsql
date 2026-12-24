@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Effect } from "effect";
 
 import {
+  defaultPrivilegesKey,
   foreignDataKey,
   foreignDataLabel,
   functionKey,
@@ -15,6 +16,7 @@ import {
   operatorFamilyLabel,
   operatorKey,
   operatorLabel,
+  privilegesKey,
   sortExtractOmissions,
   tableKey,
   textSearchKey,
@@ -24,6 +26,7 @@ import type {
   DatabaseCast,
   DatabaseExternals,
   DatabaseFunction,
+  DatabasePrivileges,
   DatabaseSchema,
   DatabaseTransform,
   DatabaseTrigger,
@@ -52,7 +55,7 @@ import {
 } from "./inspect.ts";
 import type { ExtractInspection, Refusal } from "./inspect.ts";
 import { omitDependents, omitUnits } from "./omissions.ts";
-import { inspectExternalReferences } from "./references.ts";
+import { externalRoles, externalTablespaces, inspectExternalReferences } from "./references.ts";
 import { everyObject } from "./scope.ts";
 
 const defaultScope = ["public"];
@@ -266,10 +269,21 @@ const entriesOf = (
     `from ${JSON.stringify(source)} to ${JSON.stringify(target)}`;
   add("cast", model.casts, castLabel, castLabel);
   add("transform", model.transforms, transformKey, transformKey);
+  const listed = ({ target }: DatabasePrivileges) => privilegesKey(target);
+  add("privileges on", model.privileges, listed, listed);
+  add(
+    "default privileges",
+    model.defaultPrivileges,
+    defaultPrivilegesKey,
+    ({ objects, role, schema }) =>
+      `for role ${role}${schema === undefined ? "" : ` in schema ${schema}`} on ${objects}`,
+  );
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);
   add("external table", externals.tables, identified, qualified);
+  add("external role", externals.roles, named, named);
+  add("external tablespace", externals.tablespaces, named, named);
   return entries;
 };
 
@@ -365,7 +379,14 @@ export const extractSchema = (
     const managed = yield* omitDependents(session, complete);
     const external = yield* inspectExternalReferences(session, scope, managed.units);
     const expected = omitUnits(inspection, new Set([...managed.units, ...external.units]));
-    const externals = Object.keys(external.externals).length ? external.externals : undefined;
+    const roles = externalRoles(expected);
+    const tablespaces = externalTablespaces(expected);
+    const declared = {
+      ...external.externals,
+      ...(roles.length ? { roles } : {}),
+      ...(tablespaces.length ? { tablespaces } : {}),
+    };
+    const externals = Object.keys(declared).length ? declared : undefined;
     // The texts of omitted objects are ignored, so nothing is refused here.
     const { model } = yield* restoreDefinitions(
       { ...expected, ...(externals === undefined ? {} : { externals }) },
@@ -379,7 +400,7 @@ export const extractSchema = (
           }),
       ),
     );
-    yield* checkReadBack(parts, expected, external.externals);
+    yield* checkReadBack(parts, expected, declared);
     return {
       notes,
       omitted: sortExtractOmissions([...managed.omitted, ...external.omitted]),

@@ -31,12 +31,16 @@ import type {
   DataType,
   DataTypeName,
   ExtensionEntry,
+  ExtensionInitialAccess,
+  ExtensionRelation,
   ExtensionType,
   ExtensionVolatility,
   IndexMethod,
 } from "../src/index.ts";
 import { casts } from "../src/migration/casts.ts";
 import { namedConstraints, tableConstraintNames } from "../src/migration/names.ts";
+import { ownerPlaceholder, replaceAccessRole } from "../src/model/access-lists.ts";
+import type { AccessKind } from "../src/model/access-lists.ts";
 import {
   builtinAggregateNames,
   builtinFunctionNames,
@@ -69,9 +73,10 @@ import { alterTypesTests } from "./native/alter-types.ts";
 import { arbiterTests } from "./native/arbiters.ts";
 import { baseTypeAlterationsTests } from "./native/base-type-alterations.ts";
 import { baseTypesTests } from "./native/base-types.ts";
-import { builtinCatalogTests } from "./native/builtin-catalog.ts";
+import { aclItems, builtinCatalogTests } from "./native/builtin-catalog.ts";
 import { castTests } from "./native/casts.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
+import { clusterPrivilegeTests } from "./native/cluster-privileges.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
 import { columnTypesTests } from "./native/column-types.ts";
@@ -81,6 +86,9 @@ import { constraintValidityTests } from "./native/constraint-validity.ts";
 import { conversionTests } from "./native/conversions.ts";
 import { createSchemaTests } from "./native/create-schema.ts";
 import { createTableLikeTests } from "./native/create-table-like.ts";
+import { currentRoleTests } from "./native/current-role.ts";
+import { databaseTests } from "./native/databases.ts";
+import { defaultPrivilegeTests } from "./native/default-privileges.ts";
 import { domainTests } from "./native/domains.ts";
 import { dropCascadeTests } from "./native/drop-cascade.ts";
 import { dropsTests } from "./native/drops.ts";
@@ -110,8 +118,10 @@ import { materializedViewIndexTests } from "./native/materialized-view-indexes.t
 import { materializedViewPropertyTests } from "./native/materialized-view-properties.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { objectPrivilegeTests } from "./native/object-privileges.ts";
 import { operatorClassDependencyTests, operatorClassTests } from "./native/operator-classes.ts";
 import { operatorTests } from "./native/operators.ts";
+import { ownedTests } from "./native/owned.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
 import { partitionWritesTests } from "./native/partition-writes.ts";
 import { partitionedIndexTests } from "./native/partitioned-indexes.ts";
@@ -125,6 +135,7 @@ import { queryTailTests } from "./native/query-tail.ts";
 import { rangeTypesTests } from "./native/range-types.ts";
 import { refreshMaterializedViewTests } from "./native/refresh-materialized-view.ts";
 import { returningTests } from "./native/returning.ts";
+import { roleTests } from "./native/roles.ts";
 import { rowComparisonTests } from "./native/row-comparisons.ts";
 import { ruleFlowTests } from "./native/rule-flows.ts";
 import { ruleTests } from "./native/rules.ts";
@@ -147,6 +158,7 @@ import { sqlJsonTests } from "./native/sql-json.ts";
 import { statisticsTests } from "./native/statistics.ts";
 import { subscriptionTests } from "./native/subscriptions.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
+import { tablespaceTests } from "./native/tablespaces.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
 import { textSearchTests } from "./native/text-search.ts";
@@ -1270,10 +1282,14 @@ const sortedEntry = (entry: ExtensionEntry): ExtensionEntry => {
     casts: sorted(entry.casts),
     foreignDataWrappers: sorted(entry.foreignDataWrappers),
     functions: sorted(entry.functions),
+    initialAccess: sorted(
+      entry.initialAccess.map((found) => ({ ...found, items: sorted(found.items) })),
+    ),
     languages: sorted(entry.languages),
     operatorClasses: sorted(entry.operatorClasses),
     operatorFamilies: sorted(entry.operatorFamilies),
     operators: sorted(entry.operators),
+    relations: sorted(entry.relations),
     requires: sorted(entry.requires),
     textSearch: sorted(entry.textSearch),
     types: sorted(entry.types),
@@ -1409,6 +1425,71 @@ const liveExtension = async (
     UNION ALL SELECT 'parser', prsname FROM pg_ts_parser x WHERE ${member("pg_ts_parser")}
     UNION ALL SELECT 'template', tmplname FROM pg_ts_template x WHERE ${member("pg_ts_template")}`,
   );
+  // The members whose initial list is not their kind's default; the owner is written empty.
+  const initials = await rows<{
+    acl: string;
+    arguments: string[] | null;
+    kind: AccessKind;
+    name: string;
+    owner: string;
+  }>(
+    `SELECT x.kind, x.name, x.arguments, pg_get_userbyid(x.owner)::text AS owner,
+      p.initprivs::text AS acl
+    FROM (
+      SELECT 'pg_proc'::regclass AS class, oid, 'FUNCTION' AS kind, proname::text AS name,
+        ARRAY(SELECT format_type(t, NULL) FROM unnest(proargtypes) WITH ORDINALITY AS u(t, i)
+          ORDER BY i) AS arguments, proowner AS owner, 'f'::"char" AS code FROM pg_proc
+      UNION ALL SELECT 'pg_class'::regclass, oid,
+        CASE relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, relname::text, NULL, relowner,
+        CASE relkind WHEN 'S' THEN 's'::"char" ELSE 'r'::"char" END FROM pg_class
+      UNION ALL SELECT 'pg_type'::regclass, oid, 'TYPE', typname::text, NULL, typowner, 'T'
+        FROM pg_type
+      UNION ALL SELECT 'pg_language'::regclass, oid, 'LANGUAGE', lanname::text, NULL, lanowner, 'l'
+        FROM pg_language
+      UNION ALL SELECT 'pg_foreign_data_wrapper'::regclass, oid, 'FOREIGN DATA WRAPPER',
+        fdwname::text, NULL, fdwowner, 'F' FROM pg_foreign_data_wrapper
+    ) x
+    JOIN pg_init_privs p ON p.classoid = x.class AND p.objoid = x.oid AND p.objsubid = 0
+    JOIN pg_depend d ON d.classid = x.class AND d.objid = x.oid AND d.deptype = 'e'
+      AND d.refclassid = 'pg_extension'::regclass
+    JOIN pg_extension e ON e.oid = d.refobjid AND e.extname = $1
+    WHERE NOT (p.initprivs @> acldefault(x.code, x.owner)
+      AND acldefault(x.code, x.owner) @> p.initprivs)`,
+  );
+  const initialAccess: ExtensionInitialAccess[] = [];
+  for (const { acl, arguments: args, kind, name: member, owner } of initials) {
+    const items = await aclItems(client, "$1::aclitem[]", [acl]);
+    initialAccess.push({
+      ...(args === null ? {} : { arguments: args }),
+      items: replaceAccessRole(items, owner, ownerPlaceholder),
+      kind,
+      name: member,
+    });
+  }
+  const relations = await rows<{
+    columns: string[] | null;
+    kind: ExtensionRelation["kind"];
+    name: string;
+  }>(
+    `SELECT relname::text AS name,
+      CASE relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'S' THEN 'sequence'
+        ELSE 'table' END AS kind,
+      CASE WHEN relkind <> 'S' THEN ARRAY(SELECT attname::text FROM pg_attribute
+        WHERE attrelid = x.oid AND attnum > 0 AND NOT attisdropped ORDER BY attnum) END AS columns
+    FROM pg_class x WHERE relkind IN ('r', 'p', 'f', 'v', 'm', 'S') AND ${member("pg_class")}`,
+  );
+  // The catalog holds no initial list of a column.
+  assert.deepEqual(
+    await rows(
+      `SELECT p.objoid, p.objsubid FROM pg_init_privs p WHERE p.objsubid > 0
+        AND p.classoid = 'pg_class'::regclass AND EXISTS (SELECT FROM pg_depend d
+          JOIN pg_extension e ON e.oid = d.refobjid
+          WHERE d.refclassid = 'pg_extension'::regclass AND d.classid = 'pg_class'::regclass
+            AND d.objid = p.objoid AND d.deptype = 'e' AND e.extname = $1)`,
+    ),
+    [],
+    `${name}: column initial privileges`,
+  );
   return {
     accessMethods: methods.map((row) => row.amname),
     casts,
@@ -1431,11 +1512,17 @@ const liveExtension = async (
         ...(fn.kind === "a" ? { aggregate: true as const } : {}),
       };
     }),
+    initialAccess,
     languages,
     name,
     operatorClasses,
     operatorFamilies,
     operators,
+    relations: relations.map(({ columns, kind, name: relation }) => ({
+      ...(columns === null ? {} : { columns }),
+      kind,
+      name: relation,
+    })),
     relocatable: extension.relocatable,
     requires: extension.requires,
     ...(extension.schema === null ? {} : { schema: extension.schema }),
@@ -2153,6 +2240,14 @@ commentKindTests(native, server);
 ruleFlowTests(native, server);
 ruleTests(native, server);
 policyTests(native, server);
+roleTests(native, server);
+tablespaceTests(native, server);
+databaseTests(native, server);
+clusterPrivilegeTests(native, server);
+objectPrivilegeTests(native, server);
+defaultPrivilegeTests(native, server);
+currentRoleTests(native, server);
+ownedTests(native, server);
 statisticsTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);

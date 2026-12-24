@@ -40,6 +40,8 @@ export interface ExternalUseState {
 export interface ExternalUses {
   /** Sets the statement being read; `undefined` when what it names is not a use. */
   readonly at: (position: number | undefined) => void;
+  /** Records the external database of that name. */
+  readonly database: (name: string) => void;
   readonly enum: (item: DatabaseEnum) => void;
   /** Records the extension when it is external. */
   readonly extension: (item: DatabaseExtension) => void;
@@ -55,6 +57,10 @@ export interface ExternalUses {
   readonly relation: (identity: TableIdentity, columns?: readonly string[]) => void;
   /** Calls the callback with the uses in the order they were found. */
   readonly report: () => void;
+  /** Records the external role of that name. */
+  readonly role: (name: string) => void;
+  /** Records the external tablespace of that name. */
+  readonly tablespace: (name: string) => void;
 }
 
 const columnsOfKey = (item: DatabaseTable["constraints"][number]): readonly string[] =>
@@ -134,6 +140,7 @@ export const externalUses = (
     at: (position) => {
       current = position;
     },
+    database: (name) => add(() => ({ databases: [{ name }] })),
     enum: (item) => add(() => ({ enums: [item] })),
     extension: (item) => {
       if (state.extensions.includes(item)) {
@@ -191,5 +198,7 @@ export const externalUses = (
         }
       }
     },
+    role: (name) => add(() => ({ roles: [{ name }] })),
+    tablespace: (name) => add(() => ({ tablespaces: [{ name }] })),
   };
 };

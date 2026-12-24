@@ -8,19 +8,24 @@ import { Effect } from "effect";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const base = "CREATE TABLE t (a integer, b text);\nCREATE VIEW v AS SELECT a, b FROM t;\n";
 
 const model = (sql: string): DatabaseSchema =>
   Effect.runSync(
-    Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+    Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+      dialect.toDatabaseSchema(ast),
+    ),
   );
 
 const refused = (sql: string): readonly { code: string; message: string }[] =>
   (
     Effect.runSync(
       Effect.flip(
-        Effect.flatMap(dialect.parse(`${base}${sql}`), (ast) => dialect.toDatabaseSchema(ast)),
+        Effect.flatMap(dialect.parse(withRoles(`${base}${sql}`)), (ast) =>
+          dialect.toDatabaseSchema(ast),
+        ),
       ),
     ) as SchemaDiffError
   ).diagnostics;

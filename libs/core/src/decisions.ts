@@ -11,6 +11,7 @@ import {
   diffDatabases,
   diffEnums,
   diffPolicies,
+  diffPrivileges,
   diffPublicationMembers,
   diffRules,
   diffSecurityLabels,
@@ -1400,7 +1401,7 @@ export const resolveMigrationDecisions = (
     const renames = sequenceRenames(changes);
     const kept = changes.filter(
       (change) =>
-        !/^(Comment|Enum|Policy|PublicationMember|Rule|SecurityLabel|Sequence|Statistics|Trigger|Type)/.test(
+        !/^(Comment|Enum|Policy|Privileges|PublicationMember|Rule|SecurityLabel|Sequence|Statistics|Trigger|Type)/.test(
           change._tag,
         ),
     );
@@ -1427,6 +1428,7 @@ export const resolveMigrationDecisions = (
         ...withRenames,
         ...diffComments(before, after, withRenames),
         ...diffSecurityLabels(before, after, withRenames),
+        ...diffPrivileges(before, after, withRenames),
         ...diffPublicationMembers(before, after, withRenames),
       ],
       ...(dropGuards.length ? { dropGuards } : {}),

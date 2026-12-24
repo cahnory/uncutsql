@@ -7,7 +7,53 @@ import type pg from "pg";
 const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
+/**
+ * An access list as a sorted set of items; the running role reads as an empty name.
+ * `aclexplode` refuses an empty list.
+ */
+const accessItems = (list: string) => `
+  ARRAY(SELECT format('%s=%s%s/%s',
+      CASE WHEN x.grantee = 0 THEN 'public'
+        ELSE coalesce(NULLIF(pg_get_userbyid(x.grantee), current_user), '') END,
+      x.privilege_type, CASE WHEN x.is_grantable THEN '*' ELSE '' END,
+      coalesce(NULLIF(pg_get_userbyid(x.grantor), current_user), '')) AS item
+    FROM aclexplode(CASE WHEN cardinality(${list}) > 0 THEN ${list} END) x ORDER BY 1)`;
+
+/**
+ * The objects of one catalog whose access list differs from `acldefault`, which null stands for.
+ * Objects of `initdb` with initial privileges are rows in every database.
+ */
+const accessRows = (catalog: string, acl: string, fallback: string, sub = "0", from = catalog) => `
+  SELECT pg_describe_object('${catalog}'::regclass, o.oid, ${sub}) AS object,
+    ${accessItems(`o.${acl}`)} AS items
+  FROM ${from} o
+  WHERE o.${acl} IS NOT NULL AND ${accessItems(`o.${acl}`)} IS DISTINCT FROM ${accessItems(fallback)}`;
+
 const queries = {
+  // Access lists (ADR 0074 Decision 5): relations, columns, routines, schemas, types, languages,
+  // wrappers and servers.
+  accessLists:
+    [
+      accessRows(
+        "pg_class",
+        "relacl",
+        `acldefault(CASE WHEN o.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, o.relowner)`,
+      ),
+      // A column has no privilege until one is granted.
+      accessRows(
+        "pg_class",
+        "attacl",
+        "'{}'::aclitem[]",
+        "o.attnum",
+        "(SELECT attrelid AS oid, attnum, attacl FROM pg_attribute WHERE NOT attisdropped)",
+      ),
+      accessRows("pg_proc", "proacl", "acldefault('f', o.proowner)"),
+      accessRows("pg_namespace", "nspacl", "acldefault('n', o.nspowner)"),
+      accessRows("pg_type", "typacl", "acldefault('T', o.typowner)"),
+      accessRows("pg_language", "lanacl", "acldefault('l', o.lanowner)"),
+      accessRows("pg_foreign_data_wrapper", "fdwacl", "acldefault('F', o.fdwowner)"),
+      accessRows("pg_foreign_server", "srvacl", "acldefault('S', o.srvowner)"),
+    ].join(" UNION ALL ") + " ORDER BY 1",
   // User access methods (ADR 0073 Decision 2.1): not built in, not extension members; the kind and
   // the handler as `schema.name`.
   accessMethods: `
@@ -140,6 +186,14 @@ const queries = {
       AND NOT EXISTS (SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_conversion'::regclass AND d.objid = co.oid AND d.deptype = 'e')
     ORDER BY 1, 2`,
+  // Default privileges (ADR 0074 Decision 6.1): the role, empty for the running one, the schema,
+  // the kind and the items.
+  defaultAccessLists: `
+    SELECT coalesce(NULLIF(pg_get_userbyid(d.defaclrole), current_user), '') AS role,
+      n.nspname AS schema, d.defaclobjtype AS kind, ${accessItems("d.defaclacl")} AS items
+    FROM pg_default_acl d
+    LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+    ORDER BY 1, 2 NULLS FIRST, 3`,
   // Domains (ADR 0057 Decision 7): base type, collation, default, NOT NULL and each constraint with
   // its validity, from pg_type and pg_constraint (the NOT NULL constraint is a row of type n).
   domains: `

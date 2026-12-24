@@ -20,6 +20,8 @@ import type {
   AllColumns,
   AlterCollation,
   AlterConversion,
+  AlterDatabaseStatement,
+  AlterDefaultPrivileges,
   AlterDomain,
   AlterEventTrigger,
   AlterExtension,
@@ -27,20 +29,24 @@ import type {
   AlterFunctionStatement,
   AlterIndexStatement,
   AlterLanguage,
+  AlterLargeObject,
   AlterMaterializedViewStatement,
   AlterOperator,
   AlterOperatorClass,
   AlterPolicyChange,
   AlterPolicyRename,
   AlterPublication,
+  AlterRoleStatement,
   AlterRuleRename,
   AlterSchema,
   AlterSequence,
   AlterServerStatement,
   AlterStatistics,
   AlterSubscription,
+  AlterSystem,
   AlterTable,
   AlterTableMoveAll,
+  AlterTablespaceStatement,
   AlterTextSearch,
   AlterTrigger,
   AlterTypeAddValue,
@@ -67,6 +73,7 @@ import type {
   CreateCollationStatement,
   CreateCompositeType,
   CreateConversion,
+  CreateDatabase,
   CreateDomain,
   CreateEnumType,
   CreateEventTrigger,
@@ -82,6 +89,7 @@ import type {
   CreatePolicy,
   CreatePublication,
   CreateRangeType,
+  CreateRole,
   CreateRule,
   CreateSchema,
   CreateSequence,
@@ -91,18 +99,22 @@ import type {
   CreateSubscription,
   CreateTable,
   CreateTableAs,
+  CreateTablespace,
   CreateTemporaryTable,
   CreateTextSearch,
   CreateTransform,
   CreateTrigger,
   CreateUserMapping,
   CreateView,
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
   Delete,
   DerivedTable,
@@ -110,6 +122,7 @@ import type {
   DropCast,
   DropCollation,
   DropConversion,
+  DropDatabase,
   DropDomain,
   DropEventTrigger,
   DropExtension,
@@ -120,8 +133,10 @@ import type {
   DropLanguage,
   DropOperator,
   DropOperatorClass,
+  DropOwned,
   DropPolicy,
   DropPublication,
+  DropRole,
   DropRule,
   DropSchema,
   DropSequence,
@@ -129,6 +144,7 @@ import type {
   DropStatistics,
   DropSubscription,
   DropTable,
+  DropTablespace,
   DropTextSearch,
   DropTransform,
   DropTrigger,
@@ -139,6 +155,8 @@ import type {
   ExpressionColumn,
   FromItem,
   FromList,
+  GrantPrivileges,
+  GrantRole,
   ImportForeignSchema,
   Insert,
   Join,
@@ -152,11 +170,16 @@ import type {
   Query,
   QueryBody,
   QueryStatement,
+  ReassignOwned,
   RefreshMaterializedView,
+  ResetRoleStatement,
   ResultColumn,
+  RevokePrivileges,
+  RevokeRole,
   SecurityLabel,
   SelectCore,
   SequencePositionCopy,
+  SetRoleStatement,
   Statement,
   StatementMember,
   TableBody,
@@ -208,6 +231,26 @@ assertType<
     | AlterLanguage
     | AlterServerStatement
     | AlterUserMapping
+    | AlterRoleStatement
+    | GrantRole
+    | RevokeRole
+    | GrantPrivileges
+    | RevokePrivileges
+    | CreateDatabase
+    | AlterDatabaseStatement
+    | DropDatabase
+    | CreateTablespace
+    | AlterTablespaceStatement
+    | DropTablespace
+    | AlterDefaultPrivileges
+    | AlterSystem
+    | AlterLargeObject
+    | ReassignOwned
+    | DropOwned
+    | SetRoleStatement
+    | ResetRoleStatement
+    | CreateRole
+    | DropRole
     | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
@@ -286,7 +329,10 @@ assertType<
     | CreateView
     | DeclareExternalExtension
     | DeclareExternalForeignDataWrapper
+    | DeclareExternalDatabase
     | DeclareExternalPublication
+    | DeclareExternalRole
+    | DeclareExternalTablespace
     | DeclareExternalServer
     | DeclareExternalFunction
     | DeclareExternalTable

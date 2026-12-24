@@ -9,13 +9,15 @@ import { diffStructures } from "@uncutsql/core";
 import type { DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
 
-const model = (sql: string): DatabaseSchema => Effect.runSync(dialect.toDatabaseSchema(parse(sql)));
+const model = (sql: string): DatabaseSchema =>
+  Effect.runSync(dialect.toDatabaseSchema(parse(withRoles(sql))));
 
 const diagnosticsOf = (sql: string): readonly DiffDiagnostic[] => {
-  const result = Effect.runSync(Effect.result(dialect.toDatabaseSchema(parse(sql))));
+  const result = Effect.runSync(Effect.result(dialect.toDatabaseSchema(parse(withRoles(sql)))));
   assert.ok(Result.isFailure(result), `${sql} maps to a model`);
   return (result.failure as { readonly diagnostics: readonly DiffDiagnostic[] }).diagnostics;
 };
@@ -177,12 +179,14 @@ test("the data flow renames each table of the schema, as SET SCHEMA does", () =>
   const found = Effect.runSync(
     dialect.toDataFlow!(
       parse(
-        "CREATE SCHEMA s; CREATE TABLE s.a (x int); CREATE TABLE s.b (y int); CREATE TABLE c (z int); ALTER SCHEMA s RENAME TO r; ALTER SCHEMA r OWNER TO alice",
+        withRoles(
+          "CREATE SCHEMA s; CREATE TABLE s.a (x int); CREATE TABLE s.b (y int); CREATE TABLE c (z int); ALTER SCHEMA s RENAME TO r; ALTER SCHEMA r OWNER TO alice",
+        ),
       ),
     ),
   );
   const steps = found
-    .filter((flow) => flow.statement >= 4)
+    .filter((flow) => flow.statement >= 5)
     .map((flow) => (flow._tag === "StructureFlow" ? flow.steps : flow._tag));
   assert.deepEqual(steps, [
     [

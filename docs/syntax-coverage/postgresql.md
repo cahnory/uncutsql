@@ -6,11 +6,11 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **83.6%**. Of 1856 forms, 1551 are covered, 3 partial and 302 missing; 3123 of 3989 probes parse.
+Coverage: **90.9%**. Of 1856 forms, 1686 are covered, 3 partial and 167 missing; 3542 of 3989 probes parse.
 
-Modelled: **80.7%**. Of 3989 probes, 2986 are modelled, 0 refused by design, 9 not modelled yet, 128 blocked by setup and 0 defects; 866 do not parse.
+Modelled: **90.5%**. Of 3989 probes, 3516 are modelled, 15 refused by design, 2 not modelled yet, 9 blocked by setup and 0 defects; 447 do not parse.
 
-Rejection probes: the dialect refuses 1100 of 1100.
+Rejection probes: the dialect refuses 1219 of 1219.
 
 Model defects: none.
 
@@ -24,54 +24,54 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 100.0% | 16 / 16 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 88.2% | 26 / 34 | 0 | 0 | 8 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
-| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
-| [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
-| [Materialized views](#materialized-views) | 100.0% | 27 | 27 | 0 | 0 | 57 / 57 | 92.6% | 51 / 57 | 0 | 0 | 6 | 0 |
-| [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
-| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
+| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 100.0% | 25 / 25 | 0 | 0 | 0 | 0 |
+| [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 100.0% | 47 / 47 | 0 | 0 | 0 | 0 |
+| [Materialized views](#materialized-views) | 100.0% | 27 | 27 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
+| [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 100.0% | 61 / 61 | 0 | 0 | 0 | 0 |
+| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 100.0% | 30 / 30 | 2 | 0 | 0 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
-| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 91.7% | 40 / 44 | 0 | 0 | 4 | 0 |
-| [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
+| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 100.0% | 44 / 44 | 0 | 0 | 0 | 0 |
+| [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [CREATE FUNCTION](#create-function) | 100.0% | 27 | 27 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
-| [ALTER FUNCTION](#alter-function) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
-| [ALTER PROCEDURE](#alter-procedure) | 100.0% | 11 | 11 | 0 | 0 | 24 / 24 | 90.9% | 22 / 24 | 0 | 0 | 2 | 0 |
-| [ALTER ROUTINE](#alter-routine) | 100.0% | 6 | 6 | 0 | 0 | 29 / 29 | 83.3% | 27 / 29 | 0 | 0 | 2 | 0 |
+| [ALTER FUNCTION](#alter-function) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 100.0% | 47 / 47 | 0 | 0 | 0 | 0 |
+| [ALTER PROCEDURE](#alter-procedure) | 100.0% | 11 | 11 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
+| [ALTER ROUTINE](#alter-routine) | 100.0% | 6 | 6 | 0 | 0 | 29 / 29 | 100.0% | 29 / 29 | 0 | 0 | 0 | 0 |
 | [CREATE AGGREGATE](#create-aggregate) | 100.0% | 21 | 21 | 0 | 0 | 33 / 33 | 100.0% | 33 / 33 | 0 | 0 | 0 | 0 |
-| [ALTER AGGREGATE](#alter-aggregate) | 100.0% | 4 | 4 | 0 | 0 | 14 / 14 | 75.0% | 12 / 14 | 0 | 0 | 2 | 0 |
-| [OPERATOR](#operator) | 100.0% | 12 | 12 | 0 | 0 | 31 / 31 | 91.7% | 28 / 31 | 0 | 0 | 3 | 0 |
-| [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 100.0% | 20 | 20 | 0 | 0 | 40 / 40 | 90.0% | 36 / 40 | 0 | 0 | 4 | 0 |
+| [ALTER AGGREGATE](#alter-aggregate) | 100.0% | 4 | 4 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
+| [OPERATOR](#operator) | 100.0% | 12 | 12 | 0 | 0 | 31 / 31 | 100.0% | 31 / 31 | 0 | 0 | 0 | 0 |
+| [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 100.0% | 20 | 20 | 0 | 0 | 40 / 40 | 100.0% | 40 / 40 | 0 | 0 | 0 | 0 |
 | [CAST](#cast) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
-| [COLLATION](#collation) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 92.3% | 20 / 22 | 0 | 0 | 2 | 0 |
-| [CONVERSION](#conversion) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 | 83.3% | 9 / 11 | 0 | 0 | 2 | 0 |
-| [LANGUAGE](#language) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 | 87.5% | 17 / 19 | 0 | 0 | 2 | 0 |
+| [COLLATION](#collation) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 100.0% | 22 / 22 | 0 | 0 | 0 | 0 |
+| [CONVERSION](#conversion) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
+| [LANGUAGE](#language) | 100.0% | 8 | 8 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [TRANSFORM](#transform) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [ACCESS METHOD](#access-method) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 100.0% | 6 / 6 | 0 | 0 | 0 | 0 |
-| [TEXT SEARCH](#text-search) | 100.0% | 24 | 24 | 0 | 0 | 51 / 51 | 91.7% | 47 / 51 | 0 | 0 | 4 | 0 |
+| [TEXT SEARCH](#text-search) | 100.0% | 24 | 24 | 0 | 0 | 51 / 51 | 100.0% | 51 / 51 | 0 | 0 | 0 | 0 |
 | [TRIGGER](#trigger) | 100.0% | 15 | 15 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
-| [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
+| [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
-| [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 77.8% | 17 / 28 | 0 | 0 | 11 | 0 |
+| [POLICY](#policy) | 100.0% | 9 | 9 | 0 | 0 | 28 / 28 | 100.0% | 28 / 28 | 0 | 0 | 0 | 0 |
 | [EXTENSION](#extension) | 100.0% | 67 | 67 | 0 | 0 | 78 / 78 | 100.0% | 78 / 78 | 0 | 0 | 0 | 0 |
-| [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 100.0% | 21 | 21 | 0 | 0 | 64 / 64 | 76.2% | 43 / 64 | 0 | 0 | 21 | 0 |
-| [FOREIGN TABLE](#foreign-table) | 100.0% | 35 | 35 | 0 | 0 | 118 / 118 | 97.1% | 116 / 118 | 0 | 0 | 2 | 0 |
+| [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 100.0% | 21 | 21 | 0 | 0 | 64 / 64 | 100.0% | 64 / 64 | 0 | 0 | 0 | 0 |
+| [FOREIGN TABLE](#foreign-table) | 100.0% | 35 | 35 | 0 | 0 | 118 / 118 | 100.0% | 118 / 118 | 0 | 0 | 0 | 0 |
 | [IMPORT FOREIGN SCHEMA](#import-foreign-schema) | 100.0% | 3 | 3 | 0 | 0 | 6 / 6 | 0.0% | 0 / 6 | 0 | 0 | 6 | 0 |
-| [PUBLICATION](#publication) | 100.0% | 15 | 15 | 0 | 0 | 48 / 48 | 93.3% | 46 / 48 | 0 | 0 | 2 | 0 |
-| [SUBSCRIPTION](#subscription) | 100.0% | 26 | 26 | 0 | 0 | 49 / 49 | 96.2% | 47 / 49 | 0 | 0 | 2 | 0 |
-| [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 90.0% | 21 / 23 | 0 | 0 | 2 | 0 |
-| [ROLE, USER, GROUP](#role-user-group) | 0.0% | 32 | 0 | 0 | 32 | 0 / 105 | 0.0% | 0 / 105 | 0 | 0 | 0 | 0 |
-| [DATABASE](#database) | 0.0% | 28 | 0 | 0 | 28 | 0 / 57 | 0.0% | 0 / 57 | 0 | 0 | 0 | 0 |
-| [TABLESPACE](#tablespace) | 0.0% | 8 | 0 | 0 | 8 | 0 / 17 | 0.0% | 0 / 17 | 0 | 0 | 0 | 0 |
-| [GRANT](#grant) | 0.0% | 24 | 0 | 0 | 24 | 0 / 94 | 0.0% | 0 / 94 | 0 | 0 | 0 | 0 |
-| [REVOKE](#revoke) | 0.0% | 20 | 0 | 0 | 20 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
-| [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 0.0% | 11 | 0 | 0 | 11 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
-| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 91.5% | 49 / 53 | 0 | 3 | 1 | 0 |
-| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 84.0% | 23 / 27 | 0 | 3 | 1 | 0 |
-| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
+| [PUBLICATION](#publication) | 100.0% | 15 | 15 | 0 | 0 | 48 / 48 | 100.0% | 48 / 48 | 0 | 0 | 0 | 0 |
+| [SUBSCRIPTION](#subscription) | 100.0% | 26 | 26 | 0 | 0 | 49 / 49 | 100.0% | 49 / 49 | 0 | 0 | 0 | 0 |
+| [STATISTICS](#statistics) | 100.0% | 10 | 10 | 0 | 0 | 23 / 23 | 100.0% | 23 / 23 | 0 | 0 | 0 | 0 |
+| [ROLE, USER, GROUP](#role-user-group) | 100.0% | 32 | 32 | 0 | 0 | 105 / 105 | 100.0% | 105 / 105 | 0 | 0 | 0 | 0 |
+| [DATABASE](#database) | 100.0% | 28 | 28 | 0 | 0 | 57 / 57 | 100.0% | 57 / 57 | 0 | 0 | 0 | 0 |
+| [TABLESPACE](#tablespace) | 100.0% | 8 | 8 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
+| [GRANT](#grant) | 100.0% | 24 | 24 | 0 | 0 | 94 / 94 | 100.0% | 94 / 94 | 4 | 0 | 0 | 0 |
+| [REVOKE](#revoke) | 100.0% | 20 | 20 | 0 | 0 | 64 / 64 | 100.0% | 64 / 64 | 3 | 0 | 0 | 0 |
+| [ALTER DEFAULT PRIVILEGES](#alter-default-privileges) | 100.0% | 11 | 11 | 0 | 0 | 40 / 40 | 100.0% | 40 / 40 | 0 | 0 | 0 | 0 |
+| [COMMENT ON](#comment-on) | 100.0% | 47 | 47 | 0 | 0 | 53 / 53 | 100.0% | 53 / 53 | 1 | 0 | 0 | 0 |
+| [SECURITY LABEL](#security-label) | 100.0% | 25 | 25 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 1 | 0 | 0 | 0 |
+| [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 100.0% | 6 | 6 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 4 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
 | [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -89,7 +89,7 @@ Model defects: none.
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 | 0.0% | 0 / 73 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 | 2.8% | 2 / 71 | 0 | 0 | 0 | 0 |
-| [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 | 0.0% | 0 / 61 | 0 | 0 | 0 | 0 |
+| [Session: SET, RESET, SHOW](#session-set-reset-show) | 26.1% | 23 | 6 | 0 | 17 | 15 / 61 | 26.1% | 15 / 61 | 0 | 0 | 0 | 0 |
 | [Session: DISCARD, LOAD, notifications](#session-discard-load-notifications) | 0.0% | 5 | 0 | 0 | 5 | 0 / 13 | 0.0% | 0 / 13 | 0 | 0 | 0 | 0 |
 | [Prepared statements](#prepared-statements) | 50.0% | 4 | 2 | 0 | 2 | 10 / 16 | 50.0% | 10 / 16 | 0 | 0 | 0 | 0 |
 | [Cursors](#cursors) | 0.0% | 22 | 0 | 0 | 22 | 0 / 58 | 0.0% | 0 / 58 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 83.6% | 1856 | 1551 | 3 | 302 | 3123 / 3989 | 80.7% | 2986 / 3989 | 0 | 9 | 128 | 0 |
+| **All** | 90.9% | 1856 | 1686 | 3 | 167 | 3542 / 3989 | 90.5% | 3531 / 3989 | 15 | 2 | 9 | 0 |
 
 ## CREATE TABLE
 
@@ -346,24 +346,11 @@ Model defects: none.
 | [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
+| [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## ALTER TABLE: partitions
 
@@ -423,18 +410,11 @@ Model defects: none.
 | [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## Views
 
@@ -451,22 +431,13 @@ Model defects: none.
 | [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER VIEW … SET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER VIEW … RESET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP VIEW](https://www.postgresql.org/docs/18/sql-dropview.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## Materialized views
 
@@ -492,24 +463,13 @@ Model defects: none.
 | [ALTER MATERIALIZED VIEW … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER MATERIALIZED VIEW … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER MATERIALIZED VIEW … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## Sequences
 
@@ -539,63 +499,34 @@ Model defects: none.
 | [ALTER SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## Schemas
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE SCHEMA](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE SCHEMA … schema_element CREATE VIEW](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [DROP SCHEMA](https://www.postgresql.org/docs/18/sql-dropschema.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not modelled yet</summary>
+<details><summary>Refused by design</summary>
 
-- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC` — NotModelledYet: a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — OpaqueStatement: CREATE SCHEMA AUTHORIZATION CURRENT_USER: write the schema's name: CREATE SCHEMA name AUTHORIZATION CURRENT_USER
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — OpaqueStatement: CREATE SCHEMA AUTHORIZATION CURRENT_ROLE: write the schema's name: CREATE SCHEMA name AUTHORIZATION CURRENT_USER
 
 </details>
 
@@ -638,7 +569,7 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TYPE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER TYPE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TYPE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TYPE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TYPE … RENAME ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -650,15 +581,6 @@ Model defects: none.
 | [ALTER TYPE … RENAME VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | modelled | 8 / 8 |
 | [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## Domains
 
@@ -680,19 +602,10 @@ Model defects: none.
 | [ALTER DOMAIN … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER DOMAIN … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER DOMAIN … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER DOMAIN … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER DOMAIN … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER DOMAIN … RENAME TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER DOMAIN … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP DOMAIN](https://www.postgresql.org/docs/18/sql-dropdomain.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-
-</details>
 
 ## CREATE FUNCTION
 
@@ -759,19 +672,10 @@ Model defects: none.
 | [ALTER FUNCTION … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FUNCTION … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FUNCTION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | covered | 7 / 7 | modelled | 7 / 7 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## ALTER PROCEDURE
 
@@ -784,17 +688,10 @@ Model defects: none.
 | [ALTER PROCEDURE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER PROCEDURE … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER PROCEDURE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## ALTER ROUTINE
 
@@ -802,17 +699,10 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 16 / 16 | modelled | 16 / 16 |
 | [ALTER ROUTINE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## CREATE AGGREGATE
 
@@ -845,16 +735,9 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 4 / 4 | modelled | 4 / 4 |
-| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER AGGREGATE … OWNER TO](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER AGGREGATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteraggregate.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP AGGREGATE](https://www.postgresql.org/docs/18/sql-dropaggregate.html) | covered | 7 / 7 | modelled | 7 / 7 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## OPERATOR
 
@@ -868,18 +751,10 @@ Model defects: none.
 | [CREATE OPERATOR … JOIN = join_proc](https://www.postgresql.org/docs/18/sql-createoperator.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE OPERATOR … HASHES](https://www.postgresql.org/docs/18/sql-createoperator.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE OPERATOR … MERGES](https://www.postgresql.org/docs/18/sql-createoperator.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER OPERATOR … OWNER TO](https://www.postgresql.org/docs/18/sql-alteroperator.html) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [ALTER OPERATOR … OWNER TO](https://www.postgresql.org/docs/18/sql-alteroperator.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER OPERATOR … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteroperator.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER OPERATOR … SET ( option [, ...] )](https://www.postgresql.org/docs/18/sql-alteroperator.html) | covered | 9 / 9 | modelled | 9 / 9 |
 | [DROP OPERATOR](https://www.postgresql.org/docs/18/sql-dropoperator.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER OPERATOR … OWNER TO: `ALTER OPERATOR ===(int, int) OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-- ALTER OPERATOR … OWNER TO: `ALTER OPERATOR ===(int, int) OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-- ALTER OPERATOR … OWNER TO: `ALTER OPERATOR !!!(NONE, int) OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## OPERATOR CLASS and OPERATOR FAMILY
 
@@ -893,7 +768,7 @@ Model defects: none.
 | [CREATE OPERATOR CLASS … FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name ( argument_type [, ...] )](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE OPERATOR CLASS … STORAGE storage_type](https://www.postgresql.org/docs/18/sql-createopclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER OPERATOR CLASS … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER OPERATOR CLASS … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER OPERATOR CLASS … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER OPERATOR CLASS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropclass.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP OPERATOR CLASS](https://www.postgresql.org/docs/18/sql-dropopclass.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-createopfamily.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -902,18 +777,9 @@ Model defects: none.
 | [ALTER OPERATOR FAMILY … ADD FUNCTION support_number [ ( op_type [, op_type ] ) ] function_name [ ( argument_type [, ...] ) ]](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER OPERATOR FAMILY … DROP { OPERATOR \| FUNCTION } … ( op_type [, op_type ] )](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER OPERATOR FAMILY … RENAME TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER OPERATOR FAMILY … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER OPERATOR FAMILY … OWNER TO](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER OPERATOR FAMILY … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alteropfamily.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP OPERATOR FAMILY](https://www.postgresql.org/docs/18/sql-dropopfamily.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER OPERATOR CLASS … OWNER TO: `ALTER OPERATOR CLASS obj_opc USING btree OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER OPERATOR FAMILY … OWNER TO: `ALTER OPERATOR FAMILY obj_opf USING btree OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## CAST
 
@@ -939,16 +805,9 @@ Model defects: none.
 | [CREATE COLLATION … FROM existing_collation](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER COLLATION … REFRESH VERSION](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER COLLATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER COLLATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER COLLATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER COLLATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP COLLATION](https://www.postgresql.org/docs/18/sql-dropcollation.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## CONVERSION
 
@@ -957,16 +816,9 @@ Model defects: none.
 | [CREATE CONVERSION](https://www.postgresql.org/docs/18/sql-createconversion.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE DEFAULT CONVERSION](https://www.postgresql.org/docs/18/sql-createconversion.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER CONVERSION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterconversion.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER CONVERSION … OWNER TO](https://www.postgresql.org/docs/18/sql-alterconversion.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER CONVERSION … OWNER TO](https://www.postgresql.org/docs/18/sql-alterconversion.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER CONVERSION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterconversion.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP CONVERSION](https://www.postgresql.org/docs/18/sql-dropconversion.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER CONVERSION … OWNER TO: `ALTER CONVERSION obj_conv OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER CONVERSION … OWNER TO: `ALTER CONVERSION obj_conv OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## LANGUAGE
 
@@ -978,15 +830,8 @@ Model defects: none.
 | [CREATE [ OR REPLACE ] [ TRUSTED ] [ PROCEDURAL ] LANGUAGE](https://www.postgresql.org/docs/18/sql-createlanguage.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE LANGUAGE name (without HANDLER)](https://www.postgresql.org/docs/18/sql-createlanguage.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER [ PROCEDURAL ] LANGUAGE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterlanguage.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER [ PROCEDURAL ] LANGUAGE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterlanguage.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER [ PROCEDURAL ] LANGUAGE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterlanguage.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP [ PROCEDURAL ] LANGUAGE](https://www.postgresql.org/docs/18/sql-droplanguage.html) | covered | 5 / 5 | modelled | 5 / 5 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER [ PROCEDURAL ] LANGUAGE … OWNER TO: `ALTER LANGUAGE obj_lang OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER [ PROCEDURAL ] LANGUAGE … OWNER TO: `ALTER PROCEDURAL LANGUAGE obj_lang OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## TRANSFORM
 
@@ -1015,13 +860,13 @@ Model defects: none.
 | [ALTER TEXT SEARCH CONFIGURATION … ALTER MAPPING [ FOR token_type [, ...] ] REPLACE old_dictionary WITH new_dictionary](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TEXT SEARCH CONFIGURATION … DROP MAPPING [ IF EXISTS ] FOR token_type [, ...]](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TEXT SEARCH CONFIGURATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TEXT SEARCH CONFIGURATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER TEXT SEARCH CONFIGURATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TEXT SEARCH CONFIGURATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertsconfig.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP TEXT SEARCH CONFIGURATION](https://www.postgresql.org/docs/18/sql-droptsconfig.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-createtsdictionary.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TEXT SEARCH DICTIONARY … ( option [ = value ] [, ...] )](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TEXT SEARCH DICTIONARY … RENAME TO](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TEXT SEARCH DICTIONARY … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER TEXT SEARCH DICTIONARY … OWNER TO](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TEXT SEARCH DICTIONARY … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertsdictionary.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP TEXT SEARCH DICTIONARY](https://www.postgresql.org/docs/18/sql-droptsdictionary.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE TEXT SEARCH PARSER](https://www.postgresql.org/docs/18/sql-createtsparser.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -1032,15 +877,6 @@ Model defects: none.
 | [ALTER TEXT SEARCH TEMPLATE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertstemplate.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TEXT SEARCH TEMPLATE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertstemplate.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP TEXT SEARCH TEMPLATE](https://www.postgresql.org/docs/18/sql-droptstemplate.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER TEXT SEARCH CONFIGURATION … OWNER TO: `ALTER TEXT SEARCH CONFIGURATION obj_cfg OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER TEXT SEARCH DICTIONARY … OWNER TO: `ALTER TEXT SEARCH DICTIONARY obj_dict OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER TEXT SEARCH DICTIONARY … OWNER TO: `ALTER TEXT SEARCH DICTIONARY obj_dict OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## TRIGGER
 
@@ -1070,16 +906,9 @@ Model defects: none.
 | [CREATE EVENT TRIGGER … WHEN filter_variable IN ( filter_value [, ...] )](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE EVENT TRIGGER … EXECUTE PROCEDURE](https://www.postgresql.org/docs/18/sql-createeventtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER EVENT TRIGGER … DISABLE \| ENABLE [ REPLICA \| ALWAYS ]](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
-| [ALTER EVENT TRIGGER … OWNER TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER EVENT TRIGGER … OWNER TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER EVENT TRIGGER … RENAME TO](https://www.postgresql.org/docs/18/sql-altereventtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-dropeventtrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO cov_obj_super` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
-
-</details>
 
 ## RULE
 
@@ -1103,28 +932,12 @@ Model defects: none.
 | [CREATE POLICY … ON table_name](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE POLICY … AS { PERMISSIVE \| RESTRICTIVE }](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE POLICY … FOR { ALL \| SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createpolicy.html#SQL-CREATEPOLICY-SUMMARY) | covered | 5 / 5 | modelled | 5 / 5 |
-| [CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [CREATE POLICY … USING ( using_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE POLICY … WITH CHECK ( check_expression )](https://www.postgresql.org/docs/18/sql-createpolicy.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER POLICY … RENAME TO](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | covered | 5 / 5 | not modelled | 0 / 5 |
+| [ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]](https://www.postgresql.org/docs/18/sql-alterpolicy.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [DROP POLICY](https://www.postgresql.org/docs/18/sql-droppolicy.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO PUBLIC` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- CREATE POLICY … TO { role_name \| PUBLIC \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...]: `CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol, CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO cov_obj_pol` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab TO PUBLIC, SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab USING (a > 2)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON obj_tab WITH CHECK (a > 2)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-- ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]: `ALTER POLICY obj_pol ON public.obj_tab TO CURRENT_ROLE USING (a > 2) WITH CHECK (a > 3)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_pol"
-
-</details>
 
 ## EXTENSION
 
@@ -1209,46 +1022,20 @@ Model defects: none.
 | [ALTER FOREIGN DATA WRAPPER … [ HANDLER handler_function \| NO HANDLER ]](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FOREIGN DATA WRAPPER … [ VALIDATOR validator_function \| NO VALIDATOR ]](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER FOREIGN DATA WRAPPER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 5 / 5 | modelled | 5 / 5 |
-| [ALTER FOREIGN DATA WRAPPER … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER FOREIGN DATA WRAPPER … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FOREIGN DATA WRAPPER … RENAME TO](https://www.postgresql.org/docs/18/sql-alterforeigndatawrapper.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-dropforeigndatawrapper.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE SERVER](https://www.postgresql.org/docs/18/sql-createserver.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE SERVER … TYPE 'server_type' VERSION 'server_version'](https://www.postgresql.org/docs/18/sql-createserver.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE SERVER … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createserver.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SERVER … [ VERSION 'new_version' ] [ OPTIONS ( … ) ]](https://www.postgresql.org/docs/18/sql-alterserver.html) | covered | 5 / 5 | modelled | 5 / 5 |
-| [ALTER SERVER … OWNER TO](https://www.postgresql.org/docs/18/sql-alterserver.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER SERVER … OWNER TO](https://www.postgresql.org/docs/18/sql-alterserver.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SERVER … RENAME TO](https://www.postgresql.org/docs/18/sql-alterserver.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP SERVER](https://www.postgresql.org/docs/18/sql-dropserver.html) | covered | 5 / 5 | modelled | 5 / 5 |
-| [CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER](https://www.postgresql.org/docs/18/sql-createusermapping.html) | covered | 5 / 5 | not modelled | 0 / 5 |
+| [CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER](https://www.postgresql.org/docs/18/sql-createusermapping.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE USER MAPPING IF NOT EXISTS … OPTIONS ( option 'value' [, ...] )](https://www.postgresql.org/docs/18/sql-createusermapping.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterusermapping.html) | covered | 6 / 6 | not modelled | 0 / 6 |
-| [DROP USER MAPPING](https://www.postgresql.org/docs/18/sql-dropusermapping.html) | covered | 6 / 6 | not modelled | 0 / 6 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER FOREIGN DATA WRAPPER … OWNER TO: `ALTER FOREIGN DATA WRAPPER obj_fdw OWNER TO cov_obj_super` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_sup"
-- ALTER FOREIGN DATA WRAPPER … OWNER TO: `ALTER FOREIGN DATA WRAPPER obj_fdw OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_sup"
-- ALTER SERVER … OWNER TO: `ALTER SERVER obj_srv OWNER TO cov_obj_super` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
-- ALTER SERVER … OWNER TO: `ALTER SERVER obj_srv OWNER TO SESSION_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
-- CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER: `CREATE USER MAPPING FOR cov_obj_um SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um"
-- CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER: `CREATE USER MAPPING FOR USER SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um"
-- CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER: `CREATE USER MAPPING FOR CURRENT_ROLE SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um"
-- CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER: `CREATE USER MAPPING FOR CURRENT_USER SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um"
-- CREATE USER MAPPING FOR { user_name \| USER \| CURRENT_ROLE \| CURRENT_USER \| PUBLIC } SERVER: `CREATE USER MAPPING FOR PUBLIC SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR cov_obj_um SERVER obj_srv OPTIONS (obj_user 'u')` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR USER SERVER obj_srv OPTIONS (ADD obj_user 'u')` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR CURRENT_ROLE SERVER obj_srv OPTIONS (SET obj_opt 'b')` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR CURRENT_USER SERVER obj_srv OPTIONS (DROP obj_opt)` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR SESSION_USER SERVER obj_srv OPTIONS (ADD obj_user 'u', SET obj_opt 'b')` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] ): `ALTER USER MAPPING FOR PUBLIC SERVER obj_srv OPTIONS (SET obj_opt 'b')` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING FOR cov_obj_um SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING IF EXISTS FOR cov_obj_um SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING FOR USER SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING FOR CURRENT_ROLE SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING FOR CURRENT_USER SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-- DROP USER MAPPING: `DROP USER MAPPING FOR PUBLIC SERVER obj_srv` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_um;"
-
-</details>
+| [ALTER USER MAPPING FOR … SERVER … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterusermapping.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [DROP USER MAPPING](https://www.postgresql.org/docs/18/sql-dropusermapping.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 ## FOREIGN TABLE
 
@@ -1283,19 +1070,12 @@ Model defects: none.
 | [ALTER FOREIGN TABLE … { DISABLE \| ENABLE [ REPLICA \| ALWAYS ] } TRIGGER](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 8 / 8 | modelled | 8 / 8 |
 | [ALTER FOREIGN TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER FOREIGN TABLE … [ NO ] INHERIT parent_table](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER FOREIGN TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER FOREIGN TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FOREIGN TABLE … OPTIONS ( [ ADD \| SET \| DROP ] option ['value'] [, ...] )](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER FOREIGN TABLE … RENAME [ COLUMN ] column_name TO new_column_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER FOREIGN TABLE [ IF EXISTS ] name RENAME TO new_name](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER FOREIGN TABLE [ IF EXISTS ] name SET SCHEMA new_schema](https://www.postgresql.org/docs/18/sql-alterforeigntable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-dropforeigntable.html) | covered | 5 / 5 | modelled | 5 / 5 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-- ALTER FOREIGN TABLE … OWNER TO: `ALTER FOREIGN TABLE obj_ft OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-
-</details>
 
 ## IMPORT FOREIGN SCHEMA
 
@@ -1332,16 +1112,9 @@ Model defects: none.
 | [ALTER PUBLICATION … SET publication_object [, ...]](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER PUBLICATION … DROP publication_drop_object [, ...]](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [ALTER PUBLICATION … SET ( publication_parameter [= value] [, ...] )](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER PUBLICATION … OWNER TO](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER PUBLICATION … OWNER TO](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER PUBLICATION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterpublication.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP PUBLICATION](https://www.postgresql.org/docs/18/sql-droppublication.html) | covered | 5 / 5 | modelled | 5 / 5 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER PUBLICATION … OWNER TO: `ALTER PUBLICATION obj_pub OWNER TO cov_obj_super` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 6:8, found "ROLE cov_obj_sup"
-- ALTER PUBLICATION … OWNER TO: `ALTER PUBLICATION obj_pub OWNER TO CURRENT_ROLE` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 6:8, found "ROLE cov_obj_sup"
-
-</details>
 
 ## SUBSCRIPTION
 
@@ -1370,16 +1143,9 @@ Model defects: none.
 | [ALTER SUBSCRIPTION … DISABLE](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-DISABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SUBSCRIPTION … SET ( subscription_parameter [= value] [, ...] )](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-SET) | covered | 6 / 6 | modelled | 6 / 6 |
 | [ALTER SUBSCRIPTION … SKIP ( skip_option = value )](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-SKIP) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SUBSCRIPTION … OWNER TO](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-NEW-OWNER) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER SUBSCRIPTION … OWNER TO](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-NEW-OWNER) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SUBSCRIPTION … RENAME TO](https://www.postgresql.org/docs/18/sql-altersubscription.html#SQL-ALTERSUBSCRIPTION-PARAMS-NEW-NAME) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DROP SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-dropsubscription.html) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER SUBSCRIPTION … OWNER TO: `ALTER SUBSCRIPTION obj_sub OWNER TO cov_obj_super` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_sup"
-- ALTER SUBSCRIPTION … OWNER TO: `ALTER SUBSCRIPTION obj_sub OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_sup"
-
-</details>
 
 ## STATISTICS
 
@@ -1390,421 +1156,130 @@ Model defects: none.
 | [CREATE STATISTICS … ( statistics_kind [, ...] )](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE STATISTICS … ON { column_name \| ( expression ) }, …](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE STATISTICS … ON ( expression ) FROM table_name](https://www.postgresql.org/docs/18/sql-createstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER STATISTICS … OWNER TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER STATISTICS … OWNER TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER STATISTICS … RENAME TO](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER STATISTICS … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER STATISTICS … SET STATISTICS { new_target \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterstatistics.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP STATISTICS](https://www.postgresql.org/docs/18/sql-dropstatistics.html) | covered | 5 / 5 | modelled | 5 / 5 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO cov_obj_owner` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_own"
-- ALTER STATISTICS … OWNER TO: `ALTER STATISTICS obj_stat OWNER TO CURRENT_USER` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_own"
-
-</details>
-
 ## ROLE, USER, GROUP
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE ROLE name](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE ROLE … SUPERUSER \| NOSUPERUSER](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … CREATEDB \| NOCREATEDB](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … CREATEROLE \| NOCREATEROLE](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … INHERIT \| NOINHERIT](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … LOGIN \| NOLOGIN](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … REPLICATION \| NOREPLICATION](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … BYPASSRLS \| NOBYPASSRLS](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … CONNECTION LIMIT connlimit](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … [ ENCRYPTED ] PASSWORD 'password' \| PASSWORD NULL](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE ROLE … VALID UNTIL 'timestamp'](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … IN ROLE role_name [, ...] \| IN GROUP role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE ROLE … ROLE role_name [, ...] \| USER role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE ROLE … ADMIN role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE ROLE … SYSID uid](https://www.postgresql.org/docs/18/sql-createrole.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE USER](https://www.postgresql.org/docs/18/sql-createuser.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE GROUP](https://www.postgresql.org/docs/18/sql-creategroup.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER ROLE role_specification [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-SUPERUSER) | missing | 0 / 20 | not modelled | 0 / 20 |
-| [ALTER ROLE { CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } option](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CURRENT-ROLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER ROLE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-NEW-NAME) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER ROLE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER ROLE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER ROLE … IN DATABASE database_name { SET \| RESET } …](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-DATABASE-NAME) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER ROLE { role_specification \| ALL } … SET](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-NAME) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER USER](https://www.postgresql.org/docs/18/sql-alteruser.html) | missing | 0 / 9 | not modelled | 0 / 9 |
-| [ALTER GROUP … { ADD \| DROP } USER user_name [, ...]](https://www.postgresql.org/docs/18/sql-altergroup.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [ALTER GROUP … RENAME TO](https://www.postgresql.org/docs/18/sql-altergroup.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP ROLE](https://www.postgresql.org/docs/18/sql-droprole.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [DROP USER](https://www.postgresql.org/docs/18/sql-dropuser.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP GROUP](https://www.postgresql.org/docs/18/sql-dropgroup.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE ROLE name: `CREATE ROLE cov_obj_role`
-- CREATE ROLE name: `CREATE ROLE "cov_obj_role"`
-- CREATE ROLE … [ WITH ] option [ ... ]: `CREATE ROLE cov_obj_role WITH LOGIN`
-- CREATE ROLE … [ WITH ] option [ ... ]: `CREATE ROLE cov_obj_role WITH LOGIN CREATEDB CONNECTION LIMIT 3`
-- CREATE ROLE … [ WITH ] option [ ... ]: `CREATE ROLE cov_obj_role LOGIN NOINHERIT`
-- CREATE ROLE … SUPERUSER \| NOSUPERUSER: `CREATE ROLE cov_obj_role SUPERUSER`
-- CREATE ROLE … SUPERUSER \| NOSUPERUSER: `CREATE ROLE cov_obj_role NOSUPERUSER`
-- CREATE ROLE … CREATEDB \| NOCREATEDB: `CREATE ROLE cov_obj_role CREATEDB`
-- CREATE ROLE … CREATEDB \| NOCREATEDB: `CREATE ROLE cov_obj_role NOCREATEDB`
-- CREATE ROLE … CREATEROLE \| NOCREATEROLE: `CREATE ROLE cov_obj_role CREATEROLE`
-- CREATE ROLE … CREATEROLE \| NOCREATEROLE: `CREATE ROLE cov_obj_role NOCREATEROLE`
-- CREATE ROLE … INHERIT \| NOINHERIT: `CREATE ROLE cov_obj_role INHERIT`
-- CREATE ROLE … INHERIT \| NOINHERIT: `CREATE ROLE cov_obj_role NOINHERIT`
-- CREATE ROLE … LOGIN \| NOLOGIN: `CREATE ROLE cov_obj_role LOGIN`
-- CREATE ROLE … LOGIN \| NOLOGIN: `CREATE ROLE cov_obj_role NOLOGIN`
-- CREATE ROLE … REPLICATION \| NOREPLICATION: `CREATE ROLE cov_obj_role REPLICATION`
-- CREATE ROLE … REPLICATION \| NOREPLICATION: `CREATE ROLE cov_obj_role NOREPLICATION`
-- CREATE ROLE … BYPASSRLS \| NOBYPASSRLS: `CREATE ROLE cov_obj_role BYPASSRLS`
-- CREATE ROLE … BYPASSRLS \| NOBYPASSRLS: `CREATE ROLE cov_obj_role NOBYPASSRLS`
-- CREATE ROLE … CONNECTION LIMIT connlimit: `CREATE ROLE cov_obj_role CONNECTION LIMIT 5`
-- CREATE ROLE … CONNECTION LIMIT connlimit: `CREATE ROLE cov_obj_role CONNECTION LIMIT -1`
-- CREATE ROLE … [ ENCRYPTED ] PASSWORD 'password' \| PASSWORD NULL: `CREATE ROLE cov_obj_role PASSWORD 'obj_secret'`
-- CREATE ROLE … [ ENCRYPTED ] PASSWORD 'password' \| PASSWORD NULL: `CREATE ROLE cov_obj_role ENCRYPTED PASSWORD 'obj_secret'`
-- CREATE ROLE … [ ENCRYPTED ] PASSWORD 'password' \| PASSWORD NULL: `CREATE ROLE cov_obj_role PASSWORD NULL`
-- CREATE ROLE … VALID UNTIL 'timestamp': `CREATE ROLE cov_obj_role VALID UNTIL '2100-01-01'`
-- CREATE ROLE … VALID UNTIL 'timestamp': `CREATE ROLE cov_obj_role VALID UNTIL 'infinity'`
-- CREATE ROLE … IN ROLE role_name [, ...] \| IN GROUP role_name [, ...]: `CREATE ROLE cov_obj_role IN ROLE cov_obj_m1`
-- CREATE ROLE … IN ROLE role_name [, ...] \| IN GROUP role_name [, ...]: `CREATE ROLE cov_obj_role IN ROLE cov_obj_m1, cov_obj_m2`
-- CREATE ROLE … IN ROLE role_name [, ...] \| IN GROUP role_name [, ...]: `CREATE ROLE cov_obj_role IN GROUP cov_obj_m1`
-- CREATE ROLE … ROLE role_name [, ...] \| USER role_name [, ...]: `CREATE ROLE cov_obj_role ROLE cov_obj_m1`
-- CREATE ROLE … ROLE role_name [, ...] \| USER role_name [, ...]: `CREATE ROLE cov_obj_role ROLE cov_obj_m1, cov_obj_m2`
-- CREATE ROLE … ROLE role_name [, ...] \| USER role_name [, ...]: `CREATE ROLE cov_obj_role USER cov_obj_m1`
-- CREATE ROLE … ADMIN role_name [, ...]: `CREATE ROLE cov_obj_role ADMIN cov_obj_m1`
-- CREATE ROLE … ADMIN role_name [, ...]: `CREATE ROLE cov_obj_role WITH ADMIN cov_obj_m1, cov_obj_m2`
-- CREATE ROLE … SYSID uid: `CREATE ROLE cov_obj_role SYSID 4242`
-- CREATE USER: `CREATE USER cov_obj_role`
-- CREATE USER: `CREATE USER cov_obj_role WITH PASSWORD 'obj_secret' VALID UNTIL '2100-01-01'`
-- CREATE USER: `CREATE USER cov_obj_role NOLOGIN IN GROUP cov_obj_m1 SYSID 4242`
-- CREATE GROUP: `CREATE GROUP cov_obj_role`
-- CREATE GROUP: `CREATE GROUP cov_obj_role WITH USER cov_obj_m1`
-- CREATE GROUP: `CREATE GROUP cov_obj_role NOINHERIT IN ROLE cov_obj_m1 ADMIN cov_obj_m2`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role SUPERUSER`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOSUPERUSER`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role CREATEDB`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOCREATEDB`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role CREATEROLE`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOCREATEROLE`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role INHERIT`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOINHERIT`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role LOGIN`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOLOGIN`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role REPLICATION`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOREPLICATION`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role BYPASSRLS`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role NOBYPASSRLS`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role CONNECTION LIMIT 5`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role PASSWORD 'obj_secret'`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role ENCRYPTED PASSWORD 'obj_secret'`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role PASSWORD NULL`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role VALID UNTIL '2100-01-01'`
-- ALTER ROLE role_specification [ WITH ] option [ ... ]: `ALTER ROLE cov_obj_role WITH LOGIN CONNECTION LIMIT 2`
-- ALTER ROLE { CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } option: `ALTER ROLE CURRENT_ROLE CREATEDB`
-- ALTER ROLE { CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } option: `ALTER ROLE CURRENT_USER WITH CREATEROLE`
-- ALTER ROLE { CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } option: `ALTER ROLE SESSION_USER INHERIT`
-- ALTER ROLE … RENAME TO: `ALTER ROLE cov_obj_role RENAME TO cov_obj_role2`
-- ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER ROLE cov_obj_role SET work_mem TO '4MB'`
-- ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER ROLE cov_obj_role SET work_mem = '4MB'`
-- ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER ROLE cov_obj_role SET work_mem TO DEFAULT`
-- ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER ROLE cov_obj_role SET work_mem = DEFAULT`
-- ALTER ROLE … SET configuration_parameter FROM CURRENT: `ALTER ROLE cov_obj_role SET work_mem FROM CURRENT`
-- ALTER ROLE … RESET { configuration_parameter \| ALL }: `ALTER ROLE cov_obj_role RESET work_mem`
-- ALTER ROLE … RESET { configuration_parameter \| ALL }: `ALTER ROLE cov_obj_role RESET ALL`
-- ALTER ROLE … IN DATABASE database_name { SET \| RESET } …: `ALTER ROLE cov_obj_role IN DATABASE template1 SET work_mem = '4MB'`
-- ALTER ROLE … IN DATABASE database_name { SET \| RESET } …: `ALTER ROLE cov_obj_role IN DATABASE template1 SET work_mem FROM CURRENT`
-- ALTER ROLE … IN DATABASE database_name { SET \| RESET } …: `ALTER ROLE cov_obj_role IN DATABASE template1 RESET work_mem`
-- ALTER ROLE … IN DATABASE database_name { SET \| RESET } …: `ALTER ROLE cov_obj_role IN DATABASE template1 RESET ALL`
-- ALTER ROLE { role_specification \| ALL } … SET: `ALTER ROLE ALL SET work_mem = '4MB'`
-- ALTER ROLE { role_specification \| ALL } … SET: `ALTER ROLE ALL IN DATABASE template1 SET work_mem = '4MB'`
-- ALTER ROLE { role_specification \| ALL } … SET: `ALTER ROLE CURRENT_USER SET work_mem = '4MB'`
-- ALTER ROLE { role_specification \| ALL } … SET: `ALTER ROLE CURRENT_ROLE IN DATABASE template1 RESET work_mem`
-- ALTER ROLE { role_specification \| ALL } … SET: `ALTER ROLE SESSION_USER RESET ALL`
-- ALTER USER: `ALTER USER cov_obj_role WITH NOLOGIN`
-- ALTER USER: `ALTER USER cov_obj_role CONNECTION LIMIT 1 VALID UNTIL 'infinity'`
-- ALTER USER: `ALTER USER CURRENT_USER INHERIT`
-- ALTER USER: `ALTER USER cov_obj_role RENAME TO cov_obj_role2`
-- ALTER USER: `ALTER USER cov_obj_role SET work_mem TO '4MB'`
-- ALTER USER: `ALTER USER cov_obj_role IN DATABASE template1 SET work_mem FROM CURRENT`
-- ALTER USER: `ALTER USER cov_obj_role RESET work_mem`
-- ALTER USER: `ALTER USER cov_obj_role RESET ALL`
-- ALTER USER: `ALTER USER ALL IN DATABASE template1 RESET ALL`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role ADD USER cov_obj_m1`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role ADD USER cov_obj_m1, cov_obj_m2`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role DROP USER cov_obj_m1`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP cov_obj_role DROP USER cov_obj_m1, cov_obj_m2`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP CURRENT_USER ADD USER cov_obj_m1`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP CURRENT_ROLE DROP USER cov_obj_m1`
-- ALTER GROUP … { ADD \| DROP } USER user_name [, ...]: `ALTER GROUP SESSION_USER DROP USER cov_obj_m2`
-- ALTER GROUP … RENAME TO: `ALTER GROUP cov_obj_role RENAME TO cov_obj_role2`
-- DROP ROLE: `DROP ROLE cov_obj_role`
-- DROP ROLE: `DROP ROLE IF EXISTS cov_obj_role`
-- DROP ROLE: `DROP ROLE cov_obj_role, cov_obj_m1`
-- DROP USER: `DROP USER cov_obj_role`
-- DROP USER: `DROP USER IF EXISTS cov_obj_role, cov_obj_m1`
-- DROP GROUP: `DROP GROUP cov_obj_role`
-- DROP GROUP: `DROP GROUP IF EXISTS cov_obj_role, cov_obj_m1`
-
-</details>
+| [CREATE ROLE name](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE ROLE … SUPERUSER \| NOSUPERUSER](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … CREATEDB \| NOCREATEDB](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … CREATEROLE \| NOCREATEROLE](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … INHERIT \| NOINHERIT](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … LOGIN \| NOLOGIN](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … REPLICATION \| NOREPLICATION](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … BYPASSRLS \| NOBYPASSRLS](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … CONNECTION LIMIT connlimit](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … [ ENCRYPTED ] PASSWORD 'password' \| PASSWORD NULL](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE ROLE … VALID UNTIL 'timestamp'](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … IN ROLE role_name [, ...] \| IN GROUP role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE ROLE … ROLE role_name [, ...] \| USER role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE ROLE … ADMIN role_name [, ...]](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE ROLE … SYSID uid](https://www.postgresql.org/docs/18/sql-createrole.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE USER](https://www.postgresql.org/docs/18/sql-createuser.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE GROUP](https://www.postgresql.org/docs/18/sql-creategroup.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER ROLE role_specification [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-SUPERUSER) | covered | 20 / 20 | modelled | 20 / 20 |
+| [ALTER ROLE { CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } option](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CURRENT-ROLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER ROLE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-NEW-NAME) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER ROLE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER ROLE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER ROLE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-CONFIGURATION-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER ROLE … IN DATABASE database_name { SET \| RESET } …](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-DATABASE-NAME) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER ROLE { role_specification \| ALL } … SET](https://www.postgresql.org/docs/18/sql-alterrole.html#SQL-ALTERROLE-PARAMS-NAME) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER USER](https://www.postgresql.org/docs/18/sql-alteruser.html) | covered | 9 / 9 | modelled | 9 / 9 |
+| [ALTER GROUP … { ADD \| DROP } USER user_name [, ...]](https://www.postgresql.org/docs/18/sql-altergroup.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [ALTER GROUP … RENAME TO](https://www.postgresql.org/docs/18/sql-altergroup.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP ROLE](https://www.postgresql.org/docs/18/sql-droprole.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [DROP USER](https://www.postgresql.org/docs/18/sql-dropuser.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP GROUP](https://www.postgresql.org/docs/18/sql-dropgroup.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## DATABASE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE DATABASE name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-NAME) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DATABASE … [ WITH ] OWNER [=] user_name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-USER-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … TEMPLATE [=] template](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-TEMPLATE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … ENCODING [=] encoding](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ENCODING) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … STRATEGY [=] strategy](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-STRATEGY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … LOCALE [=] locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LOCALE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … LC_COLLATE [=] lc_collate](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LC-COLLATE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … LC_CTYPE [=] lc_ctype](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LC-CTYPE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … BUILTIN_LOCALE [=] builtin_locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-BUILTIN-LOCALE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … ICU_LOCALE [=] icu_locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ICU-LOCALE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … ICU_RULES [=] icu_rules](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ICU-RULES) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LOCALE-PROVIDER) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … COLLATION_VERSION = collation_version](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-COLLATION-VERSION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DATABASE … TABLESPACE [=] tablespace_name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-TABLESPACE-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ALLOWCONN) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … CONNECTION LIMIT [=] connlimit](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-CONNLIMIT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … IS_TEMPLATE [=] istemplate](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ISTEMPLATE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … OID [=] oid](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-OID) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DATABASE … [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-NAME) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DATABASE … [ [ WITH ] option [ ... ] ]](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DATABASE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DATABASE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DATABASE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DATABASE … REFRESH COLLATION VERSION](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DATABASE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DATABASE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]](https://www.postgresql.org/docs/18/sql-dropdatabase.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE DATABASE name: `CREATE DATABASE cov_obj_db`
-- CREATE DATABASE … [ WITH ] OWNER [=] user_name: `CREATE DATABASE cov_obj_db OWNER cov_obj_owner`
-- CREATE DATABASE … [ WITH ] OWNER [=] user_name: `CREATE DATABASE cov_obj_db WITH OWNER = cov_obj_owner`
-- CREATE DATABASE … TEMPLATE [=] template: `CREATE DATABASE cov_obj_db TEMPLATE template0`
-- CREATE DATABASE … TEMPLATE [=] template: `CREATE DATABASE cov_obj_db WITH TEMPLATE = template1`
-- CREATE DATABASE … ENCODING [=] encoding: `CREATE DATABASE cov_obj_db ENCODING 'UTF8'`
-- CREATE DATABASE … ENCODING [=] encoding: `CREATE DATABASE cov_obj_db TEMPLATE template0 ENCODING = 'SQL_ASCII'`
-- CREATE DATABASE … STRATEGY [=] strategy: `CREATE DATABASE cov_obj_db STRATEGY wal_log`
-- CREATE DATABASE … STRATEGY [=] strategy: `CREATE DATABASE cov_obj_db STRATEGY = file_copy`
-- CREATE DATABASE … LOCALE [=] locale: `CREATE DATABASE cov_obj_db LOCALE 'C'`
-- CREATE DATABASE … LOCALE [=] locale: `CREATE DATABASE cov_obj_db LOCALE = 'C'`
-- CREATE DATABASE … LC_COLLATE [=] lc_collate: `CREATE DATABASE cov_obj_db LC_COLLATE 'C'`
-- CREATE DATABASE … LC_COLLATE [=] lc_collate: `CREATE DATABASE cov_obj_db LC_COLLATE = 'C'`
-- CREATE DATABASE … LC_CTYPE [=] lc_ctype: `CREATE DATABASE cov_obj_db LC_CTYPE 'C'`
-- CREATE DATABASE … LC_CTYPE [=] lc_ctype: `CREATE DATABASE cov_obj_db LC_CTYPE = 'C'`
-- CREATE DATABASE … BUILTIN_LOCALE [=] builtin_locale: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`
-- CREATE DATABASE … BUILTIN_LOCALE [=] builtin_locale: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE = 'C'`
-- CREATE DATABASE … ICU_LOCALE [=] icu_locale: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und'`
-- CREATE DATABASE … ICU_LOCALE [=] icu_locale: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE = 'und'`
-- CREATE DATABASE … ICU_RULES [=] icu_rules: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und' ICU_RULES '&a < g'`
-- CREATE DATABASE … ICU_RULES [=] icu_rules: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und' ICU_RULES = '&a < g'`
-- CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider: `CREATE DATABASE cov_obj_db LOCALE_PROVIDER libc`
-- CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER = icu ICU_LOCALE 'und'`
-- CREATE DATABASE … COLLATION_VERSION = collation_version: `CREATE DATABASE cov_obj_db TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'und' COLLATION_VERSION = '1'`
-- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE cov_obj_ts`
-- CREATE DATABASE … TABLESPACE [=] tablespace_name: `CREATE DATABASE cov_obj_db TABLESPACE = cov_obj_ts`
-- CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn: `CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS false`
-- CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn: `CREATE DATABASE cov_obj_db ALLOW_CONNECTIONS = true`
-- CREATE DATABASE … CONNECTION LIMIT [=] connlimit: `CREATE DATABASE cov_obj_db CONNECTION LIMIT 5`
-- CREATE DATABASE … CONNECTION LIMIT [=] connlimit: `CREATE DATABASE cov_obj_db CONNECTION LIMIT = -1`
-- CREATE DATABASE … IS_TEMPLATE [=] istemplate: `CREATE DATABASE cov_obj_db IS_TEMPLATE false`
-- CREATE DATABASE … IS_TEMPLATE [=] istemplate: `CREATE DATABASE cov_obj_db IS_TEMPLATE = false`
-- CREATE DATABASE … OID [=] oid: `CREATE DATABASE cov_obj_db OID 424242`
-- CREATE DATABASE … OID [=] oid: `CREATE DATABASE cov_obj_db OID = 424243`
-- CREATE DATABASE … [ WITH ] option [ ... ]: `CREATE DATABASE cov_obj_db WITH TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C' CONNECTION LIMIT 2 IS_TEMPLATE false`
-- ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db ALLOW_CONNECTIONS false`
-- ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db CONNECTION LIMIT 5`
-- ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db IS_TEMPLATE false`
-- ALTER DATABASE … [ [ WITH ] option [ ... ] ]: `ALTER DATABASE cov_obj_db WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1`
-- ALTER DATABASE … RENAME TO: `ALTER DATABASE cov_obj_db RENAME TO cov_obj_db2`
-- ALTER DATABASE … OWNER TO: `ALTER DATABASE cov_obj_db OWNER TO cov_obj_owner`
-- ALTER DATABASE … OWNER TO: `ALTER DATABASE cov_obj_db OWNER TO CURRENT_ROLE`
-- ALTER DATABASE … OWNER TO: `ALTER DATABASE cov_obj_db OWNER TO CURRENT_USER`
-- ALTER DATABASE … OWNER TO: `ALTER DATABASE cov_obj_db OWNER TO SESSION_USER`
-- ALTER DATABASE … SET TABLESPACE: `ALTER DATABASE cov_obj_db SET TABLESPACE cov_obj_ts`
-- ALTER DATABASE … REFRESH COLLATION VERSION: `ALTER DATABASE cov_obj_db REFRESH COLLATION VERSION`
-- ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER DATABASE cov_obj_db SET work_mem TO '4MB'`
-- ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER DATABASE cov_obj_db SET work_mem = '4MB'`
-- ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER DATABASE cov_obj_db SET work_mem TO DEFAULT`
-- ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER DATABASE cov_obj_db SET work_mem = DEFAULT`
-- ALTER DATABASE … SET configuration_parameter FROM CURRENT: `ALTER DATABASE cov_obj_db SET work_mem FROM CURRENT`
-- ALTER DATABASE … RESET { configuration_parameter \| ALL }: `ALTER DATABASE cov_obj_db RESET work_mem`
-- ALTER DATABASE … RESET { configuration_parameter \| ALL }: `ALTER DATABASE cov_obj_db RESET ALL`
-- DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]: `DROP DATABASE cov_obj_db`
-- DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]: `DROP DATABASE IF EXISTS cov_obj_db`
-- DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]: `DROP DATABASE cov_obj_db WITH (FORCE)`
-- DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]: `DROP DATABASE cov_obj_db (FORCE)`
-
-</details>
+| [CREATE DATABASE name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-NAME) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DATABASE … [ WITH ] OWNER [=] user_name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-USER-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … TEMPLATE [=] template](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-TEMPLATE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … ENCODING [=] encoding](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ENCODING) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … STRATEGY [=] strategy](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-STRATEGY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … LOCALE [=] locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LOCALE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … LC_COLLATE [=] lc_collate](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LC-COLLATE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … LC_CTYPE [=] lc_ctype](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LC-CTYPE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … BUILTIN_LOCALE [=] builtin_locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-BUILTIN-LOCALE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … ICU_LOCALE [=] icu_locale](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ICU-LOCALE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … ICU_RULES [=] icu_rules](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ICU-RULES) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … LOCALE_PROVIDER [=] locale_provider](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-LOCALE-PROVIDER) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … COLLATION_VERSION = collation_version](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-COLLATION-VERSION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DATABASE … TABLESPACE [=] tablespace_name](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-TABLESPACE-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … ALLOW_CONNECTIONS [=] allowconn](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ALLOWCONN) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … CONNECTION LIMIT [=] connlimit](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-CONNLIMIT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … IS_TEMPLATE [=] istemplate](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-ISTEMPLATE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … OID [=] oid](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-OID) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DATABASE … [ WITH ] option [ ... ]](https://www.postgresql.org/docs/18/sql-createdatabase.html#CREATE-DATABASE-NAME) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DATABASE … [ [ WITH ] option [ ... ] ]](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DATABASE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DATABASE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DATABASE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DATABASE … REFRESH COLLATION VERSION](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DATABASE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DATABASE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DATABASE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterdatabase.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP DATABASE [ IF EXISTS ] name [ [ WITH ] ( FORCE ) ]](https://www.postgresql.org/docs/18/sql-dropdatabase.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## TABLESPACE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE TABLESPACE … LOCATION 'directory'](https://www.postgresql.org/docs/18/sql-createtablespace.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-createtablespace.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-createtablespace.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLESPACE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLESPACE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLESPACE … RESET ( tablespace_option [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP TABLESPACE](https://www.postgresql.org/docs/18/sql-droptablespace.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE TABLESPACE … LOCATION 'directory': `CREATE TABLESPACE cov_obj_ts LOCATION ''`
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER cov_obj_owner LOCATION ''`
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER CURRENT_ROLE LOCATION ''`
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER CURRENT_USER LOCATION ''`
-- CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `CREATE TABLESPACE cov_obj_ts OWNER SESSION_USER LOCATION ''`
-- CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] ): `CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5)`
-- CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] ): `CREATE TABLESPACE cov_obj_ts LOCATION '' WITH (seq_page_cost = 1.5, random_page_cost = 2)`
-- ALTER TABLESPACE … RENAME TO: `ALTER TABLESPACE cov_obj_ts RENAME TO cov_obj_ts2`
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO cov_obj_owner`
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO CURRENT_USER`
-- ALTER TABLESPACE … OWNER TO: `ALTER TABLESPACE cov_obj_ts OWNER TO SESSION_USER`
-- ALTER TABLESPACE … SET ( tablespace_option = value [, ...] ): `ALTER TABLESPACE cov_obj_ts SET (seq_page_cost = 2)`
-- ALTER TABLESPACE … SET ( tablespace_option = value [, ...] ): `ALTER TABLESPACE cov_obj_ts SET (random_page_cost = 2, effective_io_concurrency = 4)`
-- ALTER TABLESPACE … RESET ( tablespace_option [, ...] ): `ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost)`
-- ALTER TABLESPACE … RESET ( tablespace_option [, ...] ): `ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost, random_page_cost)`
-- DROP TABLESPACE: `DROP TABLESPACE cov_obj_ts`
-- DROP TABLESPACE: `DROP TABLESPACE IF EXISTS cov_obj_ts`
-
-</details>
+| [CREATE TABLESPACE … LOCATION 'directory'](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLESPACE … OWNER { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-createtablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLESPACE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLESPACE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLESPACE … SET ( tablespace_option = value [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLESPACE … RESET ( tablespace_option [, ...] )](https://www.postgresql.org/docs/18/sql-altertablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TABLESPACE](https://www.postgresql.org/docs/18/sql-droptablespace.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## GRANT
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 9 | not modelled | 0 / 9 |
-| [GRANT ALL [ PRIVILEGES ] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT … ON [ TABLE ] table_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT … TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-OBJECTS) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [GRANT … WITH GRANT OPTION](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | missing | 0 / 9 | not modelled | 0 / 9 |
-| [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 9 / 9 | modelled | 9 / 9 |
+| [GRANT ALL [ PRIVILEGES ] ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT … ON [ TABLE ] table_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT … TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-OBJECTS) | covered | 6 / 6 | modelled | 6 / 6 |
+| [GRANT … WITH GRANT OPTION](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [GRANT … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [GRANT { USAGE \| ALL } ON DOMAIN](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { USAGE \| ALL } ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [GRANT { USAGE \| ALL } ON LANGUAGE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [GRANT { CREATE \| ALL } ON TABLESPACE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT { USAGE \| ALL } ON TYPE](https://www.postgresql.org/docs/18/sql-grant.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [GRANT role_name [, ...] TO role_specification [, ...]](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 4 / 4 | modelled | 4 / 4 |
+| [GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 9 / 9 | modelled | 9 / 9 |
+| [GRANT role_name … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-grant.html#SQL-GRANT-DESCRIPTION-ROLES) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Refused by design</summary>
 
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT SELECT ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT INSERT ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT UPDATE ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT DELETE ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT TRUNCATE ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT REFERENCES ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT TRIGGER ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT MAINTAIN ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] ON [ TABLE ]: `GRANT SELECT, INSERT, UPDATE ON TABLE obj_tab TO cov_obj_g`
-- GRANT ALL [ PRIVILEGES ] ON [ TABLE ]: `GRANT ALL ON TABLE obj_tab TO cov_obj_g`
-- GRANT ALL [ PRIVILEGES ] ON [ TABLE ]: `GRANT ALL PRIVILEGES ON TABLE obj_tab TO cov_obj_g`
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON obj_tab TO cov_obj_g`
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON TABLE obj_tab, public.obj_tab2 TO cov_obj_g`
-- GRANT … ON [ TABLE ] table_name [, ...]: `GRANT SELECT ON obj_tab, obj_tab2 TO cov_obj_g`
-- GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT SELECT ON ALL TABLES IN SCHEMA public TO cov_obj_g`
-- GRANT … ON ALL TABLES IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL TABLES IN SCHEMA public, obj_s TO cov_obj_g`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO GROUP cov_obj_g`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO PUBLIC`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO CURRENT_ROLE`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO CURRENT_USER`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO SESSION_USER`
-- GRANT … TO role_specification [, ...]: `GRANT SELECT ON obj_tab TO cov_obj_g, PUBLIC`
-- GRANT … WITH GRANT OPTION: `GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION`
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY CURRENT_USER`
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION GRANTED BY CURRENT_ROLE`
-- GRANT … GRANTED BY role_specification: `GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY SESSION_USER`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT SELECT (a) ON TABLE obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT INSERT (a, b) ON obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT UPDATE (a) ON obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT REFERENCES (a) ON obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT SELECT (a), UPDATE (b) ON obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT ALL (a) ON obj_tab TO cov_obj_g`
-- GRANT { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `GRANT ALL PRIVILEGES (a, b) ON obj_tab, obj_tab2 TO cov_obj_g WITH GRANT OPTION`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE ON SEQUENCE obj_seq TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT SELECT ON SEQUENCE obj_seq TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT UPDATE ON SEQUENCE obj_seq TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE, SELECT ON SEQUENCE obj_seq, obj_seq2 TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT ALL PRIVILEGES ON SEQUENCE obj_seq TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO cov_obj_g`
-- GRANT { USAGE \| SELECT \| UPDATE } [, ...] \| ALL ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `GRANT USAGE ON ALL SEQUENCES IN SCHEMA public, obj_s TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CREATE ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CONNECT ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT TEMPORARY ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT TEMP ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT CREATE, CONNECT ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { CREATE \| CONNECT \| TEMPORARY \| TEMP } [, ...] \| ALL ON DATABASE: `GRANT ALL ON DATABASE cov_obj_db TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON DOMAIN: `GRANT USAGE ON DOMAIN obj_dom TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON DOMAIN: `GRANT ALL PRIVILEGES ON DOMAIN obj_dom TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER: `GRANT USAGE ON FOREIGN DATA WRAPPER obj_fdw TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON FOREIGN DATA WRAPPER: `GRANT ALL ON FOREIGN DATA WRAPPER obj_fdw TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON FOREIGN SERVER: `GRANT USAGE ON FOREIGN SERVER obj_srv TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON FOREIGN SERVER: `GRANT ALL ON FOREIGN SERVER obj_srv TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn(int) TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON FUNCTION obj_fn(IN a int), obj_fn(int) TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON PROCEDURE obj_pr(int) TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT EXECUTE ON ROUTINE obj_fn(int) TO cov_obj_g`
-- GRANT { EXECUTE \| ALL } ON { FUNCTION \| PROCEDURE \| ROUTINE } routine_name [ ( … ) ] [, ...]: `GRANT ALL ON FUNCTION obj_fn(int) TO cov_obj_g`
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO cov_obj_g`
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA public TO cov_obj_g`
-- GRANT … ON ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA schema_name [, ...]: `GRANT ALL ON ALL ROUTINES IN SCHEMA public, obj_s TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON LANGUAGE: `GRANT USAGE ON LANGUAGE plpgsql TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON LANGUAGE: `GRANT ALL ON LANGUAGE plpgsql, sql TO cov_obj_g`
-- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT SELECT ON LARGE OBJECT 424242 TO cov_obj_g`
-- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT UPDATE ON LARGE OBJECT 424242 TO cov_obj_g`
-- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT SELECT, UPDATE ON LARGE OBJECT 424242, 424243 TO cov_obj_g`
-- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT ALL ON LARGE OBJECT 424242 TO cov_obj_g`
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT SET ON PARAMETER work_mem TO cov_obj_g`
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT ALTER SYSTEM ON PARAMETER work_mem TO cov_obj_g`
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, search_path TO cov_obj_g`
-- GRANT { SET \| ALTER SYSTEM } [, ...] \| ALL ON PARAMETER: `GRANT ALL PRIVILEGES ON PARAMETER work_mem TO cov_obj_g`
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT CREATE ON SCHEMA obj_s TO cov_obj_g`
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT USAGE ON SCHEMA obj_s TO cov_obj_g`
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT CREATE, USAGE ON SCHEMA obj_s, obj_s2 TO cov_obj_g`
-- GRANT { CREATE \| USAGE } [, ...] \| ALL ON SCHEMA: `GRANT ALL ON SCHEMA obj_s TO cov_obj_g`
-- GRANT { CREATE \| ALL } ON TABLESPACE: `GRANT CREATE ON TABLESPACE pg_default TO cov_obj_g`
-- GRANT { CREATE \| ALL } ON TABLESPACE: `GRANT ALL ON TABLESPACE pg_default TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON TYPE: `GRANT USAGE ON TYPE obj_typ TO cov_obj_g`
-- GRANT { USAGE \| ALL } ON TYPE: `GRANT ALL ON TYPE obj_typ, obj_dom TO cov_obj_g`
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO cov_obj_g`
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1, cov_obj_m2 TO cov_obj_g, CURRENT_ROLE`
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO CURRENT_USER`
-- GRANT role_name [, ...] TO role_specification [, ...]: `GRANT cov_obj_m1 TO SESSION_USER`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN OPTION`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN TRUE`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN FALSE`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT OPTION`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT TRUE`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH INHERIT FALSE`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET OPTION`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET TRUE`
-- GRANT role_name … WITH { ADMIN \| INHERIT \| SET } { OPTION \| TRUE \| FALSE }: `GRANT cov_obj_m1 TO cov_obj_g WITH SET FALSE`
-- GRANT role_name … GRANTED BY role_specification: `GRANT cov_obj_m1 TO cov_obj_g GRANTED BY CURRENT_USER`
-- GRANT role_name … GRANTED BY role_specification: `GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN OPTION GRANTED BY CURRENT_ROLE`
+- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT SELECT ON LARGE OBJECT 424242 TO cov_obj_g` — OpaqueStatement: GRANT ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT UPDATE ON LARGE OBJECT 424242 TO cov_obj_g` — OpaqueStatement: GRANT ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT SELECT, UPDATE ON LARGE OBJECT 424242, 424243 TO cov_obj_g` — OpaqueStatement: GRANT ON LARGE OBJECT 424242, 424243: large objects are data: change them from the application, not from a migration
+- GRANT { SELECT \| UPDATE } [, ...] \| ALL ON LARGE OBJECT: `GRANT ALL ON LARGE OBJECT 424242 TO cov_obj_g` — OpaqueStatement: GRANT ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
 
 </details>
 
@@ -1812,93 +1287,32 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [REVOKE GRANT OPTION FOR](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [REVOKE … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [REVOKE GRANT OPTION FOR](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [REVOKE … GRANTED BY role_specification](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [REVOKE … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [REVOKE … ON DATABASE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [REVOKE … ON DOMAIN](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON FOREIGN DATA WRAPPER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON FOREIGN SERVER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [REVOKE … ON LANGUAGE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [REVOKE … ON PARAMETER](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [REVOKE … ON SCHEMA](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [REVOKE … ON TABLESPACE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE … ON TYPE](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REVOKE role_name [, ...] FROM role_specification [, ...]](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name](https://www.postgresql.org/docs/18/sql-revoke.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Refused by design</summary>
 
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE SELECT ON TABLE obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE INSERT, UPDATE, DELETE ON obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE ALL ON TABLE obj_tab, obj_tab2 FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE ALL PRIVILEGES ON obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| DELETE \| TRUNCATE \| REFERENCES \| TRIGGER \| MAINTAIN } [, ...] \| ALL ON [ TABLE ]: `REVOKE SELECT ON ALL TABLES IN SCHEMA public, obj_s FROM cov_obj_g`
-- REVOKE GRANT OPTION FOR: `REVOKE GRANT OPTION FOR SELECT ON obj_tab FROM cov_obj_g`
-- REVOKE GRANT OPTION FOR: `REVOKE GRANT OPTION FOR ALL ON obj_tab FROM cov_obj_g CASCADE`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM GROUP cov_obj_g`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM PUBLIC`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM CURRENT_ROLE`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM CURRENT_USER`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM SESSION_USER`
-- REVOKE … FROM role_specification [, ...]: `REVOKE SELECT ON obj_tab FROM cov_obj_g, PUBLIC`
-- REVOKE … GRANTED BY role_specification: `REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_USER`
-- REVOKE … [ CASCADE \| RESTRICT ]: `REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE`
-- REVOKE … [ CASCADE \| RESTRICT ]: `REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_ROLE RESTRICT`
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE SELECT (a) ON TABLE obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE INSERT (a, b), UPDATE (a), REFERENCES (b) ON obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE ALL (a) ON obj_tab FROM cov_obj_g`
-- REVOKE { SELECT \| INSERT \| UPDATE \| REFERENCES } ( column_name [, ...] ) ON [ TABLE ]: `REVOKE GRANT OPTION FOR ALL PRIVILEGES (a) ON obj_tab FROM cov_obj_g RESTRICT`
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE USAGE ON SEQUENCE obj_seq FROM cov_obj_g`
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE SELECT, UPDATE ON SEQUENCE obj_seq, obj_seq2 FROM cov_obj_g`
-- REVOKE … ON { SEQUENCE … \| ALL SEQUENCES IN SCHEMA … }: `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM cov_obj_g`
-- REVOKE … ON DATABASE: `REVOKE CREATE, CONNECT ON DATABASE cov_obj_db FROM cov_obj_g`
-- REVOKE … ON DATABASE: `REVOKE TEMPORARY ON DATABASE cov_obj_db FROM cov_obj_g`
-- REVOKE … ON DATABASE: `REVOKE TEMP ON DATABASE cov_obj_db FROM cov_obj_g`
-- REVOKE … ON DATABASE: `REVOKE ALL ON DATABASE cov_obj_db FROM cov_obj_g`
-- REVOKE … ON DOMAIN: `REVOKE USAGE ON DOMAIN obj_dom FROM cov_obj_g`
-- REVOKE … ON DOMAIN: `REVOKE ALL ON DOMAIN obj_dom FROM cov_obj_g`
-- REVOKE … ON FOREIGN DATA WRAPPER: `REVOKE USAGE ON FOREIGN DATA WRAPPER obj_fdw FROM cov_obj_g`
-- REVOKE … ON FOREIGN DATA WRAPPER: `REVOKE ALL ON FOREIGN DATA WRAPPER obj_fdw FROM cov_obj_g`
-- REVOKE … ON FOREIGN SERVER: `REVOKE USAGE ON FOREIGN SERVER obj_srv FROM cov_obj_g`
-- REVOKE … ON FOREIGN SERVER: `REVOKE ALL ON FOREIGN SERVER obj_srv FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON FUNCTION obj_fn(int) FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON FUNCTION obj_fn FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON PROCEDURE obj_pr(int) FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE ALL ON ROUTINE obj_fn(IN a int) FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL PROCEDURES IN SCHEMA public FROM cov_obj_g`
-- REVOKE … ON { FUNCTION \| PROCEDURE \| ROUTINE } … \| ALL { FUNCTIONS \| PROCEDURES \| ROUTINES } IN SCHEMA …: `REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM cov_obj_g`
-- REVOKE … ON LANGUAGE: `REVOKE USAGE ON LANGUAGE plpgsql FROM cov_obj_g`
-- REVOKE … ON LANGUAGE: `REVOKE ALL ON LANGUAGE plpgsql FROM cov_obj_g`
-- REVOKE … ON LARGE OBJECT: `REVOKE SELECT ON LARGE OBJECT 424242 FROM cov_obj_g`
-- REVOKE … ON LARGE OBJECT: `REVOKE SELECT, UPDATE ON LARGE OBJECT 424242, 424243 FROM cov_obj_g`
-- REVOKE … ON LARGE OBJECT: `REVOKE ALL ON LARGE OBJECT 424242 FROM cov_obj_g`
-- REVOKE … ON PARAMETER: `REVOKE SET ON PARAMETER work_mem FROM cov_obj_g`
-- REVOKE … ON PARAMETER: `REVOKE SET, ALTER SYSTEM ON PARAMETER work_mem, search_path FROM cov_obj_g`
-- REVOKE … ON PARAMETER: `REVOKE ALL ON PARAMETER work_mem FROM cov_obj_g`
-- REVOKE … ON SCHEMA: `REVOKE CREATE ON SCHEMA obj_s FROM cov_obj_g`
-- REVOKE … ON SCHEMA: `REVOKE CREATE, USAGE ON SCHEMA obj_s, obj_s2 FROM cov_obj_g`
-- REVOKE … ON SCHEMA: `REVOKE ALL ON SCHEMA obj_s FROM cov_obj_g`
-- REVOKE … ON TABLESPACE: `REVOKE CREATE ON TABLESPACE pg_default FROM cov_obj_g`
-- REVOKE … ON TABLESPACE: `REVOKE ALL ON TABLESPACE pg_default FROM cov_obj_g`
-- REVOKE … ON TYPE: `REVOKE USAGE ON TYPE obj_typ FROM cov_obj_g`
-- REVOKE … ON TYPE: `REVOKE ALL ON TYPE obj_typ FROM cov_obj_g`
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g`
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1, cov_obj_m2 FROM cov_obj_g, CURRENT_USER`
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g GRANTED BY CURRENT_USER`
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g CASCADE`
-- REVOKE role_name [, ...] FROM role_specification [, ...]: `REVOKE cov_obj_m1 FROM cov_obj_g RESTRICT`
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE ADMIN OPTION FOR cov_obj_m1 FROM cov_obj_g`
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE INHERIT OPTION FOR cov_obj_m1 FROM cov_obj_g`
-- REVOKE { ADMIN \| INHERIT \| SET } OPTION FOR role_name: `REVOKE SET OPTION FOR cov_obj_m1, cov_obj_m2 FROM cov_obj_g CASCADE`
+- REVOKE … ON LARGE OBJECT: `REVOKE SELECT ON LARGE OBJECT 424242 FROM cov_obj_g` — OpaqueStatement: REVOKE ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- REVOKE … ON LARGE OBJECT: `REVOKE SELECT, UPDATE ON LARGE OBJECT 424242, 424243 FROM cov_obj_g` — OpaqueStatement: REVOKE ON LARGE OBJECT 424242, 424243: large objects are data: change them from the application, not from a migration
+- REVOKE … ON LARGE OBJECT: `REVOKE ALL ON LARGE OBJECT 424242 FROM cov_obj_g` — OpaqueStatement: REVOKE ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
 
 </details>
 
@@ -1906,62 +1320,17 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON TABLES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON TYPES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR USER cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp, cov_obj_g GRANT SELECT ON TABLES TO PUBLIC`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s, obj_s2 GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT INSERT, UPDATE, DELETE ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TABLES: `ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON TABLES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO GROUP cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g, cov_obj_dp`
-- ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g WITH GRANT OPTION`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT SELECT, UPDATE ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON SEQUENCES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON ROUTINES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }: `ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON FUNCTIONS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TYPES: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON TYPES: `ALTER DEFAULT PRIVILEGES GRANT ALL ON TYPES TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT USAGE, CREATE ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS: `ALTER DEFAULT PRIVILEGES GRANT ALL ON SCHEMAS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT SELECT, UPDATE ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS: `ALTER DEFAULT PRIVILEGES GRANT ALL ON LARGE OBJECTS TO cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE ALL ON TABLES FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE ON SEQUENCES FROM GROUP cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE ALL PRIVILEGES ON ROUTINES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM PUBLIC`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE USAGE, CREATE ON SCHEMAS FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }: `ALTER DEFAULT PRIVILEGES REVOKE SELECT, UPDATE ON LARGE OBJECTS FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR SELECT ON TABLES FROM cov_obj_g`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g CASCADE`
-- ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]: `ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s REVOKE GRANT OPTION FOR ALL ON SEQUENCES FROM cov_obj_g RESTRICT`
-
-</details>
+| [ALTER DEFAULT PRIVILEGES [ FOR { ROLE \| USER } target_role [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON TABLES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name \| PUBLIC } [, ...] [ WITH GRANT OPTION ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON { FUNCTIONS \| ROUTINES }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON TYPES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON SCHEMAS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES GRANT … ON LARGE OBJECTS](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER DEFAULT PRIVILEGES REVOKE … ON { TABLES \| SEQUENCES \| FUNCTIONS \| ROUTINES \| TYPES \| SCHEMAS \| LARGE OBJECTS }](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 8 / 8 | modelled | 8 / 8 |
+| [ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
 ## COMMENT ON
 
@@ -2001,31 +1370,23 @@ Model defects: none.
 | [COMMENT ON COLUMN relation_name.column_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COMMENT ON CONSTRAINT constraint_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON CONSTRAINT constraint_name ON DOMAIN domain_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON DATABASE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON EXTENSION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON INDEX](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON POLICY policy_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON PUBLICATION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON ROLE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON RULE rule_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON STATISTICS](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [COMMENT ON TABLESPACE](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON TRIGGER trigger_name ON table_name](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [COMMENT ON … IS NULL](https://www.postgresql.org/docs/18/sql-comment.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not modelled yet</summary>
+<details><summary>Refused by design</summary>
 
-- COMMENT ON DATABASE: `COMMENT ON DATABASE cov_obj_db IS 'obj comment'` — NotModelledYet: COMMENT ON DATABASE cov_obj_db: comments on database objects are not modelled yet; database is a later roadmap's object
-- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — NotModelledYet: COMMENT ON LARGE OBJECT 424242: comments on large object objects are not modelled yet; large object is a later roadmap's object
-- COMMENT ON TABLESPACE: `COMMENT ON TABLESPACE cov_obj_ts IS 'obj comment'` — NotModelledYet: COMMENT ON TABLESPACE cov_obj_ts: comments on tablespace objects are not modelled yet; tablespace is a later roadmap's object
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- COMMENT ON ROLE: `COMMENT ON ROLE cov_obj_role IS 'obj comment'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
+- COMMENT ON LARGE OBJECT: `COMMENT ON LARGE OBJECT 424242 IS 'obj comment'` — OpaqueStatement: COMMENT ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
 
 </details>
 
@@ -2036,40 +1397,32 @@ Model defects: none.
 | [SECURITY LABEL ON TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON COLUMN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON AGGREGATE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON DATABASE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON DOMAIN](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON EVENT TRIGGER](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON FOREIGN TABLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON FUNCTION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON LARGE OBJECT](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON PROCEDURAL LANGUAGE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON PROCEDURE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON PUBLICATION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON ROLE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON ROUTINE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SCHEMA](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SEQUENCE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON SUBSCRIPTION](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [SECURITY LABEL ON TABLESPACE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON TYPE](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON VIEW](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SECURITY LABEL ON AGGREGATE … ( aggregate_signature )](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [SECURITY LABEL FOR provider](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [SECURITY LABEL … IS NULL](https://www.postgresql.org/docs/18/sql-security-label.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not modelled yet</summary>
+<details><summary>Refused by design</summary>
 
-- SECURITY LABEL ON DATABASE: `SECURITY LABEL ON DATABASE cov_obj_db IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON DATABASE cov_obj_db: a label on a database is not modelled yet; database is a later roadmap's object
-- SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON LARGE OBJECT 424242: a label on a large object is not modelled yet; large object is a later roadmap's object
-- SECURITY LABEL ON TABLESPACE: `SECURITY LABEL ON TABLESPACE cov_obj_ts IS 'obj_label'` — NotModelledYet: SECURITY LABEL ON TABLESPACE cov_obj_ts: a label on a tablespace is not modelled yet; tablespace is a later roadmap's object
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- SECURITY LABEL ON ROLE: `SECURITY LABEL ON ROLE cov_obj_role IS 'obj_label'` — Expected ACCESS, AGGREGATE, CAST, COLLATION, CONVERSION, DOMAIN, EVENT, EXTENSION, FOREIGN, FUNCTION, INDEX, LANGUAGE, OPERATOR, POLICY, PROCEDURE, PUBLICATION, RULE, SCHEMA, SEQUENCE, SERVER, STATISTICS, SUBSCRIPTION, TABLE, TEXT, TRANSFORM, TRIGGER, TYPE, USER or VIEW (other statements are not supported) at 1:8, found "ROLE cov_obj_rol"
+- SECURITY LABEL ON LARGE OBJECT: `SECURITY LABEL ON LARGE OBJECT 424242 IS 'obj_label'` — OpaqueStatement: SECURITY LABEL ON LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
 
 </details>
 
@@ -2077,42 +1430,19 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }](https://www.postgresql.org/docs/18/sql-reassign-owned.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-drop-owned.html) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }](https://www.postgresql.org/docs/18/sql-altersystem.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER SYSTEM SET configuration_parameter = value [, ...] (list)](https://www.postgresql.org/docs/18/sql-altersystem.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER SYSTEM RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-altersystem.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterlargeobject.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }](https://www.postgresql.org/docs/18/sql-reassign-owned.html) | covered | 8 / 8 | modelled | 8 / 8 |
+| [DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]](https://www.postgresql.org/docs/18/sql-drop-owned.html) | covered | 7 / 7 | modelled | 7 / 7 |
+| [ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER SYSTEM SET configuration_parameter = value [, ...] (list)](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER SYSTEM RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-altersystem.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterlargeobject.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Refused by design</summary>
 
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO cov_obj_a`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_a, cov_obj_b TO cov_obj_b`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_ROLE TO cov_obj_b`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY CURRENT_USER TO cov_obj_b`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY SESSION_USER TO cov_obj_b`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_ROLE`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO CURRENT_USER`
-- REASSIGN OWNED BY { old_role \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] TO { new_role \| … }: `REASSIGN OWNED BY cov_obj_b TO SESSION_USER`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_a, cov_obj_b`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_ROLE`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY CURRENT_USER`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY SESSION_USER`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b CASCADE`
-- DROP OWNED BY { name \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER } [, ...] [ CASCADE \| RESTRICT ]: `DROP OWNED BY cov_obj_b RESTRICT`
-- ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }: `ALTER SYSTEM SET work_mem TO '4MB'`
-- ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }: `ALTER SYSTEM SET work_mem = '4MB'`
-- ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }: `ALTER SYSTEM SET work_mem TO DEFAULT`
-- ALTER SYSTEM SET configuration_parameter { TO \| = } { value [, ...] \| DEFAULT }: `ALTER SYSTEM SET work_mem = DEFAULT`
-- ALTER SYSTEM SET configuration_parameter = value [, ...] (list): `ALTER SYSTEM SET search_path = obj_a, obj_b`
-- ALTER SYSTEM SET configuration_parameter = value [, ...] (list): `ALTER SYSTEM SET search_path TO 'obj_a', public`
-- ALTER SYSTEM RESET { configuration_parameter \| ALL }: `ALTER SYSTEM RESET work_mem`
-- ALTER SYSTEM RESET { configuration_parameter \| ALL }: `ALTER SYSTEM RESET ALL`
-- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO cov_obj_owner`
-- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO CURRENT_ROLE`
-- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO CURRENT_USER`
-- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO SESSION_USER`
+- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO cov_obj_owner` — OpaqueStatement: ALTER LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO CURRENT_ROLE` — OpaqueStatement: ALTER LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO CURRENT_USER` — OpaqueStatement: ALTER LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
+- ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER LARGE OBJECT 424242 OWNER TO SESSION_USER` — OpaqueStatement: ALTER LARGE OBJECT 424242: large objects are data: change them from the application, not from a migration
 
 </details>
 
@@ -2632,12 +1962,12 @@ Model defects: none.
 | [SET NAMES 'value'](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [SET NAMES DEFAULT](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [SET SEED](https://www.postgresql.org/docs/18/sql-set.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SET [ SESSION \| LOCAL ] ROLE role_name](https://www.postgresql.org/docs/18/sql-set-role.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [SET [ SESSION \| LOCAL ] ROLE NONE](https://www.postgresql.org/docs/18/sql-set-role.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [RESET ROLE](https://www.postgresql.org/docs/18/sql-set-role.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [RESET SESSION AUTHORIZATION](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [SET [ SESSION \| LOCAL ] ROLE role_name](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [SET [ SESSION \| LOCAL ] ROLE NONE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [RESET ROLE](https://www.postgresql.org/docs/18/sql-set-role.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [RESET SESSION AUTHORIZATION](https://www.postgresql.org/docs/18/sql-set-session-authorization.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [RESET configuration_parameter](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [RESET ALL](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [RESET TIME ZONE](https://www.postgresql.org/docs/18/sql-reset.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -2683,21 +2013,6 @@ Model defects: none.
 - SET NAMES DEFAULT: `SET NAMES DEFAULT;`
 - SET SEED: `SET seed TO 0.5;`
 - SET SEED: `SET seed = -0.25;`
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET ROLE pg_monitor;`
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET SESSION ROLE pg_monitor;`
-- SET [ SESSION \| LOCAL ] ROLE role_name: `SET LOCAL ROLE pg_monitor;`
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET ROLE NONE;`
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET SESSION ROLE NONE;`
-- SET [ SESSION \| LOCAL ] ROLE NONE: `SET LOCAL ROLE NONE;`
-- RESET ROLE: `RESET ROLE;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION AUTHORIZATION st_user;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION AUTHORIZATION 'st_user';`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET SESSION SESSION AUTHORIZATION st_user;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION user_name: `SET LOCAL SESSION AUTHORIZATION st_user;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET SESSION AUTHORIZATION DEFAULT;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET SESSION SESSION AUTHORIZATION DEFAULT;`
-- SET [ SESSION \| LOCAL ] SESSION AUTHORIZATION DEFAULT: `SET LOCAL SESSION AUTHORIZATION DEFAULT;`
-- RESET SESSION AUTHORIZATION: `RESET SESSION AUTHORIZATION;`
 - RESET configuration_parameter: `RESET work_mem;`
 - RESET configuration_parameter: `RESET st.custom;`
 - RESET ALL: `RESET ALL;`

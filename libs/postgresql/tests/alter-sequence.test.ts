@@ -12,6 +12,7 @@ import type { DatabaseSchema } from "@uncutsql/core";
 import { alterSequence, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { AlterSequence } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
+import { withRoles } from "./declared-roles.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 
@@ -19,9 +20,9 @@ const statements = document(alterSequence, trivia);
 const documents = document(schema, trivia);
 
 const parse = (sql: string) => run(documents.decode(sql));
-const convert = (sql: string): DatabaseSchema => run(toDatabaseSchema(parse(sql)));
+const convert = (sql: string): DatabaseSchema => run(toDatabaseSchema(parse(withRoles(sql))));
 const codes = (sql: string) => {
-  const result = run(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = run(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   assert.ok(Result.isFailure(result), `${sql} maps to a model`);
   return result.failure.diagnostics.map((item) => item.code);
 };
@@ -249,11 +250,12 @@ test("OWNER TO sets postgresql:owner, and a role word removes it", () => {
 });
 
 test("IF EXISTS on a missing sequence has no effect for every action", () => {
-  const base = convert("CREATE TABLE t (id integer)");
   for (const action of ["RESTART", "AS smallint", "OWNER TO app", "RENAME TO r", "OWNED BY t.id"]) {
+    // The role of OWNER TO must exist even where the sequence does not.
+    const role = action.startsWith("OWNER") ? " DECLARE EXTERNAL ROLE app;" : "";
     assert.deepEqual(
-      convert(`CREATE TABLE t (id integer); ALTER SEQUENCE IF EXISTS missing ${action}`),
-      base,
+      convert(`CREATE TABLE t (id integer);${role} ALTER SEQUENCE IF EXISTS missing ${action}`),
+      convert(`CREATE TABLE t (id integer);${role}`),
       action,
     );
   }
@@ -396,7 +398,7 @@ test("fromDatabaseSchema refuses a malformed owner", () => {
 });
 
 const messages = (sql: string) => {
-  const result = run(Effect.result(toDatabaseSchema(parse(sql))));
+  const result = run(Effect.result(toDatabaseSchema(parse(withRoles(sql)))));
   assert.ok(Result.isFailure(result), `${sql} maps to a model`);
   return result.failure.diagnostics.map((item) => `${item.code}: ${item.message}`);
 };

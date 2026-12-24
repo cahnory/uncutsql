@@ -1,6 +1,6 @@
 // The script protocol of ADR 0004 Decision 3: split, envelope, allowlist and reserved names. This
 // targets trusted, checksummed, generated migrations; it is not a sandbox for arbitrary SQL.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { dialect } from "@uncutsql/postgresql";
 import type {
@@ -243,7 +243,8 @@ const guardIndex = (tokens: readonly Token[]): number | undefined => {
 
 /**
  * The `COMMENT ON` target kinds of one word; {@link commentWords} are the multi-word ones. Every kind
- * `generate` writes is here; shared objects (DATABASE, ROLE, TABLESPACE, LARGE OBJECT) are not.
+ * `generate` writes is here, and `ROLE`, `DATABASE` and `TABLESPACE` (ADR 0074 Decision 11.1);
+ * `LARGE OBJECT` is not.
  */
 const commentKinds: ReadonlySet<string> = new Set([
   "aggregate",
@@ -252,6 +253,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "column",
   "constraint",
   "conversion",
+  "database",
   "domain",
   "extension",
   "function",
@@ -261,6 +263,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "policy",
   "procedure",
   "publication",
+  "role",
   "routine",
   "rule",
   "schema",
@@ -269,6 +272,7 @@ const commentKinds: ReadonlySet<string> = new Set([
   "statistics",
   "subscription",
   "table",
+  "tablespace",
   "transform",
   "trigger",
   "type",
@@ -277,22 +281,25 @@ const commentKinds: ReadonlySet<string> = new Set([
 
 /**
  * The kinds `SECURITY LABEL ON` accepts that replay models (ADR 0073 Decision 13): the one-word
- * kinds of {@link commentKinds} that can be labelled. Shared objects (DATABASE, ROLE, TABLESPACE,
- * LARGE OBJECT) are not here: replay refuses them as not modelled yet.
+ * kinds of {@link commentKinds} that can be labelled, `ROLE`, `DATABASE` and `TABLESPACE` included.
+ * `LARGE OBJECT` is not here: replay refuses it with `OpaqueStatement`.
  */
 const labelKinds: ReadonlySet<string> = new Set([
   "aggregate",
   "column",
+  "database",
   "domain",
   "function",
   "language",
   "procedure",
   "publication",
+  "role",
   "routine",
   "schema",
   "sequence",
   "subscription",
   "table",
+  "tablespace",
   "type",
   "view",
 ]);
@@ -325,6 +332,10 @@ const commentWords: readonly (readonly string[])[] = [
 const isSymbol = (token: Token | undefined, value: string) =>
   token?.kind === "symbol" && token.value === value;
 
+/** `CREATE`, `ALTER` or `DROP` `ROLE | USER | GROUP`, `USER MAPPING` included. */
+const isRoleStatement = (tokens: readonly Token[]): boolean =>
+  ["role", "user", "group"].includes(wordAt(tokens, 1) ?? "");
+
 /**
  * Whether the leading key words are allowed (Decision 3, step 3). The allowlist only checks those
  * key words: finalize's parse is the full check of the rest of the statement.
@@ -337,6 +348,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
   switch (first) {
     case "create":
       return (
+        isRoleStatement(tokens) ||
         // ADR 0026 Decision 6: extensions are created, updated and dropped.
         second === "extension" ||
         second === "schema" ||
@@ -384,7 +396,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 9: `CREATE FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decisions 11 and 12: `CREATE PUBLICATION` and `CREATE SUBSCRIPTION` (the forms
-        // that need a slot are refused by `subscriptionRefusal`).
+        // that need a slot are refused by `transactionRefusal`).
         second === "publication" ||
         second === "subscription" ||
         (second === "materialized" && third === "view") ||
@@ -393,6 +405,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "drop":
       return (
+        isRoleStatement(tokens) ||
+        // ADR 0074 Decision 11.1.
+        second === "owned" ||
         second === "extension" ||
         second === "schema" ||
         second === "sequence" ||
@@ -419,7 +434,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         isForeignDataStatement(tokens) ||
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decision 11: `DROP PUBLICATION`; `DROP SUBSCRIPTION` is refused by
-        // `subscriptionRefusal`.
+        // `transactionRefusal`.
         second === "publication" ||
         second === "subscription" ||
         // ADR 0073 Decision 5.1: `DROP CAST`.
@@ -430,6 +445,11 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "alter":
       return (
+        isRoleStatement(tokens) ||
+        // ADR 0074 Decision 11.1 (`SET TABLESPACE` is refused by `transactionRefusal`).
+        (second === "default" && third === "privileges") ||
+        second === "database" ||
+        second === "tablespace" ||
         second === "extension" ||
         second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
@@ -470,7 +490,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0073 Decision 9: `ALTER FOREIGN TABLE`.
         isForeignTableStatement(tokens) ||
         // ADR 0073 Decisions 11 and 12: `ALTER PUBLICATION`, every form, and `ALTER SUBSCRIPTION`
-        // (the forms that need the publisher are refused by `subscriptionRefusal`).
+        // (the forms that need the publisher are refused by `transactionRefusal`).
         second === "publication" ||
         second === "subscription"
       );
@@ -496,9 +516,15 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "values":
     case "with":
       return true;
+    // ADR 0074 Decision 11.1: `finalize`'s parse is the full check of the form.
+    case "reassign":
+      return second === "owned";
+    case "grant":
+    case "revoke":
+      return true;
     case "comment":
       // ADR 0029 Decision 3 and ADR 0061 Decision 14.1: the target kinds of its Decision 1 and the
-      // kinds `generate` writes, never a shared object.
+      // kinds `generate` writes. Of the shared objects, not large objects.
       return (
         second === "on" &&
         (commentKinds.has(third ?? "") ||
@@ -507,7 +533,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
           ))
       );
     case "security": {
-      // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`, never a shared object.
+      // ADR 0073 Decision 13: `SECURITY LABEL [FOR provider] ON kind …`; of the shared objects,
+      // not large objects.
       const on = third === "for" ? 4 : 2;
       return (
         second === "label" &&
@@ -802,9 +829,61 @@ export const pinnedExtensions = (
     return pinned;
   });
 
-/** One line of at most 80 characters of a statement, for error messages. */
+/**
+ * `sql`, one statement that `split` produced, with the constant after each key word `PASSWORD`
+ * replaced by `'***'`.
+ */
+/**
+ * Whether the constant at `index` is a secret: after the key word `PASSWORD` or a quoted
+ * `"password"` option, a `CONNECTION` string, or the value of `primary_conninfo`.
+ */
+const isSecretAt = (tokens: readonly Token[], index: number): boolean => {
+  const previous = tokens[index - 1];
+  if (wordAt(tokens, index - 1) === "password" || wordAt(tokens, index - 1) === "connection") {
+    return true;
+  }
+  if (previous?.kind === "quoted" && previous.value.toLowerCase() === "password") {
+    return true;
+  }
+  const assigned = isSymbol(previous, "=") || wordAt(tokens, index - 1) === "to";
+  return assigned && wordAt(tokens, index - 2) === "primary_conninfo";
+};
+
+const maskPasswords = (sql: string): string => {
+  const statements = Effect.runSync(Effect.result(split(sql)));
+  // Unreachable for a statement of `split`; show nothing rather than a secret.
+  if (Result.isFailure(statements)) {
+    return "...";
+  }
+  const tokens = statements.success.flatMap((statement) => statement.tokens);
+  let masked = "";
+  let kept = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (!isSecretAt(tokens, index)) {
+      continue;
+    }
+    const unicode = wordAt(tokens, index) === "u" && isSymbol(tokens[index + 1], "&");
+    const constant = unicode ? tokens[index + 2] : token;
+    if (constant?.kind !== "string") {
+      continue;
+    }
+    // SQL continues a constant across a newline, and an `E'…'` one keeps its backslash escapes.
+    const escaped = sql[constant.start]?.toLowerCase() === "e";
+    let end = constant.end;
+    let next = skipPostgresTrivia(sql, end);
+    while (sql[next] === "'") {
+      end = quotedEnd(sql, next, "'", escaped) ?? sql.length;
+      next = skipPostgresTrivia(sql, end);
+    }
+    masked += `${sql.slice(kept, token.start)}'***'`;
+    kept = end;
+  }
+  return masked + sql.slice(kept);
+};
+
+/** One line of at most 80 characters of a statement, passwords masked, for error messages. */
 export const excerpt = (sql: string): string => {
-  const line = sql.replace(/\s+/g, " ");
+  const line = maskPasswords(sql).replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
@@ -856,12 +935,39 @@ const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
   );
 };
 
+/** The one reason of the four role switches, after the name of the form. */
+const roleSwitch = (form: string): string =>
+  `${form} changes the role of the later statements, and a migration runs as one role`;
+
 /**
- * Why PostgreSQL refuses the subscription statement `parsed` in a transaction block, or
- * `undefined` (ADR 0073 Decision 12.5). The options are read from the parsed statement.
+ * Why the statement `parsed` cannot run in the migration transaction, or `undefined`: the
+ * subscription forms of ADR 0073 Decision 12.5 and the database, tablespace and server forms of
+ * ADR 0074 Decisions 8.5 and 9.2, which PostgreSQL does not run in a transaction block, and the
+ * role switches of ADR 0074 Decision 12.1, which would change the role of the later statements. The
+ * options are read from the parsed statement.
  */
-const subscriptionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
+const transactionRefusal = (parsed: { readonly _tag: string }): string | undefined => {
   switch (parsed._tag) {
+    case "SetRole":
+      return roleSwitch("SET ROLE");
+    case "ResetRole":
+      return roleSwitch("RESET ROLE");
+    case "SetSessionAuthorization":
+      return roleSwitch("SET SESSION AUTHORIZATION");
+    case "ResetSessionAuthorization":
+      return roleSwitch("RESET SESSION AUTHORIZATION");
+    case "CreateDatabase":
+      return "CREATE DATABASE cannot run in a transaction block";
+    case "DropDatabase":
+      return "DROP DATABASE cannot run in a transaction block";
+    case "AlterDatabaseTablespace":
+      return "ALTER DATABASE ... SET TABLESPACE cannot run in a transaction block";
+    case "CreateTablespace":
+      return "CREATE TABLESPACE cannot run in a transaction block";
+    case "DropTablespace":
+      return "DROP TABLESPACE cannot run in a transaction block";
+    case "AlterSystem":
+      return "ALTER SYSTEM cannot run in a transaction block, and it changes the server for every database";
     case "CreateSubscription": {
       const { parameters } = parsed as CreateSubscription;
       return parameters?.connect === false || parameters?.createSlot === false
@@ -889,17 +995,31 @@ const subscriptionRefusal = (parsed: { readonly _tag: string }): string | undefi
   }
 };
 
-/** Refuses a subscription form that PostgreSQL does not run in a transaction block (Decision 12.5). */
-const checkSubscription = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
+/** The objects whose `CREATE`, `ALTER` or `DROP` has a form {@link transactionRefusal} refuses. */
+const refusableObjects: ReadonlySet<string> = new Set(["database", "subscription", "tablespace"]);
+
+/**
+ * Refuses a form {@link transactionRefusal} names: one PostgreSQL does not run in a transaction
+ * block, or a role switch.
+ */
+const checkTransactionForm = (
+  statement: Statement,
+): Effect.Effect<void, PostgresExecutionError> => {
   const [first, second] = [0, 1].map((index) => wordAt(statement.tokens, index));
-  if ((first !== "create" && first !== "alter" && first !== "drop") || second !== "subscription") {
+  const refusable =
+    first === "set" || first === "reset"
+      ? true
+      : first === "create" || first === "drop"
+        ? refusableObjects.has(second ?? "")
+        : first === "alter" && (second === "system" || refusableObjects.has(second ?? ""));
+  if (!refusable) {
     return Effect.void;
   }
-  // A statement that does not parse is refused by the parse that runs it.
+  // A statement that does not parse is left to the allowlist and to the parse that runs it.
   return Effect.flatMap(
     Effect.match(dialect.parse(`${statement.sql};`), {
       onFailure: () => undefined,
-      onSuccess: (parsed) => parsed.map(subscriptionRefusal).find((reason) => reason !== undefined),
+      onSuccess: (parsed) => parsed.map(transactionRefusal).find((reason) => reason !== undefined),
     }),
     (reason) =>
       reason === undefined
@@ -916,13 +1036,16 @@ const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecu
   const guard = guardIndex(statement.tokens);
   return Effect.andThen(
     checkNames(statement, guard),
-    guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
-      ? Effect.fail(
-          invalid(
-            `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
-          ),
-        )
-      : checkSubscription(statement),
+    Effect.andThen(
+      checkTransactionForm(statement),
+      guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
+        ? Effect.fail(
+            invalid(
+              `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+            ),
+          )
+        : Effect.void,
+    ),
   );
 };
 

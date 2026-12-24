@@ -9,22 +9,30 @@ import { PostgresExecutionError } from "./error.ts";
 import {
   catalogExtension,
   catalogQuery,
+  defaultPrivilegeQuery,
   description,
   driverTables,
   extensionComment,
+  heldDefaultPrivilegeRows,
   heldMappings,
   heldNames,
   heldPairs,
+  heldPrivilegeRows,
   heldTypeTexts,
   historySchema,
   identityOwned,
   literal,
   managedNamespace,
   namespaceComment,
+  namespaceOwnerRole,
   notExtensionOwned,
   notExtensionRelation,
   notHistory,
+  ownerRole,
+  privilegeItems,
+  privilegeQuery,
   securityLabelQuery,
+  tablespaceName,
 } from "./inspect.ts";
 import type { HeldTypeTexts } from "./inspect.ts";
 import type { Scope } from "./scope.ts";
@@ -270,13 +278,15 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       pg_encoding_to_char(co.contoencoding) AS destination, co.condefault AS "default",
       (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
         JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = co.conproc) AS function,
-      NULLIF(pg_get_userbyid(co.conowner), current_user) AS role
+      ${ownerRole("co.conowner")} AS role
     FROM pg_conversion co
     JOIN pg_namespace n ON n.oid = co.connamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_conversion", "co.oid")}
     ORDER BY 1, 2`,
   // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
   // labels are one JSON array in sort order, empty for an empty enum.
+  // One row per entry of `pg_default_acl` the scope reads, its items as one sorted text.
+  defaultPrivileges: defaultPrivilegeQuery(full),
   enums: `
     SELECT n.nspname AS schema, t.typname AS name,
       COALESCE(json_agg(e.enumlabel ORDER BY e.enumsortorder) FILTER (WHERE e.oid IS NOT NULL),
@@ -310,7 +320,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
           JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = w.fdwvalidator),
         'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(w.fdwoptions) o)
       ) AS detail,
-      NULLIF(pg_get_userbyid(w.fdwowner), current_user) AS role
+      ${ownerRole("w.fdwowner")} AS role
     FROM pg_foreign_data_wrapper w
     WHERE ${notExtensionOwned("pg_foreign_data_wrapper", "w.oid")}
       AND ${heldNames(objects, "wrappers", "w.fdwname")}
@@ -318,7 +328,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     SELECT 'server', s.srvname,
       concat_ws(' ', 'wrapper=' || w.fdwname, 'type=' || s.srvtype, 'version=' || s.srvversion,
         'options=' || (SELECT string_agg(o, ',' ORDER BY o COLLATE "C") FROM unnest(s.srvoptions) o)),
-      NULLIF(pg_get_userbyid(s.srvowner), current_user)
+      ${ownerRole("s.srvowner")}
     FROM pg_foreign_server s
     JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw
     WHERE ${notExtensionOwned("pg_foreign_server", "s.oid")}
@@ -371,7 +381,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.proname)
         FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
         WHERE s.oid = p.prosupport) AS support,
-      NULLIF(pg_get_userbyid(p.proowner), current_user) AS role
+      ${ownerRole("p.proowner")} AS role
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
@@ -396,7 +406,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      pg_get_indexdef(i.oid) AS definition
+      pg_get_indexdef(i.oid) AS definition, ${tablespaceName("i")} AS tablespace
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -415,7 +425,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
         JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.laninline) AS inline,
       (SELECT n.nspname || '.' || p.proname FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = l.lanvalidator) AS validator,
-      NULLIF(pg_get_userbyid(l.lanowner), current_user) AS role
+      ${ownerRole("l.lanowner")} AS role
     FROM pg_language l
     WHERE l.oid >= 16384 AND ${notExtensionOwned("pg_language", "l.oid")}
       AND ${heldNames(objects, "languages", "l.lanname")}
@@ -426,7 +436,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
   // dependency) or else the family.
   operatorFamilies: `
     SELECT 'family' AS kind, n.nspname AS schema, f.opfname AS name, am.amname AS method,
-      '' AS member, '' AS detail, NULLIF(pg_get_userbyid(f.opfowner), current_user) AS role
+      '' AS member, '' AS detail, ${ownerRole("f.opfowner")} AS role
     FROM pg_opfamily f
     JOIN pg_namespace n ON n.oid = f.opfnamespace
     JOIN pg_am am ON am.oid = f.opfmethod
@@ -438,7 +448,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       concat_ws(' ', 'for', format_type(c.opcintype, NULL),
         CASE WHEN c.opcdefault THEN 'default' END,
         CASE WHEN c.opckeytype <> 0 THEN 'storage ' || format_type(c.opckeytype, NULL) END),
-      NULLIF(pg_get_userbyid(c.opcowner), current_user)
+      ${ownerRole("c.opcowner")}
     FROM pg_opclass c
     JOIN pg_namespace n ON n.oid = c.opcnamespace
     JOIN pg_am am ON am.oid = c.opcmethod
@@ -498,11 +508,42 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       (SELECT fn.nspname || '.' || p.proname FROM pg_proc p
         JOIN pg_namespace fn ON fn.oid = p.pronamespace WHERE p.oid = o.oprjoin::oid) AS "join",
       o.oprcanhash AS hashes, o.oprcanmerge AS merges,
-      NULLIF(pg_get_userbyid(o.oprowner), current_user) AS role
+      ${ownerRole("o.oprowner")} AS role
     FROM pg_operator o
     JOIN pg_namespace n ON n.oid = o.oprnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_operator", "o.oid")}
     ORDER BY 1, 2, 3, 4`,
+  // ADR 0074 Decision 11.3: the named owners of the kinds whose entries have no `role` (tables,
+  // foreign tables, plain views, enums, other types, domains and collations). An object the running
+  // role owns has no row, so a database without other owners keeps its fingerprint.
+  owners: `
+    SELECT * FROM (
+      SELECT CASE c.relkind WHEN 'f' THEN 'foreign table' WHEN 'v' THEN 'view'
+          WHEN 'p' THEN 'partitioned table' ELSE 'table' END AS kind,
+        n.nspname AS schema, c.relname AS name, ${ownerRole("c.relowner")} AS role
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p', 'f', 'v') AND ${managedNamespace("n", scope)}
+        AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
+      UNION ALL
+      SELECT CASE t.typtype WHEN 'd' THEN 'domain' ELSE 'type' END, n.nspname, t.typname,
+        ${ownerRole("t.typowner")}
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE (t.typtype IN ('d', 'e', 'p', 'r') OR EXISTS (SELECT 1 FROM pg_class r
+          WHERE r.oid = t.typrelid AND r.relkind = 'c'))
+        AND ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_type", "t.oid")}
+      UNION ALL
+      SELECT 'collation', n.nspname, co.collname, ${ownerRole("co.collowner")}
+      FROM pg_collation co
+      JOIN pg_namespace n ON n.oid = co.collnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
+    ) found
+    WHERE role IS NOT NULL
+    ORDER BY 1, 2, 3`,
+  // ADR 0074 Decision 11.3: the access lists that differ from their default, each as one sorted
+  // text (`listRows`). An object with the default has no row.
+  privileges: privilegeQuery(full),
   // ADR 0073 Decision 17.3: the members of the external publications that are managed tables.
   publicationMembers: `
     SELECT p.pubname AS publication, n.nspname AS schema, c.relname AS "table",
@@ -539,7 +580,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
           FROM pg_publication_namespace pn JOIN pg_namespace n ON n.oid = pn.pnnspid
           WHERE pn.pnpubid = p.oid)
       ) AS detail,
-      NULLIF(pg_get_userbyid(p.pubowner), current_user) AS role
+      ${ownerRole("p.pubowner")} AS role
     FROM pg_publication p
     WHERE ${heldNames(objects, "publications", "p.pubname")}
     ORDER BY p.pubname COLLATE "C"`,
@@ -549,7 +590,8 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       c.relpersistence AS persistence,
       -- ADR 0073 Decision 6.3: the access method of a table, absent for heap.
       CASE WHEN c.relkind IN ('r', 'p') THEN (SELECT am.amname FROM pg_am am
-        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method
+        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method,
+      CASE WHEN c.relkind IN ('r', 'p') THEN ${tablespaceName("c")} END AS tablespace
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
@@ -562,9 +604,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
   schemas: `
     -- The owner reads as absent when it is the running role, or the owner of a fresh public
     -- schema (ADR 0061 Decision 2.3).
-    SELECT n.nspname AS name, CASE WHEN pg_get_userbyid(n.nspowner) = current_user
-        OR (n.nspname = 'public' AND pg_get_userbyid(n.nspowner) = 'pg_database_owner')
-        THEN NULL ELSE pg_get_userbyid(n.nspowner) END AS role
+    SELECT n.nspname AS name, ${namespaceOwnerRole("n")} AS role
     FROM pg_namespace n
     WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
@@ -580,7 +620,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
       s.seqcache AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn",
-      NULLIF(pg_get_userbyid(c.relowner), current_user) AS role
+      ${ownerRole("c.relowner")} AS role
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -604,7 +644,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     SELECT n.nspname AS schema, s.stxname AS name, tn.nspname AS "tableSchema",
       c.relname AS "table", pg_get_statisticsobjdef_columns(s.oid) AS terms,
       array_to_string(s.stxkind, '') AS kinds, s.stxstattarget AS target,
-      NULLIF(pg_get_userbyid(s.stxowner), current_user) AS role
+      ${ownerRole("s.stxowner")} AS role
     FROM pg_statistic_ext s
     JOIN pg_namespace n ON n.oid = s.stxnamespace
     JOIN pg_class c ON c.oid = s.stxrelid
@@ -630,7 +670,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
         'origin=' || s.suborigin,
         'publications=' || array_to_string(s.subpublications, ',')
       ) AS detail,
-      NULLIF(pg_get_userbyid(s.subowner), current_user) AS role
+      ${ownerRole("s.subowner")} AS role
     FROM pg_subscription s
     WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
       AND ${heldNames(objects, "subscriptions", "s.subname")}
@@ -658,7 +698,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       concat_ws(' ', (SELECT tn.nspname || '.' || t.tmplname FROM pg_ts_template t
         JOIN pg_namespace tn ON tn.oid = t.tmplnamespace WHERE t.oid = o.dicttemplate),
         o.dictinitoption),
-      NULLIF(pg_get_userbyid(o.dictowner), current_user)
+      ${ownerRole("o.dictowner")}
     FROM pg_ts_dict o
     JOIN pg_namespace n ON n.oid = o.dictnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_dict", "o.oid")}
@@ -673,7 +713,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
           JOIN pg_ts_dict d ON d.oid = cm.mapdict
           JOIN pg_namespace dn ON dn.oid = d.dictnamespace
           WHERE cm.mapcfg = o.oid GROUP BY cm.maptokentype) m)),
-      NULLIF(pg_get_userbyid(o.cfgowner), current_user)
+      ${ownerRole("o.cfgowner")}
     FROM pg_ts_config o
     JOIN pg_namespace n ON n.oid = o.cfgnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_ts_config", "o.oid")}
@@ -718,12 +758,11 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       -- ADR 0061 Decision 5, Keys: the properties of a materialized view, none for a plain view.
       CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
         AS method,
-      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
-        WHERE s.oid = c.reltablespace) END AS tablespace,
+      CASE WHEN c.relkind = 'm' THEN ${tablespaceName("c")} END AS tablespace,
       CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
         JOIN pg_class ci ON ci.oid = x.indexrelid
         WHERE x.indrelid = c.oid AND x.indisclustered) END AS clustered,
-      CASE WHEN c.relkind = 'm' THEN NULLIF(pg_get_userbyid(c.relowner), current_user) END AS role,
+      CASE WHEN c.relkind = 'm' THEN ${ownerRole("c.relowner")} END AS role,
       CASE WHEN c.relkind = 'm' THEN (SELECT string_agg(e.extname, ', ' ORDER BY e.extname COLLATE "C")
         FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
         WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
@@ -757,6 +796,35 @@ export type CatalogFingerprint = {
   >[];
 };
 
+/** The items of an access list as one sorted text, without object identifiers. */
+const itemsText = (value: unknown): string =>
+  privilegeItems(value)
+    .map(
+      ({ grantable, grantee, grantor, privilege }) =>
+        `${grantee}=${privilege}${grantable ? "*" : ""}/${grantor}`,
+    )
+    .join(", ") || "no privilege";
+
+/** The `privileges` rows of the fingerprint. */
+const listRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
+  rows.map((row) => ({
+    arguments: (row["argTypes"] as readonly string[] | null)?.join(", ") ?? null,
+    column: row["column"] as string | null,
+    items: itemsText(row["items"]),
+    name: String(row["name"]),
+    object: String(row["object"]),
+    schema: row["schema"] as string | null,
+  }));
+
+/** The `defaultPrivileges` rows of the fingerprint. */
+const defaultListRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
+  rows.map((row) => ({
+    items: itemsText(row["items"]),
+    objects: String(row["objects"]),
+    role: String(row["role"]),
+    schema: row["schema"] as string | null,
+  }));
+
 const setting = (session: PostgresSession, sql: string) =>
   Effect.map(catalogQuery(session, "search_path", sql), (rows) => String(rows[0]?.["value"]));
 
@@ -786,7 +854,12 @@ export const catalogFingerprint = (
     const texts = yield* heldTypeTexts(session, scope);
     for (const [name, sql] of Object.entries(queries(scope, texts))) {
       const rows = yield* catalogQuery(session, name, sql);
-      entries[name] = rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
+      entries[name] =
+        name === "privileges"
+          ? listRows(heldPrivilegeRows(rows, scope.objects))
+          : name === "defaultPrivileges"
+            ? defaultListRows(heldDefaultPrivilegeRows(rows, scope.objects))
+            : rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }
     yield* setting(
       session,

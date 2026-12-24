@@ -5,6 +5,7 @@ import { Cause, Effect, Exit, Option } from "effect";
 
 import { migrationRun } from "@uncutsql/core";
 import type {
+  CommentTarget,
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
@@ -13,7 +14,7 @@ import type {
   MigrationSource,
   ReplayOptions,
 } from "@uncutsql/core";
-import { fixedExtensionSchema } from "@uncutsql/postgresql";
+import { dialect, fixedExtensionSchema } from "@uncutsql/postgresql";
 import type { DataType } from "@uncutsql/postgresql";
 
 import type { CatalogFingerprint } from "./catalog.ts";
@@ -74,7 +75,23 @@ export const redacted =
         : error,
     );
 
-/** Refuses a supplied replay database that holds a user namespace or objects in `public`. */
+/** The name of the object of a privilege list, as an error message writes it. */
+const privilegeTarget = (target: CommentTarget): string => {
+  const kind = target.kind === "namespace" ? "schema" : target.kind;
+  if (target.kind === "column") {
+    return `${kind} ${target.table.schema}.${target.table.name}.${target.column}`;
+  }
+  if ("identity" in target) {
+    const schema = "schema" in target.identity ? `${target.identity.schema}.` : "";
+    return `${kind} ${schema}${target.identity.name}`;
+  }
+  return "name" in target ? `${kind} ${target.name}` : kind;
+};
+
+/**
+ * Refuses a supplied replay database that holds a user namespace, objects in `public`, or
+ * privileges, default privileges or an owner of `public` that are not the default (ADR 0074).
+ */
 const checkEmpty = (session: HistorySession) =>
   inTransaction(session, () =>
     Effect.gen(function* () {
@@ -90,7 +107,19 @@ const checkEmpty = (session: HistorySession) =>
             }),
         ),
       );
-      if (!isNonempty(model) && namespaces.every((name) => name === "public")) {
+      const { defaultPrivileges = [], privileges = [] } = model;
+      const owner = model.namespaces?.find(({ name }) => name === "public")?.options[
+        "postgresql:owner"
+      ];
+      const access = [
+        ...(typeof owner === "string" ? [`owner ${owner} of schema public`] : []),
+        ...privileges.map(({ target }) => `privileges on ${privilegeTarget(target)}`),
+        ...defaultPrivileges.map(
+          ({ objects, role, schema }) =>
+            `default privileges of role ${role} on ${objects}${schema === undefined ? "" : ` in schema ${schema}`}`,
+        ),
+      ];
+      if (!isNonempty(model) && !access.length && namespaces.every((name) => name === "public")) {
         return;
       }
       const held = [
@@ -101,6 +130,7 @@ const checkEmpty = (session: HistorySession) =>
         ...(model.enums ?? []).map(({ name }) => `type public.${name}`),
         ...model.tables.map(({ name }) => `table public.${name}`),
         ...(model.views ?? []).map(({ name }) => `view public.${name}`),
+        ...access,
       ];
       const more = held.length > 3 ? ` and ${held.length - 3} more` : "";
       return yield* fail(
@@ -264,6 +294,30 @@ export interface ReplayRun {
 /** The SQLSTATEs of a missing relation, function or operator, type or other object, and schema. */
 const undefinedObject = new Set(["42P01", "42883", "42704", "3F000"]);
 
+const roleHint =
+  "Roles belong to the server: pass --replay-database with a database on another server to replay the statement";
+
+/** Whether `sql` creates or renames a role, so that 42710 means the server has the new name. */
+const namesNewRole = (sql: string): Effect.Effect<boolean> =>
+  Effect.match(dialect.parse(`${sql};`), {
+    onFailure: () => false,
+    onSuccess: (statements) =>
+      statements.some(({ _tag }) => _tag === "CreateRole" || _tag === "AlterRoleRename"),
+  });
+
+/** `error` with the hint about roles, when `sql`, which failed with 42710, names a new role. */
+const withRoleHint = (error: PostgresExecutionError, sql: string, outcome: string) =>
+  Effect.flatMap(namesNewRole(sql), (named) =>
+    Effect.fail(
+      named
+        ? new PostgresExecutionError({
+            ...error,
+            message: error.message.replace(` ${outcome}`, () => ` ${roleHint}. ${outcome}`),
+          })
+        : error,
+    ),
+  );
+
 const externalHint = "If it is an external object, declare it in the schema files";
 
 interface StandIn {
@@ -348,6 +402,73 @@ const orderedExtensions = (session: HistorySession, extensions: readonly Databas
   });
 
 /**
+ * ADR 0074 Decision 3.1: refuses the external tablespaces and databases the replay server lacks,
+ * since neither can be created in a transaction block.
+ */
+const checkClusterExternals = (
+  session: HistorySession,
+  { databases = [], tablespaces = [] }: DatabaseExternals,
+  outcome: string,
+) =>
+  Effect.gen(function* () {
+    if (!databases.length && !tablespaces.length) {
+      return;
+    }
+    const rows = yield* query(
+      session,
+      "Read the databases and tablespaces of the replay server",
+      `SELECT 'tablespace' AS kind, spcname::text AS name FROM pg_tablespace
+      UNION ALL SELECT 'database', datname::text FROM pg_database`,
+    );
+    const held = new Set(rows.map((row) => JSON.stringify([row["kind"], row["name"]])));
+    const missing = [
+      ...tablespaces.map(({ name }) => ["tablespace", name] as const),
+      ...databases.map(({ name }) => ["database", name] as const),
+    ].filter((item) => !held.has(JSON.stringify(item)));
+    if (missing.length) {
+      return yield* fail(
+        `The replay server lacks ${missing.map(([kind, name]) => `external ${kind} ${name}`).join(", ")}: a tablespace or database cannot be created in a transaction block, so create it on that server or pass --replay-database on a server that has it. ${outcome}`,
+      );
+    }
+  });
+
+/**
+ * The stand-ins of the external roles the replay server lacks. A session that is no superuser gets
+ * only the admin option on a role it creates, and `OWNER TO` needs `SET`.
+ */
+const roleStandIns = (session: HistorySession, { roles = [] }: DatabaseExternals) =>
+  Effect.gen(function* () {
+    if (!roles.length) {
+      return [];
+    }
+    const [own] = yield* query(
+      session,
+      "Read the replay role",
+      "SELECT current_setting('is_superuser') AS superuser",
+    );
+    const rows = yield* query(
+      session,
+      "Read the roles of the replay server",
+      "SELECT rolname::text AS name FROM pg_roles",
+    );
+    const held = new Set(rows.map((row) => row["name"]));
+    return roles
+      .filter(({ name }) => !held.has(name))
+      .flatMap(({ name }): readonly StandIn[] => {
+        const create = { label: `role ${name}`, sql: `CREATE ROLE ${quoteIdent(name)}` };
+        return own?.["superuser"] === "on"
+          ? [create]
+          : [
+              create,
+              {
+                label: create.label,
+                sql: `GRANT ${quoteIdent(name)} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE`,
+              },
+            ];
+      });
+  });
+
+/**
  * ADR 0032 Decision 2: creates one stand-in for each declaration of `externals`, in dependency
  * order. Must run in the replay transaction, before the first migration.
  */
@@ -361,6 +482,7 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals, o
       publications = [],
       tables = [],
     } = externals;
+    yield* checkClusterExternals(session, externals, outcome);
     const wrappers = foreignData.filter(({ kind }) => kind === "foreignDataWrapper");
     const servers = foreignData.filter(({ kind }) => kind === "server");
     const schemas = new Set([
@@ -372,6 +494,7 @@ const createStandIns = (session: HistorySession, externals: DatabaseExternals, o
       schemas.delete(name);
     }
     const standIns: readonly StandIn[] = [
+      ...(yield* roleStandIns(session, externals)),
       ...[...schemas].map((name) => ({
         label: `schema ${name}`,
         sql: `CREATE SCHEMA ${quoteIdent(name)}`,
@@ -460,9 +583,14 @@ export const replayScripts = <M extends { readonly id: number }, E = never, R = 
       for (const { migration, script } of scripts) {
         const { id } = migration;
         const total = script.steps.at(-1)?.number ?? script.commit;
+        /** The statement that failed with 42710, a duplicate object. */
+        let duplicate: string | undefined;
         const statementFailure = (_: number, statement: ScriptStatement, cause: unknown) => {
           const code = (cause as { code?: string }).code ?? "";
           const hint = undefinedObject.has(code) ? ` ${externalHint}.` : "";
+          if (code === "42710") {
+            duplicate = statement.sql;
+          }
           return new PostgresExecutionError({
             message: `Replay of migration ${id} failed at statement ${statement.number} of ${total} (${excerpt(statement.sql)}): ${describeServerError(cause).replace(/\.$/, "")}.${hint} ${outcome}`,
             migrationId: id,
@@ -488,6 +616,9 @@ export const replayScripts = <M extends { readonly id: number }, E = never, R = 
                   migrationId: id,
                 })
               : error,
+          ),
+          Effect.catch((error) =>
+            duplicate === undefined ? Effect.fail(error) : withRoleHint(error, duplicate, outcome),
           ),
         );
         snapshots.push({ ...snapshot, migration });

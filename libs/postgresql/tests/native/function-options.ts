@@ -13,6 +13,7 @@ import { schema, toDatabaseSchema } from "../../src/index.ts";
 import { builtinSettings } from "../../src/model/builtin-catalog.ts";
 import { listSettings, resolveSetting } from "../../src/model/function-settings.ts";
 import { trivia } from "../../src/tokens.ts";
+import { withRoles } from "../declared-roles.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
@@ -20,7 +21,7 @@ const schemaDocument = document(schema, trivia);
 
 const modelOf = (sql: string): readonly DatabaseFunction[] => {
   const result = Effect.runSync(
-    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(sql)))),
+    Effect.result(toDatabaseSchema(Effect.runSync(schemaDocument.decode(withRoles(sql))))),
   );
   assert.ok(Result.isSuccess(result), `${sql} maps to a model`);
   return result.success.functions ?? [];

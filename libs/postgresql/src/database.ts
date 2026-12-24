@@ -24,6 +24,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseEventTrigger,
@@ -135,12 +136,15 @@ import type { CreateView } from "./codecs/create-view.ts";
 import { assignedColumns } from "./codecs/data-statements.ts";
 import type { Delete, SetClause, Update } from "./codecs/data-statements.ts";
 import type {
+  DeclareExternalDatabase,
   DeclareExternalExtension,
   DeclareExternalForeignDataWrapper,
   DeclareExternalFunction,
   DeclareExternalPublication,
+  DeclareExternalRole,
   DeclareExternalServer,
   DeclareExternalTable,
+  DeclareExternalTablespace,
   DeclareExternalType,
 } from "./codecs/declare-external.ts";
 import type {
@@ -211,6 +215,7 @@ import type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+import type { SetRole, SetSessionAuthorization } from "./codecs/session-role.ts";
 import type { AlterStatistics, CreateStatistics, DropStatistics } from "./codecs/statistics.ts";
 import type {
   AlterSubscription,
@@ -230,7 +235,8 @@ import type {
 import type { CreateTransform, DropTransform } from "./codecs/transform.ts";
 import { isPseudoTypeName, serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
-import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
+import { combineDocuments, expandStatements, runningRole, statementLocation } from "./documents.ts";
+import type { RunningRole } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { deferCalls } from "./migration/domain-changes.ts";
@@ -336,6 +342,8 @@ import {
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import { alterBase, baseModel } from "./model/base-types.ts";
 import { callPlacementProblem } from "./model/call-placement.ts";
+import { commentOnClusterObject, labelClusterObject } from "./model/cluster-annotations.ts";
+import type { ClusterObject } from "./model/cluster-annotations.ts";
 import {
   collatableProblem,
   collateEntries,
@@ -392,6 +400,7 @@ import {
   orderConversions,
   withConversionOwner,
 } from "./model/conversions.ts";
+import { applyRoleSwitches, createsForCurrentRole, elementRole } from "./model/current-role.ts";
 import { flowLowering } from "./model/data-flow.ts";
 import type { ReplayState } from "./model/data-flow.ts";
 import {
@@ -404,6 +413,17 @@ import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
 import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
 import {
+  alterDatabase,
+  alterDatabaseOwner,
+  alterDatabaseSetting,
+  alterDatabaseTablespace,
+  createDatabase,
+  dropDatabase,
+  refreshDatabaseCollationVersion,
+  renameDatabase,
+} from "./model/database-statements.ts";
+import { clusterDatabaseScope } from "./model/databases.ts";
+import {
   castKey,
   castStatements,
   createCast,
@@ -413,6 +433,16 @@ import {
   typeFacts,
 } from "./model/declared-casts.ts";
 import type { CastTable, CastTypes } from "./model/declared-casts.ts";
+import {
+  foldDefaultPrivileges,
+  orderDefaultPrivileges,
+} from "./model/default-privilege-entries.ts";
+import type { DefaultPrivilegesState } from "./model/default-privilege-entries.ts";
+import {
+  applyAtCreation,
+  beforeCreation,
+  changeDefaultPrivileges,
+} from "./model/default-privileges.ts";
 import {
   alteredDomain,
   baseOf,
@@ -606,7 +636,14 @@ import {
   treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
-import { labelSlot, moveSlot, pruneLabels, readLabelSlot } from "./model/label-slots.ts";
+import {
+  identitySequenceColumnKind,
+  labelSlot,
+  moveSlot,
+  pruneAttached,
+  readAttachedSlot,
+  readPrivilegeSlot,
+} from "./model/label-slots.ts";
 import {
   languageFunctionNames,
   languageModel,
@@ -616,6 +653,7 @@ import {
   withLanguageOwner,
 } from "./model/languages.ts";
 import type { LanguageFunctionReference, LanguageScope } from "./model/languages.ts";
+import { largeObjectRefusal } from "./model/large-objects.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes, likeStatistics } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import {
@@ -634,6 +672,13 @@ import {
   schemaDropper,
 } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import { objectOwner } from "./model/object-access.ts";
+import {
+  changeObjectPrivileges,
+  followOwners,
+  isObjectPrivileges,
+  listOwners,
+} from "./model/object-privileges.ts";
 import {
   classChanges,
   dropClassUses,
@@ -685,6 +730,8 @@ import {
   withOperatorOwner,
 } from "./model/operators.ts";
 import type { OperatorProblem, OperatorReference } from "./model/operators.ts";
+import { dropOwned, reassignOwned } from "./model/owned.ts";
+import type { OwnedDropContext } from "./model/owned.ts";
 import {
   detachForeignKeys,
   foreignKeyNameClash,
@@ -736,6 +783,14 @@ import {
   setReturningCall,
 } from "./model/policies.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
+import { changePrivileges, isClusterPrivileges } from "./model/privilege-statements.ts";
+import { privilegeVerb, targetObjects } from "./model/privilege-targets.ts";
+import {
+  defaultPrivilegeStatements,
+  foldPrivileges,
+  orderPrivileges,
+  privilegeStatements,
+} from "./model/privilege-writing.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import {
   analyseQuery,
@@ -751,6 +806,28 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import {
+  alterGroupMembers,
+  alterRole,
+  alterRoleSetting,
+  changeRoleMembership,
+  clusterState,
+  createRole,
+  dropRole,
+  environmentOf,
+  renameRole,
+  roleScope,
+} from "./model/role-statements.ts";
+import type { ClusterRefusal, ClusterState } from "./model/role-statements.ts";
+import {
+  ownCreated,
+  ownedKeys,
+  resolvePlainRole,
+  resolveRole,
+  roleReferences,
+  withoutOwner,
+} from "./model/roles.ts";
+import type { RoleHolders } from "./model/roles.ts";
 import {
   transformId,
   transformText,
@@ -808,11 +885,13 @@ import {
   statisticsTargetOption,
   withoutQualifiers,
 } from "./model/statistics.ts";
+import { alterSystem } from "./model/system-settings.ts";
 import {
   accessMethodOf,
   alteredTableOptions,
   clusterOnOption,
   foreignOptionsOption,
+  inheritedTablespace,
   movedByAll,
   ofTypeOption,
   partitionByOption,
@@ -827,6 +906,17 @@ import {
   tablePropertyStatements,
   tableStatements,
 } from "./model/tables.ts";
+import {
+  alterTablespaceOptions,
+  alterTablespaceOwner,
+  clusterTablespaceScope,
+  createTablespace,
+  dropTablespace,
+  renameTablespace,
+  reservedTablespaceName,
+} from "./model/tablespace-statements.ts";
+import type { TablespaceContext } from "./model/tablespace-statements.ts";
+import { resolveTablespaces, tablespaceReferences, withSystemNames } from "./model/tablespaces.ts";
 import {
   periodActionProblem,
   periodReferenceProblem,
@@ -2156,8 +2246,11 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterServerRename":
     case "CreateServer":
     case "DeclareExternalForeignDataWrapper":
+    case "DeclareExternalDatabase":
     case "DeclareExternalPublication":
+    case "DeclareExternalRole":
     case "DeclareExternalServer":
+    case "DeclareExternalTablespace":
       return { name: statement.name };
     case "DropForeignDataWrapper":
     case "DropPublication":
@@ -2274,6 +2367,62 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateUserMapping":
     case "DropUserMapping":
       return { name: statement.server };
+    case "CreateRole":
+      return { name: statement.name };
+    case "AlterRole":
+    case "AlterRoleRename":
+      return { name: statement.role };
+    case "AlterRoleSetting":
+      return { name: statement.role ?? "ALL" };
+    case "AlterGroupMembers":
+      return { name: statement.group };
+    case "DropRole":
+    case "GrantRole":
+    case "RevokeRole":
+      return { name: statement.roles[0]! };
+    case "CreateDatabase":
+    case "AlterDatabase":
+    case "AlterDatabaseOwner":
+    case "AlterDatabaseRefreshCollationVersion":
+    case "AlterDatabaseRename":
+    case "AlterDatabaseSetting":
+    case "AlterDatabaseTablespace":
+    case "DropDatabase":
+    case "CreateTablespace":
+    case "AlterTablespaceOptions":
+    case "AlterTablespaceOwner":
+    case "AlterTablespaceRename":
+    case "DropTablespace":
+      return { name: statement.name };
+    case "AlterSystem":
+      return { name: "name" in statement.setting ? statement.setting.name : "ALL" };
+    case "GrantPrivileges":
+    case "RevokePrivileges": {
+      const object = targetObjects(statement.target)[0]!;
+      return "objects" in statement.target || "routines" in statement.target
+        ? relationIdentity(object.schema, object.name)
+        : object;
+    }
+    case "AlterDefaultPrivileges": {
+      const [clause] = statement.clauses;
+      return {
+        name:
+          clause === undefined
+            ? "CURRENT_USER"
+            : (clause._tag === "ForRoles" ? clause.roles : clause.schemas)[0]!,
+      };
+    }
+    case "AlterLargeObject":
+      return { name: statement.oid };
+    case "ReassignOwned":
+    case "DropOwned":
+      return { name: statement.roles[0]! };
+    case "SetRole":
+    case "SetSessionAuthorization":
+    case "ResetRole":
+    case "ResetSessionAuthorization":
+      // Changes the session, not an object.
+      return { name: "" };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -2309,12 +2458,19 @@ export const toDatabaseSchema = (
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   replay(expandSchemaElements(statements), side, options);
 
-/** The statements of each `CREATE SCHEMA` with elements replaced by the plan of its elements. */
+/**
+ * The statements the replay reads: the role words named after the role switches, then each
+ * `CREATE SCHEMA` with elements replaced by the plan of its elements.
+ */
 const expandSchemaElements = (statements: readonly Statement[]): readonly Statement[] =>
-  expandStatements(statements, (statement) => {
-    const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
-    return plan?.kind === "expand" ? plan.statements : undefined;
-  });
+  expandStatements(
+    applyRoleSwitches(statements),
+    (statement) => {
+      const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
+      return plan?.kind === "expand" ? plan.statements : undefined;
+    },
+    elementRole,
+  );
 
 /**
  * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
@@ -2339,10 +2495,10 @@ export const toDataFlow = (
  * the probe contributes (`scanEntries`). `onWalk` is told each walk of the setup alone and each replay of the combined document, for tests.
  */
 export const replayAfter = (
-  written: readonly Statement[],
+  writtenSetup: readonly Statement[],
   onWalk?: (walk: "combined" | "setup") => void,
 ): ((probe: readonly Statement[]) => Effect.Effect<readonly StatementFlow[], SchemaDiffError>) => {
-  const setup = expandSchemaElements(written);
+  const setup = expandSchemaElements(writtenSetup);
   interface Prepared {
     readonly consulted: ReadonlySet<string>;
     readonly flows: readonly StatementFlow[];
@@ -2373,6 +2529,8 @@ export const replayAfter = (
       prepared ??= { ready: yield* prepare };
       const { ready } = prepared;
       const statements = combineDocuments([setup, probe]);
+      // The statements as written: the role switches are applied once.
+      const combined = () => combineDocuments([writtenSetup, written]);
       const entries = scanEntries(probe);
       if (
         ready === undefined ||
@@ -2380,8 +2538,8 @@ export const replayAfter = (
         [...ready.consulted].some((entry) => entries.has(entry))
       ) {
         onWalk?.("combined");
-        yield* toDatabaseSchema(statements, "after", { onDataStatement: () => {} });
-        return yield* toDataFlow(statements);
+        yield* toDatabaseSchema(combined(), "after", { onDataStatement: () => {} });
+        return yield* toDataFlow(combined());
       }
       const collected = flowCollector(statements, true, [...ready.flows]);
       const walk = yield* replayWalk(
@@ -2394,7 +2552,7 @@ export const replayAfter = (
       yield* walk.finish();
       // `toDataFlow` runs only when `toDatabaseSchema` succeeds; a lowering that threw then throws
       // again in it.
-      return collected.threw ? yield* toDataFlow(statements) : collected.flows;
+      return collected.threw ? yield* toDataFlow(combined()) : collected.flows;
     });
 };
 
@@ -2491,8 +2649,11 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
       case "DeclareExternalExtension":
       case "DeclareExternalForeignDataWrapper":
       case "DeclareExternalFunction":
+      case "DeclareExternalDatabase":
       case "DeclareExternalPublication":
+      case "DeclareExternalRole":
       case "DeclareExternalServer":
+      case "DeclareExternalTablespace":
       case "DeclareExternalTable":
       case "DeclareExternalType":
         return undefined;
@@ -2543,6 +2704,9 @@ export interface ReplayOptions {
 /** `onStatement` sees each statement before it applies, and returns what to run after it. */
 type OnStatement = (position: number, statement: Statement, state: ReplayState) => () => void;
 
+/** An external role, database or tablespace: only its name is known (ADR 0074). */
+type ExternalName = { readonly name: string };
+
 type DataFact = { facts: DataFacts; position: number; statement: Statement };
 
 /**
@@ -2556,10 +2720,13 @@ interface ReplayCopy {
   readonly adopting: ReadonlySet<string>;
   readonly anyEncoding: ReadonlySet<string>;
   readonly casts: ReadonlyMap<string, DatabaseCast>;
+  /** The cluster state (ADR 0074): roles, memberships and environment changes. */
+  readonly cluster: ClusterState;
   readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly comments: ReadonlyMap<string, string>;
   readonly conversions: ReadonlyMap<string, DatabaseConversion>;
   readonly dataFacts: readonly DataFact[];
+  readonly defaultPrivileges: ReadonlyMap<string, DatabaseDefaultPrivileges>;
   readonly diagnostics: readonly DiffDiagnostic[];
   readonly documentEnums: readonly DatabaseEnum[];
   readonly documentTables: readonly DatabaseTable[];
@@ -2567,13 +2734,16 @@ interface ReplayCopy {
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
   readonly extensions: readonly DatabaseExtension[];
+  readonly externalDatabases: readonly ExternalName[];
   readonly externalEnums: readonly DatabaseEnum[];
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly externalForeignData: readonly DatabaseForeignData[];
   readonly externalFunctions: readonly DatabaseFunction[];
   readonly externalPublicationMembers: ReadonlyMap<string, DatabasePublication>;
   readonly externalPublications: readonly DatabasePublication[];
+  readonly externalRoles: readonly ExternalName[];
   readonly externalTables: readonly DatabaseTable[];
+  readonly externalTablespaces: readonly ExternalName[];
   readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
   readonly failed: ReadonlySet<string>;
   readonly foreignData: ReadonlyMap<string, DatabaseForeignData>;
@@ -2645,6 +2815,12 @@ const replayWalk = (
     const { consult } = control;
     const from = control.resume?.state;
     const diagnostics: DiffDiagnostic[] = [...(from?.diagnostics ?? [])];
+    // The role the current statement runs as, read from the statements: set before each one, so no
+    // state of `ReplayCopy`.
+    let running: RunningRole | undefined;
+    /** `item` without the owner a creation by the current role would record. */
+    const disowned = <A extends object>(item: A): A =>
+      running?.current === undefined ? item : withoutOwner(item, running.current);
     const report = (
       table: TableIdentity,
       code: string,
@@ -2773,6 +2949,59 @@ const replayWalk = (
     const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
     // External publications, wrappers and servers, by name (ADR 0073 Decision 17.2).
     const externalPublications: DatabasePublication[] = [...(from?.externalPublications ?? [])];
+    // External roles, databases and tablespaces, by name (ADR 0074 Decisions 3.1, 8.1, 8.2).
+    const externalRoles: ExternalName[] = [...(from?.externalRoles ?? [])];
+    const cluster = clusterState(from?.cluster);
+    /** The external roles: seeded, and declared anywhere in the replayed statements. */
+    const declaredRoles = statements.flatMap((item) =>
+      item._tag === "DeclareExternalRole" ? [{ name: item.name }] : [],
+    );
+    /**
+     * Reports each role of the statement that does not resolve (ADR 0074 Decision 3.2) and records
+     * the external ones as uses; the model keeps what it kept. `false` when one was refused.
+     */
+    const checkRoles = (statement: Statement): boolean => {
+      let resolved = true;
+      for (const reference of roleReferences(statement)) {
+        const found = resolveRole(
+          reference,
+          roleScope(cluster, [...externalRoles, ...declaredRoles]),
+        );
+        if ("code" in found) {
+          report(statementIdentity(statement), found.code, found.message);
+          resolved = false;
+        } else if (found.kind === "external") {
+          uses.role(reference.role);
+        }
+      }
+      return resolved;
+    };
+    const externalDatabases: ExternalName[] = [...(from?.externalDatabases ?? [])];
+    const externalTablespaces: ExternalName[] = [...(from?.externalTablespaces ?? [])];
+    /** The external databases: seeded, and declared anywhere in the replayed statements. */
+    const declaredDatabases = statements.flatMap((item) =>
+      item._tag === "DeclareExternalDatabase" ? [{ name: item.name }] : [],
+    );
+    /** The external tablespaces: seeded, and declared anywhere in the replayed statements. */
+    const declaredTablespaces = statements.flatMap((item) =>
+      item._tag === "DeclareExternalTablespace" ? [{ name: item.name }] : [],
+    );
+    /**
+     * Reports the first tablespace of the statement that does not resolve (ADR 0074 Decision 8.3)
+     * and records the external ones as uses; the model keeps what it kept. `false` when refused.
+     */
+    const checkTablespaces = (statement: Statement): boolean => {
+      const found = resolveTablespaces(
+        tablespaceReferences(statement),
+        clusterTablespaceScope(cluster, [...externalTablespaces, ...declaredTablespaces]),
+      );
+      if ("code" in found) {
+        report(statementIdentity(statement), found.code, found.message);
+        return false;
+      }
+      found.externals.forEach((name) => uses.tablespace(name));
+      return true;
+    };
     /** The managed members of each external publication, by name (Decision 17.3). */
     const externalPublicationMembers = new Map<string, DatabasePublication>(
       from?.externalPublicationMembers,
@@ -3175,13 +3404,7 @@ const replayWalk = (
           refused(identity, verb, linkedSequenceOwner(identity, sequence.owner.table));
           return;
         }
-        const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
-        sequences.set(key, {
-          ...sequence,
-          definition: (isOwnerWord(statement.role)
-            ? rest
-            : { ...rest, [ownerOption]: statement.role }) as DatabaseSequence["definition"],
-        });
+        recordSequenceOwner(key, statement.role);
         return;
       }
       // The options apply together, in PostgreSQL's order: the values, then `OWNED BY`.
@@ -3201,8 +3424,13 @@ const replayWalk = (
         return;
       }
       if (written === "NONE") {
-        const { owner: _owner, ...unowned } = sequence;
+        const { owner: held, ...unowned } = sequence;
         sequences.set(key, { ...unowned, definition });
+        // It keeps the owner of its table.
+        const table = held === undefined ? undefined : relations.get(tableKey(held.table));
+        if (table !== undefined) {
+          recordSequenceOwner(key, objectOwner(table));
+        }
         return;
       }
       const owner = sequenceOwner(identity, written, verb);
@@ -3219,6 +3447,32 @@ const replayWalk = (
         return;
       }
       sequences.set(key, { ...sequence, definition, owner });
+    };
+    /** Records `role` as the owner of a sequence; a word for the running role records none. */
+    const recordSequenceOwner = (key: string, role: string) => {
+      const sequence = sequences.get(key)!;
+      const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
+      sequences.set(key, {
+        ...sequence,
+        definition: (isOwnerWord(role)
+          ? rest
+          : { ...rest, [ownerOption]: role }) as DatabaseSequence["definition"],
+      });
+    };
+    /**
+     * `ALTER TABLE … OWNER TO` also gives the sequences the table owns the new owner: a recorded one
+     * follows. An unrecorded one is read from the table (`sequenceOwner`).
+     */
+    const followTableOwner = (table: string, role: string) => {
+      for (const [key, sequence] of sequences) {
+        if (
+          sequence.owner !== undefined &&
+          tableKey(sequence.owner.table) === table &&
+          (sequence.definition as Record<string, unknown>)[ownerOption] !== undefined
+        ) {
+          recordSequenceOwner(key, role);
+        }
+      }
     };
     /** `ALTER SEQUENCE … OWNER TO` of a sequence that a column owns (tablecmds.c, ATExecChangeOwner). */
     const linkedSequenceOwner = (identity: TableIdentity, table: TableIdentity): Refusal => ({
@@ -4031,7 +4285,10 @@ const replayWalk = (
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !schemaValueEqual(existing as unknown as SchemaValue, sequence as unknown as SchemaValue)
+        !schemaValueEqual(
+          disowned(existing) as unknown as SchemaValue,
+          disowned(sequence) as unknown as SchemaValue,
+        )
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -4050,12 +4307,8 @@ const replayWalk = (
         report(statementIdentity(plan.element as Statement), "IncompatibleChange", plan.message);
         return;
       }
-      if (plan?.kind === "unmodelled") {
-        report(
-          { name: schemaName(statement) ?? statement.authorization! },
-          NotModelledYet,
-          plan.message,
-        );
+      if (plan?.kind === "opaque") {
+        report({ name: statement.authorization! }, "OpaqueStatement", plan.message);
         return;
       }
       const name = schemaName(statement)!;
@@ -4079,7 +4332,10 @@ const replayWalk = (
       if (existing === undefined) {
         namespaces.set(name, namespace);
       } else if (statement.ifNotExists) {
-        if (!schemaValueEqual(existing.options as SchemaValue, namespace.options as SchemaValue)) {
+        // Written `AUTHORIZATION` compares; else the owner the current role gave does not.
+        const compared = (item: DatabaseNamespace) =>
+          (statement.authorization === undefined ? disowned(item) : item).options as SchemaValue;
+        if (!schemaValueEqual(compared(existing), compared(namespace))) {
           report(
             identity,
             "IgnoredIfNotExists",
@@ -5020,7 +5276,15 @@ const replayWalk = (
       }
       table = {
         ...table,
-        options: { ...options, ...partitionOfEntry(table), ...typed.option, ...foreignEntries },
+        options: {
+          ...options,
+          ...(foreign === undefined
+            ? inheritedTablespace(statement.tablespace, parent?.table)
+            : {}),
+          ...partitionOfEntry(table),
+          ...typed.option,
+          ...foreignEntries,
+        },
       };
       if (statement.inherits !== undefined) {
         const verb = `${head} ${identity.schema}.${identity.name}`;
@@ -5127,7 +5391,7 @@ const replayWalk = (
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
-        !sameDeclaration(existing, table)
+        !sameDeclaration(disowned(existing), disowned(table))
       ) {
         // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
         report(
@@ -6864,6 +7128,9 @@ const replayWalk = (
           ? identitiesAfterPersistence({ ...table, options: next.options }, created, unlogged)
           : { ...table, options: next.options },
       );
+      if (action._tag === "OwnerTo") {
+        followTableOwner(tableKey(target), action.role);
+      }
       if (changesPersistence) {
         for (const [name, sequence] of ownedSequencesAfterPersistence(
           sequences,
@@ -8776,13 +9043,17 @@ const replayWalk = (
           return;
         }
       }
+      // A completed shell keeps its key, so the current role is recorded here (H3).
       const retained =
         existing === undefined
           ? model
-          : [commutatorKey, negatorKey].reduce((made, linkKey) => {
-              const kept = operatorReference(existing, linkKey);
-              return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
-            }, model);
+          : withOperatorOwner(
+              [commutatorKey, negatorKey].reduce((made, linkKey) => {
+                const kept = operatorReference(existing, linkKey);
+                return kept === undefined ? made : withOperatorKey(made, linkKey, kept);
+              }, model),
+              running?.current,
+            );
       let next: ReadonlyMap<string, DatabaseOperator> = new Map(operators).set(key, retained);
       for (const [which, link] of [
         ["commutator", statement.commutator],
@@ -9882,6 +10153,133 @@ const replayWalk = (
       externalPublications.push({ definition: {}, name: statement.name });
       seed.shadowPublication(statement.name);
     };
+    /**
+     * `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE`. PostgreSQL 18.7 refuses to create a role
+     * named `public`, `none` or `pg_…` and a tablespace named `pg_…` (42939), so no environment
+     * can provide them as external; every declaration is kept, and `validateDatabase` reports a
+     * name declared twice.
+     */
+    const declareExternalCluster = (
+      statement: DeclareExternalRole | DeclareExternalDatabase | DeclareExternalTablespace,
+    ) => {
+      const identity = { name: statement.name };
+      const noun =
+        statement._tag === "DeclareExternalRole"
+          ? "ROLE"
+          : statement._tag === "DeclareExternalDatabase"
+            ? "DATABASE"
+            : "TABLESPACE";
+      const verb = `DECLARE EXTERNAL ${noun} ${statement.name}`;
+      tooLong(identity, `${noun.toLowerCase()} ${statement.name}`, [statement.name]);
+      const pgPrefix = statement.name.startsWith("pg_");
+      if (
+        statement._tag === "DeclareExternalRole" &&
+        (statement.name === "public" || statement.name === "none" || pgPrefix)
+      ) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: role name ${JSON.stringify(statement.name)} is reserved${
+            pgPrefix ? '. Role names starting with "pg_" are reserved.' : ""
+          }`,
+        );
+        return;
+      }
+      if (statement._tag === "DeclareExternalTablespace" && pgPrefix) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `${verb}: ${reservedTablespaceName(statement.name)}`,
+        );
+        return;
+      }
+      const [list, shadow] =
+        statement._tag === "DeclareExternalRole"
+          ? ([externalRoles, seed.shadowRole] as const)
+          : statement._tag === "DeclareExternalDatabase"
+            ? ([externalDatabases, seed.shadowDatabase] as const)
+            : ([externalTablespaces, seed.shadowTablespace] as const);
+      list.push({ name: statement.name });
+      shadow(statement.name);
+    };
+    /** Runs a statement on the cluster state and reports its refusal. */
+    /** The lists of the state that hold a role. */
+    const roleHolders = (): RoleHolders => ({
+      ...structure,
+      clusterDatabases: cluster.databases,
+      clusterParameters: cluster.parameters,
+      clusterTablespaces: cluster.tablespaces,
+      collations,
+      comments,
+      defaultPrivileges,
+      extensionOwners: cluster.extensionOwners,
+      extensions,
+      externalExtensions,
+      foreignData,
+      languages,
+      namespaces,
+      policies,
+      publications,
+      statistics,
+      subscriptions,
+    });
+    /** What `DROP OWNED` takes objects out of. */
+    const ownedDrop = (): OwnedDropContext => ({
+      cluster,
+      collationUsers: (identity) => collationUsers(identity, declaredSchema()),
+      holders: {
+        ...structure,
+        ...roleHolders(),
+        collations,
+        extensions,
+        externalEnums,
+        externalExtensions,
+        namespaces,
+      },
+    });
+    /** `SET ROLE` and `SET SESSION AUTHORIZATION`: the role must exist (H2). */
+    const switchRole = (statement: SetRole | SetSessionAuthorization) => {
+      const { role } = statement;
+      if (role === undefined) {
+        return;
+      }
+      const kind = resolvePlainRole(role, roleScope(cluster, [...externalRoles, ...declaredRoles]));
+      if (kind === undefined) {
+        const verb = statement._tag === "SetRole" ? "SET ROLE" : "SET SESSION AUTHORIZATION";
+        report(
+          statementIdentity(statement),
+          "UndeclaredRole",
+          `${verb}: role "${role}" does not exist`,
+        );
+      } else if (kind === "external") {
+        uses.role(role);
+      }
+    };
+    const clusterStatement = <S extends Statement>(
+      statement: S,
+      run: (context: TablespaceContext, statement: S) => ClusterRefusal | undefined,
+    ) => {
+      const problem = run(
+        {
+          cluster,
+          databases: clusterDatabaseScope(cluster, [...externalDatabases, ...declaredDatabases]),
+          externals: [...externalRoles, ...declaredRoles],
+          externalTablespaces: [...externalTablespaces, ...declaredTablespaces],
+          holders: {
+            ...roleHolders(),
+            databaseDefinitions: [cluster.databases, cluster.databaseFacts],
+          },
+          running,
+          use: (name) => uses.role(name),
+          useDatabase: (name) => uses.database(name),
+          useTablespace: (name) => uses.tablespace(name),
+        },
+        statement,
+      );
+      if (problem !== undefined) {
+        report(statementIdentity(statement), problem.code, problem.message);
+      }
+    };
     /** The handler and validator a wrapper statement names, or why one of them cannot be used. */
     const wrapperFunctions = (
       statement: CreateForeignDataWrapper | AlterForeignDataWrapper,
@@ -10009,6 +10407,11 @@ const replayWalk = (
         }
         foreignData.delete(wrapperId(statement.name));
         foreignData.set(wrapperId(statement.to), renamedForeignData(wrapper, statement.to));
+        moveSlot(
+          comments,
+          slotOf("foreignDataWrapper", wrapperId(statement.name)),
+          slotOf("foreignDataWrapper", wrapperId(statement.to)),
+        );
         return;
       }
       const functionsFound = wrapperFunctions(statement, identity, verb);
@@ -10198,6 +10601,11 @@ const replayWalk = (
         }
         foreignData.delete(serverId(statement.name));
         foreignData.set(serverId(statement.to), renamedForeignData(server, statement.to));
+        moveSlot(
+          comments,
+          slotOf("server", serverId(statement.name)),
+          slotOf("server", serverId(statement.to)),
+        );
         return;
       }
       const options = optionsAfter(server.options ?? [], statement.options ?? [], identity, verb);
@@ -10281,6 +10689,12 @@ const replayWalk = (
         OpaqueStatement,
         `${verb}: write \`CREATE FOREIGN TABLE\` for each table instead`,
       );
+    };
+    /** Large objects are data (ADR 0074 Decision 10): the roles are checked, then it is refused. */
+    const largeObject = (statement: Statement, verb: string) => {
+      if (checkRoles(statement)) {
+        report(statementIdentity(statement), OpaqueStatement, `${verb}: ${largeObjectRefusal}`);
+      }
     };
     /** The user mapping a statement names, the server being checked first as PostgreSQL does. */
     const mappingOf = (
@@ -12357,7 +12771,12 @@ const replayWalk = (
           return;
         }
       }
-      types.set(key, item);
+      // A completed shell is no new key for `ownCreated`, so its owner is recorded here (H3).
+      const owned =
+        (completes || completesShell) && running?.current !== undefined
+          ? { ...item, definition: { ...item.definition, [ownerOption]: running.current } }
+          : item;
+      types.set(key, owned);
       enumTypes.removed.delete(key);
     };
     /** `DROP TYPE` of enums, composite and shell types, in a list. */
@@ -12674,7 +13093,9 @@ const replayWalk = (
             "DuplicateCollation",
             `${verb}: collation ${JSON.stringify(identity.name)}${encoded ? ' for encoding "UTF8"' : ""} already exists`,
           );
-        } else if (!schemaValueEqual(existing.definition, collation.definition)) {
+        } else if (
+          !schemaValueEqual(disowned(existing).definition, disowned(collation).definition)
+        ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
             identity,
@@ -12985,6 +13406,7 @@ const replayWalk = (
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
     const comments = new Map<string, string>(from?.comments);
+    const defaultPrivileges: DefaultPrivilegesState = new Map(from?.defaultPrivileges);
     const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [
       ...(from?.unresolved ?? []),
     ];
@@ -12993,6 +13415,7 @@ const replayWalk = (
       casts,
       collations,
       conversions,
+      databases: clusterDatabaseScope(cluster, [...externalDatabases, ...declaredDatabases]),
       domains,
       enums,
       eventTriggers,
@@ -13013,24 +13436,54 @@ const replayWalk = (
       operators,
       policies,
       publications,
+      roles: roleScope(cluster, [...externalRoles, ...declaredRoles]),
       rules,
       schemas: enumTypes.namespaces,
       sequences,
       statistics,
       subscriptions,
       tables: relations,
+      tablespaces: clusterTablespaceScope(cluster, [
+        ...externalTablespaces,
+        ...declaredTablespaces,
+      ]),
       textSearch,
       transforms,
       triggers,
       types,
       views,
     });
-    /** Whether a label was recorded, so that the objects that hold their own comment are checked. */
-    let labelled = [...comments.keys()].some((slot) => readLabelSlot(slot) !== undefined);
-    /** A label goes with its object: those that hold their own comment are checked after each statement. */
-    const pruneAttachedLabels = () =>
-      pruneLabels(comments, (kind, key) => {
+    /** Whether a label or a list was recorded, so that their objects are checked. */
+    let attached = [...comments.keys()].some((slot) => readAttachedSlot(slot) !== undefined);
+    /** Whether a list was recorded, so that owner changes are followed. */
+    let listed = [...comments.keys()].some((slot) => readPrivilegeSlot(slot) !== undefined);
+    /**
+     * A label or a list goes with its object: the objects that no drop removes by slot are checked
+     * after each statement.
+     */
+    const pruneGoneAttachments = () =>
+      pruneAttached(comments, (kind, key, member) => {
         switch (kind) {
+          case "foreignDataWrapper":
+          case "server":
+            return foreignData.has(key);
+          case "rowType":
+            return relations.has(key) || views.has(key);
+          case "identitySequence":
+          case identitySequenceColumnKind("is_called"):
+          case identitySequenceColumnKind("last_value"):
+          case identitySequenceColumnKind("log_cnt"):
+            return (
+              relations
+                .get(key)
+                ?.columns.some(
+                  (column) =>
+                    column.name === member &&
+                    column.constraints.some((item) => item.kind === "Identity"),
+                ) === true
+            );
+          case "sequenceColumn":
+            return sequences.has(key);
           case "domain":
             return domains.has(key);
           case "eventTrigger":
@@ -13065,12 +13518,37 @@ const replayWalk = (
         );
         return;
       }
+      const { target } = statement;
+      if (target.kind === "DATABASE" || target.kind === "ROLE" || target.kind === "TABLESPACE") {
+        clusterStatement(statement, (context) => {
+          labelClusterObject(
+            context,
+            { kind: target.kind as ClusterObject["kind"], name: target.name },
+            statement.provider,
+            statement.label,
+          );
+          return undefined;
+        });
+        return;
+      }
       const slot = labelSlot(statement.provider, resolution.slot);
       if (statement.label === undefined) {
         comments.delete(slot);
       } else {
         comments.set(slot, statement.label);
-        labelled = true;
+        attached = true;
+      }
+    };
+    const objectPrivileges = (statement: Parameters<typeof changeObjectPrivileges>[1]) => {
+      const refusal = changeObjectPrivileges(
+        { cluster, comments, running, state: commentState(), useRole: (name) => uses.role(name) },
+        statement,
+      );
+      if (refusal !== undefined) {
+        report(statementIdentity(statement), refusal.code, refusal.message);
+      } else {
+        attached = true;
+        listed = true;
       }
     };
     const commentOn = (statement: CommentOn) => {
@@ -13089,6 +13567,20 @@ const replayWalk = (
           unresolved.push({ at: diagnostics.length, statement });
         }
         report(identity, resolution.code, resolution.message, column);
+      } else if (
+        statement.target.kind === "DATABASE" ||
+        statement.target.kind === "ROLE" ||
+        statement.target.kind === "TABLESPACE"
+      ) {
+        const { target } = statement;
+        clusterStatement(statement, (context) => {
+          commentOnClusterObject(
+            context,
+            { kind: target.kind as ClusterObject["kind"], name: target.name },
+            statement.text,
+          );
+          return undefined;
+        });
       } else if (!attachComment(resolution.slot, statement.text)) {
         if (statement.text === undefined) {
           comments.delete(resolution.slot);
@@ -13287,7 +13779,12 @@ const replayWalk = (
       const table: DatabaseTable = {
         ...named,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options: { ...options, ...partitionOfEntry(named), ...typed.option },
+        options: {
+          ...options,
+          ...inheritedTablespace(definition.tablespace, parent?.table),
+          ...partitionOfEntry(named),
+          ...typed.option,
+        },
       };
       if (foreignKeyReferences(table).length) {
         report(
@@ -13550,6 +14047,7 @@ const replayWalk = (
     };
     /** The schema the replay holds, before the comments and the model form of the user types. */
     const declaredSchema = (): DatabaseSchema => ({
+      ...(cluster.changes.length ? { environment: environmentOf(cluster) } : {}),
       namespaces: [...namespaces.values()],
       tables: [...relations].map(([key, table]) => {
         const items = tableIndexes.get(key);
@@ -13616,7 +14114,10 @@ const replayWalk = (
       externalFunctions.length ||
       externalExtensions.length ||
       externalForeignData.length ||
-      externalPublications.length
+      externalPublications.length ||
+      externalRoles.length ||
+      externalDatabases.length ||
+      externalTablespaces.length
         ? {
             externals: {
               ...(externalEnums.length ? { enums: externalEnums } : {}),
@@ -13631,6 +14132,9 @@ const replayWalk = (
                 : {}),
               ...(externalFunctions.length ? { functions: externalFunctions } : {}),
               ...(externalPublications.length ? { publications: externalPublications } : {}),
+              ...(externalRoles.length ? { roles: externalRoles } : {}),
+              ...(externalDatabases.length ? { databases: externalDatabases } : {}),
+              ...(externalTablespaces.length ? { tablespaces: externalTablespaces } : {}),
               ...(externalTables.length ? { tables: externalTables } : {}),
             },
           }
@@ -13808,7 +14312,7 @@ const replayWalk = (
           if (
             !statement.ifNotExists ||
             existing === undefined ||
-            !sameDeclaration(existing, table)
+            !sameDeclaration(disowned(existing), disowned(table))
           ) {
             report(
               identity,
@@ -13844,13 +14348,16 @@ const replayWalk = (
       statements,
       { extensions, foreignData, namespaces, publications },
       {
+        databases: externalDatabases,
         enums: [externalEnums, documentEnums],
         enumTypes: externalTypes,
         extensions: externalExtensions,
         foreignData: externalForeignData,
         functions: externalFunctions,
         publications: externalPublications,
+        roles: externalRoles,
         tables: [externalTables, documentTables],
+        tablespaces: externalTablespaces,
       },
     );
     const structure: TypeStructure = {
@@ -13860,6 +14367,7 @@ const replayWalk = (
       conversions,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
+      defaultPrivileges,
       domains,
       enums,
       eventTriggers,
@@ -14010,6 +14518,7 @@ const replayWalk = (
       collations,
       extensions: { external: externalExtensions, managed: extensions },
       namespaces,
+      ownedDrop,
       resolve: (item) =>
         resolveUserTypes(
           resolveExtensionTypes(item, extensionScope).statement,
@@ -14079,10 +14588,13 @@ const replayWalk = (
           ? positionCopyQuery(resolved)
           : resolved;
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
-      const statement = withResolvedMethods(
+      const asWritten = withResolvedMethods(
         read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read,
         accessMethodScope(),
       );
+      running = runningRole(statements, position);
+      // Tablespace names resolve as written; a renamed system tablespace applies as the system one.
+      const statement = withSystemNames(asWritten, cluster.systemTablespaces);
       transactionRules(statement, position);
       // `$n` has a value only in a SQL-standard function body and in PREPARE.
       const stray = strayParameter(statement);
@@ -14127,12 +14639,22 @@ const replayWalk = (
         locate(before, position);
         continue;
       }
+      // A user mapping statement reads its role before its server (`foreigncmds.c`).
+      const userMapping =
+        statement._tag === "CreateUserMapping" ||
+        statement._tag === "AlterUserMapping" ||
+        statement._tag === "DropUserMapping";
+      if (userMapping && !checkRoles(statement)) {
+        locate(before, position);
+        continue;
+      }
       const applied = onStatement?.(position, statement, replayState);
       // Only `DROP EXTENSION` drops a member (ADR 0061 Decision 13.7): the members are read before
       // the statement and checked after it.
       const memberView = {
         ...structure,
         collations,
+        defaultPrivileges,
         extensions,
         externalExtensions,
         languages,
@@ -14143,6 +14665,17 @@ const replayWalk = (
           ? listMembers(memberView)
           : undefined;
       const undo = held === undefined ? undefined : saved(memberView);
+      const owners = listed ? listOwners(comments, commentState()) : undefined;
+      const existing = beforeCreation(defaultPrivileges, statement, commentState);
+      // What a statement creates while a named role is current belongs to that role (H3).
+      const creator =
+        running?.current !== undefined && createsForCurrentRole(statement)
+          ? {
+              extensions: new Set(extensions.map((item) => item.name)),
+              objects: ownedKeys(roleHolders()),
+              role: running.current,
+            }
+          : undefined;
       switch (statement._tag) {
         case "Begin":
           break;
@@ -14517,6 +15050,138 @@ const replayWalk = (
         case "DropUserMapping":
           dropUserMapping(statement);
           break;
+        case "CreateRole":
+          clusterStatement(statement, createRole);
+          break;
+        case "AlterRole":
+          clusterStatement(statement, alterRole);
+          break;
+        case "AlterRoleRename":
+          clusterStatement(statement, renameRole);
+          break;
+        case "DropRole":
+          clusterStatement(statement, dropRole);
+          break;
+        case "AlterGroupMembers":
+          clusterStatement(statement, alterGroupMembers);
+          break;
+        case "GrantRole":
+        case "RevokeRole":
+          clusterStatement(statement, changeRoleMembership);
+          break;
+        case "AlterRoleSetting":
+          clusterStatement(statement, alterRoleSetting);
+          break;
+        case "CreateDatabase":
+          clusterStatement(statement, createDatabase);
+          break;
+        case "AlterDatabase":
+          clusterStatement(statement, alterDatabase);
+          break;
+        case "AlterDatabaseOwner":
+          clusterStatement(statement, alterDatabaseOwner);
+          break;
+        case "AlterDatabaseRefreshCollationVersion":
+          clusterStatement(statement, refreshDatabaseCollationVersion);
+          break;
+        case "AlterDatabaseRename":
+          clusterStatement(statement, renameDatabase);
+          break;
+        case "AlterDatabaseSetting":
+          clusterStatement(statement, alterDatabaseSetting);
+          break;
+        case "AlterDatabaseTablespace":
+          // As written: a renamed `pg_default` is looked up under its new name.
+          clusterStatement(asWritten as typeof statement, alterDatabaseTablespace);
+          break;
+        case "DropDatabase":
+          clusterStatement(statement, dropDatabase);
+          break;
+        case "CreateTablespace":
+          clusterStatement(statement, createTablespace);
+          break;
+        case "AlterTablespaceOptions":
+          clusterStatement(statement, alterTablespaceOptions);
+          break;
+        case "AlterTablespaceOwner":
+          clusterStatement(statement, alterTablespaceOwner);
+          break;
+        case "AlterTablespaceRename":
+          clusterStatement(statement, renameTablespace);
+          break;
+        case "DropTablespace":
+          clusterStatement(statement, dropTablespace);
+          break;
+        case "AlterSystem":
+          clusterStatement(statement, alterSystem);
+          break;
+        case "GrantPrivileges":
+        case "RevokePrivileges":
+          if (isClusterPrivileges(statement)) {
+            clusterStatement(statement, changePrivileges);
+          } else if (statement.target.kind === "LARGE OBJECT") {
+            largeObject(statement, privilegeVerb(statement));
+          } else if (
+            isObjectPrivileges(statement) &&
+            // A signature type that does not resolve is reported above.
+            !extended.problems.length &&
+            !problems.length
+          ) {
+            objectPrivileges(statement);
+          }
+          break;
+        case "AlterDefaultPrivileges": {
+          const refusal = changeDefaultPrivileges(
+            {
+              entries: defaultPrivileges,
+              state: commentState(),
+              useRole: (name) => uses.role(name),
+            },
+            statement,
+          );
+          if (refusal !== undefined) {
+            report(statementIdentity(statement), refusal.code, refusal.message);
+          }
+          break;
+        }
+        case "AlterLargeObject":
+          largeObject(statement, `ALTER LARGE OBJECT ${statement.oid}`);
+          break;
+        case "ReassignOwned":
+          clusterStatement(statement, (context, reassign) =>
+            reassignOwned({ ...context, followTableOwner }, reassign),
+          );
+          break;
+        case "DropOwned": {
+          const keys = keysBefore();
+          const refusal = dropOwned(
+            {
+              ...ownedDrop(),
+              commentState,
+              externals: [...externalRoles, ...declaredRoles],
+              use: (name) => uses.role(name),
+            },
+            statement,
+          );
+          if (refusal !== undefined) {
+            refused(
+              statementIdentity(statement),
+              `DROP OWNED BY ${statement.roles.join(", ")}`,
+              refusal,
+            );
+          } else {
+            forgetDropped(keys, position);
+          }
+          break;
+        }
+        case "SetRole":
+        case "SetSessionAuthorization":
+          switchRole(statement);
+          break;
+        // Restores the migration role, which `applyRoleSwitches` read from the statements.
+        case "ResetRole":
+        case "ResetSessionAuthorization":
+          break;
         case "CreateView":
           createView(statement);
           break;
@@ -14525,6 +15190,11 @@ const replayWalk = (
           break;
         case "DeclareExternalPublication":
           declareExternalPublication(statement);
+          break;
+        case "DeclareExternalRole":
+        case "DeclareExternalDatabase":
+        case "DeclareExternalTablespace":
+          declareExternalCluster(statement);
           break;
         case "DeclareExternalForeignDataWrapper":
         case "DeclareExternalServer":
@@ -14588,6 +15258,7 @@ const replayWalk = (
         statement._tag === "AlterTable" ||
         statement._tag === "AlterTableMoveAll" ||
         statement._tag === "DropForeignTable" ||
+        statement._tag === "DropOwned" ||
         statement._tag === "DropTable" ||
         statement._tag === "DropTrigger"
       ) {
@@ -14622,8 +15293,35 @@ const replayWalk = (
           forgetDropped(keys, position);
         }
       }
-      if (labelled) {
-        pruneAttachedLabels();
+      if (attached) {
+        pruneGoneAttachments();
+      }
+      if (creator !== undefined) {
+        ownCreated(roleHolders(), creator.objects, creator.role);
+        for (const { name } of extensions) {
+          if (!creator.extensions.has(name)) {
+            cluster.extensionOwners.set(name, creator.role);
+          }
+        }
+      }
+      for (const name of cluster.extensionOwners.keys()) {
+        if (!extensions.some((item) => item.name === name)) {
+          cluster.extensionOwners.delete(name);
+        }
+      }
+      if (owners !== undefined) {
+        followOwners(comments, commentState(), owners);
+      }
+      if (
+        existing !== undefined &&
+        applyAtCreation(comments, defaultPrivileges, commentState(), existing)
+      ) {
+        attached = true;
+        listed = true;
+      }
+      // PostgreSQL looks the object up first, so a statement already refused is not checked.
+      if (diagnostics.length === before && !userMapping && checkTablespaces(asWritten)) {
+        checkRoles(statement);
       }
       applied?.();
       locate(before, position);
@@ -14634,10 +15332,12 @@ const replayWalk = (
       adopting,
       anyEncoding,
       casts,
+      cluster,
       collations,
       comments,
       conversions,
       dataFacts,
+      defaultPrivileges,
       diagnostics,
       documentEnums,
       documentTables,
@@ -14645,13 +15345,16 @@ const replayWalk = (
       enums,
       eventTriggers,
       extensions,
+      externalDatabases,
       externalEnums,
       externalExtensions,
       externalForeignData,
       externalFunctions,
       externalPublicationMembers,
       externalPublications,
+      externalRoles,
       externalTables,
+      externalTablespaces,
       externalTypes,
       failed,
       foreignData,
@@ -14843,7 +15546,13 @@ const replayWalk = (
       // Casts keep their type names while the statements are read; the model holds enum values.
       const declarations = declaredSchema();
       const database = modelUserTypes<DatabaseSchema>(
-        foldSecurityLabels(applyComments(declarations, comments), comments),
+        foldDefaultPrivileges(
+          foldPrivileges(
+            foldSecurityLabels(applyComments(declarations, comments), comments),
+            comments,
+          ),
+          defaultPrivileges,
+        ),
       );
       for (const { column, identity, message } of unknownEnumValues(database)) {
         report(identity, "UnknownEnumValue", message, column);
@@ -15072,6 +15781,16 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       orderTextSearch(model.textSearch ?? []) as unknown as SchemaValue,
       orderTextSearch(restored.textSearch ?? []) as unknown as SchemaValue,
     ) &&
+    // Access lists are written by target, the columns last.
+    schemaValueEqual(
+      orderPrivileges(model.privileges ?? []) as unknown as SchemaValue,
+      orderPrivileges(restored.privileges ?? []) as unknown as SchemaValue,
+    ) &&
+    // Default privileges are written by role, schema and kind.
+    schemaValueEqual(
+      orderDefaultPrivileges(model.defaultPrivileges ?? []) as unknown as SchemaValue,
+      orderDefaultPrivileges(restored.defaultPrivileges ?? []) as unknown as SchemaValue,
+    ) &&
     // Wrappers and servers are written by kind and name.
     schemaValueEqual(
       orderForeignData(model.foreignData ?? []) as unknown as SchemaValue,
@@ -15158,6 +15877,14 @@ export const fromDatabaseSchema = (
     const model = withoutDefaultComments(input);
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
+    }
+    const privilegeWritten = privilegeStatements(model);
+    if (privilegeWritten instanceof EncodeError) {
+      return yield* Effect.fail(privilegeWritten);
+    }
+    const defaultPrivilegeWritten = defaultPrivilegeStatements(model);
+    if (defaultPrivilegeWritten instanceof EncodeError) {
+      return yield* Effect.fail(defaultPrivilegeWritten);
     }
     const ruleWritten = yield* ruleStatements(model);
     const policyWritten = yield* policyStatements(model);
@@ -15711,6 +16438,10 @@ export const fromDatabaseSchema = (
       ...memberWritten,
       // Labels follow every object and comment they name (ADR 0073 Decision 13).
       ...securityLabelStatements(model),
+      // Lists follow the objects, their owners and their members (planner decision F11).
+      ...privilegeWritten,
+      // Default privileges come last: they affect no object written before them (planner decision G8).
+      ...defaultPrivilegeWritten,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

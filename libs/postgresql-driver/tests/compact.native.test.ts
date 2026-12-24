@@ -490,7 +490,15 @@ native("compaction needs a replay database, and a failed replay says nothing was
       await compactFailure([script(1, "CREATE TABLE public.t (id app.missing)")], {
         replayDatabase,
       }),
-      /^Replay of migration 1 failed at statement 2 of 3 .*\. Nothing was written\.$/s,
+      /^Cannot compact migrations 1 to 1:\n {2}migration 1: statement 2: .*Nothing was written\.$/s,
+    );
+    // Only the server sees this failure.
+    assert.match(
+      await compactFailure(
+        [script(1, "CREATE TABLE public.t (id integer)", "INSERT INTO public.t VALUES (1 / 0)")],
+        { replayDatabase },
+      ),
+      /^Replay of migration 1 failed at statement 3 of 4 .*\. Nothing was written\.$/s,
     );
   }),
 );

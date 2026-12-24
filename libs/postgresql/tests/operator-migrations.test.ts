@@ -234,11 +234,11 @@ test("a kept operator whose function is recreated early is refused", () => {
   );
 });
 
-test("the canonical model keeps operators without their owner", () => {
+test("the canonical model keeps the owner of an operator", () => {
   const model = modelOf(`${functions}
     CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = eq);
     ALTER OPERATOR === (integer, integer) OWNER TO pg_read_all_data;`);
   const canonical = Effect.runSync(canonicalDatabaseSchema(model));
   assert.equal(canonical.operators?.length, 1);
-  assert.equal(JSON.stringify(canonical.operators).includes("owner"), false);
+  assert.equal(canonical.operators?.[0]?.definition["postgresql:owner"], "pg_read_all_data");
 });

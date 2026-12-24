@@ -386,6 +386,72 @@ const securityLabel = (value: unknown, path: string): Check =>
     yield* commentTarget(item.target, `${path}.target`);
   });
 
+/** The `CommentTarget` kinds that have privileges. */
+const privilegeTargetKinds = [
+  "table",
+  "view",
+  "column",
+  "viewColumn",
+  "sequence",
+  "enum",
+  "type",
+  "domain",
+  "function",
+  "language",
+  "foreignDataWrapper",
+  "server",
+  "namespace",
+];
+
+const privilegeItem = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["grantable", "grantee", "grantor", "privilege"], path);
+    if (typeof item.grantable !== "boolean") {
+      yield* fail(`${path}.grantable`, "a boolean");
+    }
+    for (const key of ["grantee", "grantor", "privilege"]) {
+      yield* text(item[key], `${path}.${key}`);
+    }
+  });
+
+/** The access list of one object: its items, possibly none, and its target. */
+const privileges = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["items", "target"], path);
+    yield* array(item.items, `${path}.items`, privilegeItem);
+    yield* commentTarget(item.target, `${path}.target`);
+    const { kind } = item.target as { readonly kind: string };
+    if (!privilegeTargetKinds.includes(kind)) {
+      yield* fail(`${path}.target.kind`, "a kind of object with privileges");
+    }
+  });
+
+const defaultPrivilegeObjects = [
+  "tables",
+  "sequences",
+  "functions",
+  "types",
+  "schemas",
+  "largeObjects",
+];
+
+/** The default privileges of one role, schema (or all) and object kind. */
+const defaultPrivileges = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["items", "objects", "role", "schema"], path);
+    yield* array(item.items, `${path}.items`, privilegeItem);
+    yield* text(item.role, `${path}.role`);
+    if (Object.hasOwn(item, "schema")) {
+      yield* text(item.schema, `${path}.schema`);
+    }
+    if (!defaultPrivilegeObjects.includes(item.objects as string)) {
+      yield* fail(`${path}.objects`, "a kind of object with default privileges");
+    }
+  });
+
 const transform = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -544,6 +610,53 @@ const emptyDefinition = (value: unknown, path: string): Check =>
     }
   });
 
+const externalName = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name"], path);
+    yield* text(item.name, `${path}.name`);
+  });
+
+const environmentObject = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["name", "definition"], path);
+    yield* text(item.name, `${path}.name`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
+const environmentChange = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["action", "kind", "name"], path);
+    if (item.action !== "alter" && item.action !== "create" && item.action !== "drop") {
+      return yield* fail(`${path}.action`, '"alter", "create" or "drop"');
+    }
+    if (
+      item.kind !== "database" &&
+      item.kind !== "parameter" &&
+      item.kind !== "role" &&
+      item.kind !== "tablespace"
+    ) {
+      return yield* fail(`${path}.kind`, '"database", "parameter", "role" or "tablespace"');
+    }
+    yield* text(item.name, `${path}.name`);
+  });
+
+const environment = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["changes", "databases", "parameters", "roles", "tablespaces"], path);
+    if (Object.hasOwn(item, "changes")) {
+      yield* array(item.changes, `${path}.changes`, environmentChange);
+    }
+    for (const key of ["databases", "parameters", "roles", "tablespaces"] as const) {
+      if (Object.hasOwn(item, key)) {
+        yield* array(item[key], `${path}.${key}`, environmentObject);
+      }
+    }
+  });
+
 const externalPublication = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -577,9 +690,24 @@ const externals = (value: unknown, path: string): Check =>
     const item = yield* record(value, path);
     yield* fields(
       item,
-      ["enums", "extensions", "foreignData", "functions", "publications", "tables"],
+      [
+        "databases",
+        "enums",
+        "extensions",
+        "foreignData",
+        "functions",
+        "publications",
+        "roles",
+        "tables",
+        "tablespaces",
+      ],
       path,
     );
+    for (const key of ["databases", "roles", "tablespaces"] as const) {
+      if (Object.hasOwn(item, key)) {
+        yield* array(item[key], `${path}.${key}`, externalName);
+      }
+    }
     if (Object.hasOwn(item, "foreignData")) {
       yield* array(item.foreignData, `${path}.foreignData`, externalForeignData);
     }
@@ -612,6 +740,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "triggers",
         "sequences",
         "functions",
+        "environment",
         "externals",
         "extensions",
         "eventTriggers",
@@ -626,6 +755,8 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "statistics",
         "subscriptions",
         "securityLabels",
+        "privileges",
+        "defaultPrivileges",
         "enums",
         "types",
         "domains",
@@ -674,6 +805,12 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     if (Object.hasOwn(database, "securityLabels")) {
       yield* array(database.securityLabels, "$database.securityLabels", securityLabel);
     }
+    if (Object.hasOwn(database, "privileges")) {
+      yield* array(database.privileges, "$database.privileges", privileges);
+    }
+    if (Object.hasOwn(database, "defaultPrivileges")) {
+      yield* array(database.defaultPrivileges, "$database.defaultPrivileges", defaultPrivileges);
+    }
     if (Object.hasOwn(database, "conversions")) {
       yield* array(database.conversions, "$database.conversions", databaseConversion);
     }
@@ -703,6 +840,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "statistics")) {
       yield* array(database.statistics, "$database.statistics", policy);
+    }
+    if (Object.hasOwn(database, "environment")) {
+      yield* environment(database.environment, "$database.environment");
     }
     if (Object.hasOwn(database, "externals")) {
       yield* externals(database.externals, "$database.externals");
