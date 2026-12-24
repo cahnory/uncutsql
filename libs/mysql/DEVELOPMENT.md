@@ -502,6 +502,16 @@ Baseline of the [MySQL foundations roadmap](../../docs/roadmaps/mysql-foundation
 
 Budget: at MYF-13, run `pnpm bench:dialects` with default parameters on the MYF-01 close commit and on the final commit, on the same machine, in the same session. Using the same MySQL synthetic input and iteration counts at both commits, the MySQL synthetic (25 tables) `parse` median and `toDatabaseSchema` median may each be at most 25% higher on the final commit (ratio at most 1.25). Record the baseline and final medians and ratios here, with the command, commits, Node version, OS and CPU. Above budget, MYF-13 does not close until the measurements are brought back within it. A later milestone that adds a MySQL benchmark row, such as `languageService.analyze`, amends this budget explicitly before using that row.
 
+### Language-service analyze speed budget (MYF-01 amendment, MYF-02)
+
+`languageService.analyze` has a baseline and regression budget separate from parser/`toDatabaseSchema` above and from `complete` under ADR 0025 Decision 6. The analyzer baseline must identify the exact commit and working-tree state and verify that it measures the pushed bounded analyzer from `2a87b73d`, including any subsequently landed replay changes explicitly. No analyze row is valid until that baseline is recorded here and in `docs/dialects-baseline.md`.
+
+The named inputs are `libs/mysql/tests/fixtures/schema/valid/foreign-keys.sql`, `qualified-names.sql`, `indexes.sql`, `checks.sql`, `defaults.sql`, `generated.sql` and `views.sql`; `libs/mysql/tests/fixtures/equivalence/column-actions.a.sql`, `key-actions.a.sql` and `rename-table.a.sql`; `libs/mysql/tests/fixtures/schema/rejected/invalid/trailing-comma.sql`; and deterministic `synthesizeMysql(25)`. These are explicit inputs, not a recursive fixture glob. Every row uses five warm-ups plus 30 samples and records median and p95. Correctness assertions cover stable totality, expected parse/replay diagnostic behavior, bytes and statement counts so later features cannot silently change the measurement method.
+
+At MYF-13, repeat the same command, machine, inputs and iteration counts. Each named fixture's analyze median may be at most **1.25×** its recorded baseline; record its p95 and median ratio beside the baseline. This ratio does not inherit ADR 0025's completion budget. `complete` keeps ADR 0025 Decision 6 independently at every approved MySQL site.
+
+**Baseline: pending.** No analyze performance claim is made yet.
+
 ## Static replay: databases (ADR 0036 S6-1)
 
 - `toDatabaseSchema` applies statements in source order. `src/documents.ts` keeps the document
