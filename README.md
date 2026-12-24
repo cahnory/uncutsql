@@ -303,6 +303,9 @@ export const addUser = (db: Kysely<DB>, email: string) =>
 The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, Zod, `@uncutsql/query`,
 [write limits](docs/codegen.md#write-limits), PostgreSQL driver settings and CI checks.
 
+The [continuous integration guide](docs/ci.md) covers `uncutsql ci`, the GitHub action, GitLab CI
+and git hooks.
+
 ## Packages
 
 | Package                                                         | Use it to                                                            |
