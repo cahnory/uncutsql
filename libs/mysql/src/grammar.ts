@@ -260,6 +260,10 @@ export const assembleMysqlGrammar = (
   const baseKeyParts = Object.freeze(mysqlKeyPartMembers(elementLexical));
   const keyPartMembers = Object.freeze({ ...(overrides.keyParts?.(baseKeyParts) ?? baseKeyParts) });
   const keyParts = keyPartList(keyPartMembers, syntax);
+  // CREATE INDEX terms carry the IndexTerm role while table-element key lists do not (their bare
+  // parts carry IndexColumn directly under the element), so the two lists are separate codecs
+  // rather than roles recovered from sibling order in an analyzer. Source maps only.
+  const indexTerms = keyPartList(keyPartMembers, syntax, "IndexTerm");
   const baseIndexTypes = copyIndexTypes(mysqlIndexTypes());
   const indexTypes = copyIndexTypes(overrides.indexTypes?.(baseIndexTypes) ?? baseIndexTypes);
   const tableElements = Object.freeze(
@@ -293,7 +297,7 @@ export const assembleMysqlGrammar = (
     tableElement,
   });
   const alterTable = alterTableRule({ action: alterTableAction, names, syntax });
-  const createIndex = createIndexRule({ indexTypes, keyParts, names, syntax });
+  const createIndex = createIndexRule({ indexTypes, keyParts: indexTerms, names, syntax });
   // Queries take the expression as a parameter; the subset has no subquery, so no knot.
   const query = rules.query({ expression, names, syntax });
   const createView = createViewRule({ names, query, syntax });

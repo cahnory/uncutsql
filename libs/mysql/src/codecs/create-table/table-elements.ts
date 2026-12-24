@@ -17,6 +17,7 @@ import {
   reader,
   take,
   unsupported,
+  wrapNodes,
 } from "./clauses.ts";
 import type { Reader, RejectedForm } from "./clauses.ts";
 import { decodeParenthesized, rejectedEnforcement } from "./column-attributes.ts";
@@ -253,16 +254,22 @@ export const mysqlKeyPartMembers = ({
   names,
   syntax,
 }: ElementLexical): MysqlKeyPartMembers => {
-  const { closeParen, integer, openParen } = syntax;
+  const { closeParen, integer, openParen, tokenStart } = syntax;
   return {
     Column: make<ColumnKeyPart>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const from = state.nodes.length;
+          const start = (yield* tokenStart(state.cursor)).offset;
           const column = (yield* take(state, names.identifier))?.value;
           if (column === undefined) {
             return yield* Effect.fail(parseError(cursor, "key part"));
           }
+          // Source-map role only: a bare column key part is wrapped as IndexColumn around its name
+          // token (an optional prefix length stays outside), so adapters find key columns by kind;
+          // functional key parts never carry the role. Values and encoded bytes are unchanged.
+          wrapNodes(state, from, "IndexColumn", start);
           if ((yield* take(state, openParen)) === undefined) {
             return finish(state, { column });
           }
@@ -351,12 +358,18 @@ const keyPart = (members: MysqlKeyPartMembers, syntax: MysqlSyntax): Codec<KeyPa
   });
 };
 
-/** `( key_part [, …] )`, at least one, read through the key-part members. */
+/**
+ * `( key_part [, …] )`, at least one, read through the key-part members. With `kind`, each part is
+ * wrapped in one source-map node of that kind, from the part's first token to its last (form and
+ * order), so adapters read terms by kind rather than sibling order. Values and encoded bytes are
+ * unchanged.
+ */
 export const keyPartList = (
   members: MysqlKeyPartMembers,
   syntax: MysqlSyntax,
+  kind?: string,
 ): Codec<readonly KeyPart[]> => {
-  const { closeParen, comma, openParen } = syntax;
+  const { closeParen, comma, openParen, tokenStart } = syntax;
   const part = keyPart(members, syntax);
   return make<readonly KeyPart[]>({
     decode: (cursor) =>
@@ -364,7 +377,14 @@ export const keyPartList = (
         const state = reader((yield* openParen.decode(cursor)).next);
         const parts: KeyPart[] = [];
         do {
+          // The wrap starts at the part's first token; without a `kind` the read is as before.
+          const start =
+            kind === undefined ? state.cursor.offset : (yield* tokenStart(state.cursor)).offset;
+          const from = state.nodes.length;
           parts.push(yield* need(state, part));
+          if (kind !== undefined) {
+            wrapNodes(state, from, kind, start);
+          }
         } while ((yield* take(state, comma)) !== undefined);
         yield* need(state, closeParen);
         return finish(state, parts);
@@ -399,8 +419,9 @@ export const mysqlTableElementMembers = (
     outOfScope(words.match, "MATCH (InnoDB ignores it)"),
   ];
   const decodeAction = actionDecoder(syntax);
-  const columns = nameList(names);
-  // Only the referenced list of a FOREIGN KEY is wrapped; the key's own list stays bare.
+  // Source-map roles only: the key's own list is ConstraintColumns and the referenced list is
+  // ReferencedColumns. Values and encoded bytes are unchanged.
+  const columns = nameList(names, "ConstraintColumns");
   const referencedColumns = nameList(names, "ReferencedColumns");
   const optionalName = (value: string | undefined) =>
     value === undefined
@@ -494,7 +515,7 @@ export const mysqlTableElementMembers = (
               ? { name: value.referencedTable }
               : { database: value.referencedDatabase, name: value.referencedTable },
           );
-          const referenced = yield* columns.encode(value.referencedColumns);
+          const referenced = yield* referencedColumns.encode(value.referencedColumns);
           const onDelete = yield* encodeAction(value.onDelete, "ON DELETE");
           const onUpdate = yield* encodeAction(value.onUpdate, "ON UPDATE");
           return `FOREIGN KEY${name} ${keys} REFERENCES ${target} ${referenced}${onDelete}${onUpdate}`;

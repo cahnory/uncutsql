@@ -1,6 +1,7 @@
 // Characterization of the bounded FIRST MySQL language-service slice (ADR 0036 Decision 6,
 // MYF-02b): total `analyze` on empty and malformed input, AST equality with `dialect.parse`, the
-// source-map node kinds the adapters read (`QualifiedName`, `ReferencedColumns`) with AST values
+// source-map node kinds the adapters read (`QualifiedName`, `ConstraintColumns`,
+// `ReferencedColumns`, `IndexColumn`, `IndexTerm`, `ColumnReference` children) with AST values
 // and encoded bytes unchanged, Outline symbols, base-only declarations, foreign-key and view FROM
 // references, surviving managed subjects, and the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE
 // and seeded-externals guards. No completion, name reading, occurrences or unresolved names.
@@ -178,15 +179,23 @@ test("a reserved word after the dot and doubled backticks read as one name", () 
   });
 });
 
-test("only the FK referenced list is wrapped as ReferencedColumns", () => {
+test("FK column lists are wrapped as ConstraintColumns (local) and ReferencedColumns (referenced)", () => {
   const source = "CREATE TABLE c (a INT, FOREIGN KEY (a) REFERENCES db.p (id, id2));";
   const nodes = nodesOf(source);
   const kinds = new Set(nodes.map((node) => node.kind));
   assert.ok(kinds.has("QualifiedName"));
   assert.ok(kinds.has("ReferencedColumns"));
-  // No ReferencesClause, ConstraintColumns, key-part or expression wrapper nodes in this slice.
+  assert.ok(kinds.has("ConstraintColumns"));
+  // No ReferencesClause node in this slice.
   assert.equal(kinds.has("ReferencesClause"), false);
-  assert.equal(kinds.has("ConstraintColumns"), false);
+  // The key's own column list is ConstraintColumns, distinct from the referenced list.
+  const local = nodes.filter((node) => node.kind === "ConstraintColumns");
+  assert.equal(local.length, 1);
+  assert.equal(text(source, local[0]!), "(a)");
+  assert.deepEqual(
+    local[0]!.children.map((child) => [child.kind, text(source, child)]),
+    [["Identifier", "a"]],
+  );
   const referenced = nodes.filter((node) => node.kind === "ReferencedColumns");
   assert.equal(referenced.length, 1);
   assert.equal(text(source, referenced[0]!), "(id, id2)");
@@ -197,18 +206,131 @@ test("only the FK referenced list is wrapped as ReferencedColumns", () => {
       ["Identifier", "id2"],
     ],
   );
-  // The FOREIGN KEY's own column list stays bare: a direct Identifier of the TableElement.
+  // The FOREIGN KEY element reads local list, parent table, referenced list as role nodes.
   const element = nodes.find(
     (node) => node.kind === "TableElement" && text(source, node).includes("FOREIGN KEY"),
   )!;
   assert.deepEqual(
     element.children.map((child) => [child.kind, text(source, child)]),
     [
-      ["Identifier", "a"],
+      ["ConstraintColumns", "(a)"],
       ["QualifiedName", "db.p"],
       ["ReferencedColumns", "(id, id2)"],
     ],
   );
+});
+
+test("bare key parts carry IndexColumn and CREATE INDEX terms carry IndexTerm", () => {
+  // Table-element key lists: a bare part is an IndexColumn around its name token, a functional
+  // part is not, and no IndexTerm wraps the parts.
+  const table = "CREATE TABLE t (a INT, b INT, INDEX ix (a, (b + 1)), UNIQUE KEY uq (b(4) DESC));";
+  const tableNodes = nodesOf(table);
+  const tableKinds = new Set(tableNodes.map((node) => node.kind));
+  assert.ok(tableKinds.has("IndexColumn"));
+  assert.equal(tableKinds.has("IndexTerm"), false);
+  const index = tableNodes.find(
+    (node) => node.kind === "TableElement" && text(table, node).includes("INDEX ix"),
+  )!;
+  assert.deepEqual(
+    index.children.map((child) => [child.kind, text(table, child)]),
+    [
+      ["Identifier", "ix"],
+      ["IndexColumn", "a"],
+      ["BinaryExpression", "b + 1"],
+    ],
+  );
+  // The prefix length and the order stay outside the IndexColumn span: the name token only.
+  const unique = tableNodes.find(
+    (node) => node.kind === "TableElement" && text(table, node).includes("UNIQUE KEY"),
+  )!;
+  assert.deepEqual(
+    unique.children.map((child) => [child.kind, text(table, child)]),
+    [
+      ["Identifier", "uq"],
+      ["IndexColumn", "b"],
+      ["Number", "4"],
+    ],
+  );
+  const prefixed = unique.children[1]!;
+  assert.equal(text(table, prefixed), "b");
+  assert.equal(table[prefixed.end], "(");
+  assert.deepEqual(
+    prefixed.children.map((child) => [child.kind, text(table, child)]),
+    [["Identifier", "b"]],
+  );
+
+  // CREATE INDEX terms of the same shapes: every term is an IndexTerm spanning the whole part
+  // (form, prefix length, order); bare terms contain an IndexColumn, functional terms do not.
+  const create = "CREATE INDEX ci ON t (a, (b + 1), c(8) DESC);";
+  const createNodes = nodesOf(create);
+  const terms = createNodes.filter((node) => node.kind === "IndexTerm");
+  assert.deepEqual(
+    terms.map((node) => text(create, node)),
+    ["a", "(b + 1)", "c(8) DESC"],
+  );
+  assert.deepEqual(
+    terms.map((term) => term.children.map((child) => [child.kind, text(create, child)])),
+    [
+      [["IndexColumn", "a"]],
+      [["BinaryExpression", "b + 1"]],
+      [
+        ["IndexColumn", "c"],
+        ["Number", "8"],
+      ],
+    ],
+  );
+  // The bare term nests IndexColumn around the Identifier, so bare and functional terms are
+  // distinguishable by role rather than by sibling order.
+  assert.deepEqual(
+    terms[0]!.children[0]!.children.map((child) => [child.kind, text(create, child)]),
+    [["Identifier", "a"]],
+  );
+});
+
+test("ColumnReference nodes retain their Identifier children", () => {
+  const source = "CREATE VIEW v AS SELECT x.a FROM db.t1 AS x JOIN t2 y ON x.a = y.a;";
+  const references = nodesOf(source).filter((node) => node.kind === "ColumnReference");
+  assert.deepEqual(
+    references.map((node) => [
+      text(source, node),
+      node.children.map((child) => [child.kind, text(source, child)]),
+    ]),
+    [
+      [
+        "x.a",
+        [
+          ["Identifier", "x"],
+          ["Identifier", "a"],
+        ],
+      ],
+      [
+        "x.a",
+        [
+          ["Identifier", "x"],
+          ["Identifier", "a"],
+        ],
+      ],
+      [
+        "y.a",
+        [
+          ["Identifier", "y"],
+          ["Identifier", "a"],
+        ],
+      ],
+    ],
+  );
+  // One Identifier child per name part, for single- and three-part references too.
+  for (const [query, parts] of [
+    ["CREATE VIEW v AS SELECT a FROM t;", ["a"]],
+    ["CREATE VIEW v AS SELECT db.t1.a FROM db.t1;", ["db", "t1", "a"]],
+  ] as const) {
+    const nodes = nodesOf(query).filter((node) => node.kind === "ColumnReference");
+    assert.equal(nodes.length, 1);
+    assert.deepEqual(
+      nodes[0]!.children.map((child) => [child.kind, text(query, child)]),
+      parts.map((part) => ["Identifier", part]),
+    );
+  }
 });
 
 test("the query FROM wraps [db.]table as QualifiedName, excluding the alias", () => {
@@ -251,6 +373,23 @@ test("the source-map wraps change no AST value and no encoded byte", () => {
     [
       "DECLARE EXTERNAL TABLE db.ext (id INT PRIMARY KEY, PRIMARY KEY (id));",
       "DECLARE EXTERNAL TABLE db.ext (\n  id INT PRIMARY KEY,\n  PRIMARY KEY (id)\n);",
+    ],
+    // The ConstraintColumns, IndexColumn, IndexTerm and ColumnReference-children roles.
+    [
+      "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a), UNIQUE KEY uq (a(4) DESC, (b + 1)), INDEX ix (b), CONSTRAINT fk FOREIGN KEY (b) REFERENCES p (id, id2));",
+      "CREATE TABLE t (\n  a INT,\n  b INT,\n  PRIMARY KEY (a),\n  UNIQUE KEY uq (a(4) DESC, (b + 1)),\n  INDEX ix (b),\n  CONSTRAINT fk FOREIGN KEY (b) REFERENCES p (id, id2)\n);",
+    ],
+    [
+      "CREATE INDEX ci ON t (a, (b + 1), c(8) DESC);",
+      "CREATE INDEX ci ON t (a, (b + 1), c(8) DESC);",
+    ],
+    [
+      "CREATE VIEW v AS SELECT x.a FROM db.t1 AS x JOIN t2 y ON x.a = y.a;",
+      "CREATE VIEW v AS SELECT x.a FROM db.t1 AS x JOIN t2 AS y ON x.a = y.a;",
+    ],
+    [
+      "ALTER TABLE t ADD INDEX ix (a(2) DESC, (b)), ADD CONSTRAINT fk FOREIGN KEY (b) REFERENCES p (id);",
+      "ALTER TABLE t ADD INDEX ix (a(2) DESC, (b)), ADD CONSTRAINT fk FOREIGN KEY (b) REFERENCES p (id);",
     ],
   ];
   for (const [source, formatted] of cases) {
