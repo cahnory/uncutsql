@@ -127,6 +127,18 @@ test("outputs, quoting, inputs and arguments", () => {
   ]);
 });
 
+test("the root action.yml runs main.ts and passes every input readInputs reads", () => {
+  const metadata = readFileSync(new URL("../../../action.yml", import.meta.url), "utf8");
+  assert.match(metadata, /run: node "\$GITHUB_ACTION_PATH\/apps\/github-action\/src\/main\.ts"/);
+  const passed = [...metadata.matchAll(/^\s+(UNCUTSQL_\w+): \$\{\{ inputs\.([\w-]+) \}\}$/gm)];
+  const read = readFileSync(new URL("../src/github.ts", import.meta.url), "utf8");
+  const names = [...read.matchAll(/env\.(UNCUTSQL_\w+)/g)].map(([, name]) => name);
+  assert.deepEqual(passed.map(([, name]) => name).sort(), [...new Set(names)].sort());
+  for (const [, , input] of passed) {
+    assert.match(metadata, new RegExp(`^  ${input}:$`, "m"), `input ${input} is declared`);
+  }
+});
+
 test("main runs the CLI once and writes the summary, outputs and annotations", () => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-action-test-"));
   try {

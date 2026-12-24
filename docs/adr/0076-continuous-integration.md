@@ -104,8 +104,9 @@ their own.
 
 ## Decision 5 — The GitHub action
 
-`apps/github-action` (private workspace package) holds a composite action and a script with no
-dependencies, run by the project's Node.js (≥ 22.18, which strips types). It runs
+The composite action's metadata is the repository's root `action.yml`, so workflows use
+`cahnory/uncutsql@v0`. Its script lives in `apps/github-action` (a private workspace package) and
+has no dependencies: the project's Node.js (≥ 22.18, which strips types) runs it. It runs
 `uncutsql ci --format markdown --output <report.json>` once, through the project's own CLI
 (`npx --no-install uncutsql` by default, so the project's dialect plugins resolve), then:
 
@@ -126,9 +127,28 @@ dependencies, run by the project's Node.js (≥ 22.18, which strips types). It r
 The step's result is the CLI's exit status. A GitHub API failure (a fork's read-only token, a
 missing `pull-requests: write`) is a warning: the checks decide the result, not the comment.
 
-A deployment action (`apply`) will be a separate action: it needs database credentials, an
-environment with approval, and a different trigger, so it must not be one flag away from a pull
-request job.
+A deployment action (`apply`) will be a separate action, in a subdirectory: it needs database
+credentials, an environment with approval and a different trigger, so it must not be one flag away
+from a pull request job.
+
+## Decision 7 — Distribution: from the root of this repository, on the Marketplace
+
+GitHub's Marketplace requirements (checked on 2026-12-24 in
+[Publishing actions in GitHub Marketplace](https://docs.github.com/en/actions/sharing-automations/creating-actions/publishing-actions-in-github-marketplace))
+ask for a public repository with "a single action metadata file (`action.yml` or `action.yaml`)
+at the root". Other files are allowed, and actions in subfolders "will not be automatically listed
+in the marketplace". A dedicated repository is therefore not needed: the root `action.yml` is the
+action's metadata. GitHub recommends one repository per action for packaging, but does not require
+it.
+
+- **Versions** come from changesets, like the other packages (`@uncutsql/github-action`, which
+  stays private). Release tags a new version `v<version>`, moves `v<major>` to it, and creates the
+  GitHub release (`scripts/release/github-action.ts`). These tags do not collide with the
+  packages' `<name>@<version>` tags. The action is 0.x like the packages, so workflows pin `@v0`,
+  or a version or SHA.
+- **Marketplace listing** is done by hand: tick **Publish this Action to the GitHub Marketplace**
+  on the release. The first listing also asks the owner to accept the Marketplace Developer
+  Agreement. Release pull requests remind the owner of this step.
 
 ## Decision 6 — Git hooks and GitLab use the same command
 
@@ -140,10 +160,5 @@ request job.
 
 ## Open questions
 
-1. **Distributing the action.** For now it is used from this repository:
-   `cahnory/uncutsql/apps/github-action@<sha or branch>`. The Marketplace needs `action.yml` at a
-   repository's root, and `@v1` tags do not fit the changesets tags of this repository. A
-   dedicated repository mirrored at release (`cahnory/uncutsql-action`) would solve both. The
-   owner decides.
-2. **SARIF** for code scanning, in addition to annotations: not needed while annotations cover
+1. **SARIF** for code scanning, in addition to annotations: not needed while annotations cover
    the checks' messages.

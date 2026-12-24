@@ -12,6 +12,7 @@ import {
   openVsxHas,
   registryNames,
 } from "./extension.ts";
+import { githubAction, githubActionTagMissing } from "./github-action.ts";
 import { root, workspacePackages } from "./workspace.ts";
 
 const repository = process.env.GITHUB_REPOSITORY ?? repositoryFromRemote();
@@ -107,6 +108,14 @@ if (extensionRegistries.length) {
     firstTime.length
       ? `First publication there; see "The VS Code extension" in docs/releasing.md:\n\n${firstTime.join("\n")}`
       : "Nothing to do: the Release workflow publishes it with trusted publishing (Marketplace) and the `OVSX_PAT` secret (Open VSX).",
+  );
+}
+if (githubActionTagMissing()) {
+  lines.push(
+    "",
+    `**GitHub action**: \`${githubAction.tag}\` is tagged, \`${githubAction.majorTag}\` moves to it, and its GitHub release is created.`,
+    "",
+    `- [ ] To list it on the GitHub Marketplace, edit the release \`${githubAction.tag}\` after Release and tick **Publish this Action to the GitHub Marketplace** (the first time, accept the Marketplace Developer Agreement). See "The GitHub action" in docs/releasing.md.`,
   );
 }
 lines.push(

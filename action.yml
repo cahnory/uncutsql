@@ -54,7 +54,7 @@ runs:
   steps:
     - id: ci
       shell: bash
-      run: node "$GITHUB_ACTION_PATH/src/main.ts"
+      run: node "$GITHUB_ACTION_PATH/apps/github-action/src/main.ts"
       env:
         UNCUTSQL_ANNOTATIONS: ${{ inputs.annotations }}
         UNCUTSQL_BASE: ${{ inputs.base }}

@@ -90,7 +90,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - uses: cahnory/uncutsql/apps/github-action@main
+      - uses: cahnory/uncutsql@v0
         with:
           checks: check,verify,drift,codegen,rebase
           fail-on: error,destructive
@@ -101,7 +101,8 @@ jobs:
             needs-rebase: needs-rebase
 ```
 
-The action runs the project's own CLI (`npx --no-install uncutsql`; change it with `command`), so
+Pin `@v0` (it moves to each 0.x release), a version such as `@v0.1.0`, or a commit SHA. The
+action runs the project's own CLI (`npx --no-install uncutsql`; change it with `command`), so
 install the dependencies first. It compares the branch with the pull request's base, and fetches
 the base when the checkout is shallow.
 
@@ -123,7 +124,7 @@ Outputs: `report` (the JSON report), `situations` (comma-separated) and `status`
 
 ```yaml
 - id: uncutsql
-  uses: cahnory/uncutsql/apps/github-action@main
+  uses: cahnory/uncutsql@v0
   with:
     fail-on: none
 - if: contains(steps.uncutsql.outputs.situations, 'destructive')

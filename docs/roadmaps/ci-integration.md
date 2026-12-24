@@ -20,20 +20,19 @@ action first, then git hooks and GitLab on the same report.
 
 ## Milestones
 
-| ID     | Owner         | Depends on | Deliverable                                             | Relative effort | Status  |
-| ------ | ------------- | ---------- | ------------------------------------------------------- | --------------- | ------- |
-| CII-01 | Docs          | —          | ADR 0076 accepted                                       | Low             | ✅ Done |
-| CII-02 | cli           | CII-01     | `uncutsql ci`: checks, report, formats, `--fail-on`     | Medium          | ✅ Done |
-| CII-03 | cli           | CII-02     | `--base`: migrations added, risks, situations, rebase   | Medium          | ✅ Done |
-| CII-04 | github-action | CII-03     | Composite action: annotations, summary, comment, labels | Medium          | ✅ Done |
-| CII-05 | Docs          | CII-04     | CI guide (GitHub, GitLab, git hooks), changeset         | Low             | ✅ Done |
+| ID     | Owner         | Depends on | Deliverable                                              | Relative effort | Status  |
+| ------ | ------------- | ---------- | -------------------------------------------------------- | --------------- | ------- |
+| CII-01 | Docs          | —          | ADR 0076 accepted                                        | Low             | ✅ Done |
+| CII-02 | cli           | CII-01     | `uncutsql ci`: checks, report, formats, `--fail-on`      | Medium          | ✅ Done |
+| CII-03 | cli           | CII-02     | `--base`: migrations added, risks, situations, rebase    | Medium          | ✅ Done |
+| CII-04 | github-action | CII-03     | Composite action: annotations, summary, comment, labels  | Medium          | ✅ Done |
+| CII-05 | Docs          | CII-04     | CI guide (GitHub, GitLab, git hooks), changeset          | Low             | ✅ Done |
+| CII-06 | release       | CII-04     | Root `action.yml`, `v<version>`/`v<major>` tags, release | Low             | ✅ Done |
 
 ## Later
 
 - GitLab adapter: merge request note found by the marker, labels from the same mapping, a Code
   Quality report from the JSON.
-- Distribution of the action (ADR 0076 open question 1): a dedicated repository with `v1` tags and
-  the Marketplace listing.
 - Classify enum label removals and other non-table objects.
 - A deployment action (`apply`) behind a GitHub environment.
 - SARIF output, if code scanning becomes useful next to annotations.
