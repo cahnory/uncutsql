@@ -1,0 +1,17 @@
+{
+  "name": "@uncutsql/github-action",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check:types": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@uncutsql/cli": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

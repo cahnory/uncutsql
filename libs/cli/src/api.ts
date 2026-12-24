@@ -11,6 +11,17 @@ export type { ConfirmExternals } from "./generate.ts";
 export { adoptGenerated, applyGenerated, verifyGenerated } from "./apply.ts";
 export type { ApplyOptions } from "./apply.ts";
 export { rebaseGenerated } from "./rebase.ts";
+// ADR 0076: the CI report, for the integrations that read `uncutsql ci --format json`.
+export { ciSituations, renderMarkdown, renderText, runCi } from "./ci.ts";
+export type {
+  CiCheckResult,
+  CiMessage,
+  CiMigration,
+  CiOptions,
+  CiReport,
+  CiRisk,
+  CiSituation,
+} from "./ci.ts";
 export type { RebaseResult } from "./rebase.ts";
 export { generate, hashMigrationPair, mapProfiles } from "@uncutsql/core";
 export type { GenerationFailure, MappedProfile, MappingFailure } from "@uncutsql/core";

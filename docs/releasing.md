@@ -73,6 +73,14 @@ One-time setup, before the first release that includes the extension:
 - **VS Code Marketplace**, with trusted publishing (no secret): at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage), sign in with a Microsoft account and create the publisher `uncutsql` (the `publisher` of `apps/vscode/package.json`). On the publisher's **Trusted Publishing** page, create a policy: repository owner `cahnory`, repository `uncutsql`, workflow `release.yml`, environment `release`. The workflow then publishes with `vsce publish --oidc`.
 - **Open VSX**, with a token: sign in at [open-vsx.org](https://open-vsx.org/) with GitHub, link an Eclipse account and accept the publisher agreement in your profile settings, and create an access token in **Settings → Access Tokens**. Create the namespace once with `pnpm exec ovsx create-namespace uncutsql -p <token>`, then store the token as the secret `OVSX_PAT` of the `release` environment (Settings → Environments → `release` → Environment secrets).
 
+## The GitHub action
+
+The action (`apps/github-action`, metadata in the root `action.yml`, [ADR 0076](adr/0076-continuous-integration.md#decision-7--distribution-from-the-root-of-this-repository-on-the-marketplace)) is versioned by changesets as `@uncutsql/github-action` and stays `"private": true`, so it never goes to npm.
+
+- **Versions**: add a changeset for `@uncutsql/github-action` when users of the action see a change. A change in `uncutsql ci` alone reaches them through their own CLI version, not through the action.
+- **Release**: when the tag `v<version>` is not on origin, Release tags the version, moves `v<major>` to it (forced push of that tag), and creates the GitHub release `v<version>` with the changelog entries.
+- **Marketplace**: after Release, edit the GitHub release `v<version>` and tick **Publish this Action to the GitHub Marketplace**. The first time, GitHub asks you to accept the Marketplace Developer Agreement. The release pull request reminds you of this step.
+
 ## If a release fails
 
 Fix the cause on `main`, then rerun the Release workflow. Versions already on npm, and extension versions already on a registry, are skipped, so a rerun publishes only what is missing.
