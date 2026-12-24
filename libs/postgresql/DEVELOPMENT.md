@@ -6130,6 +6130,20 @@ J1, J2, J6 to J8 and J12; G9's interim is over. `canonicalDatabaseSchema` keeps 
 
 Engine fact: `DROP OWNED BY` several roles in one statement can fail with `could not find tuple for default ACL` when two of them appear in one entry; one statement per role works.
 
+### Close (PGP-08-6)
+
+J10 and J11 are in [the driver's Replay and Compact](../postgresql-driver/DEVELOPMENT.md#replay-adr-0032-decisions-1-and-2). Native tests of the acceptance criteria:
+
+- Extract round trip: "extract writes each named owner's declaration once and reads back" (`owners`), "extract writes GRANT and REVOKE and reads back" (`privileges`), "extract writes default privileges, reads back and is adopted" (`default-privileges`).
+- Drift: "apply reports a grant added by hand as drift, naming the object" (`privileges`).
+- Two migration roles: "two sessions with different migration roles read the same snapshot" (`default-privileges`).
+- Replay and compact: `libs/postgresql-driver/tests/replay-roles.native.test.ts`.
+
+Breaking changes of PGP-08, besides PGP-08-5 above:
+
+- Owners, access lists and default privileges are state: models, fingerprints and drift checks differ from earlier ones, `extract` writes them and `adopt` compares them ([driver record](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08)).
+- `compact` refuses a range with environment statements, and `adopt` and `compact` refuse missing external tablespaces and databases and a supplied database with privileges of its own.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

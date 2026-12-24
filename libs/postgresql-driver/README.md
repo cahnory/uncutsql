@@ -128,8 +128,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
   grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
   database: `inspect` does not read them. Comments and labels on large objects are not allowed.
-- **Owners.** A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses before running
-  anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
+- **Owners.** The owner of each managed object is compared, so one changed outside UncutSQL is
+  drift. The role that runs the migrations has no name in a comparison: the same files verify in
+  every environment. So a role that your files name and that is in fact that role reads as the role
+  that runs the migrations, and if you change which role runs them, the objects of the former one
+  read as owned by a named role. A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses
+  before running anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
   `RESET SESSION AUTHORIZATION`: a migration runs as one role.
 - **Privileges.** Access lists of tables, columns, views, sequences, schemas, routines, types,
   languages, foreign data wrappers and servers are compared, so a `GRANT` or `REVOKE` run outside
@@ -316,6 +320,15 @@ provide the extensions your migrations use, and untrusted ones need a superuser.
 empty stand-ins for the external objects your schema files declare (an external wrapper is an
 empty wrapper, a server one on a stand-in wrapper, a publication one with no table).
 
+**Roles, tablespaces and databases in the replay.** An external role that the replay server lacks is
+created in the replay and rolled back with it, so your role there needs `CREATEROLE` or superuser; a
+role that exists is used as it is. Without superuser, PostgreSQL also requires your migrations to
+grant a new owner `CREATE` on the schema before `OWNER TO`. An external tablespace or database
+must exist on the replay server, which refuses the run by name otherwise. A supplied database that
+holds default privileges, or privileges or an owner of `public` other than the default ones, is not
+empty. If your migrations create a role that the target's server already has, the replay on that
+server fails at `CREATE ROLE`: pass `--replay-database` with a database on another server.
+
 **Compared.** The managed schemas (`public` and those the migrations create) must match migration N
 exactly, including definitions such as defaults, view queries and index expressions, comments and
 extension versions. When N is the last migration, they must also match your schema files. The
@@ -367,7 +380,8 @@ there: N itself cannot be rolled back.
 server, where your role has `CONNECT` and `CREATE` on the database and on its `public` schema.
 Everything replayed there is rolled back. It must provide the extensions your migrations use, and
 untrusted ones need a superuser. External objects your schema files declare are replaced by empty
-stand-ins.
+stand-ins, and roles, tablespaces and databases are handled as in
+[`adopt`](#adopt-an-existing-database).
 
 **The baseline** creates the schema as migration N left it, with the rows your migrations left in
 its tables. It keeps each sequence's next value, pins extension versions only where your migrations
@@ -381,6 +395,9 @@ settings.
 **What fails it.** Nothing is written when:
 
 - a migration fails to replay;
+- a migration creates, alters or drops a role, database or tablespace (a membership `GRANT`, a
+  privilege on a database or `COMMENT ON ROLE` included) or runs `ALTER SYSTEM`: a baseline holds
+  the schema only. The message names each change and its migration, and no database is opened;
 - the resulting schema holds objects a baseline cannot write (they are listed);
 - the migrations left a sequence exhausted, or a `CYCLE` sequence at its bound (about to wrap
   around);

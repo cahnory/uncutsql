@@ -183,7 +183,8 @@ history table.
 - `options.replayDatabase`, when set: a PostgreSQL 18 database with no user namespace other than
   `public` and no relation, extension or enum in `public` (`isNonempty`, the test of apply's first
   migration). Otherwise it fails with "The replay database must be empty: it holds <first
-  objects>". Functions and sequences alone are not counted.
+  objects>". Functions and sequences alone are not counted. Privileges, default privileges and an
+  owner of `public` recorded by the inspected model count too (`apply`'s `isNonempty` does not).
 - else a temporary database on the server of `target` (its URL and open session, outside any
   transaction): `__uncutsql_replay_` and the first 16 hex digits of the SHA-256 of the target's
   database name, created from `template0` with the target's encoding and locales. A leftover of
@@ -199,6 +200,12 @@ This applies run validation and parses every script. A root baseline may be the 
 `replayScripts` runs the parsed scripts in a `READ COMMITTED` transaction with the migration
 transaction settings and rolls it back.
 
+- **Cluster externals** (ADR 0074 Decision 3.1, planner decision J10). First, the external
+  tablespaces and databases the server lacks are refused by name in one message. Then, before every
+  other stand-in, each external role that `pg_roles` lacks gets `CREATE ROLE`, followed for a
+  session that is no superuser by `GRANT r TO CURRENT_USER WITH INHERIT TRUE, SET TRUE`. An existing
+  role is left alone. Limit: for a non-superuser, `OWNER TO r` needs `r` to hold `CREATE` on the
+  schema, which only the migrations can give a stand-in.
 - **Stand-ins.** Before migration 1, in the same transaction, `replay` creates one object per
   declaration of `externals`, in this order: schemas (not `public`, `pg_catalog` or
   `information_schema`); extensions (`CREATE EXTENSION name SCHEMA s` without a version, each after
@@ -219,7 +226,8 @@ transaction settings and rolls it back.
   `use` receives them before the rollback.
 - A failure reads "Replay of migration 3 failed at statement 5 of 8 (<excerpt>): <server error>.
   Nothing was written to the target database." For SQLSTATE 42P01, 42883, 42704 and 3F000, "If it
-  is an external object, declare it in the schema files." follows the server error.
+  is an external object, declare it in the schema files." follows the server error. For 42710 on a
+  `CREATE ROLE | USER | GROUP` or a role rename, the hint to replay on another server follows.
   `run.nothingWritten` replaces the last sentence; `compact`, which has no target, passes "Nothing
   was written."
 
@@ -232,8 +240,14 @@ therefore report differences that are not schema changes.
 ## Compact (ADR 0033)
 
 `executor.compact(migrations, options?)` (`src/index.ts`) needs `options.replayDatabase`; there is
-no temporary database. `checkPrefix` runs before connecting. `src/compact.ts` reads, writes and
-compares baselines on the replay session.
+no temporary database. `checkPrefix` and `checkClusterStatements` run before connecting.
+`src/compact.ts` reads, writes and compares baselines on the replay session.
+
+**Cluster statements** (ADR 0074 Decision 11.5). `checkClusterStatements` replays the prefix with
+the dialect (`toDatabaseSchema` with `options.externals`) and refuses it when
+`environment.changes` is not empty, one line per distinct change with the first migration that makes
+it, found by replaying growing prefixes. A dialect replay failure is the error, so a prefix the
+dialect cannot replay is not compacted.
 
 Both replays start with `SET LOCAL DateStyle = 'ISO, MDY'`, `IntervalStyle = 'postgres'` and
 `extra_float_digits = 1` (`ReplayRun.settings`), before stand-ins and migrations, so rows are
@@ -300,11 +314,15 @@ materialized view, `relispopulated`. An identity sequence is named
 `schema.table.column`, since its own name follows the table's history. History tables are left
 out. Row text depends on session settings, so compare reads made under the same ones.
 
-**Tests:** `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2),
+**Tests:** `tests/replay-roles.native.test.ts` (cluster externals and statements), `tests/compact.native.test.ts` (ADR 0033 Decision 7 tests 1 to 5, H1 and H2),
 `tests/compact-rows.native.test.ts` (rows) and `tests/compact.test.ts` (the comparison).
 
 ### Breaking changes
 
+- PGP-08-6: `compact` refuses a prefix with environment statements, and one the dialect cannot
+  replay ("Cannot compact migrations 1 to N: …") before it connects. `adopt` and `compact` create
+  missing external roles, refuse missing external tablespaces and databases, and refuse a supplied
+  replay database with privileges, default privileges or an owner of `public`.
 - PGA-13-3: `uncutsql compact` with PostgreSQL no longer fails with "Driver does not support
   compaction". It requires `--replay-database` and writes a baseline.
 - UDF-04: `executor.compact` returns the baseline up SQL without a down record.
