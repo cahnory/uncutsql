@@ -3,9 +3,11 @@
 // the PostgreSQL probes on a PostgreSQL server and records the catalog digest it checked in
 // catalogs/postgresql/native.json. `--output` overrides the report directory (used by tests).
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Worker } from "node:worker_threads";
 
 import { postgresqlCatalog } from "../catalogs/postgresql/index.ts";
 import { sqliteCatalog } from "../catalogs/sqlite/index.ts";
@@ -13,7 +15,7 @@ import { analyzeCatalog } from "./analyze.ts";
 import type { Catalog } from "./catalog.ts";
 import { catalogProblems } from "./catalog.ts";
 import { renderReport } from "./render.ts";
-import { sqliteFailures } from "./sqlite-native.ts";
+import type { SqliteWorkerData, SqliteWorkerMessage } from "./sqlite-worker.ts";
 
 const command = "pnpm coverage:syntax";
 const defaultOutput = resolve(import.meta.dirname, "../../../docs/syntax-coverage");
@@ -85,28 +87,65 @@ const { values } = parseArgs({
   },
 });
 
-const catalogs = [sqliteCatalog, postgresqlCatalog];
-const problems = catalogs.flatMap((catalog) =>
+const problems = [sqliteCatalog, postgresqlCatalog].flatMap((catalog) =>
   catalogProblems(catalog).map((problem) => `${catalog.dialect}: ${problem}`),
 );
 if (problems.length > 0) {
   fail(["The probe catalogs have mistakes:", ...problems]);
 }
-const invalid = sqliteFailures(sqliteCatalog);
-if (invalid.length > 0) {
-  fail([`${invalid.length} SQLite probes fail the check on node:sqlite:`, ...invalid]);
-}
+
+// The SQLite half runs in a worker, beside the PostgreSQL half on this thread.
+const startSqlite = async (): Promise<string> => {
+  const workerData: SqliteWorkerData = {
+    command,
+    nativeSentence: nativeSentence(sqliteCatalog),
+  };
+  const worker = new Worker(new URL("./sqlite-worker.ts", import.meta.url), { workerData });
+  // Both reject on the worker's `error`; a message is always delivered before `exit`.
+  const [message] = (await Promise.race([
+    once(worker, "message"),
+    once(worker, "exit").then(() => []),
+  ])) as [SqliteWorkerMessage?];
+  if (message === undefined) {
+    return fail(["The SQLite worker exited without a result"]);
+  }
+  return "failures" in message
+    ? fail([
+        `${message.failures.length} SQLite probes fail the check on node:sqlite:`,
+        ...message.failures,
+      ])
+    : message.text;
+};
+
+const renderPostgresql = () =>
+  renderReport(
+    postgresqlCatalog,
+    analyzeCatalog(postgresqlCatalog),
+    nativeSentence(postgresqlCatalog),
+    command,
+  );
+
+const sqlite = startSqlite();
+let postgresqlText: string;
 if (values.native) {
+  // A SQLite failure stops the run before the native check, whose record the sentence reads.
+  await sqlite;
   if (values.check) {
     fail(["--check reads the recorded native check; it cannot be combined with --native"]);
   }
   await runNative(postgresqlCatalog);
+  postgresqlText = renderPostgresql();
+} else {
+  postgresqlText = renderPostgresql();
 }
+const reports = [
+  { dialect: sqliteCatalog.dialect, text: await sqlite },
+  { dialect: postgresqlCatalog.dialect, text: postgresqlText },
+];
 
 const stale: string[] = [];
-for (const catalog of catalogs) {
-  const text = renderReport(catalog, analyzeCatalog(catalog), nativeSentence(catalog), command);
-  const path = join(values.output, `${catalog.dialect}.md`);
+for (const { dialect, text } of reports) {
+  const path = join(values.output, `${dialect}.md`);
   if (values.check) {
     if (!existsSync(path) || readFileSync(path, "utf8") !== text) {
       stale.push(`${relative(process.cwd(), path)} is stale; run \`${command}\``);
