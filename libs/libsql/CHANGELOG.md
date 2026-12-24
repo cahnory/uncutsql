@@ -1,5 +1,14 @@
 # @uncutsql/libsql
 
+## 0.7.5
+
+### Patch Changes
+
+- Updated dependencies [2dc007d]
+- Updated dependencies [2dc007d]
+  - @uncutsql/sqlite@0.14.1
+  - @uncutsql/core@0.21.0
+
 ## 0.7.4
 
 ### Patch Changes

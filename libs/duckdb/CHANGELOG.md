@@ -1,5 +1,13 @@
 # @uncutsql/duckdb
 
+## 0.8.1
+
+### Patch Changes
+
+- 2dc007d: `fromDatabaseSchema` and lowering refuse the core lists that DuckDB does not model, privileges and default privileges, with `EncodeError`.
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
 ## 0.8.0
 
 ### Minor Changes

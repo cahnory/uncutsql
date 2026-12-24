@@ -1,5 +1,13 @@
 # @uncutsql/sqlite
 
+## 0.14.1
+
+### Patch Changes
+
+- 2dc007d: `fromDatabaseSchema` refuses the core state that SQLite does not model, external roles, databases and tablespaces, cluster state, privileges and default privileges, with `EncodeError`. Lowering refuses privileges and default privileges the same way.
+- Updated dependencies [2dc007d]
+  - @uncutsql/core@0.21.0
+
 ## 0.14.0
 
 ### Minor Changes
