@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
+import { ConnectionOpener } from "../src/connection-opener.ts";
+import { openConnection } from "../src/connection.ts";
+
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const manifest = read("../package.json");
 const dialect = read("../../mysql/package.json");
@@ -57,7 +62,19 @@ test("the test hook is a development export only", async () => {
   assert.equal(manifest.publishConfig.exports["./testing"], undefined);
   assert.deepEqual(manifest.files, ["dist"]);
   const testing = await import("@uncutsql/mysql-driver/testing");
-  assert.deepEqual(Object.keys(testing), ["StatementHook"]);
+  assert.deepEqual(Object.keys(testing).toSorted(), ["StatementHook"]);
+});
+
+test("the connection-opener seam is internal: no runtime key anywhere, default is the real opener", async () => {
+  // The seam lives in src/connection-opener.ts, imported by relative path only: neither the main
+  // entry nor the development ./testing export may gain a runtime key.
+  const entry = await import("@uncutsql/mysql-driver");
+  const testing = await import("@uncutsql/mysql-driver/testing");
+  assert.ok(!("ConnectionOpener" in entry), "no ConnectionOpener runtime key on the main entry");
+  assert.ok(!("ConnectionOpener" in testing), "no ConnectionOpener runtime key on ./testing");
+  assert.ok(!("ExternalCatalogQueries" in entry), "ExternalCatalogQueries stays type-only");
+  // The reference's default service is the real mysql2 opener, so production is unaffected.
+  assert.equal(Effect.runSync(ConnectionOpener), openConnection);
 });
 
 test("the entry point exports the executor, the error, the checks and the script protocol", async () => {

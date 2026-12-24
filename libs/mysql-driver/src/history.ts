@@ -9,6 +9,7 @@ import { decodeDatabaseSchema } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 
 import type { CatalogFingerprint } from "./catalog.ts";
+import { foldConnectionName } from "./connection.ts";
 import type { MysqlConnection, MysqlSession } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
 import { mysqlIntrospection, query, quoteString } from "./inspect.ts";
@@ -461,11 +462,12 @@ export const finishMigration = (
 
 /**
  * `uncutsql:` and the first 32 hex digits of the SHA-256 of the connection's database name,
- * lower-cased unless `lower_case_table_names = 0`.
+ * folded by the shared connection-name fold: lower-cased unless `lower_case_table_names = 0`.
+ * The bytes are unchanged from the fold this always used.
  */
 export const lockName = (database: string, lowerCaseTableNames: number): string =>
   `uncutsql:${createHash("sha256")
-    .update(lowerCaseTableNames === 0 ? database : database.toLowerCase(), "utf8")
+    .update(foldConnectionName(database, lowerCaseTableNames), "utf8")
     .digest("hex")
     .slice(0, 32)}`;
 

@@ -7,6 +7,7 @@ import { Effect } from "effect";
 
 import { continuesRun, migrationRun, nextMigration } from "@uncutsql/core";
 import type {
+  DatabaseExternals,
   DatabaseSchema,
   ExecutionOptions,
   ExecutionResult,
@@ -17,17 +18,20 @@ import type {
 } from "@uncutsql/core";
 
 import { catalogFingerprint, fingerprintDifferences } from "./catalog.ts";
+import { ConnectionOpener } from "./connection-opener.ts";
 import {
   checkNameCase,
-  openConnection,
+  foldConnectionName,
   parseTarget,
-  readLowerCaseTableNames,
+  readConnectionIdentity,
   redactMessageOf,
   setUpSession,
   verifyServerVersion,
 } from "./connection.ts";
 import type { MysqlConnection, MysqlSession, MysqlTarget } from "./connection.ts";
 import { describeCause, MysqlExecutionError } from "./error.ts";
+import { checkPendingExternals, checkRepeatExternals, downExternals } from "./externals.ts";
+import type { ExternalCheckOptions } from "./externals.ts";
 import {
   acquireLock,
   createTables,
@@ -45,7 +49,7 @@ import type { HistoryRules, HistoryState, LiveState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
 import { inspectDatabase } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
-import { mysqlProfile } from "./profile.ts";
+import { externalCheckOptions, mysqlProfile } from "./profile.ts";
 import type { MysqlDriverProfile } from "./profile.ts";
 import { differsMessage, resumption } from "./progress.ts";
 import { excerpt, scriptProtocol } from "./script.ts";
@@ -82,6 +86,10 @@ export type {
   MysqlGuardRules,
   MysqlLockRules,
 } from "./profile.ts";
+// The catalog-query capability type `MysqlDriverProfile.externalTables` reaches, re-exported per
+// the declaration-consumer convention so a custom profile can declare it. Type only: no runtime
+// checker export.
+export type { ExternalCatalogQueries } from "./externals.ts";
 export { checkScript, splitScript } from "./script.ts";
 export type { ScriptGuard, ScriptStatement } from "./script.ts";
 
@@ -118,6 +126,28 @@ const declaredNames = (model: DatabaseSchema): string[] => [
   ...model.tables.map((table) => table.name),
   ...(model.views ?? []).map((view) => view.name),
 ];
+
+/** Whether an externals value carries any object at all. */
+const hasExternals = (externals: DatabaseExternals | undefined): boolean =>
+  externals !== undefined &&
+  [externals.enums, externals.extensions, externals.functions, externals.tables].some(
+    (entries) => entries !== undefined && entries.length > 0,
+  );
+
+/**
+ * Whether the run's inputs carry externals anywhere the active profile would have to check:
+ * the desired model, a source's up reliance, or a source's down reliance.
+ */
+const carriesExternals = (
+  desired: DatabaseSchema,
+  migrations: readonly MigrationSource[],
+): boolean =>
+  hasExternals(desired.externals) ||
+  migrations.some(
+    (migration) =>
+      hasExternals(migration.externals) ||
+      ("sql" in migration.down && hasExternals(migration.down.externals)),
+  );
 
 const reservedNames = (model: DatabaseSchema): boolean =>
   [
@@ -188,8 +218,10 @@ const withConnection = <A, E, R>(
 ): Effect.Effect<A, E | MysqlExecutionError, R> =>
   Effect.gen(function* () {
     const parsed = yield* parseTarget(target, undefined, profile);
+    // The internal seam: pure tests provide a statement-recording fake connection.
+    const open = yield* ConnectionOpener;
     return yield* Effect.acquireUseRelease(
-      openConnection(parsed, profile.session),
+      open(parsed, profile.session),
       (connection) =>
         Effect.gen(function* () {
           yield* setUpSession(connection, parsed, profile.session);
@@ -243,6 +275,13 @@ const runMigrations = <V extends Error, RV>(
     if (!run) {
       return yield* fail("Invalid migration IDs, SQL or checksums");
     }
+    if (driver.profile.externalTables === undefined && carriesExternals(desired, migrations)) {
+      // A profile without the externalTables capability refuses before connecting: external
+      // support must never leak through a shared executor.
+      return yield* fail(
+        `External objects are not supported by the ${driver.profile.dialect.name} driver profile`,
+      );
+    }
     const { lastId } = run;
     const hook = yield* StatementHook;
     const appliedIds: number[] = [];
@@ -265,9 +304,14 @@ const runMigrations = <V extends Error, RV>(
 
     return yield* withConnection(driver, target, (session, parsed, serverVersion) =>
       Effect.gen(function* () {
-        const lowerCaseTableNames = yield* readLowerCaseTableNames(session, parsed);
+        const identity = yield* readConnectionIdentity(session, parsed);
+        const lowerCaseTableNames = identity.lowerCaseTableNames;
         yield* checkNameCase(lowerCaseTableNames, declaredNames(desired));
-        const fold = (name: string) => (lowerCaseTableNames === 0 ? name : name.toLowerCase());
+        const fold = (name: string) => foldConnectionName(name, lowerCaseTableNames);
+        const externalOptions: ExternalCheckOptions | undefined = externalCheckOptions(
+          driver.profile,
+          identity,
+        );
 
         /** Structural, then exact fingerprint equality with a recorded state. */
         const verifyApplied = (actual: Inspection, expected: HistoryState, label: string) =>
@@ -289,6 +333,7 @@ const runMigrations = <V extends Error, RV>(
         const lock = lockName(parsed.database, lowerCaseTableNames);
         const underLock = Effect.gen(function* () {
           let tablesReady = false;
+          let preflighted = false;
           while (true) {
             currentId = undefined;
             const history = yield* readHistory(session, down, driver.history);
@@ -304,9 +349,11 @@ const runMigrations = <V extends Error, RV>(
               );
             }
             const progress = yield* readProgress(session, driver.history);
+            // Decisions 3 and 5: a partial migration is completed in its own direction only.
+            // This validation runs before any external preflight, so a required resumption
+            // refusal is never masked by an external mismatch.
             if (progress !== undefined) {
               const { id: partial, statementsDone: done, statementsTotal: total } = progress;
-              // Decisions 3 and 5: a partial migration is completed in its own direction only.
               if (progress.direction === "down") {
                 const stopped = `The rollback of migration ${partial} stopped at statement ${Math.min(done + 1, total)} of ${total}`;
                 if (!down) {
@@ -329,6 +376,59 @@ const runMigrations = <V extends Error, RV>(
                     `Migration ${partial} is partly applied (${span}), but the applied history ends at migration ${history.lastId}; restore the database from a backup`,
                   );
                 }
+              }
+            }
+            // The next migration is selected, and the resumption ID and checksum validated,
+            // before any external preflight: the preflight attributes to the migration the run
+            // would actually run or resume, never to a wrong one.
+            const next = nextMigration(run, migrations, history.lastId);
+            if (progress !== undefined) {
+              const span = `${committedRange(progress.statementsDone)} of ${progress.statementsTotal}`;
+              if (next?.id !== progress.id) {
+                return yield* fail(
+                  down
+                    ? `The rollback of migration ${progress.id} is unfinished (${span}); supply its file to down to complete it`
+                    : `Migration ${progress.id} is partly applied (${span}); supply its file to apply to complete it`,
+                );
+              }
+              if (next.sha256 !== progress.sha256) {
+                return yield* fail(
+                  `Migration ${progress.id} was partly applied from a different file; restore the file with checksum ${progress.sha256}`,
+                );
+              }
+            }
+            if (!preflighted) {
+              preflighted = true;
+              if (externalOptions !== undefined && next !== undefined) {
+                // ADR 0038 Decision 2: the locked preflight, after the SELECT-only history,
+                // progress and validation reads and before any history or progress table
+                // creation or migration SQL. A genuinely fresh run (no prior progress or DDL)
+                // keeps the range attribution and fresh headers; any prior progress or DDL uses
+                // single-migration attribution and truthful non-fresh wording, attributed to the
+                // migration about to run with the appropriate currentId.
+                currentId = next.id;
+                if (!down && history.lastId === 0 && progress === undefined) {
+                  const pending = migrations.slice(migrations.indexOf(next));
+                  yield* checkPendingExternals(session, desired, pending, externalOptions);
+                } else if (down) {
+                  const relied = downExternals(next);
+                  yield* checkRepeatExternals(
+                    session,
+                    "down",
+                    relied,
+                    { externals: relied, id: next.id },
+                    externalOptions,
+                  );
+                } else {
+                  yield* checkRepeatExternals(
+                    session,
+                    "up",
+                    desired.externals,
+                    { externals: next.externals, id: next.id },
+                    externalOptions,
+                  );
+                }
+                currentId = undefined;
               }
             }
             const databases = [
@@ -360,24 +460,19 @@ const runMigrations = <V extends Error, RV>(
             if (progress === undefined) {
               yield* verifyApplied(actual, history.tip, "the last applied migration");
             }
-            const next = nextMigration(run, migrations, history.lastId);
-            if (progress !== undefined) {
-              const span = `${committedRange(progress.statementsDone)} of ${progress.statementsTotal}`;
-              if (next?.id !== progress.id) {
-                return yield* fail(
-                  down
-                    ? `The rollback of migration ${progress.id} is unfinished (${span}); supply its file to down to complete it`
-                    : `Migration ${progress.id} is partly applied (${span}); supply its file to apply to complete it`,
-                );
-              }
-              if (next.sha256 !== progress.sha256) {
-                return yield* fail(
-                  `Migration ${progress.id} was partly applied from a different file; restore the file with checksum ${progress.sha256}`,
-                );
-              }
-            }
             if (!next) {
               if (!down) {
+                if (externalOptions !== undefined) {
+                  // A run with nothing pending rechecks the desired externals before verifying,
+                  // with the truthful repeat wording rather than the fresh preflight's.
+                  yield* checkRepeatExternals(
+                    session,
+                    "up",
+                    desired.externals,
+                    undefined,
+                    externalOptions,
+                  );
+                }
                 yield* verifyDesired(actual.live);
               }
               return { done: true, id: history.lastId } as const;
@@ -391,6 +486,30 @@ const runMigrations = <V extends Error, RV>(
               sql = next.down.sql;
             }
             const statements = yield* driver.script.checkScript(sql);
+            if (externalOptions !== undefined) {
+              // ADR 0038 Decision 3, adapted to MySQL's per-statement commits: the repeat check
+              // runs after the script is selected and checked, and before any history or
+              // progress table creation, progress write or statement. It attributes to this
+              // migration alone, with wording that does not claim nothing was applied.
+              if (down) {
+                const relied = downExternals(next);
+                yield* checkRepeatExternals(
+                  session,
+                  "down",
+                  relied,
+                  { externals: relied, id: next.id },
+                  externalOptions,
+                );
+              } else {
+                yield* checkRepeatExternals(
+                  session,
+                  "up",
+                  desired.externals,
+                  { externals: next.externals, id: next.id },
+                  externalOptions,
+                );
+              }
+            }
             if (!tablesReady) {
               yield* createTables(session, driver.history);
               tablesReady = true;

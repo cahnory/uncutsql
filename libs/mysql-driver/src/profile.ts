@@ -10,8 +10,10 @@ import type { MysqlTrivia } from "@uncutsql/mysql/tokens";
 import { mysqlFingerprintQueries } from "./catalog.ts";
 import type { FingerprintQueries } from "./catalog.ts";
 import { checkServerVersion, mysqlSessionSettings, mysqlTargetRules } from "./connection.ts";
-import type { MysqlSessionSettings } from "./connection.ts";
+import type { MysqlConnectionIdentity, MysqlSessionSettings } from "./connection.ts";
 import type { MysqlExecutionError } from "./error.ts";
+import { mysqlExternalCatalogQueries } from "./externals.ts";
+import type { ExternalCatalogQueries, ExternalCheckOptions } from "./externals.ts";
 import { mysqlIntrospection } from "./inspect.ts";
 import type { MysqlIntrospection } from "./inspect.ts";
 
@@ -53,6 +55,12 @@ export interface MysqlDriverProfile {
   /** Refuses a `VERSION()` outside the supported line. */
   readonly checkServerVersion: (version: string) => Effect.Effect<void, MysqlExecutionError>;
   readonly dialect: MysqlDriverDialect;
+  /**
+   * The external-table catalog statements of ADR 0065 Decision 10.4. Internal: absent means the
+   * executor refuses a run whose inputs carry externals before connecting, so a profile without
+   * the capability never leaks external support.
+   */
+  readonly externalTables?: ExternalCatalogQueries;
   /** The catalog fingerprint statements. */
   readonly fingerprint: FingerprintQueries;
   /** How the drop guards of ADR 0010 Decision 4 fail and are removed. */
@@ -75,6 +83,7 @@ export interface MysqlDriverProfile {
 export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
   dialect: Object.freeze({ canonicalDatabaseSchema, name: "mysql" }),
+  externalTables: mysqlExternalCatalogQueries,
   fingerprint: mysqlFingerprintQueries,
   // ER_CHECK_CONSTRAINT_VIOLATED.
   guard: Object.freeze({ drop: "dropCheck", violationErrno: 3819 }),
@@ -91,3 +100,22 @@ export const mysqlProfile: MysqlDriverProfile = Object.freeze({
   targetScheme: mysqlTargetRules.targetScheme,
   trivia: mysqlTrivia,
 });
+
+/**
+ * The external-check options of a profile under an actual connection identity: the profile's
+ * catalog capability, its active COLUMN_TYPE parser, and the identity read from the session.
+ * `undefined` when the profile lacks the capability, in which case the executor refuses any run
+ * whose inputs carry externals before connecting.
+ */
+export const externalCheckOptions = (
+  profile: MysqlDriverProfile,
+  identity: MysqlConnectionIdentity,
+): ExternalCheckOptions | undefined =>
+  profile.externalTables === undefined
+    ? undefined
+    : {
+        connectionDatabase: identity.database,
+        lowerCaseTableNames: identity.lowerCaseTableNames,
+        parseColumnType: profile.introspection.parseColumnType,
+        queries: profile.externalTables,
+      };

@@ -1,9 +1,31 @@
 // The check of external tables (ADR 0024 Decision 5, adapted by ADR 0065 Decision 10.4 under the
 // Option A declaration contract): the declarations that generated migrations rely on, compared
-// with the live INFORMATION_SCHEMA catalog without locking anything. The mismatch shape carries
-// its external and its part (column, key or whole object) so that the ADR 0038 Decision 2
-// preflight can attribute each mismatch to the migrations relying on it; that wiring, like
-// public `supportsExternals` and the apply/CLI capability, is a later slice.
+// with the live INFORMATION_SCHEMA catalog without locking anything, and the reports that
+// attribute each mismatch to the migrations relying on it (ADR 0038 Decisions 2 and 3, adapted
+// to MySQL's per-statement commits).
+//
+// The check reads through `ExternalCheckOptions`: the actual connection identity (DATABASE() and
+// lower_case_table_names, read together in connection.ts), the active profile's COLUMN_TYPE
+// parser, and the profile's catalog query builders. A profile without the `externalTables`
+// capability refuses a run whose inputs carry externals before connecting (profile.ts); this
+// module never invents a default identity or parser.
+//
+// Identity resolution is connection/case-aware, with the JavaScript connection-name fold as the
+// final authority. The TABLES statement is a broad candidate read with NO case predicate: no
+// SQL-side case mapping (LOWER or a collation) is proven to agree with the JavaScript fold for
+// every Unicode name (context-sensitive final sigma, İ expanding to i + U+0307, …), so any
+// SQL-side prefilter could false-negative a candidate the fold would match. The check resolves
+// the candidates with the shared connection-name fold (identity at setting 0, lower case at 1
+// and 2). Zero candidates mean the declared table is missing; more than one folded match is
+// ambiguous and fails closed; one match is resolved, and its ACTUAL returned TABLE_SCHEMA/
+// TABLE_NAME spelling drives the COLUMNS and STATISTICS reads. Those follow-ups select
+// TABLE_SCHEMA/TABLE_NAME and the check filters their rows by the resolved identity exactly:
+// their plain-equality WHERE is only a superset prefilter (any collation returns the exact rows;
+// a case-insensitive one also returns case variants), so at setting 0 the case variants app.P
+// and app.p never mix their columns or keys. Before any catalog query, the check rejects
+// externals owned by the connection database (exact at setting 0, folded at 1 and 2), folded
+// duplicate identities, and unsupported non-table external kinds; any such rejection fails the
+// whole check without querying.
 //
 // Option A comparison rules, proven natively on MySQL 8.4 (libs/mysql/tests/native/externals.ts
 // and native.test.ts): only an unpartitioned InnoDB BASE TABLE is FK-capable (views and
@@ -32,15 +54,33 @@
 // unique index as a plain UNIQUE, ENFORCED = YES row, so it cannot distinguish what
 // STATISTICS.SUB_PART and EXPRESSION distinguish, and NON_UNIQUE already covers unique table
 // constraints and standalone CREATE UNIQUE INDEX alike.
+//
+// Reports come in two forms. The fresh locked preflight of a genuinely fresh run (no prior
+// progress or DDL) keeps ADR 0038 Decision 2's attribution and headers (`formatExternalsReport`).
+// Every other check — the preflight of a run with prior progress or DDL, the per-migration
+// repeats, and the no-op recheck — uses single-migration attribution and truthful non-fresh
+// wording (`formatRepeatExternalsReport`): MySQL commits each DDL statement, so such a failure
+// must not claim that nothing was applied or rolled back; it says no further statement was run,
+// and the executor's existing committed-migration information stays intact.
 import { Effect } from "effect";
 
-import { schemaValueEqual, tableKey } from "@uncutsql/core";
-import type { DatabaseExternals, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { functionKey, schemaValueEqual, tableKey } from "@uncutsql/core";
+import type {
+  DatabaseEnum,
+  DatabaseExtension,
+  DatabaseExternals,
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+  MigrationSource,
+  SchemaValue,
+} from "@uncutsql/core";
 import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 
 import type { MysqlSession } from "./connection.ts";
+import { foldConnectionName } from "./connection.ts";
 import { MysqlExecutionError } from "./error.ts";
-import { parseColumnType, projectColumnType, query, quoteString } from "./inspect.ts";
+import { projectColumnType, query, quoteString } from "./inspect.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -78,20 +118,94 @@ export interface ExternalMismatch {
 
 /** The catalog rows of one declared table, as the checker's statements read them. */
 export interface ExternalCatalog {
-  /** The INFORMATION_SCHEMA.COLUMNS rows, in ordinal order. */
+  /** The INFORMATION_SCHEMA.COLUMNS rows of the resolved identity, in ordinal order. */
   readonly columns: readonly Row[];
-  /** The INFORMATION_SCHEMA.STATISTICS rows of the table, any order. */
+  /** The INFORMATION_SCHEMA.STATISTICS rows of the resolved identity, any order. */
   readonly statistics: readonly Row[];
-  /** The INFORMATION_SCHEMA.TABLES row, absent when no object has the declared identity. */
+  /** The resolved INFORMATION_SCHEMA.TABLES row, absent when no candidate matched. */
   readonly table: Row | undefined;
 }
 
-const tableObject = (table: DatabaseTable): ExternalObject => ({
-  key: `table ${tableKey(table.identity)}`,
-  label:
-    table.identity.schema === undefined
-      ? `table ${table.name}`
-      : `table ${table.identity.schema}.${table.name}`,
+/** The catalog statements of the external check, by INFORMATION_SCHEMA table. */
+export interface ExternalCatalogQueries {
+  /**
+   * The COLUMNS rows of a resolved table, by its actual catalog spelling. Selects TABLE_SCHEMA
+   * and TABLE_NAME so the checker can filter the rows by the resolved identity exactly.
+   */
+  readonly columns: (database: string, name: string) => string;
+  /**
+   * The STATISTICS rows of a resolved table, by its actual catalog spelling. Selects
+   * TABLE_SCHEMA and TABLE_NAME so the checker can filter the rows by the resolved identity
+   * exactly.
+   */
+  readonly statistics: (database: string, name: string) => string;
+  /**
+   * The broad TABLES candidate read: every visible table row, with no case predicate. The checker
+   * applies the connection-name fold in JavaScript as the final authority; no SQL-side case
+   * mapping is proven to agree with it for every Unicode name, so none may prefilter. The read is
+   * intentionally a superset of the JavaScript Unicode folding: its cost scales with the catalog
+   * rows visible to the connection, and repeat checks intentionally reread it (no cross-repeat
+   * caching) so an intervening change to an external table is observed before the next statement.
+   */
+  readonly tables: () => string;
+}
+
+/** The connection identity and catalog access the external check reads through. */
+export interface ExternalCheckOptions {
+  /** The actual connection database, as DATABASE() returns it. */
+  readonly connectionDatabase: string;
+  readonly lowerCaseTableNames: number;
+  /** The active profile's COLUMN_TYPE parser. */
+  readonly parseColumnType: (
+    columnType: string,
+  ) => { readonly [key: string]: SchemaValue } | undefined;
+  readonly queries: ExternalCatalogQueries;
+}
+
+/** A migration of a run and what the SQL it runs relies on: without `externals`, everything. */
+export interface ExternalReliance {
+  readonly externals?: DatabaseExternals | undefined;
+  readonly id: number;
+}
+
+/**
+ * An external table's identity for attribution and its name in messages. The key folds the
+ * database and name with the connection-name fold, so a migration's relied declaration matches
+ * the checked declaration under `lower_case_table_names` 1 and 2; the label keeps the declared
+ * spelling. At setting 0 the key is exactly core's `table ${tableKey(identity)}`.
+ */
+const tableObject = (table: DatabaseTable, options: ExternalCheckOptions): ExternalObject => {
+  const identity = table.identity;
+  const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
+  return {
+    key: `table ${JSON.stringify([
+      identity.catalog ?? null,
+      identity.schema === undefined ? null : fold(identity.schema),
+      fold(identity.name),
+    ])}`,
+    label:
+      identity.schema === undefined
+        ? `table ${table.name}`
+        : `table ${identity.schema}.${table.name}`,
+  };
+};
+
+// The non-table kinds are rejected before any query; their objects exist so that attribution
+// still names them truthfully in a report over a JSON-restored model.
+
+const functionObject = (fn: DatabaseFunction): ExternalObject => ({
+  key: `function ${functionKey(fn)}`,
+  label: `function ${fn.identity.schema === undefined ? "" : `${fn.identity.schema}.`}${fn.name}`,
+});
+
+const enumObject = (item: DatabaseEnum): ExternalObject => ({
+  key: `type ${tableKey(item.identity)}`,
+  label: `type ${item.identity.schema === undefined ? "" : `${item.identity.schema}.`}${item.name}`,
+});
+
+const extensionObject = (extension: DatabaseExtension): ExternalObject => ({
+  key: `extension ${extension.name}`,
+  label: `extension ${extension.name}`,
 });
 
 /** A mismatch of `external`, where `what` follows its label. */
@@ -139,8 +253,8 @@ const baseType = (dataType: SchemaValue): SchemaValue => {
 };
 
 /**
- * The COLUMN_TYPE text of a model data type's base, mirroring `parseColumnType`'s closed list.
- * Message rendering only.
+ * The COLUMN_TYPE text of a model data type's base, mirroring the closed list the active
+ * parser reads. Message rendering only.
  */
 const columnBaseText = (record: { readonly [key: string]: SchemaValue }, name: string): string => {
   const count = (key: string): number =>
@@ -172,9 +286,9 @@ const columnBaseText = (record: { readonly [key: string]: SchemaValue }, name: s
 /**
  * A declared model data type as MySQL DDL writes it, pair included when carried: a declared
  * pair is never dropped from a diagnostic. The dialect exports no shared model-to-text
- * formatter (`fromDataType` stays internal to @uncutsql/mysql), so the base text mirrors
- * `parseColumnType`'s closed list here and that limitation stays explicit rather than silently
- * expanded into a new public path.
+ * formatter (`fromDataType` stays internal to @uncutsql/mysql), so the base text mirrors the
+ * parser's closed list here and that limitation stays explicit rather than silently expanded
+ * into a new public path.
  */
 const columnTypeText = (dataType: SchemaValue): string => {
   if (typeof dataType !== "object" || dataType === null || Array.isArray(dataType)) {
@@ -208,8 +322,9 @@ interface LiveKey {
 
 /**
  * The live keys of a table's STATISTICS rows, grouped by index name with parts in SEQ_IN_INDEX
- * order. The index name only groups parts and recognizes PRIMARY; it is never compared with a
- * declaration, which names no key. COLLATION and IS_VISIBLE are not read at all.
+ * order, whatever their arrival order. The index name only groups parts and recognizes PRIMARY;
+ * it is never compared with a declaration, which names no key. COLLATION and IS_VISIBLE are not
+ * read at all.
  */
 const liveKeys = (rows: readonly Row[]): readonly LiveKey[] => {
   const groups = new Map<string, Row[]>();
@@ -241,19 +356,21 @@ const liveKeys = (rows: readonly Row[]): readonly LiveKey[] => {
  * key. Column names compare folded, as MySQL compares them case-insensitively and the model keys
  * are folded; a declared NOT NULL requires the live column to be NOT NULL, while a live NOT NULL
  * the declaration does not state is accepted, as ADR 0024 Decision 5 rules. A declared canonical
- * charset/collation pair is compared exactly with the live pair; an absent declared pair is
- * unspecified and the live effective pair is ignored. Extra live columns, keys and indexes are
- * ignored. The input is a validated Option A external model; malformed key properties never
- * match and report as a missing key rather than defecting.
+ * charset/collation pair is compared exactly with the live pair through the active profile's
+ * parser and the shared `projectColumnType` projection; an absent declared pair is unspecified
+ * and the live effective pair is ignored. Extra live columns, keys and indexes are ignored. The
+ * input is a validated Option A external model; malformed key properties never match and report
+ * as a missing key rather than defecting.
  */
 export const compareExternalTable = (
   table: DatabaseTable,
   catalog: ExternalCatalog,
+  options: ExternalCheckOptions,
 ): readonly ExternalMismatch[] => {
-  const external = tableObject(table);
+  const external = tableObject(table, options);
   if (table.identity.schema === undefined) {
     // The model layer refuses an unqualified declaration; this guard keeps a JSON-restored
-    // model total. Which database the connection itself holds is the apply slice's check.
+    // model total.
     return [mismatchOf(external, "is not qualified by a database")];
   }
   const row = catalog.table;
@@ -291,10 +408,9 @@ export const compareExternalTable = (
       continue;
     }
     const actual = text(live["type"]);
-    const parsed = parseColumnType(actual);
+    const parsed = options.parseColumnType(actual);
     // The live model value is the same projection introspection builds (inspect.ts
-    // projectColumnType), so the check and liveColumn never drift on type knowledge. The
-    // default MySQL 8.4 parser is used; a profile-threaded parser is an apply-integration gate.
+    // projectColumnType), so the check and liveColumn never drift on type knowledge.
     const liveType =
       parsed === undefined
         ? undefined
@@ -374,99 +490,432 @@ export const compareExternalTable = (
   return mismatches;
 };
 
-// The catalog statements, one per INFORMATION_SCHEMA table and declared table. STATISTICS
-// reads no index-part COLLATION and no IS_VISIBLE: Option A ignores both (see the header).
-// COLUMNS reads CHARACTER_SET_NAME and COLLATION_NAME for the declared-pair comparison.
+/**
+ * MySQL 8.4's external-check catalog statements (ADR 0065 Decision 10.4), the `externalTables`
+ * capability of mysqlProfile. The TABLES statement is a broad candidate read with no case
+ * predicate — intentionally a superset of the JavaScript Unicode folding, at a cost that scales
+ * with the visible catalog rows; repeat checks reread it on purpose (no caching) to observe
+ * intervening changes. The COLUMNS and STATISTICS statements take a resolved table's ACTUAL
+ * spelling; their plain-equality WHERE is a superset prefilter (any collation returns the exact
+ * rows), and both select TABLE_SCHEMA and TABLE_NAME so the checker filters the rows by the
+ * resolved identity exactly — at setting 0 the case variants app.P and app.p never mix.
+ * STATISTICS reads no index-part COLLATION and no IS_VISIBLE: Option A ignores both (see the
+ * header).
+ */
+export const mysqlExternalCatalogQueries: ExternalCatalogQueries = Object.freeze({
+  columns: (database: string, name: string) =>
+    `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, COLUMN_NAME AS name, COLUMN_TYPE AS type,
+      IS_NULLABLE AS nullable, CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = ${quoteString(database)} AND TABLE_NAME = ${quoteString(name)}
+    ORDER BY ORDINAL_POSITION`,
+  statistics: (database: string, name: string) =>
+    `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS tbl, INDEX_NAME AS name, NON_UNIQUE AS nonUnique,
+      SEQ_IN_INDEX AS position, COLUMN_NAME AS col, SUB_PART AS subPart, EXPRESSION AS expression
+    FROM INFORMATION_SCHEMA.STATISTICS
+    WHERE TABLE_SCHEMA = ${quoteString(database)} AND TABLE_NAME = ${quoteString(name)}
+    ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
+  tables: () =>
+    `SELECT TABLE_SCHEMA AS db, TABLE_NAME AS name, TABLE_TYPE AS type, ENGINE AS engine, CREATE_OPTIONS AS options
+    FROM INFORMATION_SCHEMA.TABLES`,
+});
 
-const tablesQuery = (database: string, name: string): string =>
-  `SELECT TABLE_TYPE AS type, ENGINE AS engine, CREATE_OPTIONS AS options
-  FROM INFORMATION_SCHEMA.TABLES
-  WHERE TABLE_SCHEMA = ${quoteString(database)} AND TABLE_NAME = ${quoteString(name)}`;
+/**
+ * The rejections decided before any catalog query: unqualified identities, externals owned by
+ * the connection database (exact at setting 0, folded at 1 and 2), folded duplicate identities,
+ * and unsupported non-table kinds. Any rejection fails the whole check without querying.
+ */
+const prequeryMismatches = (
+  externals: DatabaseExternals | undefined,
+  tables: readonly DatabaseTable[],
+  options: ExternalCheckOptions,
+): readonly ExternalMismatch[] => {
+  const mismatches: ExternalMismatch[] = [];
+  const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
+  const seen = new Map<string, ExternalObject>();
+  for (const table of tables) {
+    const external = tableObject(table, options);
+    const database = table.identity.schema;
+    if (database === undefined) {
+      mismatches.push(mismatchOf(external, "is not qualified by a database"));
+      continue;
+    }
+    if (fold(database) === fold(options.connectionDatabase)) {
+      mismatches.push(
+        mismatchOf(
+          external,
+          `is in the connection database ${options.connectionDatabase}, which is always managed`,
+        ),
+      );
+      continue;
+    }
+    const key = JSON.stringify([fold(database), fold(table.name)]);
+    const first = seen.get(key);
+    if (first !== undefined) {
+      mismatches.push(mismatchOf(external, `duplicates the folded identity of ${first.label}`));
+      continue;
+    }
+    seen.set(key, external);
+  }
+  for (const fn of externals?.functions ?? []) {
+    mismatches.push(
+      mismatchOf(
+        functionObject(fn),
+        "has an unsupported external kind; only external tables are checked",
+      ),
+    );
+  }
+  for (const item of externals?.enums ?? []) {
+    mismatches.push(
+      mismatchOf(
+        enumObject(item),
+        "has an unsupported external kind; only external tables are checked",
+      ),
+    );
+  }
+  for (const extension of externals?.extensions ?? []) {
+    mismatches.push(
+      mismatchOf(
+        extensionObject(extension),
+        "has an unsupported external kind; only external tables are checked",
+      ),
+    );
+  }
+  return mismatches;
+};
 
-const columnsQuery = (database: string, name: string): string =>
-  `SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable,
-    CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation
-  FROM INFORMATION_SCHEMA.COLUMNS
-  WHERE TABLE_SCHEMA = ${quoteString(database)} AND TABLE_NAME = ${quoteString(name)}
-  ORDER BY ORDINAL_POSITION`;
-
-const statisticsQuery = (database: string, name: string): string =>
-  `SELECT INDEX_NAME AS name, NON_UNIQUE AS nonUnique, SEQ_IN_INDEX AS position,
-    COLUMN_NAME AS col, SUB_PART AS subPart, EXPRESSION AS expression
-  FROM INFORMATION_SCHEMA.STATISTICS
-  WHERE TABLE_SCHEMA = ${quoteString(database)} AND TABLE_NAME = ${quoteString(name)}
-  ORDER BY INDEX_NAME, SEQ_IN_INDEX`;
-
-const checkTable = (session: MysqlSession, table: DatabaseTable) =>
+/**
+ * One declared table against the live catalog. The broad TABLES candidates are resolved with the
+ * connection-name fold (zero means missing, more than one folded match is ambiguous and fails
+ * closed), and the resolved row's actual spelling drives the COLUMNS and STATISTICS reads. Those
+ * follow-ups select TABLE_SCHEMA/TABLE_NAME, and their rows are filtered by the resolved identity
+ * exactly before any comparison: the plain-equality WHERE is only a superset prefilter, so a
+ * case-insensitive catalog collation cannot mix the rows of setting-0 case variants.
+ */
+const checkTable = (
+  session: MysqlSession,
+  table: DatabaseTable,
+  candidates: readonly Row[],
+  options: ExternalCheckOptions,
+) =>
   Effect.gen(function* () {
     const database = table.identity.schema;
-    const external = tableObject(table);
+    const external = tableObject(table, options);
     if (database === undefined) {
+      // Unreachable after prequeryMismatches; kept total for direct calls.
       return [mismatchOf(external, "is not qualified by a database")];
     }
-    const label = `${database}.${table.name}`;
-    const [row] = yield* query(
-      session,
-      tablesQuery(database, table.name),
-      `Read INFORMATION_SCHEMA.TABLES for external table ${label}`,
+    const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
+    const matching = candidates.filter(
+      (row) =>
+        fold(text(row["db"])) === fold(database) && fold(text(row["name"])) === fold(table.name),
     );
-    if (row === undefined) {
+    if (matching.length === 0) {
       return [mismatchOf(external, "is missing")];
     }
-    const columns = yield* query(
+    if (matching.length > 1) {
+      return [
+        mismatchOf(external, "has ambiguous catalog candidates under the connection name fold"),
+      ];
+    }
+    const row = matching[0]!;
+    const actualDatabase = text(row["db"]);
+    const actualName = text(row["name"]);
+    const actualLabel = `${actualDatabase}.${actualName}`;
+    // The resolved identity, exactly: the follow-up WHERE may have returned case variants under
+    // a case-insensitive catalog collation, and only the resolved table's own rows may compare.
+    const ofResolved = (item: Row) =>
+      text(item["db"]) === actualDatabase && text(item["tbl"]) === actualName;
+    const columns = (yield* query(
       session,
-      columnsQuery(database, table.name),
-      `Read INFORMATION_SCHEMA.COLUMNS for external table ${label}`,
-    );
-    const statistics = yield* query(
+      options.queries.columns(actualDatabase, actualName),
+      `Read INFORMATION_SCHEMA.COLUMNS for external table ${actualLabel}`,
+    )).filter(ofResolved);
+    const statistics = (yield* query(
       session,
-      statisticsQuery(database, table.name),
-      `Read INFORMATION_SCHEMA.STATISTICS for external table ${label}`,
-    );
-    return compareExternalTable(table, { columns, statistics, table: row });
+      options.queries.statistics(actualDatabase, actualName),
+      `Read INFORMATION_SCHEMA.STATISTICS for external table ${actualLabel}`,
+    )).filter(ofResolved);
+    return compareExternalTable(table, { columns, statistics, table: row }, options);
   });
 
 /**
- * Every mismatch between `externals` and the live catalog, the tables in key order. Must run on
- * a session set up by the driver. Not checked, as ADR 0024 Decision 5 rules for PostgreSQL:
- * privileges and foreign-key type compatibility (the server fails at the statement), and locks
- * (the check reads the catalog without locking).
- *
- * Apply-integration gates, recorded for the later wiring slice and deliberately not solved in
- * this internal checker:
- * - an external whose database is the connection's own, which the static model cannot see;
- * - `lower_case_table_names` and identity-case folding of the declared database and table
- *   spellings — the catalog match is exact-spelling, and run-time `checkNameCase` covers
- *   managed names only, not externals;
- * - the active introspection profile — the check reads `COLUMN_TYPE` with the default MySQL
- *   8.4 `parseColumnType` and the shared `projectColumnType` projection, not a
- *   profile-threaded parser, so a custom `MysqlIntrospection.parseColumnType` is not honored
- *   yet.
+ * Every mismatch between `externals` and the live catalog, the tables in key order. Any
+ * pre-query rejection fails the check without querying. The broad TABLES candidate read runs
+ * once for the whole check, when at least one table is declared. Must run on a session set up by
+ * the driver. Not checked, as ADR 0024 Decision 5 rules for PostgreSQL: privileges and
+ * foreign-key type compatibility (the server fails at the statement), and locks (the check reads
+ * the catalog without locking).
  */
 export const externalMismatches = (
   session: MysqlSession,
   externals: DatabaseExternals | undefined,
+  options: ExternalCheckOptions,
 ): Effect.Effect<readonly ExternalMismatch[], MysqlExecutionError> =>
   Effect.gen(function* () {
     const tables = (externals?.tables ?? []).toSorted((left, right) =>
       compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
     );
-    return [...(yield* Effect.forEach(tables, (table) => checkTable(session, table)))].flat();
+    const rejected = prequeryMismatches(externals, tables, options);
+    if (rejected.length > 0) {
+      return rejected;
+    }
+    if (tables.length === 0) {
+      return [];
+    }
+    // One broad read for the whole check: no SQL-side case predicate may suppress a candidate
+    // the connection-name fold would match.
+    const candidates = yield* query(
+      session,
+      options.queries.tables(),
+      "Read INFORMATION_SCHEMA.TABLES for the external tables",
+    );
+    return [
+      ...(yield* Effect.forEach(tables, (table) =>
+        checkTable(session, table, candidates, options),
+      )),
+    ].flat();
   });
 
 /** Fails with every mismatch of {@link externalMismatches} for the externals of `model`. */
 export const checkExternals = (
   session: MysqlSession,
   model: DatabaseSchema,
+  options: ExternalCheckOptions,
 ): Effect.Effect<void, MysqlExecutionError> =>
   Effect.gen(function* () {
-    const mismatches = yield* externalMismatches(session, model.externals);
+    const mismatches = yield* externalMismatches(session, model.externals, options);
     if (mismatches.length) {
       const list = mismatches.map(({ message }) => message).join("; ");
       return yield* Effect.fail(
         new MysqlExecutionError({
           message: `External objects do not match their declarations: ${list}`,
         }),
+      );
+    }
+  });
+
+// ---------------------------------------------------------------------------
+// Attribution and reports (ADR 0038 Decisions 2 and 3, adapted to MySQL).
+
+/** Every external object of `externals`, in report order: enums, tables, functions, extensions. */
+const objectsOf = (
+  externals: DatabaseExternals | undefined,
+  options: ExternalCheckOptions,
+): readonly ExternalObject[] => [
+  ...(externals?.enums ?? []).map((item) => enumObject(item)),
+  ...(externals?.tables ?? []).map((table) => tableObject(table, options)),
+  ...(externals?.functions ?? []).map((fn) => functionObject(fn)),
+  ...(externals?.extensions ?? []).map((extension) => extensionObject(extension)),
+];
+
+/**
+ * Whether SQL relying on `externals` relies on `part` of the external `key`. Absent externals
+ * mean everything; an empty object means none. Table identity compares under the connection
+ * name fold; columns compare by their `DatabaseColumn.key` ASCII fold; keys compare kind, arity
+ * and ORDERED column keys — never sorted sets and never leading subsets. A whole-object part
+ * attributes to every migration relying on any part of the object.
+ */
+const reliesOn = (
+  externals: DatabaseExternals | undefined,
+  key: string,
+  options: ExternalCheckOptions,
+  part: ExternalPart = { kind: "object" },
+): boolean => {
+  if (externals === undefined) {
+    return true;
+  }
+  if (part.kind === "object") {
+    return objectsOf(externals, options).some((item) => item.key === key);
+  }
+  return (externals.tables ?? [])
+    .filter((table) => tableObject(table, options).key === key)
+    .some((table) =>
+      part.kind === "column"
+        ? table.columns.some((column) => column.key === lowercaseAscii(part.column))
+        : table.constraints.some(
+            (constraint) =>
+              constraint.kind === (part.primary ? "PrimaryKey" : "Unique") &&
+              orderedEqual(
+                Array.isArray(constraint.properties["columns"])
+                  ? (constraint.properties["columns"] as readonly string[])
+                  : [],
+                part.columns,
+              ),
+          ),
+    );
+};
+
+const migrationList = (ids: readonly number[]): string =>
+  `${ids.length === 1 ? "migration" : "migrations"} ${ids.join(", ")}`;
+
+/**
+ * The fresh locked preflight report of ADR 0038 Decision 2: every mismatch in order, each with
+ * the migrations relying on it, then the window of each external the range relies on, sorted by
+ * external key. With nothing pending, no migration and no window is listed. Used only by the
+ * preflight of a genuinely fresh run (no prior progress or DDL), whose headers truthfully claim
+ * that nothing was applied or rolled back; every other check uses
+ * {@link formatRepeatExternalsReport}.
+ */
+export const formatExternalsReport = (
+  direction: "down" | "up",
+  checked: DatabaseExternals | undefined,
+  mismatches: readonly ExternalMismatch[],
+  migrations: readonly ExternalReliance[],
+  options: ExternalCheckOptions,
+): string => {
+  const down = direction === "down";
+  const idsRelyingOn = (key: string, part?: ExternalPart) =>
+    migrations
+      .filter(({ externals }) => reliesOn(externals, key, options, part))
+      .map(({ id }) => id);
+  const needs = mismatches.map(({ external, message, part }) => {
+    const ids = idsRelyingOn(external.key, part);
+    const need = ids.length
+      ? `needed by ${down ? "the down script of " : ""}${migrationList(ids)}`
+      : "declared in the lock; no migration to apply relies on it";
+    return `  ${message}: ${need}`;
+  });
+  const windows = objectsOf(checked, options)
+    .toSorted((left, right) => compareCodePoints(left.key, right.key))
+    .flatMap(({ key, label }) => {
+      const ids = idsRelyingOn(key);
+      const [first] = ids;
+      const last = ids.at(-1);
+      return first === undefined
+        ? []
+        : [`  ${label}: ${first === last ? first : `${first}–${last}`}`];
+    });
+  const header = down
+    ? `External objects are not compatible with the rollback of ${migrationList(migrations.map(({ id }) => id))}; nothing was rolled back:`
+    : "External objects are not compatible with the migrations to apply; nothing was applied:";
+  return [
+    header,
+    ...needs,
+    ...(windows.length
+      ? ["Migrations relying on each external (change one before the first or after the last):"]
+      : []),
+    ...windows,
+  ].join("\n");
+};
+
+/**
+ * The repeat-check report: single-migration attribution and truthful non-fresh wording. MySQL
+ * commits each DDL statement, so unlike the fresh preflight a repeat failure must not claim
+ * that nothing was applied or rolled back — earlier migrations and earlier statements of this
+ * migration may have committed. It says no further statement was run, and the executor keeps
+ * its committed-migration information. Without a migration (the no-op recheck), no migration
+ * relies on anything.
+ */
+export const formatRepeatExternalsReport = (
+  direction: "down" | "up",
+  mismatches: readonly ExternalMismatch[],
+  migration: ExternalReliance | undefined,
+  options: ExternalCheckOptions,
+): string => {
+  const down = direction === "down";
+  const header =
+    migration === undefined
+      ? down
+        ? "External objects are not compatible with the rollback; no further statement was run:"
+        : "External objects are not compatible with the desired model; no further statement was run:"
+      : down
+        ? `External objects are not compatible with the rollback of migration ${migration.id}; no further statement was run:`
+        : `External objects are not compatible with migration ${migration.id}; no further statement was run:`;
+  const lines = mismatches.map(({ external, message, part }) => {
+    const need =
+      migration === undefined
+        ? down
+          ? "declared in the lock; no migration to roll back relies on it"
+          : "declared in the lock; no migration to apply relies on it"
+        : reliesOn(migration.externals, external.key, options, part)
+          ? `needed by ${down ? "the down script of " : ""}migration ${migration.id}`
+          : `not relied on by migration ${migration.id}`;
+    return `  ${message}: ${need}`;
+  });
+  return [header, ...lines].join("\n");
+};
+
+const failWith = (message: string): Effect.Effect<never, MysqlExecutionError> =>
+  Effect.fail(new MysqlExecutionError({ message }));
+
+/**
+ * The fresh locked preflight of a genuinely fresh `apply` run (ADR 0038 Decision 2): the
+ * externals of `desired`, attributed to the `pending` migrations. A source without `externals`
+ * relies on everything. Runs with prior progress or DDL use {@link checkRepeatExternals}
+ * instead, with single-migration attribution and truthful non-fresh wording.
+ */
+export const checkPendingExternals = (
+  session: MysqlSession,
+  desired: DatabaseSchema,
+  pending: readonly MigrationSource[],
+  options: ExternalCheckOptions,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const mismatches = yield* externalMismatches(session, desired.externals, options);
+    if (mismatches.length) {
+      return yield* failWith(
+        formatExternalsReport("up", desired.externals, mismatches, pending, options),
+      );
+    }
+  });
+
+/** What the down SQL of `migration` relies on, when its source says. */
+export const downExternals = ({ down }: MigrationSource): DatabaseExternals | undefined =>
+  "sql" in down ? down.externals : undefined;
+
+/**
+ * The fresh-form locked preflight report of a rollback (ADR 0038 Decision 2): only the tip's
+ * `down.externals`, attributed to that migration. A down source without `externals` checks
+ * nothing. The executor does not call this helper: a rollback always has prior DDL (its history
+ * tip), so its preflight uses {@link checkRepeatExternals} with truthful non-fresh wording; this
+ * helper keeps the fresh-form down report available for direct use.
+ */
+export const checkDownExternals = (
+  session: MysqlSession,
+  migration: MigrationSource,
+  options: ExternalCheckOptions,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const externals = downExternals(migration);
+    if (externals === undefined) {
+      return;
+    }
+    const mismatches = yield* externalMismatches(session, externals, options);
+    if (mismatches.length) {
+      return yield* failWith(
+        formatExternalsReport(
+          "down",
+          externals,
+          mismatches,
+          [{ externals, id: migration.id }],
+          options,
+        ),
+      );
+    }
+  });
+
+/**
+ * A repeat check (ADR 0038 Decision 3, adapted to MySQL's per-statement commits): the relevant
+ * externals — `desired.externals` for an up migration, the migration's `down.externals` for a
+ * rollback, `desired.externals` again for the no-op recheck — attributed to the single migration
+ * with truthful non-fresh wording. An absent checked set checks nothing and reads nothing.
+ */
+export const checkRepeatExternals = (
+  session: MysqlSession,
+  direction: "down" | "up",
+  checked: DatabaseExternals | undefined,
+  migration: ExternalReliance | undefined,
+  options: ExternalCheckOptions,
+): Effect.Effect<void, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    if (checked === undefined) {
+      return;
+    }
+    const mismatches = yield* externalMismatches(session, checked, options);
+    if (mismatches.length) {
+      return yield* failWith(
+        formatRepeatExternalsReport(direction, mismatches, migration, options),
       );
     }
   });

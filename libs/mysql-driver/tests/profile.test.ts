@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import { migrationSource } from "@uncutsql/conformance";
+import type { DatabaseSchema } from "@uncutsql/core";
+import { dialect } from "@uncutsql/mysql";
 import { executor, mysqlExecutor, mysqlProfile, parseTarget } from "@uncutsql/mysql-driver";
 import type {
   FingerprintQueries,
@@ -17,9 +19,11 @@ import type {
 import { catalogFingerprint } from "../src/catalog.ts";
 import { connectionOptions, setUpSession, verifyServerVersion } from "../src/connection.ts";
 import type { MysqlSession } from "../src/connection.ts";
+import { mysqlExternalCatalogQueries } from "../src/externals.ts";
 import { finishMigration, readHistory } from "../src/history.ts";
 import type { HistoryRules } from "../src/history.ts";
 import { databaseList, inspectDatabase } from "../src/inspect.ts";
+import { externalCheckOptions } from "../src/profile.ts";
 import { scriptProtocol } from "../src/script.ts";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -506,6 +510,97 @@ test("trivia: the script protocol splits and refuses with the grammar's comment 
     (await flip(mysql.splitScript("DO /*+ x */ 1"))).message,
     "Invalid migration script: optimizer hints are not supported: the server applies their content (offset 3)",
   );
+});
+
+// ---------------------------------------------------------------------------
+// externalTables: the catalog capability, its options and the pre-connection refusal.
+
+const modelOf = (text: string): DatabaseSchema =>
+  Effect.runSync(Effect.flatMap(dialect.parse(text), (ast) => dialect.toDatabaseSchema(ast)));
+
+const identity = { database: "Shop", lowerCaseTableNames: 2 } as const;
+
+// The profile without its externalTables capability, derived by omission (exactOptionalPropertyTypes).
+const { externalTables: carried, ...withoutExternalTables } = mysqlProfile;
+
+test("externalTables: mysqlProfile carries the catalog queries and the options thread the identity and parser", () => {
+  assert.equal(carried, mysqlExternalCatalogQueries);
+  assert.equal(mysqlProfile.externalTables, mysqlExternalCatalogQueries);
+  // The candidate read is broad, with no case predicate: the JavaScript connection-name fold is
+  // the final authority, and no SQL-side case mapping may prefilter it.
+  const tables = mysqlExternalCatalogQueries.tables();
+  assert.match(tables, /INFORMATION_SCHEMA\.TABLES/);
+  assert.doesNotMatch(tables, /LOWER|WHERE/i);
+  // The follow-ups take the resolved actual spelling, select TABLE_SCHEMA/TABLE_NAME for the
+  // identity filter, and keep literal escaping safe.
+  const columns = mysqlExternalCatalogQueries.columns("app", "p");
+  assert.match(columns, /TABLE_SCHEMA AS db, TABLE_NAME AS tbl/);
+  assert.match(columns, /CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation/);
+  assert.match(columns, /TABLE_SCHEMA = 'app' AND TABLE_NAME = 'p'/);
+  assert.match(mysqlExternalCatalogQueries.columns("a'b", "p"), /TABLE_SCHEMA = 'a''b'/);
+  const statistics = mysqlExternalCatalogQueries.statistics("app", "p");
+  assert.match(statistics, /TABLE_SCHEMA AS db, TABLE_NAME AS tbl/);
+  assert.match(statistics, /INFORMATION_SCHEMA\.STATISTICS/);
+  assert.doesNotMatch(statistics, /TABLE_CONSTRAINTS/);
+
+  const options = externalCheckOptions(mysqlProfile, identity);
+  assert.deepEqual(options, {
+    connectionDatabase: "Shop",
+    lowerCaseTableNames: 2,
+    parseColumnType: mysqlProfile.introspection.parseColumnType,
+    queries: mysqlExternalCatalogQueries,
+  });
+  // The active profile's parser wins, a custom one included.
+  const custom = (type: string) => mysqlProfile.introspection.parseColumnType(type);
+  const derived = externalCheckOptions(
+    { ...mysqlProfile, introspection: { ...mysqlProfile.introspection, parseColumnType: custom } },
+    identity,
+  );
+  assert.equal(derived?.parseColumnType, custom);
+  // A profile without the capability has no options: the executor refuses before connecting.
+  assert.equal(externalCheckOptions(withoutExternalTables, identity), undefined);
+});
+
+test("externalTables: a profile without the capability refuses externals before connecting", async () => {
+  const target = "mysql://app@localhost/shop?socket=%2Fnonexistent%2Fmysqld.sock";
+  const migration = migrationSource({ down: "SELECT 2;", id: 1, up: "SELECT 1;" });
+  const verify = () => Effect.void;
+  const without = mysqlExecutor(withoutExternalTables);
+  // A desired model with an external table is refused before any connection attempt.
+  const refused = await flip(
+    without.apply(
+      target,
+      [migration],
+      modelOf("DECLARE EXTERNAL TABLE ext.p (a INT NOT NULL)"),
+      verify,
+    ),
+  );
+  assert.equal(refused.message, "External objects are not supported by the mysql driver profile");
+  // A migration's own externals are refused too, and a clean model reaches the connection.
+  const externals = modelOf("DECLARE EXTERNAL TABLE ext.p (a INT NOT NULL)").externals;
+  assert.ok(externals !== undefined);
+  const inMigration = migrationSource({
+    down: "SELECT 2;",
+    externals,
+    id: 1,
+    up: "SELECT 1;",
+  });
+  assert.equal(
+    (await flip(without.apply(target, [inMigration], modelOf(""), verify))).message,
+    "External objects are not supported by the mysql driver profile",
+  );
+  const clean = await flip(without.apply(target, [migration], modelOf(""), verify));
+  assert.match(clean.message, /^Cannot connect to mysql:\/\/app@localhost\/shop/);
+  // MySQL's own profile does not refuse: it reaches the connection as well.
+  const own = await flip(
+    mysqlExecutor(mysqlProfile).apply(
+      target,
+      [migration],
+      modelOf("DECLARE EXTERNAL TABLE ext.p (a INT NOT NULL)"),
+      verify,
+    ),
+  );
+  assert.match(own.message, /^Cannot connect to mysql:\/\/app@localhost\/shop/);
 });
 
 // The type of a derived profile is the profile type.

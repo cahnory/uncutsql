@@ -41,6 +41,7 @@ import {
   checkNameCase,
   openConnection,
   parseTarget,
+  readConnectionIdentity,
   readLowerCaseTableNames,
   sessionSqlMode,
   setUpSession,
@@ -61,6 +62,7 @@ import {
 } from "../src/index.ts";
 import type { MysqlDriverProfile } from "../src/index.ts";
 import { inspectDatabase } from "../src/inspect.ts";
+import { externalCheckOptions } from "../src/profile.ts";
 
 const server = nativeServer();
 
@@ -1717,6 +1719,10 @@ native(
       CREATE TABLE ext_words.p_base (a INT NOT NULL PRIMARY KEY);
       CREATE VIEW ext_words.p_view AS SELECT a FROM ext_words.p_base`,
       async (session) => {
+        // The checker requires the actual connection identity; the definition reads it from the
+        // session, exactly as the executor's apply wiring does.
+        const identity = await Effect.runPromise(readConnectionIdentity(session));
+        const checkOptions = externalCheckOptions(mysqlProfile, identity)!;
         const model = modelOf(`
           DECLARE EXTERNAL TABLE ext_words.p (a INT NOT NULL, b INT NOT NULL, c INT NOT NULL,
             PRIMARY KEY (a, b), UNIQUE (b, a), UNIQUE (c));
@@ -1738,7 +1744,9 @@ native(
         `);
         // Key order. Compatible: p (exact ordered keys, non-lexical live order, DESC part),
         // p_invisible (secondary invisible unique key) and p_pair (declared pair equals live).
-        const found = await Effect.runPromise(externalMismatches(session, model.externals));
+        const found = await Effect.runPromise(
+          externalMismatches(session, model.externals, checkOptions),
+        );
         assert.deepEqual(
           found.map(({ message }) => message),
           [
@@ -1754,7 +1762,7 @@ native(
           ],
         );
         assert.equal(
-          await failureMessage(checkExternals(session, model)),
+          await failureMessage(checkExternals(session, model, checkOptions)),
           "External objects do not match their declarations: " +
             found.map(({ message }) => message).join("; "),
         );
@@ -1769,7 +1777,10 @@ native(
           DECLARE EXTERNAL TABLE ext_words.p_pair (v VARCHAR(10)
             CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);
         `);
-        assert.equal(await Effect.runPromise(checkExternals(session, compatible)), undefined);
+        assert.equal(
+          await Effect.runPromise(checkExternals(session, compatible, checkOptions)),
+          undefined,
+        );
       },
     );
   },

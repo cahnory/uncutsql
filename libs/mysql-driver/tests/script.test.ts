@@ -115,6 +115,9 @@ test("refuses every other statement", () => {
     "SELECT 1",
     "GRANT ALL ON *.* TO u",
     "CREATE USER u",
+    // DECLARE EXTERNAL stays out of the script allowlist: externals are declared in the desired
+    // model, never executed as migration SQL.
+    "DECLARE EXTERNAL TABLE app.t (id INT)",
   ];
   for (const sql of refused) {
     assert.match(

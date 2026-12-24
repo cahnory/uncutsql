@@ -4,6 +4,8 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
+import { migrationSource } from "@uncutsql/conformance";
+import type { DatabaseSchema } from "@uncutsql/core";
 import { dialect } from "@uncutsql/mariadb";
 import { executor } from "@uncutsql/mariadb-driver";
 import { mysqlProfile, sessionStatements } from "@uncutsql/mysql-driver";
@@ -122,4 +124,33 @@ test("the catalog statements read IGNORED, skip temporary tables and have no exp
   assert.deepEqual(Object.keys(fingerprint).toSorted(), ["check", "column", "view"]);
   assert.match(fingerprint.check!, /FROM INFORMATION_SCHEMA\.CHECK_CONSTRAINTS/);
   assert.doesNotMatch(fingerprint.check!, /LEVEL/);
+});
+
+test("externalTables is deliberately absent: the executor refuses externals before connecting", async () => {
+  assert.equal(mariadbProfile.externalTables, undefined);
+  // MariaDB has no DECLARE EXTERNAL TABLE subset, so the model is a plain literal: the refusal
+  // is structural and fires before any connection attempt or canonicalization.
+  const desired: DatabaseSchema = {
+    externals: {
+      tables: [
+        {
+          columns: [{ constraints: [], dataType: { name: "int" }, key: "a", name: "a" }],
+          constraints: [],
+          identity: { name: "p", schema: "ext" },
+          name: "p",
+          options: {},
+        },
+      ],
+    },
+    tables: [],
+  };
+  const target = "mariadb://app@localhost/shop?socket=%2Fnonexistent%2Fmysqld.sock";
+  const migration = migrationSource({ down: "SELECT 2;", id: 1, up: "SELECT 1;" });
+  const verify = () => Effect.void;
+  const flip = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.flip(effect));
+  const refused = await flip(executor.apply(target, [migration], desired, verify));
+  assert.equal(refused.message, "External objects are not supported by the mariadb driver profile");
+  // A clean desired model is not refused: it reaches the connection attempt instead.
+  const clean = await flip(executor.apply(target, [migration], { tables: [] }, verify));
+  assert.match(clean.message, /^Cannot connect to mariadb:\/\/app@localhost\/shop/);
 });

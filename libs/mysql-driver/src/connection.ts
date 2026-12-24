@@ -370,20 +370,50 @@ export const verifyServerVersion = (
     return version;
   });
 
+/** The actual connection identity, read once per connection. */
+export interface MysqlConnectionIdentity {
+  /** The connection's database as `DATABASE()` returns it, which can differ in case from the target's spelling. */
+  readonly database: string;
+  /** The server's `lower_case_table_names` (0, 1 or 2). */
+  readonly lowerCaseTableNames: number;
+}
+
+/**
+ * Reads the actual `DATABASE()` and `lower_case_table_names` together, once per connection. The
+ * actual database spelling matters for the external check's connection-owned rejection and
+ * candidate resolution, which the target URL's spelling cannot give.
+ */
+export const readConnectionIdentity = (
+  session: MysqlSession,
+  target?: MysqlTarget,
+): Effect.Effect<MysqlConnectionIdentity, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const [row] = yield* run(
+      session,
+      "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
+      "Read the connection identity",
+      target,
+    );
+    return {
+      database: text(row?.["db"]),
+      lowerCaseTableNames: Number(text(row?.["lower_case_table_names"])),
+    };
+  });
+
 /** Reads the server's `lower_case_table_names` (0, 1 or 2), once per connection. */
 export const readLowerCaseTableNames = (
   session: MysqlSession,
   target?: MysqlTarget,
 ): Effect.Effect<number, MysqlExecutionError> =>
-  Effect.gen(function* () {
-    const [row] = yield* run(
-      session,
-      "SELECT @@GLOBAL.lower_case_table_names AS lower_case_table_names",
-      "Read lower_case_table_names",
-      target,
-    );
-    return Number(text(row?.["lower_case_table_names"]));
-  });
+  Effect.map(readConnectionIdentity(session, target), (identity) => identity.lowerCaseTableNames);
+
+/**
+ * The connection-name fold shared by the lock name, the run's name checks and the external
+ * check's identity comparisons: the identity at `lower_case_table_names` 0, lower case at 1 and
+ * 2, exactly as the lock name has always folded.
+ */
+export const foldConnectionName = (name: string, lowerCaseTableNames: number): string =>
+  lowerCaseTableNames === 0 ? name : name.toLowerCase();
 
 export const lowerCaseNamesMessage =
   "lower_case_table_names=1 stores names in lower case; declare database, table and view names in lower case";

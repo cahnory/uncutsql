@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { Effect } from "effect";
@@ -14,8 +15,16 @@ import {
   sessionStatements,
 } from "@uncutsql/mysql-driver";
 
-import { connectionOptions, openConnection, setUpSession } from "../src/connection.ts";
+import {
+  connectionOptions,
+  foldConnectionName,
+  openConnection,
+  readConnectionIdentity,
+  readLowerCaseTableNames,
+  setUpSession,
+} from "../src/connection.ts";
 import type { MysqlSession } from "../src/connection.ts";
+import { lockName } from "../src/history.ts";
 
 const noEnv = {};
 const parse = (target: string, env: Record<string, string> = noEnv) =>
@@ -203,4 +212,50 @@ test("lower_case_table_names=1 refuses names with an upper-case letter", () => {
     lowerCaseNamesMessage,
     "lower_case_table_names=1 stores names in lower case; declare database, table and view names in lower case",
   );
+});
+
+test("the connection identity reads DATABASE() and lower_case_table_names in one query", async () => {
+  const statements: string[] = [];
+  const session: MysqlSession = {
+    query: async (sql) => {
+      statements.push(sql);
+      return [{ db: "Shop", lower_case_table_names: 2 }];
+    },
+  };
+  const identity = await Effect.runPromise(readConnectionIdentity(session));
+  assert.deepEqual(statements, [
+    "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
+  ]);
+  // The actual DATABASE() spelling is kept as the server returns it, case included.
+  assert.deepEqual(identity, { database: "Shop", lowerCaseTableNames: 2 });
+  // The historical reader delegates to the same single read.
+  statements.length = 0;
+  assert.equal(await Effect.runPromise(readLowerCaseTableNames(session)), 2);
+  assert.deepEqual(statements, [
+    "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
+  ]);
+});
+
+test("the connection-name fold is the identity at setting 0 and lower case at 1 and 2", () => {
+  assert.equal(foldConnectionName("Shop", 0), "Shop");
+  assert.equal(foldConnectionName("Shop", 1), "shop");
+  assert.equal(foldConnectionName("Shop", 2), "shop");
+  assert.equal(foldConnectionName("shop", 0), "shop");
+  // The fold is the historical JavaScript toLowerCase, non-ASCII included.
+  assert.equal(foldConnectionName("ÉTE", 1), "éte");
+  assert.equal(foldConnectionName("ÉTE", 0), "ÉTE");
+});
+
+test("the lock name keeps its exact bytes under the shared fold", () => {
+  // The formula the lock name has always used, before the fold was shared.
+  const oldLockName = (database: string, lowerCaseTableNames: number): string =>
+    `uncutsql:${createHash("sha256")
+      .update(lowerCaseTableNames === 0 ? database : database.toLowerCase(), "utf8")
+      .digest("hex")
+      .slice(0, 32)}`;
+  for (const setting of [0, 1, 2]) {
+    for (const database of ["shop", "Shop", "my db", "Éte"]) {
+      assert.equal(lockName(database, setting), oldLockName(database, setting));
+    }
+  }
 });

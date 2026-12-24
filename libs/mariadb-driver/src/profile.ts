@@ -146,6 +146,10 @@ export const mariadbFingerprintQueries: FingerprintQueries = (databases) => {
  * `UNCUTSQL_MARIADB_PASSWORD`, MySQL's four system databases (P19), the grammar's comment
  * rules for the script protocol, and guards that fail with `ER_CONSTRAINT_FAILED` and are removed
  * with `DROP CONSTRAINT` (MariaDB has no `DROP CHECK`).
+ *
+ * `externalTables` is deliberately absent: MariaDB has no `DECLARE EXTERNAL TABLE` subset, and
+ * the shared executor refuses a run whose inputs carry externals before connecting rather than
+ * leaking MySQL's external support through this profile.
  */
 export const mariadbProfile: MysqlDriverProfile = Object.freeze({
   checkServerVersion,
