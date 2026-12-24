@@ -159,7 +159,7 @@ To apply those migrations, also install
 - **Row-level security policies**: `CREATE POLICY` with `AS`, `FOR`, `TO`, `USING` and `WITH CHECK`,
   `ALTER POLICY` (every form) and `DROP POLICY [IF EXISTS]`, replayed with PostgreSQL's checks and kept
   with their table: dropped with it, moved when it is renamed or moved, and a dependency of what their
-  expressions read. Roles are checked (see "External roles, databases and tablespaces");
+  expressions read. Roles are checked (see "Roles, owners and privileges");
   `CURRENT_ROLE` is `CURRENT_USER`, and a list with `PUBLIC` is `PUBLIC`. Policies are written back by `fromDatabaseSchema`.
   `diff` and `generate` write them after the rules (`CREATE POLICY`, `DROP POLICY`, and `ALTER
   POLICY` for a changed `TO`, `USING` or `WITH CHECK`); a changed command, a changed `PERMISSIVE` or
@@ -370,8 +370,8 @@ To apply those migrations, also install
   default or a view uses the sequence, unless `CASCADE` drops them with it (the default only, not
   its column), and a list applies whole or not at all. `OWNER TO` is refused for a sequence that a
   column owns, as PostgreSQL does; a role name is kept as `postgresql:owner` of the sequence and
-  `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` leave it out, and `generate` does not write the
-  owner yet. `SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a
+  `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` leave it out, and `generate` writes a changed
+  owner (a sequence that a column owns has its table's owner). `SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a
   sequence no column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL
   requires). `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED |
   UNLOGGED`), and drops and re-creates an unowned sequence that moved schema, with the
@@ -453,8 +453,8 @@ To apply those migrations, also install
   suffixes), and it is written back named. `NULLS NOT DISTINCT` is kept and written back; `WITH (…)`
   storage parameters are checked against the access method as PostgreSQL does (`fillfactor`,
   `deduplicate_items`, `buffering`, `fastupdate`, `pages_per_range`, …) and those of an extension
-  method are recorded as written. A tablespace must be `pg_default` or declared (see "External roles, databases and
-  tablespaces"; `pg_default` is the default and is not kept), and the parameters of an operator class are recorded as written. `ALTER INDEX`
+  method are recorded as written. A tablespace must be `pg_default` or declared (see "Roles, owners and
+  privileges"; `pg_default` is the default and is not kept), and the parameters of an operator class are recorded as written. `ALTER INDEX`
   forms are listed above.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
   `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
@@ -765,13 +765,19 @@ Known limit: host collations, such as the ICU and libc locales `initdb` imports 
 **Not supported yet** (rejected with a message naming the form): other forms of temporary tables
 (see **Session and data statements** above), access methods and operator classes that no extension of
 the list or declaration of yours provides (such as `rum` without `CREATE ACCESS METHOD`). Every other
-statement not listed above, such as `DROP ROLE`, is not supported yet. The limits of the object kinds
-above are in [Known limits](#known-limits).
+statement not listed above, such as `COPY` or `VACUUM`, is not supported yet. The limits of the
+object kinds above are in [Known limits](#known-limits).
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.
 
-**Changes that can break existing schema files.** `DEFAULT nextval('s')` without an earlier
+**Changes that can break existing schema files.** A named role in an owner, `AUTHORIZATION`, a
+policy or a user mapping, and a tablespace other than `pg_default`, were recorded as written and must
+now be declared (`UndeclaredRole`, `UndeclaredTablespace`). Owners and privileges set outside the
+files are now differences: `apply` reports them as drift and `adopt` compares them. See
+[Roles, owners and privileges](#roles-owners-and-privileges).
+
+`DEFAULT nextval('s')` without an earlier
 `CREATE SEQUENCE s` was accepted and is now an error (`UndeclaredSequence`): declare the sequence
 before the table. `DEFAULT currval(…)`, `lastval()` and `setval(…)` were accepted and are now
 errors (`UnsupportedSequenceFunction`). Migrations handle sequences; checking a live database
@@ -807,121 +813,195 @@ column that is not an enum was accepted and is now an error.
 An index on a column that its table does not have was accepted and is now an error
 (`UndeclaredColumn`), as in PostgreSQL.
 
-### External roles, databases and tablespaces
+### Roles, owners and privileges
+
+Your schema describes one database. Owners, privileges and default privileges of its objects are part
+of it: `generate` writes their changes. Roles, databases and tablespaces belong to the server, around
+the database: UncutSQL checks them, and `generate` never creates, changes or drops them. What is not
+checked is in [Known limits](#known-limits).
+
+#### External roles, databases and tablespaces
 
 ```sql
 DECLARE EXTERNAL ROLE app_owner;
 DECLARE EXTERNAL DATABASE app;
 DECLARE EXTERNAL TABLESPACE fast_disk;
+
+CREATE TABLE events (id bigint PRIMARY KEY) TABLESPACE fast_disk;
+ALTER TABLE events OWNER TO app_owner;
 ```
 
-These declare a role, a database or a tablespace that each environment provides before the first
-migration; `apply` checks that each exists, by name. A declaration carries only the name: `WITH`,
-`LOGIN`, `PASSWORD`, `IN ROLE`, `OWNER`, `TEMPLATE`, `ENCODING`, `LOCATION` and `IF NOT EXISTS` are
-refused. A role cannot be named `public`, `none` or start with `pg_`, and a tablespace cannot start
-with `pg_`, as in PostgreSQL. Declaring a name twice is `DuplicateExternal`.
+A declaration names a role, a database or a tablespace that each environment provides before the
+first migration. `apply` checks that each exists, by name. A declaration carries only the name:
+`WITH`, `LOGIN`, `PASSWORD`, `IN ROLE`, `OWNER`, `TEMPLATE`, `ENCODING`, `LOCATION` and
+`IF NOT EXISTS` are refused. A role cannot be named `public` or `none` or start with `pg_`, and a
+tablespace cannot start with `pg_`, as in PostgreSQL. Declaring a name twice is `DuplicateExternal`.
 
-A named role in `OWNER TO`, `CREATE SCHEMA … AUTHORIZATION`, `ALL IN TABLESPACE … OWNED BY`, a policy
-`TO` list or a user mapping `FOR` must be declared with `DECLARE EXTERNAL ROLE`, or be one of
-PostgreSQL 18.7's predefined roles (`pg_database_owner`, `pg_read_all_data`, `pg_monitor`, …);
-otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `CURRENT_ROLE` and
-`SESSION_USER` need no declaration. `PUBLIC` is accepted in a policy and a user mapping only, and
-`none` is refused (`role name "none" is reserved`). A role declared in another file of the project is
-not reported while you edit one file.
+A named role must be declared, or be one of PostgreSQL 18.7's predefined roles
+(`pg_database_owner`, `pg_read_all_data`, `pg_monitor`, …), or be created by a migration. This holds
+wherever a role is named: owners, `AUTHORIZATION`, `ALL IN TABLESPACE … OWNED BY`, grantees,
+`FOR ROLE`, `REASSIGN OWNED`, `DROP OWNED`, membership, a policy `TO` list and a user mapping `FOR`.
+Otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `CURRENT_ROLE`,
+`SESSION_USER` and `USER` need no declaration. `PUBLIC` is accepted as a grantee, in a policy and in
+a user mapping. `none` is refused (`role name "none" is reserved`). A role declared in another file of
+the project is not reported while you edit one file.
 
-Migrations can also `CREATE ROLE | USER | GROUP`, `ALTER` a role's attributes, `RENAME` it and
-`DROP` it; a role created this way needs no declaration, and a rename follows every owner, policy and
-user mapping. Refusals are PostgreSQL's, such as `DuplicateRole` or `DependentObject` for a role that
-still owns something. Passwords are never kept. A schema file cannot hold these statements
-(`UnmanagedClusterObject`). Membership `GRANT`, `REVOKE` and `ALTER GROUP` are supported.
+A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`,
+`CREATE MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE`, `ALL IN TABLESPACE` or
+`CREATE DATABASE`, must be declared or created by a migration. Otherwise it is
+`UndeclaredTablespace` (`tablespace "x" does not exist`), also not reported while you edit one file
+when another file may declare it. `pg_global` is refused for a table, an index or a materialized view
+(`only shared relations can be placed in pg_global tablespace`) and for `ALL IN TABLESPACE`, in or
+out (`cannot move relations in to or out of pg_global tablespace`). A partition written without
+`TABLESPACE` takes the tablespace of its parent, as in PostgreSQL.
 
-`SET [SESSION | LOCAL] ROLE`, `SET SESSION AUTHORIZATION` and their `RESET` forms are followed
-within each file, as PostgreSQL does: `CURRENT_USER` and `SESSION_USER` then name the switched role,
-and what is created afterwards is its own, as are the elements of `CREATE SCHEMA … AUTHORIZATION`.
-`LOCAL` lasts until `COMMIT` and has no effect outside `BEGIN`. The role must exist, and the current
-role and session user cannot be dropped or renamed. Whether you may switch to it is not checked, and
-`apply` refuses these statements in a migration.
+#### Owners
 
-After a switch, `GRANTED BY` accepts the current role only. A role the migrations created without
-`SUPERUSER` grants and revokes as itself where it holds a grant option and is not a member of the
-owner, so that revoking that option needs `CASCADE`; it is also the grantor of the memberships it
-writes, and the admin member of the roles it creates. `generate` cannot write a list with such a
-grantor.
+```sql
+DECLARE EXTERNAL ROLE app_owner;
+DECLARE EXTERNAL ROLE former_owner;
 
-`REASSIGN OWNED BY role, … TO role` gives the new role everything the listed roles own, with the
-owned sequences, extensions and access lists following; privileges granted to the old roles, default
-privileges, policies, user mappings and memberships stay. `CURRENT_USER` also takes the objects
-without a written owner (not the `public` schema). `generate` writes the resulting `OWNER TO`
-statements; a migration you write may run `REASSIGN OWNED` itself. Limits: it acts on the files loaded before
-it, and objects outside the managed scope (external and temporary objects, members of extensions,
-large objects, databases and tablespaces the migrations did not create) are not seen. A schema file
-where it reaches a database or tablespace is `UnmanagedClusterObject`.
+CREATE SCHEMA billing AUTHORIZATION app_owner;
+CREATE TABLE billing.invoices (id bigint PRIMARY KEY);
+ALTER TABLE billing.invoices OWNER TO former_owner;
+REASSIGN OWNED BY former_owner TO app_owner;
+```
+
+`OWNER TO` of every kind that PostgreSQL gives an owner, and `CREATE SCHEMA … AUTHORIZATION`, record
+the owner. An object without a written owner, or owned by `CURRENT_USER`, belongs to the role that
+runs the migrations. `generate` writes `OWNER TO` for a changed owner (`CURRENT_USER` when you remove
+it) and again for an object it drops and creates.
+
+`CREATE SCHEMA AUTHORIZATION role` without a name names the schema after the role. With
+`CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` it is `OpaqueStatement`, because the name differs by
+environment: write `CREATE SCHEMA name AUTHORIZATION CURRENT_USER`.
+
+`REASSIGN OWNED BY role, … TO role` gives the new role everything the listed roles own, with the owned
+sequences, extensions and access lists following. Privileges granted to the old roles, default
+privileges, policies, user mappings and memberships stay. `REASSIGN OWNED BY CURRENT_USER` also takes
+the objects without a written owner (not the `public` schema).
 
 `DROP OWNED BY role, … [CASCADE | RESTRICT]` drops the objects, extensions and user mappings the
-listed roles own, then removes the privileges and default privileges granted to them, takes them out
-of policies (a policy left without role goes) and drops the memberships they granted. Databases,
+listed roles own. It then removes the privileges and default privileges granted to them, takes them
+out of policies (a policy left without role goes) and drops the memberships they granted. Databases,
 tablespaces and subscriptions stay, as do privileges granted by a role other than the object's owner.
 Without `CASCADE` it is refused when something else depends on what goes. Dropped tables and columns
-ask the loss questions of `DROP TABLE`; `generate` writes the resulting statements, and a migration you
-write may run `DROP OWNED` itself. Known limits: objects outside the managed scope (external and temporary
-objects, large objects, databases and tablespaces the migrations did not create) are not seen, and an
-object the model attributes to the migration role is not seen as the role's even if the migration role
-is that role.
+ask the loss questions of `DROP TABLE`.
 
-`ALTER ROLE | USER role | ALL [IN DATABASE d] SET | RESET` records settings. An unknown parameter is
-`UndeclaredParameter`, and a parameter a role cannot hold is refused as PostgreSQL refuses it; values
-are not checked. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created databases and those
-declared with `DECLARE EXTERNAL DATABASE`, including the one you migrate; otherwise it is
-`UndeclaredDatabase`.
+Both act on the files loaded before them. `generate` writes their result as `OWNER TO`, `REVOKE` and
+`DROP` statements, and a migration you write may run them itself. A schema file where one reaches a
+database or tablespace is `UnmanagedClusterObject`.
 
-Migrations can also `CREATE`, `ALTER` and `DROP DATABASE`, and `ALTER SYSTEM SET | RESET`. Replay
-checks them; `apply` does not run them yet. Refusals are PostgreSQL's, such as
-`DuplicateDatabase`, `cannot drop a template database` or `parameter "x" cannot be changed`. What
-depends on the server (locale names, the template's contents, databases in use, setting values) is
-not checked.
+#### Privileges
 
-`GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER` are checked and recorded in the same
-way, and `DROP ROLE` is then refused for a role they name. Refusals are PostgreSQL's, such as
-`invalid privilege type USAGE for database` or `grantor must be current user`; revoking from an
-unknown parameter, which PostgreSQL ignores, is `UndeclaredParameter`. Of a database or tablespace
-your statements did not create, and of a parameter, only what they grant is known.
+```sql
+DECLARE EXTERNAL ROLE app_reader;
 
-`GRANT` and `REVOKE` on tables, views and their columns, sequences, routines, types, domains,
-schemas, languages, foreign data wrappers and servers are checked, with PostgreSQL's refusals, and
-recorded: the model lists each object whose privileges are not PostgreSQL's default. Built-in objects
-and those of a declared extension are accepted; an external or unmanaged object is
-`ExternalObjectPrivilege`. `ALL … IN SCHEMA` covers what the schema holds at that statement: with
-several documents, those loaded before it. `GRANT` as a `CREATE SCHEMA` element is applied after the
-other elements. Owner changes and role renames move the privileges, and `DROP ROLE` is refused for a
-role they name. A schema model with privileges is written back to SQL, and migrations write the
-`GRANT` and `REVOKE` that reach it.
+CREATE TABLE accounts (id bigint PRIMARY KEY, email text, secret text);
+GRANT SELECT (id, email) ON accounts TO app_reader;
+GRANT INSERT ON accounts TO app_reader WITH GRANT OPTION;
+REVOKE GRANT OPTION FOR INSERT ON accounts FROM app_reader;
+GRANT USAGE ON SCHEMA public TO app_reader;
+```
 
-`ALTER DEFAULT PRIVILEGES` is checked, with PostgreSQL's refusals, and recorded: the model holds one
-entry per role, schema and object kind, as `pg_default_acl` does, and a schema model writes them back
-last. Objects created afterwards get these privileges, those of the role that owns them at their
-creation. A migration writes `ALTER DEFAULT PRIVILEGES` before the objects it affects, then the
-`GRANT` and `REVOKE` a new object needs to reach its declared privileges. In a schema split over several
-documents, the statement applies to the objects of the documents loaded after it. The name of the
-role that runs the migrations is not known, so entries for a named role do not apply to what it
-creates: write `FOR ROLE CURRENT_USER`, or no `FOR ROLE`. Objects of extensions keep their own
-privileges.
+`GRANT` and `REVOKE` are checked, with PostgreSQL's refusals, on tables, views, materialized views,
+foreign tables and their columns, sequences, functions, procedures, routines, types, domains,
+schemas, languages, foreign data wrappers, servers and `ALL … IN SCHEMA`, with `ALL PRIVILEGES`,
+`WITH GRANT OPTION`, `GRANT OPTION FOR`, `GRANTED BY`, `CASCADE` and `RESTRICT`. `GRANT` as a
+`CREATE SCHEMA` element is applied after the other elements. Built-in objects and those of a declared
+extension are accepted. An external or unmanaged object is `ExternalObjectPrivilege`.
+`ALL … IN SCHEMA` covers what the schema holds at that statement: with several documents, those
+loaded before it.
+
+The model lists each object whose privileges are not PostgreSQL's default, so a `GRANT` then a
+`REVOKE` back to the default leaves nothing. Renames and owner changes move the privileges, and
+`DROP ROLE` is refused for a role they name. `generate` writes the `REVOKE` and `GRANT` statements
+that reach the wanted lists, after the objects and their comments. An object it drops and creates
+again (a recreated function, view or table, a column added again) gets its owner and privileges again.
+It refuses a list that holds a grant made by a role other than the owner (after a
+[role switch](#roles-databases-and-tablespaces-in-migrations)), because a migration grants as the
+owner.
+
+`GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER` are about the server: see
+[below](#roles-databases-and-tablespaces-in-migrations).
+
+#### Default privileges
+
+```sql
+DECLARE EXTERNAL ROLE app_reader;
+
+CREATE SCHEMA app;
+ALTER DEFAULT PRIVILEGES FOR ROLE CURRENT_USER IN SCHEMA app GRANT SELECT ON TABLES TO app_reader;
+CREATE TABLE app.products (id bigint PRIMARY KEY);
+```
+
+`ALTER DEFAULT PRIVILEGES` is checked, with PostgreSQL's refusals, on `TABLES`, `SEQUENCES`,
+`FUNCTIONS`, `ROUTINES`, `TYPES`, `SCHEMAS` and `LARGE OBJECTS`. The model holds one entry per role,
+schema and object kind, as `pg_default_acl` does. Objects created afterwards get these privileges:
+those of the entries of the role that owns them at their creation. In a schema split over several
+documents, the statement applies to the objects of the documents loaded after it.
+
+A migration that `generate` writes changes default privileges before the objects they affect, then
+writes the `GRANT` and `REVOKE` a new object needs to reach its declared privileges. Write
+`FOR ROLE CURRENT_USER`, or no `FOR ROLE`, for what the migrations create.
+
+#### Roles, databases and tablespaces in migrations
+
+```sql
+CREATE ROLE reporting NOLOGIN;
+CREATE ROLE analyst LOGIN;
+GRANT reporting TO analyst;
+ALTER ROLE analyst SET statement_timeout = '30s';
+COMMENT ON ROLE reporting IS 'Read-only access';
+CREATE DATABASE archive;
+GRANT CONNECT ON DATABASE archive TO reporting;
+```
+
+These statements change the server around your database. They go in a migration you write: a schema
+file that holds one is refused (`UnmanagedClusterObject`). Replay checks them with PostgreSQL's
+refusals, such as `DuplicateRole`, `DuplicateDatabase`, `DependentObject` for a role that still owns
+something or holds a privilege, `cannot drop a template database`,
+`parameter "x" cannot be changed` or `grantor must be current user`.
+
+- `CREATE`, `ALTER`, `RENAME` and `DROP ROLE | USER | GROUP`, membership `GRANT` and `REVOKE`, and
+  `ALTER GROUP`. A created role needs no declaration. A rename follows every reference. Passwords are
+  never kept in the model.
+- `ALTER ROLE … SET | RESET`, also `ALL` and `IN DATABASE`. An unknown parameter is
+  `UndeclaredParameter`. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created and
+  declared databases (declare the one you migrate); otherwise it is `UndeclaredDatabase`.
+- `CREATE`, `ALTER` and `DROP DATABASE` and `TABLESPACE`, and `ALTER SYSTEM SET | RESET`.
+- `GRANT` and `REVOKE ON DATABASE`, `TABLESPACE` and `PARAMETER`. Of a database or tablespace your
+  statements did not create, and of a parameter, only what they grant is known.
+- `COMMENT ON` and `SECURITY LABEL ON` roles, databases and tablespaces. `IS NULL`, or `''` for a
+  comment, removes it.
+
+`apply` runs role statements and membership, `ALTER DATABASE` except `SET TABLESPACE`,
+`ALTER TABLESPACE`, and grants and comments on these objects. It refuses, before running anything,
+`CREATE` and `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`, `CREATE` and `DROP TABLESPACE` and
+`ALTER SYSTEM`. `compact` refuses a range of migrations that holds any of these statements.
+
+**Role switches.** `SET [SESSION | LOCAL] ROLE`, `SET [SESSION | LOCAL] SESSION AUTHORIZATION` and
+their `RESET` forms are followed within each file, as PostgreSQL does: `CURRENT_USER` and
+`SESSION_USER` then name the switched role, and it owns what is created afterwards, as do the
+elements of `CREATE SCHEMA … AUTHORIZATION`. `LOCAL` lasts until `COMMIT` and has no effect outside
+`BEGIN`. The role must exist, and the current role and session user cannot be dropped or renamed.
+After a switch, `GRANTED BY` accepts the current role only. A role that the migrations created without
+`SUPERUSER` grants and revokes as itself where it holds a grant option and is not a member of the
+owner; revoking that option then needs `CASCADE`. It is also the grantor of the memberships it writes
+and the admin member of the roles it creates. `apply` refuses role switches: a migration runs as one
+role.
+
+#### Large objects
+
+```sql
+ALTER DEFAULT PRIVILEGES REVOKE ALL ON LARGE OBJECTS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECTS TO pg_read_all_data;
+```
 
 Large objects are data. `ALTER LARGE OBJECT`, and `GRANT`, `REVOKE`, `COMMENT ON` and
 `SECURITY LABEL ON LARGE OBJECT`, are refused with `OpaqueStatement` (`large objects are data: change
-them from the application, not from a migration`), after their role names are checked.
-
-`COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
-`UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.
-
-A partition written without `TABLESPACE` takes the tablespace of its parent, as in PostgreSQL.
-
-A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
-MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
-with `DECLARE EXTERNAL TABLESPACE`; otherwise it is `UndeclaredTablespace` (`tablespace "x" does not
-exist`), not reported while you edit one file when another file may declare it. `pg_global` is refused
-for a table, an index or a materialized view (`only shared relations can be placed in pg_global
-tablespace`) and for `ALL IN TABLESPACE`, in or out (`cannot move relations in to or out of pg_global
-tablespace`).
+them from the application, not from a migration`), after their role names are checked. Default
+privileges on large objects name no object: they are recorded, compared and written like the others.
 
 ### Extensions
 
@@ -1098,8 +1178,9 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   files do not create and objects an extension provides take none.
 - `standard public schema` on `public`, and an extension's own comment on that extension, are
   what the database already has: they are accepted and count as no comment.
-- Not supported yet: `IS ''` (write `IS NULL`; on a role `''` is accepted), `NOT NULL` constraints
-  of tables, and comments on `DATABASE` and `TABLESPACE` (they wait for the roles roadmap).
+- Not supported yet: `IS ''` (write `IS NULL`; on a role, database or tablespace `''` is accepted)
+  and `NOT NULL` constraints of tables. Comments on roles, databases and tablespaces go in
+  [migrations](#roles-databases-and-tablespaces-in-migrations).
 - Migrations write the comments of every kind above. The driver accepts them, but a database that
   holds aggregates, event triggers, rules or policies is not managed by it (see
   [Known limits](#known-limits)).
@@ -1122,7 +1203,7 @@ PostgreSQL cannot make in place is a drop and a create. Where a function, type o
 is dropped and created again, the migration refuses with `UnsupportedFunction` and asks for two
 migrations. A schema that uses none of them generates the same migrations as before. Each takes
 `COMMENT ON` and `SECURITY LABEL` (see below). Roles written in these statements are checked (see
-[External roles, databases and tablespaces](#external-roles-databases-and-tablespaces)).
+[Roles, owners and privileges](#roles-owners-and-privileges)).
 
 #### Operators and casts
 
@@ -1322,15 +1403,29 @@ comment and cannot be altered or dropped in a schema file.
 What the model records without checking, and what it does not model. Each is a limit, not a
 PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never passes.
 
-- **Owners and roles.** A named role must be declared, predefined or created; it is never taken to
-  be the role that runs the migrations, even where it is that role. Privileges are not
-  checked: `LEAKPROOF`, `LANGUAGE c` and `internal` functions and event triggers need a superuser in
-  PostgreSQL, and replay does not ask for one.
-- **Privileges.** The grantor of a grant is the object's owner, except for a created role you switch
-  to (see above): also where the migration role, or a role you only declare, holds just a grant
-  option, or a created role holds it through a membership. `ALL … IN SCHEMA` does not cover external
-  or temporary objects, type input and output functions of extensions, or extensions the catalog does
-  not list.
+- **The role that runs the migrations has no name** in the model. A named role is never taken to be
+  that role, even where it is: an object the model gives to the migration role is not seen as the
+  named role's (by `DROP OWNED`, for example).
+- **Its privileges are never checked.** `OWNER TO`, `GRANT`, `CREATE ROLE`, role switches and forms
+  that need a superuser (`LEAKPROOF`, `LANGUAGE c` and `internal` functions, event triggers) are
+  accepted; PostgreSQL may refuse them when the migration runs.
+- **`REASSIGN OWNED` and `DROP OWNED`** do not see objects outside the managed scope: external and
+  temporary objects, large objects, databases and tablespaces the migrations did not create (nor does
+  `DROP ROLE` see their owners), and, for `REASSIGN OWNED`, members of extensions. The bootstrap
+  superuser is not refused.
+- **Grants.** The grantor is the object's owner, except for a created role you switch to: also where
+  the migration role, or a role you only declare, holds just a grant option, or a created role holds
+  it through a membership. `ALL … IN SCHEMA` does not cover external or temporary objects, type input
+  and output functions of extensions, or extensions the catalog does not list.
+- **Extension objects.** For an extension the catalog does not list, PostgreSQL's default privileges
+  are assumed as its objects' initial ones. Objects that `CREATE EXTENSION` creates while default
+  privileges are in effect get grants the model does not record.
+- **Default privileges `FOR ROLE`** a named role that is in fact the migration role are not applied
+  to what the migrations create.
+- **Server values** are not checked: values of settings (`ALTER ROLE … SET`, `ALTER SYSTEM`), locale
+  names, tablespace locations, the template's contents and databases in use.
+- **Stricter than PostgreSQL.** `RESET` and `REVOKE … ON PARAMETER` of an unknown parameter, and
+  `COMMENT ON DATABASE` of a missing database, are refused.
 - **Options and providers are recorded, not checked.** Wrapper, server, user mapping and foreign
   table options (the wrapper's validator is not run), dictionary options and files, subscription
   connection strings and remote publications, and security label providers and labels. Operator
@@ -1341,10 +1436,6 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   connection string is part of your schema files and of the generated migrations and their
   history. Keep such files out of public repositories, or leave the secret to a tool that sets it
   after the migration.
-- **`CREATE SCHEMA` without a name.**
-  `CREATE SCHEMA AUTHORIZATION CURRENT_USER | CURRENT_ROLE | SESSION_USER` is `OpaqueStatement`:
-  the schema would take the role's name, which differs by environment. Write the schema's name:
-  `CREATE SCHEMA name AUTHORIZATION CURRENT_USER`.
 - **Languages.** String bodies are never read, in any language. A language of an extension the catalog
   does not list is recorded as written and not checked.
 - **Extension members.** Dropping a member that the catalog provides for a listed extension is
@@ -1605,7 +1696,8 @@ The down file of such a migration is split the same way: what up removed comes b
 retype or removed label is reverted with your own fill. Down also restores the column order.
 PostgreSQL only appends columns, so every column from the first misplaced one is added again, with
 its values, identity position and attached objects, without firing triggers. Grants on those columns
-are lost, and a row-level security policy naming one makes the migration fail without changing anything.
+are written again, and a row-level security policy naming one makes the migration fail without
+changing anything.
 PostgreSQL never reuses column numbers and stops at 1600 per table; from 1400 the script warns.
 
 `finalize` does not check the fill of a column that is both renamed and retyped: an empty fill loses

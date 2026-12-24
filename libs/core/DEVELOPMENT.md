@@ -432,7 +432,7 @@ privilege.
 - SQLite, MySQL, MariaDB and DuckDB refuse a non-empty list in `fromDatabaseSchema` and in lowering,
   and a `SetPrivileges` procedure, with `EncodeError` (`Database model declares privileges
   unsupported by <dialect>`). PostgreSQL generates them
-  (`libs/postgresql/DEVELOPMENT.md#generate-pgp-05-7`); its canonical models drop the list.
+  (`libs/postgresql/DEVELOPMENT.md#generate-pgp-05-7`) and its canonical models keep the list.
 - `decodeDatabaseSchema` checks the keys of each list and item exactly; a target of another kind
   fails at `…privileges[i].target.kind`.
 - Breaking: the new `PrivilegesChange` variants in `DatabaseDiff`, the `SetPrivileges` variant of
@@ -453,7 +453,8 @@ Core interprets no role and no privilege.
   absent side is the default. `planDownMigration` swaps the sides.
 - SQLite, MySQL, MariaDB and DuckDB refuse a non-empty list in `fromDatabaseSchema` and in lowering,
   and a `SetDefaultPrivileges` procedure, with `EncodeError` (`Database model declares default
-  privileges unsupported by <dialect>`). PostgreSQL refuses the same until it writes them.
+  privileges unsupported by <dialect>`). PostgreSQL generates them
+  (`libs/postgresql/DEVELOPMENT.md#generate-pgp-06-5`).
   `declaresDefaultPrivileges(models, procedures?)` is the lowering check.
 - `decodeDatabaseSchema` checks the keys of each entry and item exactly, and `objects`.
 - Breaking: the `DefaultPrivilegesChange` variants in `DatabaseDiff`, the `SetDefaultPrivileges`

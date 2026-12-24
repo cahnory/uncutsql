@@ -135,7 +135,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   read as owned by a named role. A migration may run `REASSIGN OWNED` and `DROP OWNED`. It refuses
   before running anything, naming the statement, `SET ROLE`, `RESET ROLE`, `SET SESSION AUTHORIZATION` and
   `RESET SESSION AUTHORIZATION`: a migration runs as one role.
-- **Privileges.** Access lists of tables, columns, views, sequences, schemas, routines, types,
+- **Privileges.** A migration may run `GRANT`, `REVOKE` and `ALTER DEFAULT PRIVILEGES`; large
+  objects are refused by the dialect. Access lists of tables, columns, views, sequences, schemas, routines, types,
   languages, foreign data wrappers and servers are compared, so a `GRANT` or `REVOKE` run outside
   UncutSQL is drift. A role that your files do not name is compared as the role that runs the
   migrations. Grants on the `public` schema to that role are not compared, so it can be given
@@ -227,8 +228,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   ```
 
   `instead of` follows the live value and precedes the expected one; long or multiline values are
-  not printed. An owner changed outside UncutSQL is reported too. A role that your files do not name
-  as owner is compared as the role that runs the migrations.
+  not printed. Owners, privileges and default privileges are compared too (see Owners, Privileges
+  and Default privileges).
 
 - **Session settings.** Migrations run with `search_path = public`, UTF-8 and, unless you set
   your own, a five-second `lock_timeout`, so a migration waiting on a busy table fails quickly
