@@ -57,9 +57,13 @@ export const foldAsciiNameKey = (name: string): string =>
 
 /**
  * The semantic-name rules new input and previous context share: nonempty, no NUL, no non-BMP
- * character (the lexer's committed rejection), and at most 64 code points per identifier part.
+ * character (the lexer's committed rejection), and at most 64 code points per identifier part,
+ * measured with `[...name].length`. Exported within the internal module for the analyzer slice,
+ * which applies the same rules before minting declaration metadata, so a parser-accepted invalid
+ * name never receives a `nameKey` or completion-candidate metadata. Not exported from the package
+ * root.
  */
-const isValidName = (name: string): boolean =>
+export const isValidName = (name: string): boolean =>
   name !== "" &&
   !name.includes("\u0000") &&
   !/[\ud800-\udfff]/.test(name) &&

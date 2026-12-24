@@ -188,13 +188,13 @@ test("the combined replay's current-document failures alone gate mutations when 
     })),
     [
       {
-        fields: ["key", "selection", "subject"],
+        fields: ["key", "kind", "nameKey", "scope", "selection", "subject", "text"],
         key: '[null,null,"a"]',
         selection: "a",
         subject: { table: { name: "a" } },
       },
       {
-        fields: ["key", "selection", "subject"],
+        fields: ["key", "kind", "nameKey", "scope", "selection", "subject", "text"],
         key: '[null,null,"a","x"]',
         selection: "x",
         subject: { column: { key: "x", table: { name: "a" } } },
@@ -410,8 +410,8 @@ test("views enter the relation lifetimes: chained references and drop/recreate r
       Object.keys(declaration).sort(),
     ]),
     [
-      ['[null,null,"t"]', ["key", "selection", "subject"]],
-      ['[null,null,"t","a"]', ["key", "selection", "subject"]],
+      ['[null,null,"t"]', ["key", "kind", "nameKey", "scope", "selection", "subject", "text"]],
+      ['[null,null,"t","a"]', ["key", "kind", "nameKey", "scope", "selection", "subject", "text"]],
       ['[null,null,"v1"]', ["key", "selection"]],
       ['[null,null,"v2"]', ["key", "selection"]],
       ['[null,null,"v3"]', ["key", "selection"]],

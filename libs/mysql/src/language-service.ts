@@ -1,11 +1,18 @@
 // The bounded FIRST MySQL language-service slice (ADR 0036 Decision 6, MYF-02b): `analyze` only —
-// parse and replay diagnostics, Outline symbols, base declarations and the foreign-key and view
-// FROM references, built on the core LanguageService frames and the script lifetimes and
-// diagnostics adapters. Declarations layer only `key`, `selection` and a surviving managed
-// `subject`: no kind, text, qualifiedText, scope or nameKey, and no completion, name reading,
-// occurrences or unresolved names. FAIL CLOSED for unsupported graph shapes: any ALTER TABLE
-// closes the whole graph, a DECLARE EXTERNAL TABLE binds nothing, and seeded context externals
-// are refused outright. Deliberately not exported from the package root.
+// parse and replay diagnostics, Outline symbols, declarations and the foreign-key and view FROM
+// references, built on the core LanguageService frames and the script lifetimes and diagnostics
+// adapters. Managed table and column declarations layer `kind`, `scope`, conditional-backtick
+// `text`, a self-describing family `nameKey` (`preserve` for relations, `foldAscii` for columns)
+// and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
+// and a surviving managed `subject`; ended lifetimes keep their tagged `nameKey` for future rename
+// context but lose `kind` and `subject`, so they are never completion candidates, and views stay
+// base-only. Semantic-name validity (the language-service-name rules) is enforced twice: at
+// declaration time on each declaration's own parts, and at assembly time for live declarations
+// against their FINAL owning relation and database, so a column traveling to an invalid final
+// owner keeps only its base key and selection. No completion, name reading, occurrences or
+// unresolved names. FAIL CLOSED for unsupported graph shapes: any ALTER TABLE closes the whole
+// graph, a DECLARE EXTERNAL TABLE binds nothing, and seeded context externals are refused
+// outright. Deliberately not exported from the package root.
 import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -25,16 +32,18 @@ import { followingDiagnostics, SchemaDiffError } from "@uncutsql/core";
 
 import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
+import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
+import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-service-name.ts";
 import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
 import { scriptDiagnostics } from "./script-diagnostics.ts";
-import { lifetimes, relationKey } from "./script-lifetimes.ts";
-import type { Key, Relation } from "./script-lifetimes.ts";
+import { databaseScope, lifetimes, relationKey } from "./script-lifetimes.ts";
+import type { Key, Relation, WrittenName } from "./script-lifetimes.ts";
 import { trivia } from "./tokens.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
@@ -76,15 +85,97 @@ const own = (outer: SourceNode): SourceNode =>
 /** The final name token of a `QualifiedName` node: the selection of a relation name or reference. */
 const finalToken = (node: SourceNode): SourceNode => identifiers(node).at(-1)!;
 
-/** A declaration before its key is known. This slice layers only `key`, `selection` and `subject`. */
+/**
+ * A declaration before its key is known. Managed tables and columns layer `kind`, `scope`,
+ * conditional-backtick `text` and a self-describing family `nameKey`; views stay base-only
+ * (`selection` alone). Ended lifetimes are stripped of `kind` when the walk is over.
+ */
 interface Declared {
   /** The statement that ended the lifetime; read once the walk is over. */
   readonly endedAt: () => number | undefined;
+  /** Everything but `key`, `scope` and `subject`: `kind`, `nameKey`, `qualifiedText`, `selection`, `text`. */
+  readonly fields: Omit<SchemaDeclaration, "key" | "scope" | "subject">;
   readonly key: Key;
-  readonly selection: SourceSpan;
+  /**
+   * The declaration's owning relation, read when the post-walk metadata is assembled — the FINAL
+   * owner after any renames. A live column declaration travels with its relation across renames,
+   * so its metadata is revalidated against this final owner, not only the owner at declaration
+   * time. Absent for view declarations, which stay base-only and carry no metadata to revalidate.
+   */
+  readonly owner?: () => WrittenName;
+  /** The scope the name is unique in: the database key for a table, the table key for a column. */
+  readonly scope?: Key;
   /** The identity `toDatabaseSchema` gives the object, under its final name; managed tables only. */
   readonly subject?: () => SemanticSubject;
 }
+
+/**
+ * The SQL text of a name the lexer accepted: the identifier codec's own encoding — conditional
+ * backticks only when required. Total: a failure omits the text rather than throwing, and a
+ * declaration without `text` is simply never a completion candidate.
+ */
+const textOf = (name: string): string | undefined => {
+  const encoded = Effect.runSync(Effect.result(identifier.encode(name)));
+  return encoded._tag === "Success" ? encoded.success : undefined;
+};
+
+/**
+ * The fields of a managed table declaration: `kind`, the preserve-family `nameKey`, the
+ * conditional-backtick `text` and — only when a named database can qualify it — the
+ * `qualifiedText`. The unnamed connection database never invents a qualifier.
+ */
+const relationFields = (
+  database: string | undefined,
+  name: string,
+  selection: SourceSpan,
+): Omit<SchemaDeclaration, "key" | "scope" | "subject"> => {
+  const text = textOf(name);
+  const qualifier = database === undefined ? undefined : textOf(database);
+  return {
+    kind: "table",
+    nameKey: preserveNameKey(name),
+    selection,
+    ...(text === undefined || qualifier === undefined
+      ? {}
+      : { qualifiedText: `${qualifier}.${text}` }),
+    ...(text === undefined ? {} : { text }),
+  };
+};
+
+/**
+ * The fields of a managed column declaration: `kind`, the foldAscii-family `nameKey` and the
+ * conditional-backtick `text`.
+ */
+const columnFields = (
+  name: string,
+  selection: SourceSpan,
+): Omit<SchemaDeclaration, "key" | "scope" | "subject"> => {
+  const text = textOf(name);
+  return {
+    kind: "column",
+    nameKey: foldAsciiNameKey(name),
+    selection,
+    ...(text === undefined ? {} : { text }),
+  };
+};
+
+/**
+ * Whether every part of a managed relation declaration is a valid semantic name under the
+ * language-service-name rules. A parser-accepted name that fails them keeps its base key and
+ * selection but receives no metadata — no nameKey, kind, text, scope, qualifiedText or subject —
+ * so neither core's completionCandidates nor the rename target flow can select it, and name() is
+ * never handed a key it would refuse.
+ */
+const validRelationName = (database: string | undefined, name: string): boolean =>
+  isValidName(name) && (database === undefined || isValidName(database));
+
+/**
+ * Whether every part of a managed column declaration is valid: the column itself, its owning
+ * relation and its owning database. An invalid part suppresses this declaration's metadata, not
+ * unrelated valid declarations'.
+ */
+const validColumnName = (database: string | undefined, relation: string, column: string): boolean =>
+  validRelationName(database, relation) && isValidName(column);
 
 /** A reference before its key is known. */
 type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
@@ -147,13 +238,36 @@ const walk = (
 
   const result = (): SchemaAnalysis<readonly Statement[]> => ({
     declarations: declared.map((item): SchemaDeclaration => {
-      const base: SchemaDeclaration = { key: item.key(), selection: item.selection };
-      // A subject marks a managed table whose lifetime reaches the end of the document under its
-      // final identity; ended lifetimes — dropped or renamed away — have none. Refused statements
-      // declare nothing at all (the failed-statement gate at each mutation site), so no
-      // declaration of theirs exists here.
-      const subject = item.endedAt() !== undefined ? undefined : item.subject?.();
-      return subject === undefined ? base : { ...base, subject };
+      const ended = item.endedAt() !== undefined;
+      // A live declaration travels with its relation across renames, so it is revalidated against
+      // its FINAL owning relation and database before any metadata is assembled — not only against
+      // the owner at declaration time. When either final part is not a valid semantic name, only
+      // the base key and selection remain, so completion and rename selection refuse it. Ended
+      // historical declarations are never revalidated: their inert ended-lifetime metadata may
+      // remain.
+      if (!ended && item.owner !== undefined) {
+        const owner = item.owner();
+        if (!validRelationName(owner.database, owner.name)) {
+          return { key: item.key(), selection: item.fields.selection };
+        }
+      }
+      const found: SchemaDeclaration = {
+        ...item.fields,
+        key: item.key(),
+        ...(item.scope === undefined ? {} : { scope: item.scope() }),
+      };
+      // An ended lifetime — dropped or renamed away — keeps its tagged nameKey for future rename
+      // context but loses kind and subject: it is never a completion candidate or a mapper
+      // subject. Refused statements declare nothing at all (the failed-statement gate at each
+      // mutation site), so no declaration of theirs exists here.
+      if (ended) {
+        const { kind: _, ...rest } = found;
+        return rest;
+      }
+      // A subject marks a managed table or column whose lifetime reaches the end of the document
+      // under its final identity.
+      const subject = item.subject?.();
+      return subject === undefined ? found : { ...found, subject };
     }),
     diagnostics,
     references: references.map((use) => ({ ...use, key: use.key() })),
@@ -313,8 +427,10 @@ const walk = (
         views.add(found.relation);
         declared.push({
           endedAt: () => found.endedAt,
+          // Base-only: a view keeps its Outline and declaration information and is never a table
+          // completion candidate or a mapper subject.
+          fields: { selection: span(finalToken(target)) },
           key: names.relationKeyOf(found, statement.database, statement.name),
-          selection: span(finalToken(target)),
         });
         viewFrom(node, statement, index);
         break;
@@ -337,14 +453,30 @@ const walk = (
             ? undefined
             : names.create(statement.database, statement.name, index);
         if (found !== undefined) {
-          declared.push({
+          const selection = span(finalToken(target));
+          const base = {
             endedAt: () => found.endedAt,
             key: names.relationKeyOf(found, statement.database, statement.name),
-            selection: span(finalToken(target)),
-            subject: () => ({
-              table: relationIdentity(found.relation.database, found.relation.name),
+            owner: () => ({
+              database: found.relation.database,
+              name: found.relation.name,
             }),
-          });
+          };
+          // A parser-accepted name that is not a valid semantic name keeps its base key and
+          // selection but receives no metadata, so no completion candidate or rename target can
+          // select it and name() is never handed a key it would refuse.
+          declared.push(
+            validRelationName(statement.database, statement.name)
+              ? {
+                  ...base,
+                  fields: relationFields(statement.database, statement.name, selection),
+                  scope: () => databaseScope(statement.database),
+                  subject: () => ({
+                    table: relationIdentity(found.relation.database, found.relation.name),
+                  }),
+                }
+              : { ...base, fields: { selection } },
+          );
         }
         // Elements match their `TableElement` nodes in order; constraints and indexes declare and
         // outline nothing in this slice.
@@ -368,17 +500,32 @@ const walk = (
                 element.name,
                 index,
               );
-              declared.push({
+              const selection = span(nameNode);
+              const base = {
                 endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
                 key: names.columnKeyOf(found.relation, lifetime),
-                selection: span(nameNode),
-                subject: () => ({
-                  column: {
-                    key: foldKey(lifetime.name),
-                    table: relationIdentity(found.relation.database, found.relation.name),
-                  },
+                owner: () => ({
+                  database: found.relation.database,
+                  name: found.relation.name,
                 }),
-              });
+              };
+              // The column's owning relation and database are validated with the column itself:
+              // an invalid part suppresses this declaration's metadata, not unrelated ones'.
+              declared.push(
+                validColumnName(statement.database, statement.name, element.name)
+                  ? {
+                      ...base,
+                      fields: columnFields(element.name, selection),
+                      scope: names.columnScopeOf(found.relation, lifetime),
+                      subject: () => ({
+                        column: {
+                          key: foldKey(lifetime.name),
+                          table: relationIdentity(found.relation.database, found.relation.name),
+                        },
+                      }),
+                    }
+                  : { ...base, fields: { selection } },
+              );
             }
           } else if (element._tag === "ForeignKey" && found !== undefined) {
             foreignKey(element, elementNode, statement.database, index);
@@ -402,21 +549,35 @@ const walk = (
         const targets = node.children.filter((child) => child.kind === "QualifiedName");
         for (const [order, pair] of applied.entries()) {
           const to = statement.renames[order]!.to;
-          declared.push({
+          const selection = span(finalToken(targets[order * 2 + 1]!));
+          const base = {
             endedAt: () => pair.created.endedAt,
             key: names.relationKeyOf(pair.created, to.database, to.name),
-            selection: span(finalToken(targets[order * 2 + 1]!)),
-            ...(views.has(pair.created.relation)
-              ? {}
-              : {
+            owner: () => ({
+              database: pair.created.relation.database,
+              name: pair.created.relation.name,
+            }),
+          };
+          // A view relation's destination stays base-only, never with table metadata or a table
+          // subject; a table destination declares the name its pair created in full — unless a
+          // part is not a valid semantic name, which keeps the base identity only.
+          const metadata =
+            !views.has(pair.created.relation) && validRelationName(to.database, to.name);
+          declared.push(
+            metadata
+              ? {
+                  ...base,
+                  fields: relationFields(to.database, to.name, selection),
+                  scope: () => databaseScope(to.database),
                   subject: () => ({
                     table: relationIdentity(
                       pair.created.relation.database,
                       pair.created.relation.name,
                     ),
                   }),
-                }),
-          });
+                }
+              : { ...base, fields: { selection } },
+          );
         }
         break;
       }

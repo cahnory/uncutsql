@@ -139,6 +139,30 @@ test("the column scope follows the relation's final name and drop", () => {
   assert.equal(scope(), relationKey(undefined, "t") + names.suffix(created.relation.id));
 });
 
+test("a column declaration scope reads the column's end when the key is read", () => {
+  const names = lifetimes(source);
+  const created = names.create(undefined, "t", 0);
+  const column = names.declare(created.relation.columns, "a", "a", 0);
+  const scope = names.columnScopeOf(created.relation, column);
+  // Read while the column runs: the live relation scope.
+  assert.equal(scope(), relationKey(undefined, "t"));
+  // Ending the column after the scope was taken changes the read: the column's own ended suffix,
+  // not the relation's — the branch is evaluated inside the returned key, not at creation.
+  names.end(column, 1);
+  assert.equal(scope(), relationKey(undefined, "t") + names.suffix(column.id));
+  assert.notEqual(scope(), relationKey(undefined, "t") + names.suffix(created.relation.id));
+  // A relation drop still suffixes a running column's scope with the relation's own end.
+  const dropped = lifetimes(source);
+  const droppedCreated = dropped.create(undefined, "t", 0);
+  const running = dropped.declare(droppedCreated.relation.columns, "a", "a", 0);
+  const droppedScope = dropped.columnScopeOf(droppedCreated.relation, running);
+  dropped.drop(droppedCreated, 1);
+  assert.equal(
+    droppedScope(),
+    relationKey(undefined, "t") + dropped.suffix(droppedCreated.relation.id),
+  );
+});
+
 test("rename preserves the relation and its column lifetimes under the final name", () => {
   const names = lifetimes(source);
   const created = names.create(undefined, "a", 0);

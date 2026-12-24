@@ -23,6 +23,17 @@ export type Key = () => string;
 export const relationKey = (database: string | undefined, name: string): string =>
   tableKey(relationIdentity(database, name));
 
+/**
+ * The scope key of a database — the namespace a table declaration is unique in (core: "a namespace
+ * for a table"). A named database takes the shape of core's `namespaceKey` — `JSON.stringify` of
+ * the absent catalog and the name, as `tableKey` writes identities — and the unnamed connection
+ * database takes the `null` schema position `relationKey(undefined, name)` already writes, so it
+ * differs from every named database and never invents `main`, `public` or any other qualifier.
+ * This module tracks no database lifetimes, so the key carries no ended suffix.
+ */
+export const databaseScope = (database: string | undefined): string =>
+  JSON.stringify([null, database ?? null]);
+
 /** The key of a column of the relation written `database.name`: the relation parts, then the folded column. */
 const columnNameKey = (database: string | undefined, name: string, column: string): string =>
   JSON.stringify([null, database ?? null, name, foldKey(column)]);
@@ -201,11 +212,33 @@ export const lifetimes = (source: string) => {
       ? () => relationKey(database, name)
       : () => relationKey(database, found.name) + ended(found.endedAt, found.id);
 
-  /** The scope of a relation's columns. */
-  const columnScope =
+  /**
+   * The lifetime-aware key of a relation as a scope — the table key a column declaration is unique
+   * in (core: "the table key for a column"): the relation's final name and database, suffixed when
+   * the relation was dropped, so an ended relation's scope never collides with a later recreate's.
+   */
+  const relationScope =
     (relation: Relation): Key =>
     () =>
       relationKey(relation.database, relation.name) + ended(relation.droppedAt, relation.id);
+
+  /** The scope of a relation's columns: its relationScope. */
+  const columnScope = relationScope;
+
+  /**
+   * The scope of one column declaration, decided when the post-walk key is read: the relationScope
+   * while the column's lifetime runs, and the relation key carrying the column's own ended suffix
+   * once that lifetime ended, so an ended column declaration never sits in a live relation's
+   * scope. The branch lives inside the closure because a statement after the declaration may end
+   * the column (`names.end`); no statement of this slice does, but the ALTER slices will.
+   */
+  const columnScopeOf = (relation: Relation, column: Lifetime): Key => {
+    const running = relationScope(relation);
+    return () =>
+      column.endedAt === undefined
+        ? running()
+        : relationKey(relation.database, relation.name) + ended(column.endedAt, column.id);
+  };
 
   const columnKeyOf = (relation: Relation, column: Lifetime): Key => {
     return () =>
@@ -231,6 +264,7 @@ export const lifetimes = (source: string) => {
     columnKey,
     columnKeyOf,
     columnScope,
+    columnScopeOf,
     create,
     declare,
     drop,
@@ -240,6 +274,7 @@ export const lifetimes = (source: string) => {
     external,
     relationKeyOf,
     relations,
+    relationScope,
     rename,
     renameTable,
     suffix,

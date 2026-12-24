@@ -2,9 +2,11 @@
 // MYF-02b): total `analyze` on empty and malformed input, AST equality with `dialect.parse`, the
 // source-map node kinds the adapters read (`QualifiedName`, `ConstraintColumns`,
 // `ReferencedColumns`, `IndexColumn`, `IndexTerm`, `ColumnReference` children) with AST values
-// and encoded bytes unchanged, Outline symbols, base-only declarations, foreign-key and view FROM
-// references, surviving managed subjects, and the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE
-// and seeded-externals guards. No completion, name reading, occurrences or unresolved names.
+// and encoded bytes unchanged, Outline symbols, managed declaration metadata (kind, scope, text,
+// nameKey, qualifiedText) with base-only views and ended lifetimes that keep their nameKey but
+// lose kind and subject, foreign-key and view FROM references, surviving managed subjects, and
+// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and seeded-externals guards. No completion,
+// name reading, occurrences or unresolved names.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -488,28 +490,52 @@ test("constraints and indexes of a CREATE TABLE declare and outline nothing", ()
   assert.deepEqual(analysis.references, []);
 });
 
-test("declarations layer only key, selection and a surviving subject", () => {
+test("managed declarations carry kind, scope, text, nameKey and a surviving subject", () => {
   const source = "CREATE TABLE db.t (a INT);";
   const analysis = analyze(source);
   assert.deepEqual(
     analysis.declarations.map((declaration) => ({
       fields: Object.keys(declaration).sort(),
       key: declaration.key,
+      kind: declaration.kind,
+      nameKey: declaration.nameKey,
+      qualifiedText: declaration.qualifiedText,
+      scope: declaration.scope,
       selection: text(source, declaration.selection),
       subject: declaration.subject,
+      text: declaration.text,
     })),
     [
       {
-        fields: ["key", "selection", "subject"],
+        fields: [
+          "key",
+          "kind",
+          "nameKey",
+          "qualifiedText",
+          "scope",
+          "selection",
+          "subject",
+          "text",
+        ],
         key: '[null,"db","t"]',
+        kind: "table",
+        nameKey: '["preserve","t"]',
+        qualifiedText: "db.t",
+        scope: '[null,"db"]',
         selection: "t",
         subject: { table: { name: "t", schema: "db" } },
+        text: "t",
       },
       {
-        fields: ["key", "selection", "subject"],
+        fields: ["key", "kind", "nameKey", "scope", "selection", "subject", "text"],
         key: '[null,"db","t","a"]',
+        kind: "column",
+        nameKey: '["foldAscii","a"]',
+        qualifiedText: undefined,
+        scope: '[null,"db","t"]',
         selection: "a",
         subject: { column: { key: "a", table: { name: "t", schema: "db" } } },
+        text: "a",
       },
     ],
   );
