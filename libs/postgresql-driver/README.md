@@ -128,6 +128,17 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
   grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
   database: `inspect` does not read them. Comments and labels on large objects are not allowed.
+  Error messages show a role's password as `'***'`.
+- **State set outside UncutSQL.** Owners, privileges, default privileges and tablespaces that your
+  schema files do not declare show as drift. On a database without UncutSQL history, run `extract`,
+  then `adopt`. A database with history cannot be adopted, and `apply` is refused before it runs
+  the new migration, so:
+  1. Declare the state you want to keep in the schema files, and run `generate`.
+  2. Bring the database back to the recorded state by hand: `REVOKE` the added grants and grant
+     back what was revoked, run `ALTER … OWNER TO` the role that runs the migrations, undo the
+     `ALTER DEFAULT PRIVILEGES` entries, and move relations back to `pg_default`.
+  3. Run `apply`: the new migration writes the state again. The grants are missing between steps 2
+     and 3, so run them one after the other. State you do not want to keep only needs step 2.
 - **Owners.** The owner of each managed object is compared, so one changed outside UncutSQL is
   drift. The role that runs the migrations has no name in a comparison: the same files verify in
   every environment. So a role that your files name and that is in fact that role reads as the role
@@ -147,9 +158,10 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   UncutSQL is drift: every entry `IN SCHEMA` of a managed schema, and the entries without schema of
   the role that runs the migrations. Entries without schema of another role are compared only when
   your schema files or a migration set them. A platform that sets default privileges on `public`
-  needs `extract`, then `adopt`, so that your files hold them. Objects that `CREATE EXTENSION`
-  creates while default privileges are in effect get grants UncutSQL does not record: verification
-  names them, and a `REVOKE` in the same migration settles it.
+  needs `extract`, then `adopt`, so that your files hold them, on a database without UncutSQL
+  history; with history, follow the steps of **State set outside UncutSQL**. Objects that
+  `CREATE EXTENSION` creates while default privileges are in effect get grants UncutSQL does not
+  record: verification names them, and a `REVOKE` in the same migration settles it.
 - **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
   and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
   refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,

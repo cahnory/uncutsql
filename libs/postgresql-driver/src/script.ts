@@ -1,6 +1,6 @@
 // The script protocol of ADR 0004 Decision 3: split, envelope, allowlist and reserved names. This
 // targets trusted, checksummed, generated migrations; it is not a sandbox for arbitrary SQL.
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { dialect } from "@uncutsql/postgresql";
 import type {
@@ -829,9 +829,45 @@ export const pinnedExtensions = (
     return pinned;
   });
 
-/** One line of at most 80 characters of a statement, for error messages. */
+/**
+ * `sql`, one statement that `split` produced, with the constant after each key word `PASSWORD`
+ * replaced by `'***'`.
+ */
+const maskPasswords = (sql: string): string => {
+  const statements = Effect.runSync(Effect.result(split(sql)));
+  // Unreachable for a statement of `split`; show nothing rather than a secret.
+  if (Result.isFailure(statements)) {
+    return "...";
+  }
+  const tokens = statements.success.flatMap((statement) => statement.tokens);
+  let masked = "";
+  let kept = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (wordAt(tokens, index - 1) !== "password") {
+      continue;
+    }
+    const unicode = wordAt(tokens, index) === "u" && isSymbol(tokens[index + 1], "&");
+    const constant = unicode ? tokens[index + 2] : token;
+    if (constant?.kind !== "string") {
+      continue;
+    }
+    // SQL continues a constant across a newline, and an `E'…'` one keeps its backslash escapes.
+    const escaped = sql[constant.start]?.toLowerCase() === "e";
+    let end = constant.end;
+    let next = skipPostgresTrivia(sql, end);
+    while (sql[next] === "'") {
+      end = quotedEnd(sql, next, "'", escaped) ?? sql.length;
+      next = skipPostgresTrivia(sql, end);
+    }
+    masked += `${sql.slice(kept, token.start)}'***'`;
+    kept = end;
+  }
+  return masked + sql.slice(kept);
+};
+
+/** One line of at most 80 characters of a statement, passwords masked, for error messages. */
 export const excerpt = (sql: string): string => {
-  const line = sql.replace(/\s+/g, " ");
+  const line = maskPasswords(sql).replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 

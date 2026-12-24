@@ -1435,7 +1435,8 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
 - **Secrets in options.** A password in `CREATE USER MAPPING … OPTIONS` or in a subscription's
   connection string is part of your schema files and of the generated migrations and their
   history. Keep such files out of public repositories, or leave the secret to a tool that sets it
-  after the migration.
+  after the migration. A role password written in a migration (`CREATE` or
+  `ALTER ROLE … PASSWORD`) stays in the migration file.
 - **Languages.** String bodies are never read, in any language. A language of an extension the catalog
   does not list is recorded as written and not checked.
 - **Extension members.** Dropping a member that the catalog provides for a listed extension is

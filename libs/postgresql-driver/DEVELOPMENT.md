@@ -167,7 +167,8 @@ creates or validates `public."__uncutsql_migrations"`, rechecks the checkpoint a
 database. Without history, `public` must be empty. Before executing, it checks
 the last applied state: the canonical model through the CLI's `verifySchema`, then the catalog
 fingerprint exactly. Body statements run one at a time, and an error names the statement number
-and an excerpt and includes the server's `DETAIL`. The driver then checks the temporary schema
+and an excerpt and includes the server's `DETAIL`. `excerpt` masks the constant after
+`PASSWORD` before it truncates. The driver then checks the temporary schema
 and inspects again. After the last file it verifies the desired model, then records the history
 row with the canonical model and fingerprint. Earlier migrations stay committed when a later one
 fails, and the error lists them. A migration with steps after `COMMIT` is executed as in Steps and

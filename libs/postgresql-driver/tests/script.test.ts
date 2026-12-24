@@ -1214,3 +1214,40 @@ test("the allowlist takes REASSIGN OWNED and DROP OWNED (ADR 0074 Decision 11.1)
     statements,
   );
 });
+
+test("an excerpt masks the constant after PASSWORD in every string form", () => {
+  for (const [statement, masked] of [
+    ["CREATE ROLE app LOGIN PASSWORD 's3cret'", "CREATE ROLE app LOGIN PASSWORD '***'"],
+    ["ALTER ROLE app ENCRYPTED PASSWORD 's3cret'", "ALTER ROLE app ENCRYPTED PASSWORD '***'"],
+    ["alter role app password 's3cret' login", "alter role app password '***' login"],
+    ["ALTER ROLE app PASSWORD 's3''cret' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD E's3\\'cret' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD U&'s3cr\\0065t' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD $$s3'cret$$ LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    ["ALTER ROLE app PASSWORD $tag$s3$$cret$tag$", "ALTER ROLE app PASSWORD '***'"],
+    [
+      "ALTER ROLE app PASSWORD -- c\n's3'\n  'cret' LOGIN",
+      "ALTER ROLE app PASSWORD -- c '***' LOGIN",
+    ],
+    ["ALTER ROLE app PASSWORD E's3'\n'cr\\'e\\'t' LOGIN", "ALTER ROLE app PASSWORD '***' LOGIN"],
+    [`ALTER ROLE app PASSWORD '${"s3cret".repeat(30)}'`, "ALTER ROLE app PASSWORD '***'"],
+    [
+      "CREATE USER MAPPING FOR a SERVER s OPTIONS (password 's3cret')",
+      "CREATE USER MAPPING FOR a SERVER s OPTIONS (password '***')",
+    ],
+  ] as const) {
+    assert.equal(excerpt(statement), masked, statement);
+  }
+});
+
+test("an excerpt is unchanged when no string constant follows PASSWORD", () => {
+  for (const statement of ["ALTER ROLE app PASSWORD NULL", "COMMENT ON COLUMN t.password IS 'x'"]) {
+    assert.equal(excerpt(statement), statement);
+  }
+});
+
+test("the message of a refused statement does not hold a password", () => {
+  const message = failure(`${wrap()}\nALTER ROLE app PASSWORD 's3cret';`);
+  assert.match(message, /is not allowed after COMMIT: ALTER ROLE app PASSWORD '\*\*\*'$/);
+  assert.doesNotMatch(message, /s3cret/);
+});

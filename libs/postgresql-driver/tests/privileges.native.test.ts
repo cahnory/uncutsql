@@ -230,6 +230,27 @@ native("apply reports a grant added by hand as drift, naming the object", () =>
   ),
 );
 
+native("apply accepts a grant made by hand once it is revoked and the migration holds it", () =>
+  server.withDatabase((client) =>
+    withRoles(client, async () => {
+      const url = await urlOf(client);
+      const { files, models } = await chain([table, `${table}; GRANT SELECT ON a TO ${r}`]);
+      await Effect.runPromise(applyMigrations(url, files.slice(0, 1), models[0]!, verify));
+      await client.query(`GRANT SELECT ON a TO ${r}`);
+      const { message } = await Effect.runPromise(
+        Effect.flip(applyMigrations(url, files, models[1]!, () => Effect.void)),
+      );
+      assert.match(message, /changed privileges on table public\.a: /);
+      await client.query(`REVOKE SELECT ON a FROM ${r}`);
+      await Effect.runPromise(applyMigrations(url, files, models[1]!, verify));
+      const { rows } = await client.query(
+        `SELECT has_table_privilege('${r}', 'a', 'SELECT') AS ok`,
+      );
+      assert.equal(rows[0].ok, true);
+    }),
+  ),
+);
+
 const reload = "pg_catalog.pg_reload_conf()";
 const granted = async (client: pg.Client, role: string) =>
   (await client.query(`SELECT has_function_privilege('${role}', '${reload}', 'EXECUTE') AS ok`))
