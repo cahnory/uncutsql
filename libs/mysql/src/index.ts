@@ -17,7 +17,7 @@ export { mysqlGrammar } from "./grammar.ts";
 export type { MysqlGrammar, MysqlGrammarOverrides } from "./grammar.ts";
 export type { MysqlTrivia, MysqlTriviaRejection } from "./tokens.ts";
 export { fromDatabaseSchema, mysqlModel, toDatabaseSchema } from "./database.ts";
-export type { MysqlModel } from "./database.ts";
+export type { MysqlModel, ReplayOptions } from "./database.ts";
 export { mysqlModelProfile } from "./model/profile.ts";
 export type { AddedNameContext, AddedNames } from "./model/constraint-names.ts";
 export type {

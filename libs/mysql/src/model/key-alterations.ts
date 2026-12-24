@@ -520,6 +520,9 @@ export const checkReference = (
       const external = context.externals.byKey.get(key);
       if (external !== undefined) {
         checkExternalReference(constraint, external, report);
+        // The use is recorded at the reference statement, whether or not the reference itself
+        // is clean: a failing replay never reports (MYF-03 S4, ADR 0038 Decision 1).
+        context.recordUse?.(external, columnsOf(constraint, "referencedColumns"));
         return;
       }
       const variant = caseVariantExternal(context.externals, target);

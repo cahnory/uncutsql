@@ -8,15 +8,23 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
+import { document } from "@uncutsql/codec";
+import type {
+  DatabaseExternals,
+  DatabaseSchema,
+  ExternalUse,
+  SchemaDiffError,
+} from "@uncutsql/core";
 import { MigrationPlanError } from "@uncutsql/mysql";
-import type { DeclareExternalTable } from "@uncutsql/mysql";
+import type { DeclareExternalTable, ReplayOptions } from "@uncutsql/mysql";
 
 import {
   canonicalDatabaseSchema,
   fromDatabaseSchema,
   lowerMigration,
+  schema,
   toDatabaseSchema,
+  trivia,
 } from "../src/index.ts";
 import { mariadbModelProfile } from "../src/model.ts";
 
@@ -227,4 +235,73 @@ test("a case-variant managed namespace changes nothing under the closed profile 
       }
     }
   }
+});
+
+// MYF-03 S4: the per-call seed and the use callback are honoured only by a profile with external
+// tables. Under MariaDB's closed profile the options are ignored: a seed neither resolves
+// references nor enters the result, and no use is ever told.
+test("the seed and the use callback are ignored under the closed profile (MYF-03 S4)", () => {
+  const schemaDocument = document(schema, trivia);
+  const seed: DatabaseExternals = {
+    tables: [
+      {
+        columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
+        constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+        identity: { name: "users", schema: "auth" },
+        name: "users",
+        options: {},
+      },
+    ],
+  };
+  const read = (sql: string, options: ReplayOptions = {}) =>
+    run(
+      Effect.result(
+        Effect.flatMap(schemaDocument.decode(sql), (ast) =>
+          toDatabaseSchema(ast, "after", options),
+        ),
+      ),
+    );
+  const uses: ExternalUse[] = [];
+  const tell = (use: ExternalUse): void => {
+    uses.push(use);
+  };
+  const sql = `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`;
+  // With the options the replay is exactly the replay without them: the seed neither resolves
+  // the reference nor enters the result, and no use is told.
+  assert.deepEqual(read(sql, { externals: seed, onExternalUse: tell }), read(sql));
+  assert.deepEqual(uses, []);
+  const empty = read("", { externals: seed, onExternalUse: tell });
+  assert.deepEqual(empty, read(""));
+  assert.ok(Result.isSuccess(empty));
+  assert.equal(empty.success.externals, undefined);
+  assert.deepEqual(uses, []);
+  // Malformed containers are ignored without throwing under the closed profile as well.
+  for (const externals of [null, 5, [], {}, { tables: {} }, { tables: null }]) {
+    const option = externals as unknown as DatabaseExternals;
+    assert.doesNotThrow(() => read(sql, { externals: option, onExternalUse: tell }));
+    assert.deepEqual(read(sql, { externals: option, onExternalUse: tell }), read(sql));
+  }
+  assert.deepEqual(uses, []);
+  // A seed the MySQL read-back proof would refuse (VARCHAR length 65536) is ignored under the
+  // closed profile too: the profile reads no seed at all, so no bound list is ever consulted.
+  const outOfBounds = {
+    tables: [
+      {
+        columns: [
+          {
+            constraints: [],
+            dataType: { length: 65536, name: "varchar" },
+            key: "id",
+            name: "id",
+          },
+        ],
+        constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+        identity: { name: "users", schema: "auth" },
+        name: "users",
+        options: {},
+      },
+    ],
+  } as unknown as DatabaseExternals;
+  assert.deepEqual(read(sql, { externals: outOfBounds, onExternalUse: tell }), read(sql));
+  assert.deepEqual(uses, []);
 });

@@ -111,24 +111,253 @@ export const externalTableModel = (
 };
 
 /**
- * Whether the declaration carries a primary or unique key on exactly `columns`, in the written
- * order and arity (ADR 0065 Decision 10.4, Option A). The keys are full-column ordered column
- * keys, so no permutation, leading subset, prefix, functional or mixed part, or nonunique key
- * satisfies a reference, and no implicit primary-key resolution applies: MySQL authored foreign
- * keys name their referenced columns explicitly.
+ * The own keys a seed may carry at each level: exactly what an Option A declaration states — no
+ * comments, indexes or other diagnosable content, which a seed must never emit.
  */
-export const hasExternalKey = (table: DatabaseTable, columns: readonly string[]): boolean =>
-  table.constraints.some((item) => {
+const seedTableKeys: ReadonlySet<string> = new Set([
+  "columns",
+  "constraints",
+  "identity",
+  "name",
+  "options",
+]);
+const seedColumnKeys: ReadonlySet<string> = new Set(["constraints", "dataType", "key", "name"]);
+const seedConstraintKeys: ReadonlySet<string> = new Set(["kind", "properties"]);
+const keyPropertiesKeys: ReadonlySet<string> = new Set(["columns"]);
+
+/**
+ * A seed column, validated whole against the Option A column shape `externalTableSyntax` enforces
+ * for authored declarations: supported own keys, a name with its folded key, at most one unnamed
+ * empty-property NOT NULL, and a data type the subset reads with a canonical charset pair.
+ * Returns the normalized column, or `undefined` when any part is invalid.
+ */
+const seedColumnOf = (column: unknown, rules: ModelRules): DatabaseColumn | undefined => {
+  if (!isRecord(column) || unknownKey(column, seedColumnKeys) !== undefined) {
+    return undefined;
+  }
+  const name = column["name"];
+  const key = column["key"];
+  if (typeof name !== "string" || typeof key !== "string" || key !== foldKey(name)) {
+    return undefined;
+  }
+  const items: unknown = column["constraints"];
+  if (!Array.isArray(items)) {
+    return undefined;
+  }
+  const constraints: Constraint[] = [];
+  for (const item of items) {
+    if (
+      !isRecord(item) ||
+      unknownKey(item, seedConstraintKeys) !== undefined ||
+      item["kind"] !== "NotNull" ||
+      !isRecord(item["properties"]) ||
+      Object.keys(item["properties"]).length !== 0
+    ) {
+      return undefined;
+    }
+    constraints.push({ kind: "NotNull", properties: {} });
+  }
+  if (constraints.length > 1) {
+    return undefined;
+  }
+  // The data type the subset reads, with a canonical charset pair when one is declared. Bounds
+  // and canonicalization are deliberately not checked here — `fromDataType` leaves them to the
+  // caller's reparse, and `seedTablesOf` runs that complete read-back proof before the table is
+  // deduplicated or read, so no partial duplicate list of bounds is maintained. The validated
+  // original is emitted: it is the model shape the writer's reader accepts.
+  const dataType = fromDataType(column["dataType"]);
+  if (Result.isFailure(dataType)) {
+    return undefined;
+  }
+  const { charset, collation } = dataType.success;
+  if (
+    (charset !== undefined || collation !== undefined) &&
+    !rules.charsets.isCanonicalPair(charset, collation)
+  ) {
+    return undefined;
+  }
+  return { constraints, dataType: column["dataType"] as SchemaValue, key, name };
+};
+
+/**
+ * A seed table key, validated whole against the Option A key shape: an unnamed primary or unique
+ * constraint whose single `properties.columns` is a nonempty string array of declared folded
+ * column keys, each named at most once. Returns the normalized constraint, or `undefined`.
+ */
+const seedKeyOf = (item: unknown, declared: ReadonlySet<string>): Constraint | undefined => {
+  if (!isRecord(item) || unknownKey(item, seedConstraintKeys) !== undefined) {
+    return undefined;
+  }
+  const kind = item["kind"];
+  if (kind !== "PrimaryKey" && kind !== "Unique") {
+    return undefined;
+  }
+  const properties: unknown = item["properties"];
+  if (!isRecord(properties) || unknownKey(properties, keyPropertiesKeys) !== undefined) {
+    return undefined;
+  }
+  const columns: unknown = properties["columns"];
+  if (!Array.isArray(columns) || columns.length === 0) {
+    return undefined;
+  }
+  const keys: string[] = [];
+  for (const column of columns) {
+    if (typeof column !== "string" || !declared.has(column) || keys.includes(column)) {
+      return undefined;
+    }
+    keys.push(column);
+  }
+  return { kind, properties: { columns: keys } };
+};
+
+/**
+ * A seed table, validated whole and atomically against the Option A declaration shape that
+ * `externalTableSyntax` enforces for authored declarations: supported own keys at every level, a
+ * catalog-free identity whose name equals the table name (with a database when qualified — an
+ * unqualified seed is valid but never visible), empty options, columns with folded keys and
+ * NotNull-only constraints, and unnamed ordered full-column primary/unique keys resolving to the
+ * declared columns, at most one primary key. Returns the normalized table — nothing partial and
+ * nothing extra — or `undefined` when any part is invalid. The shape is necessary but not
+ * sufficient: datatype bounds, canonicalization and the identifier rules are deliberately not
+ * duplicated here, `fromDataType` leaving them to the caller's reparse — `seedTablesOf` completes
+ * the validation with the caller's complete declaration read-back proof before the table is
+ * deduplicated or read.
+ */
+const seedTableOf = (entry: unknown, rules: ModelRules): DatabaseTable | undefined => {
+  if (!isRecord(entry) || unknownKey(entry, seedTableKeys) !== undefined) {
+    return undefined;
+  }
+  const identity: unknown = entry["identity"];
+  if (
+    !isRecord(identity) ||
+    unknownKey(identity, identityKeys) !== undefined ||
+    identity["catalog"] !== undefined
+  ) {
+    return undefined;
+  }
+  const name = identity["name"];
+  const schema = identity["schema"];
+  if (
+    typeof name !== "string" ||
+    (schema !== undefined && typeof schema !== "string") ||
+    entry["name"] !== name
+  ) {
+    return undefined;
+  }
+  const options: unknown = entry["options"];
+  if (!isRecord(options) || Object.keys(options).length !== 0) {
+    return undefined;
+  }
+  const columnsIn: unknown = entry["columns"];
+  const constraintsIn: unknown = entry["constraints"];
+  if (!Array.isArray(columnsIn) || !Array.isArray(constraintsIn)) {
+    return undefined;
+  }
+  const columns: DatabaseColumn[] = [];
+  const declared = new Set<string>();
+  for (const columnIn of columnsIn) {
+    const column = seedColumnOf(columnIn, rules);
+    if (column === undefined || declared.has(column.key)) {
+      return undefined;
+    }
+    declared.add(column.key);
+    columns.push(column);
+  }
+  const constraints: Constraint[] = [];
+  let primary = false;
+  for (const item of constraintsIn) {
+    const constraint = seedKeyOf(item, declared);
+    if (constraint === undefined) {
+      return undefined;
+    }
+    if (constraint.kind === "PrimaryKey") {
+      if (primary) {
+        return undefined;
+      }
+      primary = true;
+    }
+    constraints.push(constraint);
+  }
+  return {
+    columns,
+    constraints,
+    identity: schema === undefined ? { name } : { name, schema },
+    name,
+    options: {},
+  };
+};
+
+/**
+ * The seed tables of a per-call `externals` option (MYF-03 S4 review): total and atomic per
+ * table. A container that is not a record, or whose `tables` is not an array, is no seed and
+ * never throws. Each entry is validated whole — its Option A shape first, then the caller's
+ * complete declaration read-back proof, both before deduplication; an invalid entry is skipped
+ * atomically, contributing no identity, column or constraint, never winning first-key-wins, and
+ * never reaching the result, a reference or the use callback. Only table seeds exist so far:
+ * the other external kinds arrive with their roadmaps. Plain JSON-restored data is the
+ * contract: arbitrary accessors and proxies are not guarded.
+ */
+export const seedTablesOf = (
+  externals: unknown,
+  rules: ModelRules,
+  prove: (table: DatabaseTable) => Effect.Effect<boolean>,
+): Effect.Effect<readonly DatabaseTable[]> =>
+  Effect.gen(function* () {
+    if (!isRecord(externals)) {
+      return [];
+    }
+    const entries: unknown = externals["tables"];
+    if (!Array.isArray(entries)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const tables: DatabaseTable[] = [];
+    for (const entry of entries) {
+      const table = seedTableOf(entry, rules);
+      if (table === undefined) {
+        continue;
+      }
+      const key = tableKey(table.identity);
+      if (seen.has(key)) {
+        continue;
+      }
+      // The read-back proof runs before the key is marked, so an entry it refuses never wins
+      // first-key-wins over a later valid one.
+      if (!(yield* prove(table))) {
+        continue;
+      }
+      seen.add(key);
+      tables.push(table);
+    }
+    return tables;
+  });
+
+/**
+ * The primary or unique key of the declaration on exactly `columns`, in the written order and
+ * arity (ADR 0065 Decision 10.4, Option A), if one exists. The keys are full-column ordered
+ * column keys, so no permutation, leading subset, prefix, functional or mixed part, or nonunique
+ * key satisfies a reference, and no implicit primary-key resolution applies: MySQL authored
+ * foreign keys name their referenced columns explicitly.
+ */
+export const externalKey = (
+  table: DatabaseTable,
+  columns: readonly string[],
+): Constraint | undefined =>
+  table.constraints.find((item) => {
     if (item.kind !== "PrimaryKey" && item.kind !== "Unique") {
       return false;
     }
-    const key = item.properties["columns"];
+    const key = isRecord(item.properties) ? item.properties["columns"] : undefined;
     return (
       Array.isArray(key) &&
       key.length === columns.length &&
       key.every((column, index) => column === columns[index])
     );
   });
+
+/** Whether the declaration carries such a key (`externalKey`). */
+export const hasExternalKey = (table: DatabaseTable, columns: readonly string[]): boolean =>
+  externalKey(table, columns) !== undefined;
 
 /**
  * Reports why a foreign key's reference to the external table `parent` does not resolve, with the
@@ -193,6 +422,11 @@ export interface ReferenceContext {
   readonly externals: VisibleExternals;
   readonly managedCaseKeys: ReadonlySet<string>;
   readonly position: number;
+  /**
+   * Records a foreign key's use of the external table it resolved against, with the referenced
+   * columns (MYF-03 S4, ADR 0038 Decision 1). Absent when no callback was given.
+   */
+  readonly recordUse?: (table: DatabaseTable, columns: readonly string[]) => void;
 }
 
 /**

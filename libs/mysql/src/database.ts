@@ -13,11 +13,14 @@ import {
   validateDatabase,
 } from "@uncutsql/core";
 import type {
+  DatabaseExternals,
   DatabaseNamespace,
   DatabaseSchema,
   DatabaseTable,
   DatabaseView,
+  DataStatementUse,
   DiffDiagnostic,
+  ExternalUse,
   MissingObject,
   SchemaValue,
   TableIdentity,
@@ -44,13 +47,15 @@ import {
   checkExternalReference,
   checkExternalShape,
   comparableExternalTables,
+  externalKey,
   externalReferenceCaseKey,
   externalStatements,
   externalTableModel,
   forwardExternalDeclaration,
   orderExternalTables,
+  seedTablesOf,
 } from "./model/externals.ts";
-import type { DeclarationEvent } from "./model/externals.ts";
+import type { DeclarationEvent, VisibleExternals } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
@@ -105,7 +110,37 @@ export interface MysqlModel {
   readonly toDatabaseSchema: (
     statements: readonly Statement[],
     side?: Side,
+    options?: ReplayOptions,
   ) => Effect.Effect<DatabaseSchema, SchemaDiffError>;
+}
+
+/**
+ * The per-call options of `toDatabaseSchema` (MYF-03 S4; ADR 0036 amendment A2, ADR 0038
+ * Decision 1), the same shape as core's `Dialect.toDatabaseSchema` options. They are honoured
+ * only by a profile with external tables (`supportsExternalTables`): a closed profile ignores
+ * them, as it refuses authored declarations.
+ */
+export interface ReplayOptions {
+  /**
+   * External tables declared elsewhere, counting as declared before the first statement: a
+   * qualified one is visible while its database is unmanaged, hidden while the document manages
+   * that database and visible again once it is dropped; an unqualified one is never visible,
+   * without a diagnostic. An authored declaration replaces the seed of its key from its
+   * statement. Visible seeds come first in the result's `externals.tables`, then the authored
+   * declarations, both in their own order.
+   */
+  readonly externals?: DatabaseExternals;
+  /**
+   * Called once per data statement, in order, with what it reads, writes and overwrites. Not yet
+   * invoked: the MySQL grammar has no data statements (MYF-05).
+   */
+  readonly onDataStatement?: (use: DataStatementUse) => void;
+  /**
+   * Told, on success only, what references resolved against external tables, seeded or authored,
+   * each use at its reference statement with the used columns and key. The result and the
+   * diagnostics do not depend on it.
+   */
+  readonly onExternalUse?: (use: ExternalUse) => void;
 }
 
 /**
@@ -117,7 +152,7 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
   return {
     fromDatabaseSchema: (model) => fromSchema(rules, model),
     normalizeSchema: (model) => normalForm(rules, model),
-    toDatabaseSchema: (statements, side) => toSchema(rules, statements, side),
+    toDatabaseSchema: (statements, side, options) => toSchema(rules, statements, side, options),
   };
 };
 
@@ -146,11 +181,66 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  * meaning depends on `lower_case_table_names`. It fails with a `SchemaDiffError` listing every
  * diagnostic, each with the `statement` (and, in a combined document, the `document`) it comes
  * from.
+ *
+ * `options.externals` seeds the replay with external tables declared elsewhere (MYF-03 S4; ADR
+ * 0036 amendment A2): they count as declared before the first statement, one is hidden while its
+ * database is managed and visible again once it is dropped, an unqualified one is never visible
+ * without a diagnostic, and an authored declaration replaces the seed of its key from its
+ * statement. Each seed is proven by the complete S3 declaration read-back validation before it is
+ * deduplicated or read — datatype bounds, canonicalization and the identifier rules hold of a
+ * seed exactly as of an authored declaration — and one the proof refuses is no seed, skipped
+ * atomically without a diagnostic. Visible seeds come first in the result's `externals.tables`, then the authored
+ * declarations. `options.onExternalUse` is told, on success only, what references resolved
+ * against external tables, each use at its reference statement (ADR 0038 Decision 1); the result
+ * and the diagnostics do not depend on it. Both are honoured only by a profile with external
+ * tables.
  */
 const toSchema = (
   rules: ModelRules,
   statements: readonly Statement[],
   side: Side = "after",
+  options: ReplayOptions = {},
+): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  Effect.flatMap(proveSeedTables(rules, options), (seedTables) =>
+    walkSchema(rules, statements, side, options, seedTables),
+  );
+
+/**
+ * The per-call seed tables, each proven before it is deduplicated or read (MYF-03 S4 review):
+ * the complete S3 declaration read-back validation — the shared gateway `externalDeclarations`,
+ * with its shape gate, strict writer, core diagnostics and encode/reparse/walk/comparison
+ * proof — run over the candidate alone, so datatype bounds, canonicalization and the identifier
+ * rules hold of a seed exactly as they hold of an authored declaration; no partial duplicate
+ * list of bounds is maintained in the seed shape check. A candidate the proof refuses is no
+ * seed: skipped atomically, never winning first-key-wins, never reaching a result, a reference
+ * or the use callback, and never diagnosing. An unqualified candidate is refused by the writer,
+ * as an unqualified declaration is — it was never visible, so nothing observable changes. A
+ * closed profile reads no seed at all. Plain JSON-restored data is the contract: arbitrary
+ * accessors and proxies are not guarded.
+ */
+const proveSeedTables = (
+  rules: ModelRules,
+  options: ReplayOptions,
+): Effect.Effect<readonly DatabaseTable[]> =>
+  rules.supportsExternalTables && options.externals !== undefined
+    ? seedTablesOf(options.externals, rules, (table) => proveSeedTable(rules, table))
+    : Effect.succeed([]);
+
+/** Whether the complete S3 read-back validation accepts the candidate as a declaration. */
+const proveSeedTable = (rules: ModelRules, table: DatabaseTable): Effect.Effect<boolean> =>
+  externalDeclarations(rules, { externals: { tables: [table] }, tables: [] }).pipe(
+    Effect.map(() => true),
+    // Total: any refusal or defect — the proof is a yes/no gate, never a diagnostic — is no seed.
+    Effect.catchCause(() => Effect.succeed(false)),
+  );
+
+/** The walk of `toSchema`, with the proven seed tables already ingested. */
+const walkSchema = (
+  rules: ModelRules,
+  statements: readonly Statement[],
+  side: Side,
+  options: ReplayOptions,
+  seedTables: readonly DatabaseTable[],
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
     const diagnostics: DiffDiagnostic[] = [];
@@ -223,6 +313,108 @@ const toSchema = (
     const visibleExternals = {
       byCaseKey: new Map<string, DatabaseTable>(),
       byKey: new Map<string, DatabaseTable>(),
+    };
+    // The proven per-call seed tables (MYF-03 S4; ADR 0036 amendment A2) arrive ingested from
+    // `proveSeedTables`: external tables declared elsewhere, counting as declared before the
+    // first statement, each already proven by the complete S3 read-back validation. Only a
+    // profile with external tables reads them; a closed profile ignores the option, as it
+    // refuses authored declarations.
+    /** The keys whose seed an authored declaration has replaced, from that statement on. */
+    const seedShadowed = new Set<string>();
+    /**
+     * The seeds visible now: qualified, their database not managed by a live `CREATE DATABASE`
+     * under the walk's folded namespace comparison — the same rule as `namespaceCase` and the
+     * authored external scope, so a seed is hidden in either spelling direction while the
+     * database is managed and visible again once it is dropped — and not replaced by an authored
+     * declaration. Seeds never cause a diagnostic by existing.
+     */
+    const visibleSeeds = (): readonly DatabaseTable[] =>
+      seedTables.filter((table) => {
+        const schema = table.identity.schema;
+        return (
+          typeof schema === "string" &&
+          !namespaceCase.has(caseKey(schema)) &&
+          !seedShadowed.has(tableKey(table.identity))
+        );
+      });
+    /**
+     * The externals a reference resolves against (MYF-03 S4): the reached authored declarations
+     * and the currently visible seeds, the authored winning on a shared key or case key — an
+     * authored declaration replaces the seed of its key from its statement, the seed being
+     * visible until then.
+     */
+    const resolutionExternals = (): VisibleExternals => {
+      const seeds = visibleSeeds();
+      if (seeds.length === 0) {
+        return visibleExternals;
+      }
+      return {
+        byCaseKey: new Map([
+          ...seeds.map((table) => [externalReferenceCaseKey(table.identity), table] as const),
+          ...visibleExternals.byCaseKey,
+        ]),
+        byKey: new Map([
+          ...seeds.map((table) => [tableKey(table.identity), table] as const),
+          ...visibleExternals.byKey,
+        ]),
+      };
+    };
+    /**
+     * The uses of external tables the walk reached, recorded at their reference statements and
+     * reported on success only, in source order and deduplicated (MYF-03 S4; ADR 0038 Decision
+     * 1). A failing replay never reports.
+     */
+    const uses: { readonly at: number; readonly use: ExternalUse }[] = [];
+    /**
+     * The part of an external table a reference uses: the used columns and, for a foreign key,
+     * the exactly matching ordered key; a view use names the table only.
+     */
+    const usePart = (
+      table: DatabaseTable,
+      columns: readonly string[],
+      foreignKey: boolean,
+    ): DatabaseTable => {
+      const used = new Set(columns);
+      const key = foreignKey ? externalKey(table, columns) : undefined;
+      return {
+        columns: table.columns.filter((column) => used.has(column.key)),
+        constraints: key === undefined ? [] : [key],
+        identity: table.identity,
+        name: table.name,
+        options: table.options,
+      };
+    };
+    const recordUse = (
+      at: number,
+      table: DatabaseTable,
+      columns: readonly string[],
+      foreignKey: boolean,
+    ): void => {
+      if (options.onExternalUse === undefined) {
+        return;
+      }
+      uses.push({
+        at,
+        use: {
+          ...statementLocation(statements, at),
+          externals: { tables: [usePart(table, columns, foreignKey)] },
+        },
+      });
+    };
+    /** Reports the recorded uses on success, in source order, identical uses told once. */
+    const reportUses = (): void => {
+      const tell = options.onExternalUse;
+      if (tell === undefined) {
+        return;
+      }
+      const reported = new Set<string>();
+      for (const { use } of uses.toSorted((left, right) => left.at - right.at)) {
+        const key = JSON.stringify(use);
+        if (!reported.has(key)) {
+          reported.add(key);
+          tell(use);
+        }
+      }
     };
     /**
      * The document's dated declaration events (MYF-03 S2b): every qualified authored external
@@ -500,10 +692,19 @@ const toSchema = (
           !views.has(key) &&
           !managedCaseKeys.has(externalReferenceCaseKey(target))
         ) {
-          const external = visibleExternals.byKey.get(key);
+          const resolution = resolutionExternals();
+          const external = resolution.byKey.get(key);
           if (external !== undefined) {
             checkExternalReference(item, external, (code, message, column, missing) =>
               report(identity, code, `A foreign key of ${label}: ${message}`, column, missing),
+            );
+            // The use is recorded at the reference statement, whether or not the reference
+            // itself is clean: a failing replay never reports (MYF-03 S4).
+            recordUse(
+              position,
+              external,
+              item.properties["referencedColumns"] as readonly string[],
+              true,
             );
             continue;
           }
@@ -514,7 +715,7 @@ const toSchema = (
                 ? `A foreign key of ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
                 : `A foreign key of ${label} refers to table ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
             );
-          const variant = caseVariantExternal(visibleExternals, target);
+          const variant = caseVariantExternal(resolution, target);
           if (variant !== undefined) {
             caseMismatch(variant.identity);
             continue;
@@ -699,6 +900,8 @@ const toSchema = (
       // CREATE TABLE.
       if (identity.schema !== undefined) {
         const key = tableKey(identity);
+        // An authored declaration replaces the seed of its key from this statement (MYF-03 S4).
+        seedShadowed.add(key);
         if (!visibleExternals.byKey.has(key)) {
           visibleExternals.byKey.set(key, table);
           const folded = externalReferenceCaseKey(identity);
@@ -770,7 +973,11 @@ const toSchema = (
           !views.has(key) &&
           !managedCaseKeys.has(externalReferenceCaseKey(target))
         ) {
-          if (visibleExternals.byKey.has(key)) {
+          const resolution = resolutionExternals();
+          const read = resolution.byKey.get(key);
+          if (read !== undefined) {
+            // A view use names the table only (MYF-03 S4).
+            recordUse(position, read, [], false);
             continue;
           }
           const caseMismatch = (declared: TableIdentity) =>
@@ -780,7 +987,7 @@ const toSchema = (
                 ? `A FROM table of view ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
                 : `View ${label} reads ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
             );
-          const variant = caseVariantExternal(visibleExternals, target);
+          const variant = caseVariantExternal(resolution, target);
           if (variant !== undefined) {
             caseMismatch(variant.identity);
             continue;
@@ -984,7 +1191,13 @@ const toSchema = (
         generated.get(key) ?? [],
         statement.actions,
         [...relations.values()],
-        { events: declarationEvents, externals: visibleExternals, managedCaseKeys, position },
+        {
+          events: declarationEvents,
+          externals: resolutionExternals(),
+          managedCaseKeys,
+          position,
+          recordUse: (table, columns) => recordUse(position, table, columns, true),
+        },
         (code, message, column, missing) => report(identity, code, message, column, missing),
         rules,
       );
@@ -1203,11 +1416,15 @@ const toSchema = (
       tables: [...relations.values()],
       ...(views.size ? { views: [...views.values()] } : {}),
     };
+    // The result's externals (MYF-03 S4): the seeds visible at the end, in seed order, then the
+    // authored declarations in document order — deterministic visible-seed then authored order.
+    // The authored declarations alone are validated below, as before; a seed never causes a
+    // diagnostic by existing.
+    const authoredTables = externalDeclarations.map(({ table }) => table);
+    const externalTables = [...visibleSeeds(), ...authoredTables];
     const result: DatabaseSchema = {
       ...managed,
-      ...(externalDeclarations.length
-        ? { externals: { tables: externalDeclarations.map(({ table }) => table) } }
-        : {}),
+      ...(externalTables.length ? { externals: { tables: externalTables } } : {}),
     };
     // The managed model is validated on its own, so no managed and external key can share an
     // origin. Undeclared namespaces are reported above, in statement order.
@@ -1218,7 +1435,7 @@ const toSchema = (
       const at = origin.get(tableKey(item.table));
       diagnostics.push(at === undefined ? item : { ...item, ...statementLocation(statements, at) });
     }
-    if (result.externals !== undefined) {
+    if (externalDeclarations.length) {
       // The external tables are validated in a model of their own, whose diagnostics core emits
       // per declaration occurrence and in this order: a DuplicateExternal for every declaration
       // after the first of its key, an ExternalInManagedNamespace when the final namespaces hold
@@ -1298,7 +1515,11 @@ const toSchema = (
       }
       let cursor = 0;
       for (const item of validateDatabase(
-        { externals: result.externals, namespaces: managed.namespaces ?? [], tables: [] },
+        {
+          externals: { tables: authoredTables },
+          namespaces: managed.namespaces ?? [],
+          tables: [],
+        },
         side,
       )) {
         const expected = queue[cursor];
@@ -1333,7 +1554,12 @@ const toSchema = (
     }
     return diagnostics.length
       ? Effect.fail(new SchemaDiffError({ diagnostics }))
-      : Effect.succeed(result);
+      : Effect.sync(() => {
+          // The uses are told only once the whole replay and its validation succeeded (MYF-03
+          // S4; ADR 0038 Decision 1), and change neither the result nor the diagnostics.
+          reportUses();
+          return result;
+        });
   });
 
 /** Replaces the entries of a map. */
