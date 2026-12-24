@@ -14,7 +14,7 @@ import { dialect } from "@uncutsql/mysql";
 
 import { ConnectionOpener } from "../src/connection-opener.ts";
 import type { MysqlConnection, MysqlSessionSettings, MysqlTarget } from "../src/connection.ts";
-import { sessionSqlMode } from "../src/connection.ts";
+import { lowerCaseNamesMessage, sessionSqlMode } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { mysqlExternalCatalogQueries } from "../src/externals.ts";
 import { mysqlExecutor, mysqlProfile } from "../src/index.ts";
@@ -147,7 +147,12 @@ interface FakeServer {
 
 const fakeServer = (
   answer: (sql: string, statements: readonly string[]) => readonly Row[] | undefined,
-  init: { existingTables?: string[]; historyRows?: Row[]; progressRow?: Row } = {},
+  init: {
+    existingTables?: string[];
+    historyRows?: Row[];
+    lowerCaseTableNames?: number;
+    progressRow?: Row;
+  } = {},
 ): FakeServer => {
   const statements: string[] = [];
   const openerCalls: { settings: MysqlSessionSettings | undefined; target: MysqlTarget }[] = [];
@@ -192,7 +197,7 @@ const fakeServer = (
       if (
         sql === "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names"
       ) {
-        return [{ db: "shop", lower_case_table_names: 0 }];
+        return [{ db: "shop", lower_case_table_names: init.lowerCaseTableNames ?? 0 }];
       }
       if (sql.startsWith("SELECT GET_LOCK(")) {
         return [{ acquired: 1 }];
@@ -781,4 +786,206 @@ test("an external report failure redacts the target password directly", async ()
   assert.ok(!JSON.stringify(call.target).includes("s3cret"));
   assert.match(call.target.redacted, /\*\*\*/);
   assert.equal(call.settings, mysqlProfile.session);
+});
+
+// ---------------------------------------------------------------------------
+// External names reach the lower_case_table_names case rule, and broad-read counts.
+
+/** External catalog answers matching a table of any spelling, plus successful migration DDL. */
+const externalMatchFor =
+  (db: string, name: string) =>
+  (sql: string): readonly Row[] | undefined => {
+    if (sql === TABLES_READ) {
+      return [tableRow({ db, name })];
+    }
+    if (sql === mysqlExternalCatalogQueries.columns(db, name)) {
+      return [liveColumn(db, name, "a", "int")];
+    }
+    if (sql === mysqlExternalCatalogQueries.statistics(db, name)) {
+      return [liveStat(db, name, "PRIMARY", 1, "a")];
+    }
+    return undefined;
+  };
+
+const upperDesired = (table: string, schema = "ext_words"): DatabaseSchema =>
+  modelOf(`
+    CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE ${schema}.${table} (a INT NOT NULL, PRIMARY KEY (a));
+  `);
+
+test("setting 1 refuses an uppercase external table name before any lock or catalog read", async () => {
+  const server = fakeServer(withDdl(externalMatchFor("ext_words", "P")), {
+    lowerCaseTableNames: 1,
+  });
+  const error = await flip(apply(server, [m1], TARGET, upperDesired("P")));
+  assert.equal(error.message, `${lowerCaseNamesMessage} ("P")`);
+  // The case rule runs before the lock and before any external catalog read.
+  assert.equal(countReads(server.statements, TABLES_READ), 0);
+  assert.equal(indexOf(server.statements, "SELECT GET_LOCK("), -1);
+  assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
+});
+
+test("setting 1 refuses an uppercase external database name, and managed names still refuse", async () => {
+  const schema = fakeServer(withDdl(externalMatchFor("Ext_words", "p")), {
+    lowerCaseTableNames: 1,
+  });
+  const schemaError = await flip(apply(schema, [m1], TARGET, upperDesired("p", "Ext_words")));
+  assert.equal(schemaError.message, `${lowerCaseNamesMessage} ("Ext_words")`);
+  assert.equal(countReads(schema.statements, TABLES_READ), 0);
+  // Managed behavior is unchanged: an uppercase managed database name still refuses at setting 1.
+  const managed = fakeServer(withDdl(externalAnswers(true)), { lowerCaseTableNames: 1 });
+  const managedError = await flip(apply(managed, [m1], TARGET, modelOf("CREATE DATABASE App;")));
+  assert.equal(managedError.message, `${lowerCaseNamesMessage} ("App")`);
+});
+
+test("settings 0 and 2 accept uppercase external names, with identity versus fold resolution", async () => {
+  // Setting 0 is identity: the declaration must match the catalog spelling exactly.
+  const exact = fakeServer(withDdl(externalMatchFor("ext_words", "P")), {
+    lowerCaseTableNames: 0,
+  });
+  const exactResult = await apply(exact, [m1], TARGET, upperDesired("P"));
+  assert.deepEqual(exactResult.appliedIds, [1]);
+  assert.equal(countReads(exact.statements, TABLES_READ), 3, "preflight + repeat + no-op recheck");
+  // Setting 2 keeps declared spelling but resolves through the fold: declared P matches live p.
+  const folded = fakeServer(withDdl(externalMatchFor("ext_words", "p")), {
+    lowerCaseTableNames: 2,
+  });
+  const foldedResult = await apply(folded, [m1], TARGET, upperDesired("P"));
+  assert.deepEqual(foldedResult.appliedIds, [1]);
+  // Setting 1 accepts an all-lowercase external declaration (valid control).
+  const lower = fakeServer(withDdl(externalAnswers(true)), { lowerCaseTableNames: 1 });
+  const lowerResult = await apply(lower, [m1]);
+  assert.deepEqual(lowerResult.appliedIds, [1]);
+});
+
+test("successful fresh up runs read the broad TABLES statement N+2 times for N pending migrations", async () => {
+  // Planner counts, verified against the control flow: range preflight (1) + one repeat per
+  // pending migration (N) + the final no-op recheck (1). Pure proof only; no latency threshold.
+  const two = fakeServer(withDdl(externalAnswers(true)));
+  const twoResult = await apply(two, [m1, m2]);
+  assert.deepEqual(twoResult.appliedIds, [1, 2]);
+  assert.equal(countReads(two.statements, TABLES_READ), 4, "N=2: preflight + 2 repeats + recheck");
+  const one = fakeServer(withDdl(externalAnswers(true)));
+  const oneResult = await apply(one, [m1]);
+  assert.deepEqual(oneResult.appliedIds, [1]);
+  assert.equal(countReads(one.statements, TABLES_READ), 3, "N=1: preflight + repeat + recheck");
+  // N=0 (nothing pending): the preflight is skipped and the no-op recheck reads once.
+  const zero = fakeServer(withDdl(externalAnswers(true)));
+  const zeroResult = await apply(zero, []);
+  assert.deepEqual(zeroResult.appliedIds, []);
+  assert.equal(countReads(zero.statements, TABLES_READ), 1, "N=0: the no-op recheck only");
+});
+
+test("successful down runs read the broad TABLES statement twice with relied externals, never without", async () => {
+  const externals = desired.externals;
+  assert.ok(externals !== undefined);
+  const relied = migrationSource({
+    down: "DROP TABLE app.t1",
+    downExternals: externals,
+    id: 1,
+    up: "CREATE TABLE app.t1 (a INT NOT NULL)",
+  });
+  // With relied-on externals: the down preflight and the repeat each read once (2 total); a
+  // rollback returns after its single migration, so there is no final no-op recheck.
+  const withRelied = fakeServer(withDdl(externalAnswers(true)), {
+    existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
+    historyRows: [historyRow(relied)],
+  });
+  const rolledBack = await rollback(withRelied, [relied]);
+  assert.equal(rolledBack.rolledBackId, 1);
+  assert.equal(rolledBack.lastAppliedId, 0);
+  assert.equal(countReads(withRelied.statements, TABLES_READ), 2, "preflight + repeat");
+  // Without relied-on externals both down checks read nothing, even with desired externals.
+  const withoutRelied = fakeServer(withDdl(externalAnswers(true)), {
+    existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
+    historyRows: [historyRow(m1)],
+  });
+  const plain = await rollback(withoutRelied, [m1]);
+  assert.equal(plain.rolledBackId, 1);
+  assert.equal(
+    countReads(withoutRelied.statements, TABLES_READ),
+    0,
+    "no relied externals, no reads",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Reliance identities reach the case rule before locking (reviewer reproduction).
+
+test("setting 1 refuses an uppercase down-reliance identity before lockName/GET_LOCK", async () => {
+  // Reviewer reproduction: desired declares only lowercase ext_words.p; the valid rollback source
+  // independently declares uppercase Ext_words.Q in its down.externals, absent from desired. The
+  // catalog would match through the fold, so only the case rule stops the run — before locking.
+  const upperReliance = modelOf(
+    "DECLARE EXTERNAL TABLE Ext_words.Q (a INT NOT NULL, PRIMARY KEY (a))",
+  ).externals;
+  assert.ok(upperReliance !== undefined);
+  const relied = migrationSource({
+    down: "DROP TABLE app.t1",
+    downExternals: upperReliance,
+    id: 1,
+    up: "CREATE TABLE app.t1 (a INT NOT NULL)",
+  });
+  const server = fakeServer(withDdl(externalMatchFor("ext_words", "q")), {
+    existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
+    historyRows: [historyRow(relied)],
+    lowerCaseTableNames: 1,
+  });
+  const error = await flip(rollback(server, [relied]));
+  assert.equal(error.message, `${lowerCaseNamesMessage} ("Ext_words", "Q")`);
+  assert.equal(indexOf(server.statements, "SELECT GET_LOCK("), -1, "refused before GET_LOCK");
+  assert.equal(
+    countReads(server.statements, TABLES_READ),
+    0,
+    "no external read before the refusal",
+  );
+  assert.ok(
+    server.statements.every((sql) => !WRITES.test(sql.trimStart())),
+    `no history/progress/DDL writes: ${server.statements.join(" | ")}`,
+  );
+});
+
+test("setting 1 refuses an uppercase up-reliance identity before locking (both directions)", async () => {
+  const upperReliance = modelOf(
+    "DECLARE EXTERNAL TABLE Ext_words.Q (a INT NOT NULL, PRIMARY KEY (a))",
+  ).externals;
+  assert.ok(upperReliance !== undefined);
+  const relying = migrationSource({
+    down: "DROP TABLE app.t1",
+    externals: upperReliance,
+    id: 1,
+    up: "CREATE TABLE app.t1 (a INT NOT NULL)",
+  });
+  const server = fakeServer(withDdl(externalMatchFor("ext_words", "q")), {
+    lowerCaseTableNames: 1,
+  });
+  const error = await flip(apply(server, [relying]));
+  assert.equal(error.message, `${lowerCaseNamesMessage} ("Ext_words", "Q")`);
+  assert.equal(indexOf(server.statements, "SELECT GET_LOCK("), -1, "refused before GET_LOCK");
+  assert.equal(countReads(server.statements, TABLES_READ), 0);
+  assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
+});
+
+test("setting 1 still runs a lowercase reliance identity absent from desired (inclusive, not over-refusing)", async () => {
+  // The inclusive case check adds reliance identities but refuses only uppercase ones: a lowercase
+  // down reliance outside the desired lock set still rolls back, with the down count pins intact.
+  const lowerReliance = modelOf(
+    "DECLARE EXTERNAL TABLE ext_words.q (a INT NOT NULL, PRIMARY KEY (a))",
+  ).externals;
+  assert.ok(lowerReliance !== undefined);
+  const relied = migrationSource({
+    down: "DROP TABLE app.t1",
+    downExternals: lowerReliance,
+    id: 1,
+    up: "CREATE TABLE app.t1 (a INT NOT NULL)",
+  });
+  const server = fakeServer(withDdl(externalMatchFor("ext_words", "q")), {
+    existingTables: ["__uncutsql_migrations", "__uncutsql_progress"],
+    historyRows: [historyRow(relied)],
+    lowerCaseTableNames: 1,
+  });
+  const result = await rollback(server, [relied]);
+  assert.equal(result.rolledBackId, 1);
+  assert.equal(result.lastAppliedId, 0);
+  assert.equal(countReads(server.statements, TABLES_READ), 2, "down preflight + repeat unchanged");
 });

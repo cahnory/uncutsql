@@ -127,6 +127,34 @@ const declaredNames = (model: DatabaseSchema): string[] => [
   ...(model.views ?? []).map((view) => view.name),
 ];
 
+/** The external table database and table names of one externals value, by the declared-name conventions; absent externals add no identities. */
+const externalTableNames = (externals: DatabaseExternals | undefined): string[] =>
+  (externals?.tables ?? []).flatMap((table) => [
+    ...(table.identity.schema === undefined ? [] : [table.identity.schema]),
+    table.name,
+  ]);
+
+/**
+ * The names the `lower_case_table_names=1` case rule checks: the managed declarations plus the
+ * external table database and table names of the desired model and of every supplied migration's
+ * reliance declarations — its up `externals` and its sql down `down.externals` — by the same
+ * conventions. Absent externals keep their existing meaning (rely on everything) and add no
+ * identities. External names are not managed declarations, so `declaredNames` and `reservedNames`
+ * keep their managed-only inputs; this input exists so an uppercase external or reliance identity
+ * cannot bypass the case rule before lockName/GET_LOCK.
+ */
+const caseCheckedNames = (
+  model: DatabaseSchema,
+  migrations: readonly MigrationSource[],
+): string[] => [
+  ...declaredNames(model),
+  ...externalTableNames(model.externals),
+  ...migrations.flatMap((migration) => [
+    ...externalTableNames(migration.externals),
+    ...("sql" in migration.down ? externalTableNames(migration.down.externals) : []),
+  ]),
+];
+
 /** Whether an externals value carries any object at all. */
 const hasExternals = (externals: DatabaseExternals | undefined): boolean =>
   externals !== undefined &&
@@ -306,7 +334,7 @@ const runMigrations = <V extends Error, RV>(
       Effect.gen(function* () {
         const identity = yield* readConnectionIdentity(session, parsed);
         const lowerCaseTableNames = identity.lowerCaseTableNames;
-        yield* checkNameCase(lowerCaseTableNames, declaredNames(desired));
+        yield* checkNameCase(lowerCaseTableNames, caseCheckedNames(desired, migrations));
         const fold = (name: string) => foldConnectionName(name, lowerCaseTableNames);
         const externalOptions: ExternalCheckOptions | undefined = externalCheckOptions(
           driver.profile,
