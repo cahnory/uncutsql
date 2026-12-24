@@ -292,3 +292,12 @@ test("a migration's CREATE ROLE of a role declared external is DuplicateRole", (
     ["DuplicateRole"],
   );
 });
+
+test("a migration's CREATE TABLESPACE of a tablespace declared external is DuplicateTablespace", () => {
+  assert.deepEqual(
+    refused("CREATE TABLESPACE s LOCATION '/x'", { tablespaces: [{ name: "s" }], tables: [] }).map(
+      ([code]) => code,
+    ),
+    ["DuplicateTablespace"],
+  );
+});

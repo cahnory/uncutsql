@@ -833,6 +833,22 @@ export const pinnedExtensions = (
  * `sql`, one statement that `split` produced, with the constant after each key word `PASSWORD`
  * replaced by `'***'`.
  */
+/**
+ * Whether the constant at `index` is a secret: after the key word `PASSWORD` or a quoted
+ * `"password"` option, a `CONNECTION` string, or the value of `primary_conninfo`.
+ */
+const isSecretAt = (tokens: readonly Token[], index: number): boolean => {
+  const previous = tokens[index - 1];
+  if (wordAt(tokens, index - 1) === "password" || wordAt(tokens, index - 1) === "connection") {
+    return true;
+  }
+  if (previous?.kind === "quoted" && previous.value.toLowerCase() === "password") {
+    return true;
+  }
+  const assigned = isSymbol(previous, "=") || wordAt(tokens, index - 1) === "to";
+  return assigned && wordAt(tokens, index - 2) === "primary_conninfo";
+};
+
 const maskPasswords = (sql: string): string => {
   const statements = Effect.runSync(Effect.result(split(sql)));
   // Unreachable for a statement of `split`; show nothing rather than a secret.
@@ -843,7 +859,7 @@ const maskPasswords = (sql: string): string => {
   let masked = "";
   let kept = 0;
   for (const [index, token] of tokens.entries()) {
-    if (wordAt(tokens, index - 1) !== "password") {
+    if (!isSecretAt(tokens, index)) {
       continue;
     }
     const unicode = wordAt(tokens, index) === "u" && isSymbol(tokens[index + 1], "&");

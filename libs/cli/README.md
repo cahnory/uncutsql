@@ -946,12 +946,12 @@ files, without the empty ones:
 | `2-types.uncut.sql`                             | Enum, composite, range and shell types, and domains                                                                                                                     |
 | `3-externals.uncut.sql`                         | `DECLARE EXTERNAL` for the objects of other schemas, the roles and the tablespaces that you use                                                                         |
 | `4-sequences.uncut.sql`                         | Standalone sequences                                                                                                                                                    |
-| `5-functions.uncut.sql`                         | Functions                                                                                                                                                               |
+| `5-functions.uncut.sql`                         | Functions, procedures and aggregates, and the objects loaded with them (languages, foreign data wrappers and servers, event triggers, …)                                |
 | `6-tables/<schema>/<table>.uncut.sql`           | One table with its indexes, triggers, comments and sequences                                                                                                            |
 | `7-partition-indexes/<schema>/<root>.uncut.sql` | The `late` and `only` indexes of a partitioned table, their comments and the `ALTER INDEX … ATTACH PARTITION` statements, one per partition tree, after every partition |
 | `8-views.uncut.sql`                             | Views and materialized views, with their triggers                                                                                                                       |
 | `9-late-functions.uncut.sql`                    | Functions whose `RETURN` body reads a table or view                                                                                                                     |
-| `9-subscriptions.uncut.sql`                     | Subscriptions, last of all                                                                                                                                              |
+| `9-subscriptions.uncut.sql`                     | Subscriptions, after every other object                                                                                                                                 |
 | `99-default-privileges.uncut.sql`               | `ALTER DEFAULT PRIVILEGES`, last because it affects only what is loaded after it                                                                                        |
 
 An object's `OWNER TO`, `GRANT` and `REVOKE` are in the file of the object. A schema or table name

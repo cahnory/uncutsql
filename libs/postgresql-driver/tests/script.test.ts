@@ -1215,7 +1215,7 @@ test("the allowlist takes REASSIGN OWNED and DROP OWNED (ADR 0074 Decision 11.1)
   );
 });
 
-test("an excerpt masks the constant after PASSWORD in every string form", () => {
+test("an excerpt masks passwords and connection strings in every string form", () => {
   for (const [statement, masked] of [
     ["CREATE ROLE app LOGIN PASSWORD 's3cret'", "CREATE ROLE app LOGIN PASSWORD '***'"],
     ["ALTER ROLE app ENCRYPTED PASSWORD 's3cret'", "ALTER ROLE app ENCRYPTED PASSWORD '***'"],
@@ -1234,6 +1234,22 @@ test("an excerpt masks the constant after PASSWORD in every string form", () => 
     [
       "CREATE USER MAPPING FOR a SERVER s OPTIONS (password 's3cret')",
       "CREATE USER MAPPING FOR a SERVER s OPTIONS (password '***')",
+    ],
+    [
+      `CREATE USER MAPPING FOR a SERVER s OPTIONS ("password" 's3cret')`,
+      `CREATE USER MAPPING FOR a SERVER s OPTIONS ("password" '***')`,
+    ],
+    [
+      "CREATE SUBSCRIPTION s CONNECTION 'host=h password=s3cret' PUBLICATION p",
+      "CREATE SUBSCRIPTION s CONNECTION '***' PUBLICATION p",
+    ],
+    [
+      "ALTER SYSTEM SET primary_conninfo = 'password=s3cret'",
+      "ALTER SYSTEM SET primary_conninfo = '***'",
+    ],
+    [
+      "ALTER SYSTEM SET primary_conninfo TO 'password=s3cret'",
+      "ALTER SYSTEM SET primary_conninfo TO '***'",
     ],
   ] as const) {
     assert.equal(excerpt(statement), masked, statement);

@@ -139,6 +139,8 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
      `ALTER DEFAULT PRIVILEGES` entries, and move relations back to `pg_default`.
   3. Run `apply`: the new migration writes the state again. The grants are missing between steps 2
      and 3, so run them one after the other. State you do not want to keep only needs step 2.
+     Moving a table or an index to another tablespace copies it and locks it each time, so plan
+     both moves for a maintenance window.
 - **Owners.** The owner of each managed object is compared, so one changed outside UncutSQL is
   drift. The role that runs the migrations has no name in a comparison: the same files verify in
   every environment. So a role that your files name and that is in fact that role reads as the role
