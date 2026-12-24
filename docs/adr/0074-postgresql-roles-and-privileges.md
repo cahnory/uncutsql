@@ -126,7 +126,7 @@
 
 1. **New codes** (approved by the user 2026-12-12): `UndeclaredRole`, `DuplicateRole`, `UndeclaredDatabase`, `DuplicateDatabase`, `UndeclaredTablespace`, `DuplicateTablespace`, `UndeclaredParameter`, `UnmanagedClusterObject` (Decision 2.4), `ExternalObjectPrivilege` (Decision 5.4).
 2. **Existing codes kept:** `DependentObject`, `IncompatibleChange`, `WrongObjectKind`, `IgnoredIfNotExists`, `OpaqueStatement`, `DuplicateExternal`, and the `Undeclared<Kind>` code of each privilege target.
-3. **`DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE name`** are UncutSQL syntax, outside the coverage count (ADR 0053 Decision 1.1). Declaring an external that replay also creates is `DuplicateRole`, `DuplicateDatabase` or `DuplicateTablespace` (42710, 42P04).
+3. **`DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE name`** are UncutSQL syntax, outside the coverage count (ADR 0053 Decision 1.1). Declaring an external that replay also creates is `DuplicateRole`, `DuplicateDatabase` or `DuplicateTablespace` (42710, 42P04). A role or tablespace that schema files name is created outside the migrations; one that a migration creates is named only in migrations.
 
 ## Code this relies on
 

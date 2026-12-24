@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import { checkManagedScope } from "@uncutsql/core";
-import type { ExternalUse } from "@uncutsql/core";
+import type { DatabaseExternals, ExternalUse } from "@uncutsql/core";
 
 import { toDataFlow } from "../src/database.ts";
 import {
@@ -23,8 +23,12 @@ const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
 
 const model = (sql: string) => Effect.runSync(toDatabaseSchema(parse(sql)));
 
-const refused = (sql: string) => {
-  const result = Effect.runSync(Effect.result(toDatabaseSchema(parse(sql))));
+const refused = (sql: string, externals?: DatabaseExternals) => {
+  const result = Effect.runSync(
+    Effect.result(
+      toDatabaseSchema(parse(sql), "after", externals === undefined ? {} : { externals }),
+    ),
+  );
   return Result.isSuccess(result)
     ? []
     : result.failure.diagnostics.map((item) => [item.code, item.message]);
@@ -279,5 +283,12 @@ test("COMMENT and SECURITY LABEL ON ROLE refuse a missing role", () => {
       ["UndeclaredRole", 'SECURITY LABEL ON ROLE public: role "public" does not exist'],
       ["UndeclaredRole", 'COMMENT ON ROLE CURRENT_USER: role "CURRENT_USER" does not exist'],
     ],
+  );
+});
+
+test("a migration's CREATE ROLE of a role declared external is DuplicateRole", () => {
+  assert.deepEqual(
+    refused("CREATE ROLE a", { roles: [{ name: "a" }] }).map(([code]) => code),
+    ["DuplicateRole"],
   );
 });

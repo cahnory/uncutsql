@@ -8,7 +8,7 @@ Breaking: the AST gains `GrantRole`, `RevokeRole`, `GrantPrivileges`, `RevokePri
 
 Breaking: `toDatabaseSchema` and `fromDatabaseSchema` use the core lists `privileges` and `defaultPrivileges`, the cluster state `environment` and the externals `roles`, `databases` and `tablespaces`, written `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE` (see `@uncutsql/core`).
 
-Breaking: role and tablespace names are checked. A role that is not predefined, declared external or created by the files is `UndeclaredRole`, and a tablespace other than `pg_default` that is not declared external or created is `UndeclaredTablespace`, instead of being recorded as written: add `DECLARE EXTERNAL ROLE name` or `DECLARE EXTERNAL TABLESPACE name`. `pg_global` is refused for a relation.
+Breaking: role and tablespace names are checked. A role that is not predefined or declared external is `UndeclaredRole`, and a tablespace other than `pg_default` that is not declared external is `UndeclaredTablespace`, instead of being recorded as written: add `DECLARE EXTERNAL ROLE name` or `DECLARE EXTERNAL TABLESPACE name`. In schema files, a role or tablespace must be predefined or declared external; in migrations, it can also be created by an earlier statement of the migrations. `pg_global` is refused for a relation.
 
 Breaking: owners and privileges are part of `diff`, `generate` and the canonical model, and so of drift. `DROP ROLE` is refused while objects, privileges, default privileges, policies or user mappings depend on the role. The elements of `CREATE SCHEMA … AUTHORIZATION r` record `r` as their owner. A partition that writes no `TABLESPACE` takes its parent's.
 

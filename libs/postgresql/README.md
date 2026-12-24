@@ -838,7 +838,9 @@ first migration. `apply` checks that each exists, by name. A declaration carries
 tablespace cannot start with `pg_`, as in PostgreSQL. Declaring a name twice is `DuplicateExternal`.
 
 A named role must be declared, or be one of PostgreSQL 18.7's predefined roles
-(`pg_database_owner`, `pg_read_all_data`, `pg_monitor`, …), or be created by a migration. This holds
+(`pg_database_owner`, `pg_read_all_data`, `pg_monitor`, …), or be created by an earlier statement of
+the migrations. Schema files are replayed alone, so a role they name must be predefined or declared;
+a role that a migration creates can be named only by the migrations. This holds
 wherever a role is named: owners, `AUTHORIZATION`, `ALL IN TABLESPACE … OWNED BY`, grantees,
 `FOR ROLE`, `REASSIGN OWNED`, `DROP OWNED`, membership, a policy `TO` list and a user mapping `FOR`.
 Otherwise it is `UndeclaredRole` (`role "x" does not exist`). `CURRENT_USER`, `CURRENT_ROLE`,
@@ -848,7 +850,8 @@ the project is not reported while you edit one file.
 
 A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`,
 `CREATE MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE`, `ALL IN TABLESPACE` or
-`CREATE DATABASE`, must be declared or created by a migration. Otherwise it is
+`CREATE DATABASE`, must be declared, or be created by an earlier statement of the migrations. A schema
+file cannot create one, so it must be declared. Otherwise it is
 `UndeclaredTablespace` (`tablespace "x" does not exist`), also not reported while you edit one file
 when another file may declare it. `pg_global` is refused for a table, an index or a materialized view
 (`only shared relations can be placed in pg_global tablespace`) and for `ALL IN TABLESPACE`, in or
@@ -964,8 +967,13 @@ something or holds a privilege, `cannot drop a template database`,
 `parameter "x" cannot be changed` or `grantor must be current user`.
 
 - `CREATE`, `ALTER`, `RENAME` and `DROP ROLE | USER | GROUP`, membership `GRANT` and `REVOKE`, and
-  `ALTER GROUP`. A created role needs no declaration. A rename follows every reference. Passwords are
-  never kept in the model.
+  `ALTER GROUP`. In the migrations, a created role needs no declaration. A rename follows every
+  reference. Passwords are never kept in the model.
+  - A role that the schema files name (an owner, a grantee, a policy or default privileges) is
+    created outside the migrations and declared with `DECLARE EXTERNAL ROLE`. Declaring a role that a
+    migration creates is `DuplicateRole`, because the declaration is also in force when the
+    migrations are replayed. `generate` writes the `REVOKE` of a grant that the schema files do not
+    hold, so a grant made by hand-written SQL to a role the migrations create does not last.
 - `ALTER ROLE … SET | RESET`, also `ALL` and `IN DATABASE`. An unknown parameter is
   `UndeclaredParameter`. `IN DATABASE` accepts `postgres`, `template0`, `template1`, created and
   declared databases (declare the one you migrate); otherwise it is `UndeclaredDatabase`.
@@ -1422,6 +1430,10 @@ PostgreSQL refusal. Where a check cannot know, it asks more or refuses; it never
   privileges are in effect get grants the model does not record.
 - **Default privileges `FOR ROLE`** a named role that is in fact the migration role are not applied
   to what the migrations create.
+- **Roles and tablespaces created by a migration** can be named only by the migrations. A schema
+  file that names one is refused (`UndeclaredRole`, `UndeclaredTablespace`). A role that schema files
+  name must be created outside the migrations and declared with `DECLARE EXTERNAL ROLE`; declaring a
+  name that a migration creates is `DuplicateRole` or `DuplicateTablespace`.
 - **Server values** are not checked: values of settings (`ALTER ROLE … SET`, `ALTER SYSTEM`), locale
   names, tablespace locations, the template's contents and databases in use.
 - **Stricter than PostgreSQL.** `RESET` and `REVOKE … ON PARAMETER` of an unknown parameter, and

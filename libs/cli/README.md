@@ -940,19 +940,23 @@ files, without the empty ones:
 
 | File                                            | Content                                                                                                                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0-schemas.uncut.sql`                           | Schemas and their comments                                                                                                                                              |
+| `0-schemas.uncut.sql`                           | Schemas with their owners, privileges and comments                                                                                                                      |
+| `1-collations.uncut.sql`                        | Collations                                                                                                                                                              |
 | `1-extensions.uncut.sql`                        | Extensions                                                                                                                                                              |
-| `2-types.uncut.sql`                             | Enum types                                                                                                                                                              |
-| `3-externals.uncut.sql`                         | `DECLARE EXTERNAL` for the objects of other schemas that you use                                                                                                        |
+| `2-types.uncut.sql`                             | Enum, composite, range and shell types, and domains                                                                                                                     |
+| `3-externals.uncut.sql`                         | `DECLARE EXTERNAL` for the objects of other schemas, the roles and the tablespaces that you use                                                                         |
 | `4-sequences.uncut.sql`                         | Standalone sequences                                                                                                                                                    |
 | `5-functions.uncut.sql`                         | Functions                                                                                                                                                               |
 | `6-tables/<schema>/<table>.uncut.sql`           | One table with its indexes, triggers, comments and sequences                                                                                                            |
 | `7-partition-indexes/<schema>/<root>.uncut.sql` | The `late` and `only` indexes of a partitioned table, their comments and the `ALTER INDEX … ATTACH PARTITION` statements, one per partition tree, after every partition |
 | `8-views.uncut.sql`                             | Views and materialized views, with their triggers                                                                                                                       |
 | `9-late-functions.uncut.sql`                    | Functions whose `RETURN` body reads a table or view                                                                                                                     |
+| `9-subscriptions.uncut.sql`                     | Subscriptions, last of all                                                                                                                                              |
+| `99-default-privileges.uncut.sql`               | `ALTER DEFAULT PRIVILEGES`, last because it affects only what is loaded after it                                                                                        |
 
-A schema or table name that is not a portable file name, or that differs from another only by
-case, becomes `~` and a hash of the name. The
+An object's `OWNER TO`, `GRANT` and `REVOKE` are in the file of the object. A schema or table name
+that is not a portable file name, or that differs from another only by case, becomes `~` and a hash
+of the name. The
 [PostgreSQL driver](../postgresql-driver/README.md#extract-an-existing-database) lists what is
 extracted, ignored and reported.
 
