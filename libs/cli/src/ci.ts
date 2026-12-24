@@ -1,7 +1,8 @@
 // ADR 0076: the platform-neutral part of continuous integration. `runCi` runs the selected checks
 // and builds a report; the renderers print it. GitHub, GitLab and git hooks only adapt the report.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -276,28 +277,34 @@ const withBaseDirectory = <A, E, R>(
         Effect.gen(function* () {
           // `git archive` keeps the bytes as committed: line endings are not converted.
           yield* Effect.tryPromise({
-            catch: (cause) => new CiFailure({ message: `git archive: ${errorMessage(cause)}` }),
+            catch: (cause) => new CiFailure({ message: errorMessage(cause) }),
             try: () =>
               new Promise<void>((done, failed) => {
-                const archive = execFile("git", ["archive", "--format=tar", ref, "--", path], {
+                const archive = spawn("git", ["archive", "--format=tar", ref, "--", path], {
                   cwd: top,
-                  encoding: "buffer",
-                  maxBuffer: 1 << 30,
+                  stdio: ["ignore", "pipe", "pipe"],
                 });
-                const extract = execFile("tar", ["-x", "-C", root]);
-                archive.stdout!.pipe(extract.stdin!);
-                let failure: Error | undefined;
-                archive.on("error", (error) => (failure = error));
-                archive.on("close", (code) => {
-                  if (code !== 0) {
-                    failure ??= new Error(`exited with ${code}`);
-                  }
+                const extract = spawn("tar", ["-x", "-C", root], {
+                  stdio: ["pipe", "ignore", "pipe"],
                 });
-                extract.on("error", failed);
-                extract.on("close", (code) =>
-                  failure || code !== 0
-                    ? failed(failure ?? new Error(`tar exited with ${code}`))
-                    : done(),
+                archive.stdout.pipe(extract.stdin);
+                // Both processes must end, in either order, before the directory is read.
+                const ended = (child: ChildProcess, name: string) =>
+                  new Promise<string | undefined>((settle) => {
+                    let stderr = "";
+                    child.stderr?.on("data", (chunk: Buffer) => (stderr += String(chunk)));
+                    child.on("error", (error) => settle(`${name}: ${error.message}`));
+                    child.on("close", (code) =>
+                      settle(
+                        code === 0 ? undefined : `${name} exited with ${code}: ${stderr.trim()}`,
+                      ),
+                    );
+                  });
+                void Promise.all([ended(archive, "git archive"), ended(extract, "tar")]).then(
+                  (failures) => {
+                    const failure = failures.find((item) => item !== undefined);
+                    return failure === undefined ? done() : failed(new Error(failure));
+                  },
                 );
               }),
           });
@@ -325,20 +332,25 @@ const chainOf = (dialect: AnyDialect, directory: string | undefined) =>
     const files = yield* loadRange(directory, lock, { id: 0, sha256: null }, "verify");
     const entries = files.map((file) => ({
       id: file.id,
-      key:
-        file.baselineCheckpoint === undefined ? file.sha256 : `baseline:${file.baselineCheckpoint}`,
+      key: file.baselineCheckpoint ?? file.sha256,
     }));
     return { entries, files, lock };
   });
 
-/** The last ID both chains hold with the same bytes; 0 when they share nothing. */
+/**
+ * The last ID both chains hold with the same bytes; 0 when they share nothing. As `rebase` does
+ * (ADR 0037 Decision 1), below the first comparable position one chain only has a compacted range.
+ */
 const commonPrefix = (branch: readonly ChainEntry[], base: readonly ChainEntry[]) => {
+  const keys = (entries: readonly ChainEntry[]) =>
+    new Map(entries.map((entry) => [entry.id, entry.key]));
+  const branchKeys = keys(branch);
+  const baseKeys = keys(base);
+  const first = Math.max(branch[0]?.id ?? 1, base[0]?.id ?? 1);
+  const end = Math.min(branch.at(-1)?.id ?? 0, base.at(-1)?.id ?? 0);
   let common = 0;
-  for (let index = 0; index < Math.min(branch.length, base.length); index++) {
-    if (branch[index]!.id !== base[index]!.id || branch[index]!.key !== base[index]!.key) {
-      break;
-    }
-    common = branch[index]!.id;
+  for (let id = first; id <= end && branchKeys.get(id) === baseKeys.get(id); id++) {
+    common = id;
   }
   return common;
 };
