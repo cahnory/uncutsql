@@ -10,7 +10,7 @@ Coverage: **90.9%**. Of 1856 forms, 1686 are covered, 3 partial and 167 missing;
 
 Modelled: **90.5%**. Of 3989 probes, 3516 are modelled, 15 refused by design, 2 not modelled yet, 9 blocked by setup and 0 defects; 447 do not parse.
 
-Rejection probes: the dialect refuses 1100 of 1100.
+Rejection probes: the dialect refuses 1219 of 1219.
 
 Model defects: none.
 

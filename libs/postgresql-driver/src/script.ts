@@ -282,7 +282,7 @@ const commentKinds: ReadonlySet<string> = new Set([
 /**
  * The kinds `SECURITY LABEL ON` accepts that replay models (ADR 0073 Decision 13): the one-word
  * kinds of {@link commentKinds} that can be labelled, `ROLE`, `DATABASE` and `TABLESPACE` included.
- * `LARGE OBJECT` is not here: replay refuses it as not modelled yet.
+ * `LARGE OBJECT` is not here: replay refuses it with `OpaqueStatement`.
  */
 const labelKinds: ReadonlySet<string> = new Set([
   "aggregate",

@@ -460,10 +460,50 @@ test("the allowlist accepts role statements, GRANT, REVOKE and role comments and
   );
 });
 
+test("the allowlist takes every form family of the role, privilege and default privilege sections (ADR 0074 Decision 11.1)", () => {
+  const statements = [
+    "CREATE ROLE a LOGIN CONNECTION LIMIT 3 PASSWORD 'p' IN ROLE b ADMIN c",
+    "ALTER ROLE a WITH NOLOGIN VALID UNTIL 'infinity'",
+    "ALTER ROLE CURRENT_USER SET work_mem = 1",
+    "ALTER ROLE a RESET work_mem",
+    "ALTER ROLE a IN DATABASE d RESET ALL",
+    "ALTER USER a SET work_mem FROM CURRENT",
+    "ALTER GROUP a DROP USER b",
+    "GRANT SELECT, UPDATE ON TABLE app.t TO a WITH GRANT OPTION GRANTED BY CURRENT_USER",
+    "GRANT SELECT (a), UPDATE (b) ON app.t TO a",
+    "GRANT SELECT ON ALL TABLES IN SCHEMA app TO a",
+    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO a",
+    "GRANT EXECUTE ON ALL ROUTINES IN SCHEMA app TO a",
+    "GRANT USAGE ON SEQUENCE app.s TO a",
+    "GRANT EXECUTE ON FUNCTION app.f(int) TO a",
+    "GRANT EXECUTE ON PROCEDURE app.p TO a",
+    "GRANT EXECUTE ON ROUTINE app.f TO a",
+    "GRANT USAGE ON SCHEMA app TO a",
+    "GRANT USAGE ON TYPE app.e TO a",
+    "GRANT USAGE ON DOMAIN app.d TO a",
+    "GRANT USAGE ON LANGUAGE plpgsql TO a",
+    "GRANT USAGE ON FOREIGN DATA WRAPPER w TO a",
+    "GRANT USAGE ON FOREIGN SERVER s TO a",
+    "GRANT SET, ALTER SYSTEM ON PARAMETER work_mem TO a",
+    // The verb is taken whole: replay is what refuses a large object (Decision 10.2).
+    "GRANT SELECT ON LARGE OBJECT 1 TO a",
+    "GRANT b TO a WITH INHERIT FALSE, SET TRUE",
+    "REVOKE GRANT OPTION FOR SELECT ON app.t FROM a CASCADE",
+    "REVOKE ADMIN OPTION FOR b FROM a",
+    "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR ALL ON SEQUENCES FROM a RESTRICT",
+    "ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECTS TO a",
+  ];
+  assert.deepEqual(
+    body(wrap(...statements.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    statements,
+  );
+});
+
 test("the allowlist refuses every other statement", () => {
   for (const statement of [
     "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
     "COMMENT ON LARGE OBJECT 1 IS 'x'",
+    "ALTER LARGE OBJECT 1 OWNER TO a",
     "COMMENT ON FOREIGN app.t IS 'x'",
     "COMMENT ON TEXT SEARCH app.t IS 'x'",
     "COMMENT ON ACCESS app.t IS 'x'",
@@ -1086,7 +1126,7 @@ test("the allowlist takes one statement of every catalog-object form family and 
     "DROP SUBSCRIPTION s",
     // Replay refuses it with `OpaqueStatement`; the allowlist does not take it.
     "IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO app",
-    // Large objects, which replay leaves `NotModelledYet`.
+    // Large objects, which replay refuses with `OpaqueStatement`.
     "SECURITY LABEL ON LARGE OBJECT 1 IS 'x'",
     "SECURITY LABEL FOR p ON LARGE OBJECT 1 IS 'x'",
     "COMMENT ON LARGE OBJECT 1 IS 'x'",

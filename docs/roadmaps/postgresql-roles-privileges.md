@@ -55,17 +55,17 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status     |
-| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | ---------- |
-| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done    |
-| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done    |
-| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done    |
-| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done    |
-| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done    |
-| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ✅ Done    |
-| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ✅ Done    |
-| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ✅ Done    |
-| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | ⏳ Pending |
+| ID     | Owner                         | Depends on             | Deliverable                                                              | Relative effort | Status    |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------------ | --------------- | --------- |
+| PGP-01 | Docs                          | —                      | ADR 0074 accepted, speed budget, earlier roadmaps hand-over              | Low             | ✅ Done   |
+| PGP-02 | Core / PostgreSQL / driver    | PGP-01                 | Role and tablespace references, external declarations, environment state | High            | ✅ Done   |
+| PGP-03 | PostgreSQL / driver           | PGP-02                 | Roles, users, groups and membership                                      | Medium          | ✅ Done   |
+| PGP-04 | PostgreSQL / driver / harness | PGP-03                 | Databases, tablespaces and `ALTER SYSTEM`                                | Medium          | ✅ Done   |
+| PGP-05 | Core / PostgreSQL             | PGP-03                 | Privileges in the model, `diff` and `generate`; large objects            | High            | ✅ Done   |
+| PGP-06 | Core / PostgreSQL             | PGP-05                 | Default privileges                                                       | Medium          | ✅ Done   |
+| PGP-07 | PostgreSQL                    | PGP-05                 | Owners, `AUTHORIZATION`, `REASSIGN OWNED`, `DROP OWNED`, role switches   | Medium–high     | ✅ Done   |
+| PGP-08 | Driver                        | PGP-04, PGP-06, PGP-07 | Introspection, extract, drift and replay databases                       | Medium–high     | ✅ Done   |
+| PGP-09 | Harness / all                 | PGP-02..08             | Rejection probes, 100%, documentation, release                           | Medium          | 🚧 Active |
 
 ```mermaid
 flowchart TD
@@ -80,6 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class P1,P2,P3,P4,P5,P6,P7,P8 done
+    class P9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -202,12 +203,14 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGP-09 — Rejection probes, 100%, documentation and release
 
-- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `GRANT role TO GROUP g` (the catalog notes the engine refuses it), conflicting role options (`LOGIN NOLOGIN`), `WITH GRANT OPTION` on `REVOKE`, `ON TABLE` instead of `ON TABLES` in `ALTER DEFAULT PRIVILEGES`, `ALTER SYSTEM SET` without a value, `CREATE TABLESPACE` without `LOCATION`, option clauses in the wrong place, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `objects.ts`.
-- [ ] The sections of this roadmap read 100% parsed and 100% modelled, the 47 earlier-roadmap forms modelled; no rejection probe is accepted.
+- [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `GRANT role TO GROUP g` (the catalog notes the engine refuses it), conflicting role options (`LOGIN NOLOGIN`), `WITH GRANT OPTION` on `REVOKE`, `ON TABLE` instead of `ON TABLES` in `ALTER DEFAULT PRIVILEGES`, `ALTER SYSTEM SET` without a value, `CREATE TABLESPACE` without `LOCATION`, option clauses in the wrong place, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `objects.ts`. Done: 119 probes in the seven sections, checked on PostgreSQL 18.7.
+- [x] The sections of this roadmap read 100% parsed and 100% modelled, the 47 earlier-roadmap forms modelled; no rejection probe is accepted. Done: all seven at 100%, 1219 of 1219 rejection probes refused, 0 defects.
 - [ ] `pnpm bench:dialects` is within the PGP-01 budget; `pnpm coverage:syntax` within its 3 s budget.
-- [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except the forms of ADR 0074 Decisions 8.5 and 9.2 (and the role switches with open question 2 (a)) (ADR 0046 Decision 2.1).
+- [x] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except the forms of ADR 0074 Decisions 8.5 and 9.2 (and the role switches with open question 2 (a)) (ADR 0046 Decision 2.1). Done: no allowlist change was needed (large-object comments, labels and `ALTER LARGE OBJECT` also stay refused); each form family is tested.
 - [ ] `libs/postgresql/README.md` covers privileges, default privileges, owners, `DECLARE EXTERNAL ROLE | DATABASE | TABLESPACE`, the environment statements and `UnmanagedClusterObject`, large objects, and the known limits of ADR 0074 (the migration role has no name, named roles that are the migration role, `DROP OWNED` outside the managed scope, privileges of the migration role not checked, extension objects' initial privileges); `libs/postgresql-driver/README.md` covers the allowlist, refusals, preflight and drift; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
 - [ ] Changesets for each changed package; `.changeset/postgresql-roles-privileges-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and externals, checked role and tablespace names, owners and privileges in `diff` and drift, statement classes, driver allowlist and refusals, `FunctionRecreated`).
+
+**Status (2026-12-24): in progress.** Rejection probes and allowlist done; conflicting or repeated options stay replay refusals, not rejection probes (ADR 0074, Settled questions).
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report; the report reads about 90.9% parsed and 90.5% modelled.
 **Depends on:** PGP-02, PGP-03, PGP-04, PGP-05, PGP-06, PGP-07, PGP-08

@@ -4411,8 +4411,11 @@ const statistics: Section = {
 const role = doc("createrole");
 const newRole = roles("cov_obj_role");
 const memberRoles = roles("cov_obj_role", "cov_obj_m1", "cov_obj_m2");
-const roleItem = (form: string, probes: readonly string[]) =>
-  item(`CREATE ROLE … ${form}`, role, probes, { cleanup: newRole.cleanup });
+const roleItem = (form: string, probes: readonly string[], rejects: readonly string[] = []) =>
+  item(`CREATE ROLE … ${form}`, role, probes, {
+    cleanup: newRole.cleanup,
+    ...(rejects.length === 0 ? {} : { rejects }),
+  });
 const roleExisting = {
   cleanup: join(newRole.cleanup, "DROP ROLE IF EXISTS cov_obj_role2"),
   setup: newRole.setup,
@@ -4422,12 +4425,27 @@ const rolesSection: Section = {
   items: [
     item("CREATE ROLE name", role, ["CREATE ROLE cov_obj_role", `CREATE ROLE "cov_obj_role"`], {
       cleanup: newRole.cleanup,
+      rejects: [
+        "CREATE ROLE",
+        "CREATE ROLE IF NOT EXISTS cov_obj_role",
+        "CREATE ROLE cov_obj_role, cov_obj_role2",
+      ],
     }),
-    roleItem("[ WITH ] option [ ... ]", [
-      "CREATE ROLE cov_obj_role WITH LOGIN",
-      "CREATE ROLE cov_obj_role WITH LOGIN CREATEDB CONNECTION LIMIT 3",
-      "CREATE ROLE cov_obj_role LOGIN NOINHERIT",
-    ]),
+    roleItem(
+      "[ WITH ] option [ ... ]",
+      [
+        "CREATE ROLE cov_obj_role WITH LOGIN",
+        "CREATE ROLE cov_obj_role WITH LOGIN CREATEDB CONNECTION LIMIT 3",
+        "CREATE ROLE cov_obj_role LOGIN NOINHERIT",
+      ],
+      [
+        "CREATE ROLE cov_obj_role LOGIN, CREATEDB",
+        "CREATE ROLE cov_obj_role CONNECTION LIMIT",
+        "CREATE ROLE cov_obj_role PASSWORD obj_secret",
+        "CREATE ROLE cov_obj_role ENCRYPTED PASSWORD NULL",
+        "CREATE ROLE cov_obj_role VALID UNTIL infinity",
+      ],
+    ),
     roleItem("SUPERUSER | NOSUPERUSER", [
       "CREATE ROLE cov_obj_role SUPERUSER",
       "CREATE ROLE cov_obj_role NOSUPERUSER",
@@ -4477,7 +4495,11 @@ const rolesSection: Section = {
         "CREATE ROLE cov_obj_role IN ROLE cov_obj_m1, cov_obj_m2",
         "CREATE ROLE cov_obj_role IN GROUP cov_obj_m1",
       ],
-      { cleanup: memberRoles.cleanup, setup: roles("cov_obj_m1", "cov_obj_m2").setup },
+      {
+        cleanup: memberRoles.cleanup,
+        rejects: ["CREATE ROLE cov_obj_role IN cov_obj_m1"],
+        setup: roles("cov_obj_m1", "cov_obj_m2").setup,
+      },
     ),
     item(
       "CREATE ROLE … ROLE role_name [, ...] | USER role_name [, ...]",
@@ -4496,7 +4518,11 @@ const rolesSection: Section = {
         "CREATE ROLE cov_obj_role ADMIN cov_obj_m1",
         "CREATE ROLE cov_obj_role WITH ADMIN cov_obj_m1, cov_obj_m2",
       ],
-      { cleanup: memberRoles.cleanup, setup: roles("cov_obj_m1", "cov_obj_m2").setup },
+      {
+        cleanup: memberRoles.cleanup,
+        rejects: ["CREATE ROLE cov_obj_role ADMIN"],
+        setup: roles("cov_obj_m1", "cov_obj_m2").setup,
+      },
     ),
     roleItem("SYSID uid", ["CREATE ROLE cov_obj_role SYSID 4242"]),
     item(
@@ -4544,7 +4570,18 @@ const rolesSection: Section = {
         "ALTER ROLE cov_obj_role VALID UNTIL '2100-01-01'",
         "ALTER ROLE cov_obj_role WITH LOGIN CONNECTION LIMIT 2",
       ],
-      roleExisting,
+      {
+        ...roleExisting,
+        rejects: [
+          "ALTER ROLE IF EXISTS cov_obj_role LOGIN",
+          "ALTER ROLE cov_obj_role SYSID 4242",
+          "ALTER ROLE ALL LOGIN",
+          "ALTER ROLE ALL RENAME TO cov_obj_role2",
+          "ALTER ROLE cov_obj_role IN DATABASE template1 LOGIN",
+          "ALTER ROLE cov_obj_role SET work_mem",
+          "ALTER ROLE cov_obj_role RESET",
+        ],
+      },
     ),
     item(
       "ALTER ROLE { CURRENT_ROLE | CURRENT_USER | SESSION_USER } option",
@@ -4643,6 +4680,14 @@ const rolesSection: Section = {
       ],
       {
         cleanup: memberRoles.cleanup,
+        rejects: [
+          "ALTER ROLE cov_obj_role IN ROLE cov_obj_m1",
+          "ALTER ROLE cov_obj_role ROLE cov_obj_m1",
+          "ALTER ROLE cov_obj_role ADMIN cov_obj_m1",
+          "ALTER GROUP cov_obj_role SET work_mem = '4MB'",
+          "ALTER GROUP cov_obj_role LOGIN",
+          "ALTER GROUP cov_obj_role ADD cov_obj_m1",
+        ],
         setup: join(memberRoles.setup, "GRANT cov_obj_role TO cov_obj_m1, cov_obj_m2"),
       },
     ),
@@ -4660,7 +4705,7 @@ const rolesSection: Section = {
         "DROP ROLE IF EXISTS cov_obj_role",
         "DROP ROLE cov_obj_role, cov_obj_m1",
       ],
-      memberRoles,
+      { ...memberRoles, rejects: ["DROP ROLE", "DROP ROLE cov_obj_role CASCADE"] },
     ),
     item(
       "DROP USER",
@@ -4694,6 +4739,13 @@ const databases: Section = {
   items: [
     item("CREATE DATABASE name", db("CREATE-DATABASE-NAME"), ["CREATE DATABASE cov_obj_db"], {
       cleanup: dbDrop,
+      rejects: [
+        "CREATE DATABASE IF NOT EXISTS cov_obj_db",
+        "CREATE DATABASE cov_obj_db (CONNECTION LIMIT 5)",
+        "CREATE DATABASE cov_obj_db CONNECTION LIMIT 5, IS_TEMPLATE false",
+        "CREATE DATABASE cov_obj_db OWNER",
+        "CREATE DATABASE cov_obj_db CONNECTION 5",
+      ],
     }),
     item(
       "CREATE DATABASE … [ WITH ] OWNER [=] user_name",
@@ -4784,10 +4836,17 @@ const databases: Section = {
         "ALTER DATABASE cov_obj_db IS_TEMPLATE false",
         "ALTER DATABASE cov_obj_db WITH ALLOW_CONNECTIONS true CONNECTION LIMIT -1",
       ],
-      dbExisting,
+      {
+        ...dbExisting,
+        rejects: [
+          "ALTER DATABASE IF EXISTS cov_obj_db CONNECTION LIMIT 5",
+          "ALTER DATABASE cov_obj_db CONNECTION 5",
+        ],
+      },
     ),
     item("ALTER DATABASE … RENAME TO", altDb, ["ALTER DATABASE cov_obj_db RENAME TO cov_obj_db2"], {
       cleanup: join(dbDrop, "DROP DATABASE IF EXISTS cov_obj_db2"),
+      rejects: ["ALTER DATABASE cov_obj_db RENAME cov_obj_db2"],
       setup: dbExisting.setup,
     }),
     item(
@@ -4814,7 +4873,7 @@ const databases: Section = {
       "ALTER DATABASE … REFRESH COLLATION VERSION",
       altDb,
       ["ALTER DATABASE cov_obj_db REFRESH COLLATION VERSION"],
-      dbExisting,
+      { ...dbExisting, rejects: ["ALTER DATABASE cov_obj_db REFRESH COLLATION"] },
     ),
     item(
       "ALTER DATABASE … SET configuration_parameter { TO | = } { value | DEFAULT }",
@@ -4848,7 +4907,16 @@ const databases: Section = {
         "DROP DATABASE cov_obj_db WITH (FORCE)",
         "DROP DATABASE cov_obj_db (FORCE)",
       ],
-      dbExisting,
+      {
+        ...dbExisting,
+        rejects: [
+          "DROP DATABASE cov_obj_db, template1",
+          "DROP DATABASE cov_obj_db CASCADE",
+          "DROP DATABASE cov_obj_db WITH FORCE",
+          "DROP DATABASE cov_obj_db FORCE",
+          "DROP DATABASE cov_obj_db WITH ()",
+        ],
+      },
     ),
   ],
   title: "DATABASE",
@@ -4867,7 +4935,16 @@ const tablespaces: Section = {
       "CREATE TABLESPACE … LOCATION 'directory'",
       ts,
       ["CREATE TABLESPACE cov_obj_ts LOCATION ''"],
-      { cleanup: tsDrop },
+      {
+        cleanup: tsDrop,
+        rejects: [
+          "CREATE TABLESPACE cov_obj_ts",
+          "CREATE TABLESPACE cov_obj_ts LOCATION obj_dir",
+          "CREATE TABLESPACE IF NOT EXISTS cov_obj_ts LOCATION ''",
+          "CREATE TABLESPACE cov_obj_ts WITH (seq_page_cost = 1.5) LOCATION ''",
+          "CREATE TABLESPACE cov_obj_ts LOCATION '' WITH ()",
+        ],
+      },
     ),
     item(
       "CREATE TABLESPACE … OWNER { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }",
@@ -4878,7 +4955,14 @@ const tablespaces: Section = {
         "CREATE TABLESPACE cov_obj_ts OWNER CURRENT_USER LOCATION ''",
         "CREATE TABLESPACE cov_obj_ts OWNER SESSION_USER LOCATION ''",
       ],
-      { cleanup: join(tsDrop, owner.cleanup), setup: owner.setup },
+      {
+        cleanup: join(tsDrop, owner.cleanup),
+        rejects: [
+          "CREATE TABLESPACE cov_obj_ts LOCATION '' OWNER cov_obj_owner",
+          "CREATE TABLESPACE cov_obj_ts OWNER LOCATION ''",
+        ],
+        setup: owner.setup,
+      },
     ),
     item(
       "CREATE TABLESPACE … WITH ( tablespace_option = value [, ...] )",
@@ -4895,6 +4979,10 @@ const tablespaces: Section = {
       ["ALTER TABLESPACE cov_obj_ts RENAME TO cov_obj_ts2"],
       {
         cleanup: join(tsDrop, "DROP TABLESPACE IF EXISTS cov_obj_ts2"),
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts RENAME cov_obj_ts2",
+          "ALTER TABLESPACE IF EXISTS cov_obj_ts RENAME TO cov_obj_ts2",
+        ],
         setup: tsExisting.setup,
       },
     ),
@@ -4915,7 +5003,13 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts SET (seq_page_cost = 2)",
         "ALTER TABLESPACE cov_obj_ts SET (random_page_cost = 2, effective_io_concurrency = 4)",
       ],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts SET seq_page_cost = 2",
+          "ALTER TABLESPACE cov_obj_ts SET ()",
+        ],
+      },
     ),
     item(
       "ALTER TABLESPACE … RESET ( tablespace_option [, ...] )",
@@ -4924,13 +5018,26 @@ const tablespaces: Section = {
         "ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost)",
         "ALTER TABLESPACE cov_obj_ts RESET (seq_page_cost, random_page_cost)",
       ],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "ALTER TABLESPACE cov_obj_ts RESET ()",
+          "ALTER TABLESPACE cov_obj_ts RESET seq_page_cost",
+        ],
+      },
     ),
     item(
       "DROP TABLESPACE",
       doc("droptablespace"),
       ["DROP TABLESPACE cov_obj_ts", "DROP TABLESPACE IF EXISTS cov_obj_ts"],
-      tsExisting,
+      {
+        ...tsExisting,
+        rejects: [
+          "DROP TABLESPACE",
+          "DROP TABLESPACE cov_obj_ts CASCADE",
+          "DROP TABLESPACE cov_obj_ts, pg_default",
+        ],
+      },
     ),
   ],
   title: "TABLESPACE",
@@ -5002,7 +5109,17 @@ const grants: Section = {
         "GRANT MAINTAIN ON TABLE obj_tab TO cov_obj_g",
         "GRANT SELECT, INSERT, UPDATE ON TABLE obj_tab TO cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT obj_tab TO cov_obj_g",
+          "GRANT SELECT ON obj_tab TO",
+          "GRANT ALL, SELECT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT ON VIEW obj_tab TO cov_obj_g",
+          "GRANT SELECT ON INDEX obj_tab TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "GRANT ALL [ PRIVILEGES ] ON [ TABLE ]",
@@ -5030,7 +5147,13 @@ const grants: Section = {
         "GRANT SELECT ON ALL TABLES IN SCHEMA public TO cov_obj_g",
         "GRANT ALL ON ALL TABLES IN SCHEMA public, obj_s TO cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT SELECT ON ALL TABLES TO cov_obj_g",
+          "GRANT USAGE ON ALL TYPES IN SCHEMA public TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "GRANT … TO role_specification [, ...]",
@@ -5049,7 +5172,14 @@ const grants: Section = {
       "GRANT … WITH GRANT OPTION",
       grant,
       ["GRANT SELECT ON obj_tab TO cov_obj_g WITH GRANT OPTION"],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "GRANT SELECT ON obj_tab TO cov_obj_g CASCADE",
+          "GRANT GRANT OPTION FOR SELECT ON obj_tab TO cov_obj_g",
+          "GRANT SELECT ON obj_tab TO cov_obj_g GRANTED BY CURRENT_USER WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "GRANT … GRANTED BY role_specification",
@@ -5075,6 +5205,7 @@ const grants: Section = {
       ],
       {
         cleanup: grantee.cleanup,
+        rejects: ["GRANT SELECT () ON obj_tab TO cov_obj_g"],
         setup: join(privilegeObjects, "ALTER TABLE obj_tab2 ADD COLUMN b int"),
       },
     ),
@@ -5173,7 +5304,7 @@ const grants: Section = {
         "GRANT SELECT, UPDATE ON LARGE OBJECT 424242, 424243 TO cov_obj_g",
         "GRANT ALL ON LARGE OBJECT 424242 TO cov_obj_g",
       ],
-      onGrantee,
+      { ...onGrantee, rejects: ["GRANT SELECT ON LARGE OBJECT obj_tab TO cov_obj_g"] },
     ),
     item(
       "GRANT { SET | ALTER SYSTEM } [, ...] | ALL ON PARAMETER",
@@ -5184,7 +5315,10 @@ const grants: Section = {
         "GRANT SET, ALTER SYSTEM ON PARAMETER work_mem, search_path TO cov_obj_g",
         "GRANT ALL PRIVILEGES ON PARAMETER work_mem TO cov_obj_g",
       ],
-      onParameter,
+      {
+        ...onParameter,
+        rejects: ["GRANT ALTER SYSTEM (a) ON PARAMETER work_mem TO cov_obj_g"],
+      },
     ),
     item(
       "GRANT { CREATE | USAGE } [, ...] | ALL ON SCHEMA",
@@ -5227,6 +5361,7 @@ const grants: Section = {
       {
         ...membership,
         note: "The docs allow `GROUP role_name` as a grantee here too, but the engine refuses it for role membership.",
+        rejects: ["GRANT cov_obj_m1 TO GROUP cov_obj_g"],
       },
     ),
     item(
@@ -5243,7 +5378,13 @@ const grants: Section = {
         "GRANT cov_obj_m1 TO cov_obj_g WITH SET TRUE",
         "GRANT cov_obj_m1 TO cov_obj_g WITH SET FALSE",
       ],
-      membership,
+      {
+        ...membership,
+        rejects: [
+          "GRANT cov_obj_m1 TO cov_obj_g WITH ADMIN",
+          "GRANT cov_obj_m1 TO cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "GRANT role_name … GRANTED BY role_specification",
@@ -5271,7 +5412,17 @@ const revokes: Section = {
         "REVOKE ALL PRIVILEGES ON obj_tab FROM cov_obj_g",
         "REVOKE SELECT ON ALL TABLES IN SCHEMA public, obj_s FROM cov_obj_g",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "REVOKE ON obj_tab FROM cov_obj_g",
+          "REVOKE SELECT ON obj_tab",
+          "REVOKE SELECT ON obj_tab FROM",
+          "REVOKE SELECT ON obj_tab TO cov_obj_g",
+          "REVOKE SELECT ON ALL TABLES FROM cov_obj_g",
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "REVOKE GRANT OPTION FOR",
@@ -5280,7 +5431,7 @@ const revokes: Section = {
         "REVOKE GRANT OPTION FOR SELECT ON obj_tab FROM cov_obj_g",
         "REVOKE GRANT OPTION FOR ALL ON obj_tab FROM cov_obj_g CASCADE",
       ],
-      onGrantee,
+      { ...onGrantee, rejects: ["REVOKE GRANT OPTION SELECT ON obj_tab FROM cov_obj_g"] },
     ),
     item(
       "REVOKE … FROM role_specification [, ...]",
@@ -5308,7 +5459,13 @@ const revokes: Section = {
         "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE",
         "REVOKE SELECT ON obj_tab FROM cov_obj_g GRANTED BY CURRENT_ROLE RESTRICT",
       ],
-      onGrantee,
+      {
+        ...onGrantee,
+        rejects: [
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE RESTRICT",
+          "REVOKE SELECT ON obj_tab FROM cov_obj_g CASCADE GRANTED BY CURRENT_USER",
+        ],
+      },
     ),
     item(
       "REVOKE { SELECT | INSERT | UPDATE | REFERENCES } ( column_name [, ...] ) ON [ TABLE ]",
@@ -5447,7 +5604,14 @@ const revokes: Section = {
         "REVOKE cov_obj_m1 FROM cov_obj_g CASCADE",
         "REVOKE cov_obj_m1 FROM cov_obj_g RESTRICT",
       ],
-      membershipGranted,
+      {
+        ...membershipGranted,
+        rejects: [
+          "REVOKE cov_obj_m1 TO cov_obj_g",
+          "REVOKE cov_obj_m1 FROM GROUP cov_obj_g",
+          "REVOKE cov_obj_m1 FROM cov_obj_g WITH ADMIN OPTION",
+        ],
+      },
     ),
     item(
       "REVOKE { ADMIN | INHERIT | SET } OPTION FOR role_name",
@@ -5457,7 +5621,13 @@ const revokes: Section = {
         "REVOKE INHERIT OPTION FOR cov_obj_m1 FROM cov_obj_g",
         "REVOKE SET OPTION FOR cov_obj_m1, cov_obj_m2 FROM cov_obj_g CASCADE",
       ],
-      membershipGranted,
+      {
+        ...membershipGranted,
+        rejects: [
+          "REVOKE ADMIN OPTION cov_obj_m1 FROM cov_obj_g",
+          "REVOKE GRANT OPTION FOR cov_obj_m1 FROM cov_obj_g",
+        ],
+      },
     ),
   ],
   title: "REVOKE",
@@ -5483,7 +5653,14 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES FOR USER cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp, cov_obj_g GRANT SELECT ON TABLES TO PUBLIC",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES",
+          "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp",
+          "ALTER DEFAULT PRIVILEGES FOR cov_obj_dp GRANT SELECT ON TABLES TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES [ IN SCHEMA schema_name [, ...] ]",
@@ -5493,7 +5670,13 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES IN SCHEMA obj_s, obj_s2 GRANT SELECT ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES FOR ROLE cov_obj_dp IN SCHEMA obj_s GRANT SELECT ON TABLES TO cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES IN obj_s GRANT SELECT ON TABLES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g IN SCHEMA obj_s",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … ON TABLES",
@@ -5505,7 +5688,18 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO cov_obj_g",
         "ALTER DEFAULT PRIVILEGES GRANT ALL PRIVILEGES ON TABLES TO cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLE TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON VIEWS TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON PROCEDURES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT CONNECT ON DATABASES TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON LARGE OBJECT TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES obj_s TO cov_obj_g",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON ALL TABLES TO cov_obj_g",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … TO { [ GROUP ] role_name | PUBLIC } [, ...] [ WITH GRANT OPTION ]",
@@ -5516,7 +5710,13 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g, cov_obj_dp",
         "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g WITH GRANT OPTION",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g GRANTED BY CURRENT_USER",
+          "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO cov_obj_g CASCADE",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES GRANT … ON SEQUENCES",
@@ -5580,7 +5780,12 @@ const defaultPrivileges: Section = {
         "ALTER DEFAULT PRIVILEGES REVOKE USAGE, CREATE ON SCHEMAS FROM cov_obj_g",
         "ALTER DEFAULT PRIVILEGES REVOKE SELECT, UPDATE ON LARGE OBJECTS FROM cov_obj_g",
       ],
-      adpSetup,
+      {
+        ...adpSetup,
+        rejects: [
+          "ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM cov_obj_g WITH GRANT OPTION",
+        ],
+      },
     ),
     item(
       "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR … [ CASCADE | RESTRICT ]",
@@ -5960,7 +6165,15 @@ const ownership: Section = {
         "REASSIGN OWNED BY cov_obj_b TO CURRENT_USER",
         "REASSIGN OWNED BY cov_obj_b TO SESSION_USER",
       ],
-      asOwnedRole,
+      {
+        ...asOwnedRole,
+        rejects: [
+          "REASSIGN OWNED cov_obj_b TO cov_obj_a",
+          "REASSIGN OWNED BY cov_obj_b",
+          "REASSIGN OWNED BY cov_obj_b TO cov_obj_a, cov_obj_b",
+          "REASSIGN OWNED BY cov_obj_b TO cov_obj_a CASCADE",
+        ],
+      },
     ),
     item(
       "DROP OWNED BY { name | CURRENT_ROLE | CURRENT_USER | SESSION_USER } [, ...] [ CASCADE | RESTRICT ]",
@@ -5974,7 +6187,15 @@ const ownership: Section = {
         "DROP OWNED BY cov_obj_b CASCADE",
         "DROP OWNED BY cov_obj_b RESTRICT",
       ],
-      asOwnedRole,
+      {
+        ...asOwnedRole,
+        rejects: [
+          "DROP OWNED cov_obj_b",
+          "DROP OWNED BY",
+          "DROP OWNED IF EXISTS BY cov_obj_b",
+          "DROP OWNED BY cov_obj_b CASCADE RESTRICT",
+        ],
+      },
     ),
     item(
       "ALTER SYSTEM SET configuration_parameter { TO | = } { value [, ...] | DEFAULT }",
@@ -5985,7 +6206,16 @@ const ownership: Section = {
         "ALTER SYSTEM SET work_mem TO DEFAULT",
         "ALTER SYSTEM SET work_mem = DEFAULT",
       ],
-      { cleanup: "ALTER SYSTEM RESET work_mem" },
+      {
+        cleanup: "ALTER SYSTEM RESET work_mem",
+        rejects: [
+          "ALTER SYSTEM SET work_mem",
+          "ALTER SYSTEM SET work_mem '4MB'",
+          "ALTER SYSTEM SET work_mem FROM CURRENT",
+          "ALTER SYSTEM SET LOCAL work_mem = '4MB'",
+          "ALTER SYSTEM SET TIME ZONE 'UTC'",
+        ],
+      },
     ),
     item(
       "ALTER SYSTEM SET configuration_parameter = value [, ...] (list)",
@@ -5996,10 +6226,12 @@ const ownership: Section = {
       ],
       { cleanup: "ALTER SYSTEM RESET search_path" },
     ),
-    item("ALTER SYSTEM RESET { configuration_parameter | ALL }", altSys, [
-      "ALTER SYSTEM RESET work_mem",
-      "ALTER SYSTEM RESET ALL",
-    ]),
+    item(
+      "ALTER SYSTEM RESET { configuration_parameter | ALL }",
+      altSys,
+      ["ALTER SYSTEM RESET work_mem", "ALTER SYSTEM RESET ALL"],
+      { rejects: ["ALTER SYSTEM RESET", "ALTER SYSTEM RESET work_mem, search_path"] },
+    ),
     item(
       "ALTER LARGE OBJECT large_object_oid OWNER TO { new_owner | CURRENT_ROLE | CURRENT_USER | SESSION_USER }",
       doc("alterlargeobject"),
@@ -6009,7 +6241,15 @@ const ownership: Section = {
         "ALTER LARGE OBJECT 424242 OWNER TO CURRENT_USER",
         "ALTER LARGE OBJECT 424242 OWNER TO SESSION_USER",
       ],
-      { cleanup: owner.cleanup, setup: join(lo, owner.setup) },
+      {
+        cleanup: owner.cleanup,
+        rejects: [
+          "ALTER LARGE OBJECT 424242",
+          "ALTER LARGE OBJECT obj_lo OWNER TO cov_obj_owner",
+          "ALTER LARGE OBJECT 424242 RENAME TO 424243",
+        ],
+        setup: join(lo, owner.setup),
+      },
     ),
   ],
   title: "OWNED, ALTER SYSTEM, LARGE OBJECT",
