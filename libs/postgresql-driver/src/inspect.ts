@@ -4,6 +4,7 @@
 import { Data, Effect, Option } from "effect";
 
 import {
+  defaultPrivilegesKey,
   functionKey,
   tableKey as identityKey,
   operatorClassKey,
@@ -20,6 +21,7 @@ import type {
   DatabaseCollation,
   DatabaseColumn,
   DatabaseConversion,
+  DatabaseDefaultPrivileges,
   DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
@@ -708,6 +710,56 @@ export const heldPrivilegeRows = (
         (row) => row["builtin"] !== true || objects.builtins.includes(builtinListKey(row)),
       );
 
+/** The role `role` (an `oid`) as default privileges name it. */
+const defaultRole = (role: string): string => `CASE
+    WHEN ${role} = 0 THEN 'public'
+    WHEN pg_get_userbyid(${role}) = current_user THEN 'CURRENT_USER'
+    ELSE pg_get_userbyid(${role})::text END`;
+
+/**
+ * Planner decisions J2 and J6: the entries of `pg_default_acl` as PostgreSQL stores them, those
+ * without schema (of every role) and those of the managed schemas. `heldDefaultPrivilegeRows` keeps
+ * those the scope holds.
+ */
+export const defaultPrivilegeQuery = ({ namespaces: scope }: Scope): string => `
+  SELECT e.role, e.schema, e.objects, e.items
+  FROM (SELECT ${defaultRole("d.defaclrole")} AS role, n.nspname::text AS schema,
+      CASE d.defaclobjtype WHEN 'r' THEN 'tables' WHEN 'S' THEN 'sequences'
+        WHEN 'f' THEN 'functions' WHEN 'T' THEN 'types' WHEN 'n' THEN 'schemas'
+        WHEN 'L' THEN 'largeObjects' END AS objects,
+      (SELECT COALESCE(json_agg(json_build_object('grantee', ${defaultRole("i.grantee")},
+        'grantor', ${defaultRole("i.grantor")}, 'privilege', i.privilege_type,
+        'grantable', i.is_grantable)), '[]'::json) FROM aclexplode(d.defaclacl) i) AS items
+    FROM pg_default_acl d
+    LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+    WHERE d.defaclnamespace = 0 OR (${managedNamespace("n", scope)})) e
+  ORDER BY e.role COLLATE "C", e.schema COLLATE "C", e.objects COLLATE "C"`;
+
+/** The entry of a row of `defaultPrivilegeQuery`. */
+const defaultPrivilegeEntry = (row: Row): DatabaseDefaultPrivileges => ({
+  items: privilegeItems(row["items"]),
+  objects: text(row["objects"]) as DatabaseDefaultPrivileges["objects"],
+  role: text(row["role"]),
+  ...(typeof row["schema"] === "string" ? { schema: row["schema"] } : {}),
+});
+
+/** An entry that the scope reads only when it holds it: without schema, of another role. */
+const otherRoleEntry = (row: Row): boolean =>
+  typeof row["schema"] !== "string" && row["role"] !== "CURRENT_USER";
+
+/** The rows of `defaultPrivilegeQuery` without the entries the scope does not hold. */
+export const heldDefaultPrivilegeRows = (
+  rows: readonly Row[],
+  objects: Scope["objects"],
+): readonly Row[] =>
+  objects === "every"
+    ? rows
+    : rows.filter(
+        (row) =>
+          !otherRoleEntry(row) ||
+          objects.defaultPrivileges.includes(defaultPrivilegesKey(defaultPrivilegeEntry(row))),
+      );
+
 const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
   // ADR 0073 Decision 2.1: the user access methods, the `pg_am` rows that are neither built in (an
   // OID below `FirstNormalObjectId`) nor members of an extension. `kind` is `amtype`; the handler is
@@ -908,6 +960,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     ORDER BY n.nspname COLLATE "C", co.conname COLLATE "C"`,
   // ADR 0057 Decision 5.10: a domain has its base type, an optional collation of its own, its
   // default and its constraints. `NOT NULL` is a `pg_constraint` row of kind `n`.
+  defaultPrivileges: defaultPrivilegeQuery(full),
   domains: `
     SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
       format_type(t.typbasetype, t.typtypmod) AS type, t.typndims AS dimensions,
@@ -1846,8 +1899,8 @@ export const heldTypeTexts = (
 /**
  * The database-wide objects that exist, by the keys of the scope (ADR 0073 Decision 17.1): those
  * that no extension owns and that are not built in; and the built-in objects whose access list
- * differs from its default, with that list (ADR 0074 planner decision J6). It never reads
- * `subconninfo`.
+ * differs from its default, with that list, and the default privileges entries without schema of
+ * other roles (ADR 0074 planner decision J6). It never reads `subconninfo`.
  */
 export const listDatabaseWide = (
   session: PostgresSession,
@@ -1870,6 +1923,12 @@ export const listDatabaseWide = (
         .filter((row) => row["builtin"] === true)
         .map((row) => [builtinListKey(row), JSON.stringify(privilegeItems(row["items"]))]),
     );
+    const defaultPrivilegeLists = new Map(
+      (yield* catalogQuery(session, "default privileges", defaultPrivilegeQuery(scope)))
+        .filter(otherRoleEntry)
+        .map(defaultPrivilegeEntry)
+        .map((entry) => [defaultPrivilegesKey(entry), JSON.stringify(entry.items)]),
+    );
     return {
       accessMethods: yield* names(
         "access methods",
@@ -1879,6 +1938,8 @@ export const listDatabaseWide = (
       builtinLists,
       builtins: [...builtinLists.keys()],
       casts: casts.flatMap((row) => castRowKey(row) ?? []),
+      defaultPrivilegeLists,
+      defaultPrivileges: [...defaultPrivilegeLists.keys()],
       externalPublications: [],
       languages: yield* names(
         "languages",
@@ -1940,7 +2001,9 @@ const readRows = (
             ? heldRows(found, transformRowKey, objects === "every" ? objects : objects.transforms)
             : name === "privileges"
               ? heldPrivilegeRows(found, objects)
-              : found;
+              : name === "defaultPrivileges"
+                ? heldDefaultPrivilegeRows(found, objects)
+                : found;
     }
     return rows as Rows;
   });
@@ -4908,6 +4971,11 @@ const buildModel = (
       },
       collection,
     );
+    const defaultPrivileges = rows.defaultPrivileges
+      .map(defaultPrivilegeEntry)
+      .toSorted((left, right) =>
+        compareCodePoints(defaultPrivilegesKey(left), defaultPrivilegesKey(right)),
+      );
     return {
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
@@ -4935,6 +5003,7 @@ const buildModel = (
       ...(transforms.length ? { transforms } : {}),
       ...(securityLabels.length ? { securityLabels } : {}),
       ...(privileges.length ? { privileges } : {}),
+      ...(defaultPrivileges.length ? { defaultPrivileges } : {}),
     };
   });
 
@@ -4949,8 +5018,9 @@ const buildModel = (
  * and with indexes the types, access methods and operator classes of catalog extensions,
  * installed in any namespace. Other objects of the managed namespaces fail with
  * "Unsupported live schema object <kind> <schema.name>". Each object has its owner where it is not
- * the connected role, and its access list where it is not the default (ADR 0074 Decision 11.3);
- * default privileges are not read. An invalid index is refused by name unless `options` exempts it.
+ * the connected role, its access list where it is not the default, and the default privileges
+ * entries of the scope (ADR 0074 Decision 11.3). An invalid index is refused by name unless
+ * `options` exempts it.
  */
 export const inspectDatabase = (
   session: PostgresSession,

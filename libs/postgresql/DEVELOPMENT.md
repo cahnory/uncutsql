@@ -6122,6 +6122,12 @@ J1 to J3, J7 and J8 for owners; how the driver reads them is in [the driver's DE
 
 J1, J2, J4 to J8 for access lists; F12's interim is over. `canonicalDatabaseSchema` keeps `privileges` (J5 on `public`); `defaultPrivileges` is still dropped. `@uncutsql/postgresql` exports `sortAccessItems`, `sameAccess`, `builtinSignature`, `typeOfLabel` and `extensionRelation`. How the driver reads them: [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). Checked natively by `libs/postgresql-driver/tests/privileges.native.test.ts`; every `privileges-*` fixture moved to `migrations`.
 
+### Default privileges (PGP-08-4)
+
+J1, J2, J6 to J8 and J12; G9's interim is over. `canonicalDatabaseSchema` keeps `defaultPrivileges`, ordered by key with sorted items. How the driver reads them: [the driver's DEVELOPMENT.md](../postgresql-driver/DEVELOPMENT.md#owners-and-privileges-adr-0074-decision-113-pgp-08). Checked natively by `libs/postgresql-driver/tests/default-privileges.native.test.ts`; every `default-privileges-*` fixture moved to `migrations`.
+
+Engine fact: `DROP OWNED BY` several roles in one statement can fail with `could not find tuple for default ACL` when two of them appear in one entry; one statement per role works.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

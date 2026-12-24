@@ -137,9 +137,14 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   migrations. Grants on the `public` schema to that role are not compared, so it can be given
   `CREATE` there before its first migration; this also applies to such a grant written in your
   files. Lists of built-in objects are compared only when your schema files or a migration set
-  them. Objects that `CREATE EXTENSION` creates while default privileges are in effect get grants
-  UncutSQL does not record; a `REVOKE` in the same migration settles it. Default privileges are not
-  compared.
+  them.
+- **Default privileges.** `ALTER DEFAULT PRIVILEGES` entries are compared, so one set outside
+  UncutSQL is drift: every entry `IN SCHEMA` of a managed schema, and the entries without schema of
+  the role that runs the migrations. Entries without schema of another role are compared only when
+  your schema files or a migration set them. A platform that sets default privileges on `public`
+  needs `extract`, then `adopt`, so that your files hold them. Objects that `CREATE EXTENSION`
+  creates while default privileges are in effect get grants UncutSQL does not record: verification
+  names them, and a `REVOKE` in the same migration settles it.
 - **Databases and tablespaces.** A migration may run `ALTER DATABASE` (except `SET TABLESPACE`)
   and `ALTER TABLESPACE`, grant and revoke privileges on both, and comment or label them. It
   refuses before running anything, naming the statement, `CREATE DATABASE`, `DROP DATABASE`,
@@ -264,7 +269,9 @@ layout. To keep using the source database, generate the first migration from the
   including those of built-in objects and of members of extensions in the managed schemas. A grant
   whose grantor is not the object's owner cannot be written: it is listed as
   `unsupported privileges granted by <role>`, and `compact` refuses it.
-- **Ignored.** Default privileges, the objects that extensions own, and rows.
+- **Default privileges.** Entries without schema, of every role, and of managed schemas are written
+  with `ALTER DEFAULT PRIVILEGES`, and each role they name is declared.
+- **Ignored.** The objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
@@ -322,10 +329,10 @@ Database differs from migration 2:
   changed column public.orders.status: default 'new'::text instead of 'open'::text
 ```
 
-Owners and privileges are compared too: the connected role stands for the one that runs the
-migrations. A `GRANT` missing from your files is a difference.
+Owners, privileges and default privileges are compared too: the connected role stands for the one
+that runs the migrations. A `GRANT` missing from your files is a difference.
 
-**Ignored.** Other schemas, objects that extensions own, default privileges, rows and physical settings such as
+**Ignored.** Other schemas, objects that extensions own, rows and physical settings such as
 `fillfactor`, statistics targets, tablespaces or clustering.
 
 **Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported

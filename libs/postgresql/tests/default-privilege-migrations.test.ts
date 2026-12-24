@@ -1,6 +1,6 @@
 // The default privileges of a migration (ADR 0074 Decision 6.4, planner decision G7): the changed
 // entries and the access lists of new objects. The fixtures
-// `migrations-driver-pending/default-privileges-*` run natively, up and down.
+// `migrations/default-privileges-*` run natively, up and down.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

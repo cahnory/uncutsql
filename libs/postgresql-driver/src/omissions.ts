@@ -251,7 +251,10 @@ export interface ExtractModel {
   readonly units: ReadonlySet<string>;
 }
 
-/** The model of `inspection` without the units at the addresses `units`, nor their access lists. */
+/**
+ * The model of `inspection` without the units at the addresses `units`, nor their access lists.
+ * Default privileges belong to no unit.
+ */
 export const omitUnits = (
   inspection: ExtractInspection,
   units: ReadonlySet<string>,
@@ -263,7 +266,12 @@ export const omitUnits = (
   const privileges = (inspection.model.privileges ?? []).filter(
     (list) => !units.has(inspection.lists.get(list) ?? ""),
   );
-  return privileges.length ? { ...model, privileges } : model;
+  const { defaultPrivileges } = inspection.model;
+  return {
+    ...model,
+    ...(privileges.length ? { privileges } : {}),
+    ...(defaultPrivileges === undefined ? {} : { defaultPrivileges }),
+  };
 };
 
 /**

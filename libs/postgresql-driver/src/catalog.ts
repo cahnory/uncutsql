@@ -9,9 +9,11 @@ import { PostgresExecutionError } from "./error.ts";
 import {
   catalogExtension,
   catalogQuery,
+  defaultPrivilegeQuery,
   description,
   driverTables,
   extensionComment,
+  heldDefaultPrivilegeRows,
   heldMappings,
   heldNames,
   heldPairs,
@@ -282,6 +284,8 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     ORDER BY 1, 2`,
   // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
   // labels are one JSON array in sort order, empty for an empty enum.
+  // One row per entry of `pg_default_acl` the scope reads, its items as one sorted text.
+  defaultPrivileges: defaultPrivilegeQuery(full),
   enums: `
     SELECT n.nspname AS schema, t.typname AS name,
       COALESCE(json_agg(e.enumlabel ORDER BY e.enumsortorder) FILTER (WHERE e.oid IS NOT NULL),
@@ -791,22 +795,34 @@ export type CatalogFingerprint = {
   >[];
 };
 
-/** The `privileges` rows of the fingerprint: without object identifiers, the items as one text. */
-const listRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
-  rows.map((row) => {
-    const items = privilegeItems(row["items"]).map(
+/** The items of an access list as one sorted text, without object identifiers. */
+const itemsText = (value: unknown): string =>
+  privilegeItems(value)
+    .map(
       ({ grantable, grantee, grantor, privilege }) =>
         `${grantee}=${privilege}${grantable ? "*" : ""}/${grantor}`,
-    );
-    return {
-      arguments: (row["argTypes"] as readonly string[] | null)?.join(", ") ?? null,
-      column: row["column"] as string | null,
-      items: items.join(", ") || "no privilege",
-      name: String(row["name"]),
-      object: String(row["object"]),
-      schema: row["schema"] as string | null,
-    };
-  });
+    )
+    .join(", ") || "no privilege";
+
+/** The `privileges` rows of the fingerprint. */
+const listRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
+  rows.map((row) => ({
+    arguments: (row["argTypes"] as readonly string[] | null)?.join(", ") ?? null,
+    column: row["column"] as string | null,
+    items: itemsText(row["items"]),
+    name: String(row["name"]),
+    object: String(row["object"]),
+    schema: row["schema"] as string | null,
+  }));
+
+/** The `defaultPrivileges` rows of the fingerprint. */
+const defaultListRows = (rows: readonly Readonly<Record<string, unknown>>[]) =>
+  rows.map((row) => ({
+    items: itemsText(row["items"]),
+    objects: String(row["objects"]),
+    role: String(row["role"]),
+    schema: row["schema"] as string | null,
+  }));
 
 const setting = (session: PostgresSession, sql: string) =>
   Effect.map(catalogQuery(session, "search_path", sql), (rows) => String(rows[0]?.["value"]));
@@ -840,7 +856,9 @@ export const catalogFingerprint = (
       entries[name] =
         name === "privileges"
           ? listRows(heldPrivilegeRows(rows, scope.objects))
-          : rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
+          : name === "defaultPrivileges"
+            ? defaultListRows(heldDefaultPrivilegeRows(rows, scope.objects))
+            : rows.map((row) => ({ ...row }) as Record<string, CatalogValue>);
     }
     yield* setting(
       session,

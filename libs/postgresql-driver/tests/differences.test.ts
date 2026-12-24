@@ -486,6 +486,15 @@ const cases: readonly Case[] = [
     object: "privileges on table s.t",
     row: list,
   },
+  {
+    changed: {
+      line: "privileges no privilege instead of a",
+      row: { items: "no privilege", objects: "tables", role: "r", schema: "s" },
+    },
+    entry: "defaultPrivileges",
+    object: "default privileges for role r in schema s on tables",
+    row: { items: "a", objects: "tables", role: "r", schema: "s" },
+  },
 ];
 
 test("every fingerprint entry has a case", () => {
@@ -509,8 +518,8 @@ for (const { changed, context, entry, object, row } of cases) {
       assert.deepEqual(describeDifferences(without, withRow), [
         `changed ${object}: role a instead of none`,
       ]);
-    } else if (entry === "privileges") {
-      // An object without a row has the default list: a change too.
+    } else if (entry === "privileges" || entry === "defaultPrivileges") {
+      // Without a row, a list is the default: a change too.
       assert.deepEqual(describeDifferences(withRow, without), [
         `changed ${object}: privileges none instead of a`,
       ]);
@@ -660,6 +669,7 @@ test("entries are listed in the order of ADR 0032's table", () => {
       "view s.v",
       "changed table s.t: role a instead of none",
       "changed privileges on table s.t: privileges a instead of none",
+      "changed default privileges for role r in schema s on tables: privileges a instead of none",
       "comment on table s.t",
       "security label on table s.t",
     ],

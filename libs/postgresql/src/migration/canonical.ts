@@ -31,6 +31,7 @@ import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries, fdwOptionsKind } from "../model/constraints.ts";
 import { conversionStatements, orderConversions } from "../model/conversions.ts";
 import { castStatements, orderCasts } from "../model/declared-casts.ts";
+import { orderDefaultPrivileges } from "../model/default-privilege-entries.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
@@ -1476,6 +1477,9 @@ export const canonicalDatabaseSchema = (
     const statistics = (model.statistics ?? []).map(canonicalStatistics).toSorted(byStatistics);
     const extensions = orderExtensions(model.extensions ?? []);
     const privileges = canonicalPrivileges(model);
+    const defaultPrivileges = orderDefaultPrivileges(model.defaultPrivileges ?? []).map(
+      (entry) => ({ ...entry, items: sortAccessItems(entry.items) }),
+    );
     return {
       namespaces,
       ...(extensions.length ? { extensions } : {}),
@@ -1506,7 +1510,6 @@ export const canonicalDatabaseSchema = (
       ...(statistics.length ? { statistics } : {}),
       ...(model.securityLabels?.length ? { securityLabels: model.securityLabels } : {}),
       ...(privileges.length ? { privileges } : {}),
-      // `defaultPrivileges` are dropped: they are not state the driver reads until a later PGP-08
-      // task.
+      ...(defaultPrivileges.length ? { defaultPrivileges } : {}),
     };
   });

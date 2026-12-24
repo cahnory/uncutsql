@@ -1,6 +1,6 @@
 // The managed scope of a run (ADR 0024 Decision 4, ADR 0073 Decision 17.1): the namespaces the model
 // holds, and the database-wide objects it holds, by the model's keys.
-import { privilegesKey } from "@uncutsql/core";
+import { defaultPrivilegesKey, privilegesKey } from "@uncutsql/core";
 import type { DatabaseExternals, DatabaseSchema } from "@uncutsql/core";
 import { compareCodePoints, stableJson } from "@uncutsql/core/utils";
 
@@ -11,6 +11,11 @@ export interface HeldObjects {
   readonly builtins: readonly string[];
   /** `castKey`: the model's source and target types. */
   readonly casts: readonly string[];
+  /**
+   * `defaultPrivilegesKey` of the entries without schema of roles other than the migration role
+   * that are read (planner decision J6).
+   */
+  readonly defaultPrivileges: readonly string[];
   /**
    * The external publications of the run (ADR 0073 Decision 17.2): only their members of managed
    * tables are read. Never created, dropped or compared otherwise.
@@ -40,6 +45,7 @@ export const noObjects: HeldObjects = {
   accessMethods: [],
   builtins: [],
   casts: [],
+  defaultPrivileges: [],
   externalPublications: [],
   languages: [],
   publications: [],
@@ -75,6 +81,11 @@ export const heldObjects = (model: DatabaseSchema, externals?: DatabaseExternals
         : [],
     ),
     casts: (model.casts ?? []).map(({ source, target }) => castKey(source, target)),
+    defaultPrivileges: (model.defaultPrivileges ?? []).flatMap((entry) =>
+      entry.schema === undefined && entry.role !== "CURRENT_USER"
+        ? [defaultPrivilegesKey(entry)]
+        : [],
+    ),
     externalPublications: [
       ...new Set([
         ...(externals?.publications ?? []).map(({ name }) => name),
@@ -93,15 +104,18 @@ export const heldObjects = (model: DatabaseSchema, externals?: DatabaseExternals
   };
 };
 
-/** A listing of the database-wide objects, with the lists of the built-in ones. */
+/** A listing of the database-wide objects, with the lists J6 reads only when held or changed. */
 export interface DatabaseWide extends HeldObjects {
   /** By `privilegesKey`: the text of each list that differs from its default. */
   readonly builtinLists: ReadonlyMap<string, string>;
+  /** By `defaultPrivilegesKey`: the items of each entry without schema of another role. */
+  readonly defaultPrivilegeLists: ReadonlyMap<string, string>;
 }
 
 /**
  * The scope after a script: the objects of `held` that `after` still lists, plus those that `before`
- * did not list; and the built-in objects of `held` with those whose list the script changed.
+ * did not list; and the built-in objects and default privileges of `held` with those whose list the
+ * script changed.
  */
 export const grownObjects = (
   held: HeldObjects,
@@ -116,17 +130,24 @@ export const grownObjects = (
   const pairKey = (pair: readonly [string, string]) => JSON.stringify(pair);
   const keptPairs = held.userMappings.map(pairKey);
   const oldPairs = before.userMappings.map(pairKey);
+  const changed = (
+    keep: readonly string[],
+    keys: readonly string[],
+    old: ReadonlyMap<string, string>,
+    found: ReadonlyMap<string, string>,
+  ): readonly string[] => [
+    ...new Set([...keep, ...keys.filter((key) => found.get(key) !== old.get(key))]),
+  ];
   return {
     accessMethods: grown(held.accessMethods, before.accessMethods, after.accessMethods),
-    builtins: [
-      ...new Set([
-        ...held.builtins,
-        ...after.builtins.filter(
-          (key) => after.builtinLists.get(key) !== before.builtinLists.get(key),
-        ),
-      ]),
-    ],
+    builtins: changed(held.builtins, after.builtins, before.builtinLists, after.builtinLists),
     casts: grown(held.casts, before.casts, after.casts),
+    defaultPrivileges: changed(
+      held.defaultPrivileges,
+      after.defaultPrivileges,
+      before.defaultPrivilegeLists,
+      after.defaultPrivilegeLists,
+    ),
     externalPublications: held.externalPublications,
     languages: grown(held.languages, before.languages, after.languages),
     publications: grown(held.publications, before.publications, after.publications),

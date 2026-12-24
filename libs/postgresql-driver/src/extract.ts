@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Effect } from "effect";
 
 import {
+  defaultPrivilegesKey,
   foreignDataKey,
   foreignDataLabel,
   functionKey,
@@ -270,6 +271,13 @@ const entriesOf = (
   add("transform", model.transforms, transformKey, transformKey);
   const listed = ({ target }: DatabasePrivileges) => privilegesKey(target);
   add("privileges on", model.privileges, listed, listed);
+  add(
+    "default privileges",
+    model.defaultPrivileges,
+    defaultPrivilegesKey,
+    ({ objects, role, schema }) =>
+      `for role ${role}${schema === undefined ? "" : ` in schema ${schema}`} on ${objects}`,
+  );
   add("external extension", externals.extensions, named, named);
   add("external type", externals.enums, identified, qualified);
   add("external function", externals.functions, functionKey, qualified);

@@ -316,6 +316,18 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     parent: (row) => (relationLists.has(String(row["object"])) ? parentOf("name")(row) : undefined),
     unlisted: { items: null },
   },
+  // An entry that has no row is the built-in default, or nothing in a schema.
+  defaultPrivileges: {
+    attributes: { privileges: "items" },
+    key: (row) => ["role", "schema", "objects"].map((name) => row[name] ?? null),
+    kind: () => "default privileges",
+    name: (row) => {
+      const objects = row["objects"] === "largeObjects" ? "large objects" : row["objects"];
+      const schema = row["schema"] === null ? "" : ` in schema ${row["schema"]}`;
+      return `for role ${row["role"]}${schema} on ${objects}`;
+    },
+    unlisted: { items: null },
+  },
   comments: {
     attributes: { text: "comment" },
     key: (row) =>
