@@ -145,7 +145,12 @@ const unionExternals = (parts: readonly DatabaseExternals[]): DatabaseExternals 
     (table) => tableKey(table.identity),
     (first, next) => ({
       ...first,
-      columns: distinct([...first.columns, ...next.columns], (column) => column.name),
+      // A column is its dialect-normalized key, not its spelling: a folded dialect (MySQL) reports
+      // one column under case-variant spellings across a seed and an authored replacement, and the
+      // union keeps the first seen. Keys are unique within a table, so the key alone identifies.
+      columns: distinct([...first.columns, ...next.columns], (column) => column.key),
+      // Constraints keep first-seen order and their ordered key columns exactly: (a, b) and (b, a)
+      // are different keys, so nothing sorts or set-deduplicates them.
       constraints: distinct([...first.constraints, ...next.constraints], (constraint) =>
         JSON.stringify([constraint.kind, constraint.properties["columns"]]),
       ),
