@@ -106,7 +106,7 @@ their own.
 
 The composite action's metadata is the repository's root `action.yml`, so workflows use
 `cahnory/uncutsql@v0`. Its script lives in `apps/github-action` (a private workspace package) and
-has no dependencies: the project's Node.js (≥ 22.18, which strips types) runs it. It runs
+has no dependencies: the project's Node.js (≥ 22.19, which strips types) runs it. It runs
 `uncutsql ci --format markdown --output <report.json>` once, through the project's own CLI
 (`npx --no-install uncutsql` by default, so the project's dialect plugins resolve), then:
 
