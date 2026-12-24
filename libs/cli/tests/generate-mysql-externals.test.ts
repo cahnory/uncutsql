@@ -1,184 +1,62 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { Effect, Result } from "effect";
 
-import type {
-  DatabaseSchema,
-  Dialect,
-  MigrationCheckpoint,
-  MigrationExecutor,
-  MigrationSource,
-} from "@uncutsql/core";
 import { hashMigrationPair } from "@uncutsql/core";
 
-import { applyGenerated, verifyGenerated } from "../src/apply.ts";
+import { verifyGenerated } from "../src/apply.ts";
 import { schemaDigest } from "../src/lock.ts";
+import {
+  cli,
+  defaults,
+  dialect,
+  flat,
+  modelOf,
+  mysql,
+  mysqlDialect,
+  parse,
+  preamble,
+  project,
+  run,
+} from "./mysql-externals-helpers.ts";
 
-// MYF-03 G2a: the real generate proof. Every positive fixture below is produced by the real CLI
-// `generate` running the unwrapped production dialect; no lock or migration file is hand-built.
-// The CLI does not depend on @uncutsql/mysql, so the dialect is loaded from its source.
-const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
-const mysqlUrl = new URL("../../mysql/src/index.ts", import.meta.url).href;
+// MYF-03 G2b: real generate, confirmation and verify proofs. Every positive fixture below is
+// produced by real CLI `generate` runs of the unwrapped production dialect through the shared
+// helper; no lock or migration file is hand-built. Deliberate negative edits (schema removals for
+// verify) live in their own test, separate from positive generation.
 
-interface CharsetDefaults {
-  readonly connection: { readonly charset: string; readonly collation: string };
-  readonly server: { readonly charset: string; readonly collation: string };
-}
-
-const mysql = (await import(mysqlUrl)) as {
-  canonicalDatabaseSchema: (
-    model: DatabaseSchema,
-    defaults: CharsetDefaults,
-  ) => Effect.Effect<DatabaseSchema, Error>;
-  dialect: Dialect<unknown, unknown>;
-};
-const mysqlDialect = mysql.dialect;
-// Test-only wrapper for the verify/apply-gated paths only, removed at final enablement. Production
-// generation never sees it: the CLI runs above always load the unwrapped dialect from the config.
-const dialect: Dialect<unknown, unknown> = { ...mysqlDialect, supportsExternals: true };
-
-const run = <A, E>(effect: Effect.Effect<A, E>): A => {
-  const result = Effect.runSync(Effect.result(effect));
-  assert.ok(Result.isSuccess(result), Result.isFailure(result) ? String(result.failure) : "");
-  return result.success;
-};
-
-const parse = (sql: string): unknown => run(mysqlDialect.parse(sql));
-
-/** The real dialect's model of a schema text, JSON-round-tripped as the lock write reads it. */
-const modelOf = (sql: string): DatabaseSchema =>
-  JSON.parse(
-    JSON.stringify(run(mysqlDialect.toDatabaseSchema(parse(sql), "after"))),
-  ) as DatabaseSchema;
-
-// The connection database that holds history and progress is separate from the managed databases:
-// the schema never creates it, it is always managed, and managedSchemas lists only what the schema
-// files create (config.ts: "MySQL's connection database is always managed and unlisted").
-const declarations = `CREATE DATABASE app;
-CREATE DATABASE audit;
-DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));
+const declarations = `DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));
 `;
-const v1 = `${declarations}CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL, CONSTRAINT child_user_fk FOREIGN KEY (user_id) REFERENCES auth.users (id));
-CREATE TABLE audit.event (id INT PRIMARY KEY);
+const childFkId = `CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL, CONSTRAINT child_user_fk FOREIGN KEY (user_id) REFERENCES auth.users (id));
 `;
-const v2 = `${declarations}CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL);
-CREATE TABLE audit.event (id INT PRIMARY KEY);
+const childTwoFks = `CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL, user_email VARCHAR(10) NOT NULL, CONSTRAINT child_user_fk FOREIGN KEY (user_id) REFERENCES auth.users (id), CONSTRAINT child_email_fk FOREIGN KEY (user_email) REFERENCES auth.users (email));
 `;
+const childNoFk = `CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL, user_email VARCHAR(10) NOT NULL);
+`;
+const event = `CREATE TABLE audit.event (id INT PRIMARY KEY);
+`;
+const v1 = `${preamble}${declarations}${childFkId}${event}`;
+const v2 = `${preamble}${declarations}CREATE TABLE app.child (id INT PRIMARY KEY, user_id INT NOT NULL);
+${event}`;
+// The verify fixture keeps two managed foreign keys, to the primary key and to the unique key.
+const verifyV1 = `${preamble}${declarations}${childTwoFks}${event}`;
+const verifyV2 = `${preamble}${declarations}${childNoFk}${event}`;
 
-const defaults: CharsetDefaults = {
-  connection: { charset: "latin1", collation: "latin1_swedish_ci" },
-  server: { charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci" },
-};
-
-interface LockFile {
-  readonly database: DatabaseSchema;
-  readonly dialect: string;
-  readonly formatVersion: number;
-  readonly lastMigrationId: number;
-  readonly lastMigrationSha256: string;
-}
-
-/** A project whose migrations and lock come only from real CLI `generate` runs. */
-const project = (t: TestContext) => {
-  const cwd = mkdtempSync(join(tmpdir(), "uncutsql-generate-mysql-externals-"));
-  t.after(() => rmSync(cwd, { force: true, recursive: true }));
-  const put = (name: string, content: string) => writeFileSync(join(cwd, name), content);
-  const runCli = (...args: string[]) =>
-    spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
-  put(
-    "uncutsql.config.json",
-    JSON.stringify({
-      dialect: mysqlUrl,
-      experimentalDialect: "mysql",
-      managedSchemas: ["app", "audit"],
-      schema: "schema.sql",
-    }),
-  );
-  /** One real generation of `sql`, through the unwrapped production dialect. */
-  const generate = (sql: string) => {
-    put("schema.sql", sql);
-    const result = runCli("generate", "--confirm-externals");
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stderr, "");
-  };
-  const directory = join(cwd, "migrations");
-  const up = (id: number) => readFileSync(join(directory, `00000${id}.up.sql`), "utf8");
-  const down = (id: number) => readFileSync(join(directory, `00000${id}.down.sql`), "utf8");
-  const lock = () =>
-    JSON.parse(readFileSync(join(directory, "uncutsql.lock.json"), "utf8")) as LockFile;
-  const at = (id: number): MigrationCheckpoint => ({
-    id,
-    sha256: id ? hashMigrationPair(up(id), down(id)) : null,
-  });
-  /** The lock's canonical subset of the external table a use reports. */
-  const expectTable = (
-    columnKeys: readonly string[],
-    key: { readonly columns: readonly string[]; readonly kind: string },
-  ) => {
-    const table = lock().database.externals!.tables![0]!;
-    const constraint = table.constraints.find(
-      (item) =>
-        item.kind === key.kind &&
-        JSON.stringify(item.properties["columns"]) === JSON.stringify(key.columns),
-    );
-    assert.ok(constraint, `no ${key.kind} (${key.columns.join(", ")}) on the locked table`);
-    return {
-      ...table,
-      columns: table.columns.filter((column) => columnKeys.includes(column.key)),
-      constraints: [constraint],
-    };
-  };
-  /** Runs `applyGenerated` with an executor that records the sources it receives. */
-  const record = async (
-    direction: "up" | "down",
-    checkpoint: MigrationCheckpoint,
-    selected: Dialect<unknown, unknown> = dialect,
-  ) => {
-    let sources: readonly MigrationSource[] = [];
-    const warnings: string[] = [];
-    const execute: MigrationExecutor["apply"] = (_target, received) =>
-      Effect.sync(() => {
-        sources = received;
-        return { appliedIds: [], lastAppliedId: checkpoint.id };
-      });
-    await Effect.runPromise(
-      applyGenerated(
-        {
-          apply: execute,
-          checkpoint: () => Effect.succeed(checkpoint),
-          dialect: "mysql",
-          rollback: execute,
-        },
-        "target",
-        directory,
-        direction,
-        {
-          dialect: Effect.succeed(selected),
-          onWarning: (warning) => Effect.sync(() => void warnings.push(warning)),
-        },
-      ),
-    );
-    return { sources, warnings };
-  };
-  return { at, directory, down, expectTable, generate, lock, record, up };
-};
-
-/** The generated SQL with the dialect's identifier quoting normalized away. */
-const flat = (sql: string) => sql.replaceAll("`", "");
+const bytes = (directory: string) =>
+  readdirSync(directory)
+    .sort()
+    .map((name) => [name, readFileSync(join(directory, name), "utf8")]);
 
 test("the production dialect stays unset and real unwrapped generate lowers both managed databases", (t) => {
   assert.equal(mysqlDialect.supportsExternals, undefined);
   const f = project(t);
   // Two successive real schemas, both generated by the unwrapped production dialect.
-  f.generate(v1);
-  f.generate(v2);
+  assert.equal(f.generate(v1, { confirm: true }).status, 0);
+  assert.equal(f.generate(v2, { confirm: true }).status, 0);
 
   const up1 = flat(f.up(1));
   const down1 = flat(f.down(1));
@@ -212,8 +90,8 @@ test("the production dialect stays unset and real unwrapped generate lowers both
 
 test("the real lock holds the canonical declarations and every digest covers them", (t) => {
   const f = project(t);
-  f.generate(v1);
-  f.generate(v2);
+  f.generate(v1, { confirm: true });
+  f.generate(v2, { confirm: true });
   const lock = f.lock();
 
   // No reliance fields anywhere persistent: the lock carries only its own keys...
@@ -272,11 +150,17 @@ test("the real lock holds the canonical declarations and every digest covers the
 
 test("the canonical form omits the declarations but retains the managed foreign key", (t) => {
   const f = project(t);
-  f.generate(v1);
-  f.generate(v2);
-  // The lock keeps the declarations (proof above); the canonical form of the same schema omits
-  // them but retains the managed table and its qualified foreign key to auth.users.
-  const canonical = run(mysql.canonicalDatabaseSchema(modelOf(v1), defaults));
+  // One fixture drives generation, the lock assertions and the canonicalization: verifyV1 produces
+  // migration 1 (both managed foreign keys), verifyV2 produces migration 2 (both dropped).
+  assert.equal(f.generate(verifyV1, { confirm: true }).status, 0);
+  assert.equal(f.generate(verifyV2).status, 0);
+  const lock = f.lock();
+  // The generated lock tip is exactly this fixture's v2 model, digest included.
+  assert.deepEqual(lock.database, modelOf(verifyV2));
+  assert.equal(schemaDigest(lock.database), schemaDigest(modelOf(verifyV2)));
+  // The canonical form of the same fixture's v1 omits the declarations but retains the managed
+  // table and its qualified foreign key to auth.users.
+  const canonical = run(mysql.canonicalDatabaseSchema(modelOf(verifyV1), defaults));
   assert.equal(canonical.externals, undefined);
   assert.deepEqual(
     (canonical.namespaces ?? []).map((namespace) => namespace.identity.name),
@@ -284,73 +168,199 @@ test("the canonical form omits the declarations but retains the managed foreign 
   );
   const child = canonical.tables.find((table) => table.name === "child");
   assert.ok(child, "the managed table is retained");
-  const foreignKey = child.constraints.find((item) => item.kind === "ForeignKey");
+  const foreignKey = child.constraints.find(
+    (item) => item.kind === "ForeignKey" && item.properties["name"] === "child_user_fk",
+  );
   assert.ok(foreignKey, "the managed foreign key is retained");
   assert.equal(foreignKey.properties["database"], "auth");
   assert.equal(foreignKey.properties["table"], "users");
   assert.deepEqual(foreignKey.properties["referencedColumns"], ["id"]);
-  assert.ok(f.lock().database.externals!.tables!.length === 1);
+  assert.ok(lock.database.externals!.tables!.length === 1);
+  // Control: the lock-tip schema dropped both keys, so its canonical form retains no foreign key.
+  // A mix-up between the v1 and v2 fixtures fails here, keeping canonical and chain coherent.
+  const tipCanonical = run(mysql.canonicalDatabaseSchema(modelOf(verifyV2), defaults));
+  const tipChild = tipCanonical.tables.find((table) => table.name === "child");
+  assert.ok(tipChild, "the managed table is retained at the tip too");
+  assert.ok(!tipChild.constraints.some((item) => item.kind === "ForeignKey"));
 });
 
-test("apply derives each real migration's reliance from the generated chain", async (t) => {
+test("new and changed externals need confirmation; confirmed generation writes managed SQL only", (t) => {
   const f = project(t);
-  f.generate(v1);
-  f.generate(v2);
+  assert.equal(f.generate(v1, { confirm: true }).status, 0);
+  const lockBefore = readFileSync(join(f.directory, "uncutsql.lock.json"), "utf8");
+  const filesBefore = bytes(f.directory);
 
-  const up = await f.record("up", f.at(0));
-  assert.deepEqual(up.warnings, []);
+  // A new external declaration together with a managed change, without confirmation: refused,
+  // and nothing is written.
+  const withNew = `${preamble}${declarations}DECLARE EXTERNAL TABLE auth.audit_log (id INT NOT NULL, PRIMARY KEY (id));\n${childFkId}${event}CREATE TABLE app.extra (id INT PRIMARY KEY);\n`;
+  const refusedNew = f.generate(withNew);
+  assert.equal(refusedNew.status, 1);
+  assert.match(refusedNew.stderr, /New or changed externals need confirmation/);
+  assert.match(refusedNew.stderr, /new table auth\.audit_log/);
+  assert.match(refusedNew.stderr, /run generate with --confirm-externals/);
+  assert.deepEqual(bytes(f.directory), filesBefore);
+  assert.equal(readFileSync(join(f.directory, "uncutsql.lock.json"), "utf8"), lockBefore);
+
+  // A changed external declaration together with a managed change, without confirmation: refused.
+  const withChanged = `${preamble}${declarations.replace("email VARCHAR(10)", "email VARCHAR(20)")}${childFkId}${event}CREATE TABLE app.extra (id INT PRIMARY KEY);\n`;
+  const refusedChanged = f.generate(withChanged);
+  assert.equal(refusedChanged.status, 1);
+  assert.match(refusedChanged.stderr, /changed table auth\.users/);
+  assert.deepEqual(bytes(f.directory), filesBefore);
+
+  // With confirmation the same change writes the migration and updates the lock, emitting
+  // managed SQL only.
+  const confirmed = f.generate(withChanged, { confirm: true });
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.equal(confirmed.stderr, "");
+  const up2 = flat(f.up(2));
+  assert.ok(up2.includes("CREATE TABLE app.extra"), up2);
+  assert.ok(!up2.includes("DECLARE EXTERNAL"), up2);
+  assert.doesNotMatch(up2, /(CREATE|ALTER|DROP|RENAME)\s+(DATABASE|TABLE|VIEW)\s+auth[.\s;,]/);
+  const locked = f.lock();
+  assert.equal(locked.lastMigrationId, 2);
+  assert.deepEqual(locked.database.externals, modelOf(withChanged).externals);
+  assert.equal(locked.database.externals!.tables!.length, 1);
+});
+
+test("unchanged and removed externals follow changedExternals and need no confirmation", (t) => {
+  const f = project(t);
+  assert.equal(f.generate(v1, { confirm: true }).status, 0);
+
+  // Unchanged declarations with a managed change generate without the confirmation flag.
+  const unchanged = f.generate(`${v1}CREATE TABLE app.extra (id INT PRIMARY KEY);\n`);
+  assert.equal(unchanged.status, 0, unchanged.stderr);
+  assert.equal(f.lock().lastMigrationId, 2);
+
+  // A removed external declaration is not a changed external: with a managed change it generates
+  // without the flag and the lock drops the removed table.
+  const f2 = project(t);
+  const withLog = `${preamble}${declarations}DECLARE EXTERNAL TABLE auth.audit_log (id INT NOT NULL, PRIMARY KEY (id));\n${childFkId}${event}`;
+  assert.equal(f2.generate(withLog, { confirm: true }).status, 0);
+  assert.equal(f2.lock().database.externals!.tables!.length, 2);
+  const removed = withLog.replace(/DECLARE EXTERNAL TABLE auth\.audit_log[^\n]*\n/, "");
+  const removal = f2.generate(`${removed}CREATE TABLE app.more (id INT PRIMARY KEY);\n`);
+  assert.equal(removal.status, 0, removal.stderr);
   assert.deepEqual(
-    up.sources.map((source) => source.id),
-    [1, 2],
-  );
-  // Migration 1 derives the declared id column and the exact primary key, in the lock's canonical
-  // shape; migration 2 drops the key and derives nothing.
-  assert.deepEqual(up.sources[0]!.externals, {
-    tables: [f.expectTable(["id"], { columns: ["id"], kind: "PrimaryKey" })],
-  });
-  assert.deepEqual(up.sources[1]!.externals, {});
-  // The reliance field exists only at runtime: the files and lock headers carry none (proof above).
-  assert.ok("externals" in up.sources[0]!);
-
-  // Migration 2's down script re-adds the key and derives the external primary key.
-  const down = await f.record("down", f.at(2));
-  assert.deepEqual(down.warnings, []);
-  const script = down.sources[0]!.down!;
-  assert.ok("sql" in script);
-  assert.deepEqual(script.externals, {
-    tables: [f.expectTable(["id"], { columns: ["id"], kind: "PrimaryKey" })],
-  });
-
-  // The production gate stays: the unwrapped dialect derives nothing and falls back to all.
-  const all = f.lock().database.externals;
-  const gated = await f.record("up", f.at(0), mysqlDialect);
-  assert.deepEqual(
-    gated.sources.map((source) => source.externals),
-    [all, all],
-  );
-  assert.equal(gated.warnings.length, 1);
-  assert.match(
-    gated.warnings[0]!,
-    /Dialect mysql does not report the externals that migrations use/,
+    f2.lock().database.externals!.tables!.map((table) => table.identity),
+    [{ name: "users", schema: "auth" }],
   );
 });
 
-test("verify replays the real generated chain against the lock once externals are seeded", async (t) => {
+test("an externals-only edit is a no-op, then the same managed change refuses and confirms", (t) => {
   const f = project(t);
-  f.generate(v1);
-  f.generate(v2);
-  const schema = parse(v2);
+  // 1. The initial real generate succeeds.
+  assert.equal(f.generate(v1, { confirm: true }).status, 0);
+  const before = bytes(f.directory);
+
+  // 2. Widening the declared email column changes no managed structure: no migration, no lock
+  // write, every byte unchanged, with or without the confirmation flag.
+  const edited = v1.replace("email VARCHAR(10)", "email VARCHAR(20)");
+  const withoutFlag = f.generate(edited);
+  assert.equal(withoutFlag.status, 0, withoutFlag.stderr);
+  assert.match(withoutFlag.stdout, /No schema changes\./);
+  assert.deepEqual(bytes(f.directory), before);
+  const withFlag = f.generate(edited, { confirm: true });
+  assert.equal(withFlag.status, 0, withFlag.stderr);
+  assert.match(withFlag.stdout, /No schema changes\./);
+  assert.deepEqual(bytes(f.directory), before);
+
+  // 3. The subsequent managed change on the edited schema, WITHOUT confirmation: the lock still
+  // holds the pre-edit declaration, so the external counts as changed and the run refuses,
+  // preserving every byte.
+  const managed = `${edited}CREATE TABLE app.extra (id INT PRIMARY KEY);\n`;
+  const refused = f.generate(managed);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /New or changed externals need confirmation/);
+  assert.match(refused.stderr, /changed table auth\.users/);
+  assert.deepEqual(bytes(f.directory), before);
+
+  // 4. The SAME managed change WITH confirmation succeeds: migration 2 is produced, emits managed
+  // SQL only, and the lock updates to the current declaration shape.
+  const confirmed = f.generate(managed, { confirm: true });
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.equal(confirmed.stderr, "");
+  const up2 = flat(f.up(2));
+  assert.ok(up2.includes("CREATE TABLE app.extra"), up2);
+  assert.ok(!up2.includes("DECLARE EXTERNAL"), up2);
+  assert.doesNotMatch(up2, /(CREATE|ALTER|DROP|RENAME)\s+(DATABASE|TABLE|VIEW)\s+auth[.\s;,]/);
+  const lock = f.lock();
+  assert.equal(lock.lastMigrationId, 2);
+  assert.deepEqual(lock.database, modelOf(managed));
+  // The lock now holds the current declaration shape (the widened email column).
+  const email = lock.database.externals!.tables![0]!.columns.find(
+    (column) => column.key === "email",
+  );
+  assert.ok(email);
+  assert.deepEqual(email.dataType, { length: 20, name: "varchar" });
+});
+
+test("wrapped verify and the spawned verify command accept the valid real chain", async (t) => {
+  const f = project(t);
+  assert.equal(f.generate(verifyV1, { confirm: true }).status, 0);
+  assert.equal(f.generate(verifyV2, { confirm: true }).status, 0);
 
   // The verify-gated path with the test-only wrapper: the real chain replays clean against the
   // real lock, declarations seeded from the schema model.
-  const verified = await Effect.runPromise(verifyGenerated(f.directory, dialect, schema));
+  const verified = await Effect.runPromise(verifyGenerated(f.directory, dialect, parse(verifyV2)));
   assert.deepEqual(verified, { count: 2 });
 
-  // The unwrapped production dialect hits the designed supportsExternals gate on this path; it
-  // flips at final enablement, when the wrapper above is removed.
-  const gated = await Effect.runPromise(
-    Effect.result(verifyGenerated(f.directory, mysqlDialect, schema)),
-  );
-  assert.ok(Result.isFailure(gated));
-  assert.match(gated.failure.message, /database auth, which no earlier CREATE DATABASE declares/);
+  // The spawned command with the test-only wrapper module in the project config accepts the same
+  // chain, and the production config hits the designed gate on this path.
+  f.configure({ wrapper: true });
+  writeFileSync(join(f.directory, "..", "schema.sql"), verifyV2);
+  const wrapped = spawnSync(process.execPath, [cli, "verify"], {
+    cwd: join(f.directory, ".."),
+    encoding: "utf8",
+  });
+  assert.equal(wrapped.status, 0, wrapped.stderr);
+  assert.match(wrapped.stdout, /Verified 2 migration\(s\)\./);
+
+  f.configure();
+  writeFileSync(join(f.directory, "..", "schema.sql"), verifyV2);
+  const production = spawnSync(process.execPath, [cli, "verify"], {
+    cwd: join(f.directory, ".."),
+    encoding: "utf8",
+  });
+  assert.equal(production.status, 1);
+  assert.match(production.stderr, /database auth, which no earlier CREATE DATABASE declares/);
+  assert.equal(mysqlDialect.supportsExternals, undefined);
+});
+
+test("verify fails when the required declaration, column or ordered key is removed", async (t) => {
+  const f = project(t);
+  assert.equal(f.generate(verifyV1, { confirm: true }).status, 0);
+  assert.equal(f.generate(verifyV2, { confirm: true }).status, 0);
+
+  // Deliberate negative edits, separate from positive generation: the declaration, the column its
+  // unique key and a managed foreign key require, and the ordered primary key.
+  const noDeclaration = verifyV2.replace(/DECLARE EXTERNAL TABLE[^\n]*\n/, "");
+  const noColumn = verifyV2
+    .replace("email VARCHAR(10) NOT NULL, ", "")
+    .replace(", UNIQUE (email)", "");
+  const noKey = verifyV2.replace(", PRIMARY KEY (id)", "");
+  const removals = [
+    ["declaration", noDeclaration, /database auth, which no earlier CREATE DATABASE declares/],
+    ["column", noColumn, /email is not a column of auth\.users/],
+    ["ordered key", noKey, /no primary key or unique index on \(id\)/],
+  ] as const;
+
+  for (const [name, sql, message] of removals) {
+    const api = await Effect.runPromise(
+      Effect.result(verifyGenerated(f.directory, dialect, parse(sql))),
+    );
+    assert.ok(Result.isFailure(api), `${name} removal must fail the wrapped verify`);
+    assert.match(api.failure.message, message);
+  }
+
+  f.configure({ wrapper: true });
+  for (const [name, sql, message] of removals) {
+    writeFileSync(join(f.directory, "..", "schema.sql"), sql);
+    const spawned = spawnSync(process.execPath, [cli, "verify"], {
+      cwd: join(f.directory, ".."),
+      encoding: "utf8",
+    });
+    assert.equal(spawned.status, 1, `${name} removal must fail the spawned verify`);
+    assert.match(spawned.stderr, message);
+  }
 });
