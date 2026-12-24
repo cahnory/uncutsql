@@ -14,6 +14,7 @@ import { orderSchemaDocuments } from "../../libs/core/src/index.ts";
 import type { LanguageService } from "../../libs/core/src/language-service.ts";
 import { dialect as mysql } from "../../libs/mysql/src/index.ts";
 import type { Statement as MysqlStatement } from "../../libs/mysql/src/index.ts";
+import { languageService as mysqlService } from "../../libs/mysql/src/language-service.ts";
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
@@ -843,5 +844,204 @@ for (const { documents, ordering, parseSum, tables } of orderingCases) {
     `| ${tables} | ${documents} | ${ordering.medianMs.toFixed(3)} | ${ordering.p95Ms.toFixed(3)} | ` +
       `${parseSum.toFixed(3)} | ${((ordering.medianMs / parseSum) * 100).toFixed(2)} | ` +
       `${(ordering.medianMs / orderingBase).toFixed(2)} |`,
+  );
+}
+
+// MySQL analyze rows (MYF-01 amendment, MYF-02): `languageService.analyze` from the pushed bounded
+// analyzer, imported directly from src/language-service.ts (no package export). This entire block —
+// inputs, execution and output — runs and prints only after every legacy measurement, so no analyze
+// preflight, warm-up or sample runs before the historical completion and ordering measurements and
+// their JIT/GC/thermal context is untouched. The named fixtures are explicit — no recursive glob —
+// and each row pins the input's bytes, statement count and expected parse/replay diagnostic
+// behavior, so a later analyzer or fixture change fails loudly instead of silently measuring a
+// different method. Every row uses the command's iteration controls (documented default: five
+// warm-ups plus 30 samples) and records median and p95. The deterministic synthetic input is
+// synthesizeMysql(25) at the documented default --mysql-tables. No completion rows yet; the parent
+// records the baseline numbers on a quiescent machine, so this slice makes no performance claim.
+interface MysqlAnalyzeInput {
+  /** Expected input size in bytes, pinning the fixture content. */
+  readonly bytes: number;
+  /** Expected analyze diagnostics: none for clean documents, one parse diagnostic when rejected. */
+  readonly diagnostics: number;
+  /** Whether the document parses, so the analysis carries an AST. */
+  readonly parses: boolean;
+  /** The fixture path from the repository root. */
+  readonly path: string;
+  /** Expected statements: the parsed count, or the one refused statement when parsing fails. */
+  readonly statements: number;
+}
+
+const mysqlFixtureRoot = "libs/mysql/tests/fixtures";
+
+// Pinned independently by libs/mysql/tests/language-service-analyze-inputs.test.ts in the pure
+// suite; update both tables together.
+const mysqlAnalyzeInputs: readonly MysqlAnalyzeInput[] = [
+  {
+    bytes: 414,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/foreign-keys.sql",
+    statements: 2,
+  },
+  {
+    bytes: 258,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/qualified-names.sql",
+    statements: 3,
+  },
+  {
+    bytes: 628,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/indexes.sql",
+    statements: 4,
+  },
+  {
+    bytes: 244,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/checks.sql",
+    statements: 1,
+  },
+  {
+    bytes: 589,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/defaults.sql",
+    statements: 1,
+  },
+  {
+    bytes: 212,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/generated.sql",
+    statements: 1,
+  },
+  {
+    bytes: 1352,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/schema/valid/views.sql",
+    statements: 8,
+  },
+  {
+    bytes: 327,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/equivalence/column-actions.a.sql",
+    statements: 4,
+  },
+  {
+    bytes: 724,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/equivalence/key-actions.a.sql",
+    statements: 10,
+  },
+  {
+    bytes: 54,
+    diagnostics: 0,
+    parses: true,
+    path: "libs/mysql/tests/fixtures/equivalence/rename-table.a.sql",
+    statements: 2,
+  },
+  {
+    bytes: 25,
+    diagnostics: 1,
+    parses: false,
+    path: "libs/mysql/tests/fixtures/schema/rejected/invalid/trailing-comma.sql",
+    statements: 1,
+  },
+];
+
+const benchmarkMysqlAnalyze = (input: MysqlAnalyzeInput): Row => {
+  const document = `mysql: ${relative(mysqlFixtureRoot, input.path)}`;
+  const source = readFileSync(resolve(root, input.path), "utf8");
+  const bytes = Buffer.byteLength(source);
+  if (bytes !== input.bytes) {
+    throw new Error(`${document}: expected ${input.bytes} bytes, found ${bytes}`);
+  }
+  // Totality and the expected parse/replay diagnostic behavior, asserted before timing and inside
+  // every sample. The AST presence distinguishes a parse failure (no AST) from a replay failure
+  // (AST present), without pinning diagnostic message text.
+  const check = () => {
+    const analysis = mysqlService.analyze(source);
+    if (analysis.diagnostics.length !== input.diagnostics) {
+      throw new Error(
+        `${document}: expected ${input.diagnostics} diagnostics, found ${analysis.diagnostics.length}`,
+      );
+    }
+    if ((analysis.ast !== undefined) !== input.parses) {
+      throw new Error(`${document}: the AST presence changed`);
+    }
+  };
+  check();
+  if (input.parses) {
+    const statements = mysqlParse(source).length;
+    if (statements !== input.statements) {
+      throw new Error(`${document}: expected ${input.statements} statements, found ${statements}`);
+    }
+  }
+  return measure(
+    demoIterations,
+    document,
+    "languageService.analyze",
+    bytes,
+    input.statements,
+    check,
+  );
+};
+
+// Execution: only here, after every legacy measurement, do any analyze preflight, warm-up or
+// sample calls run. The rows collect into their own array, leaving the historical main table
+// untouched.
+const mysqlAnalyzeRows: Row[] = [];
+for (const input of mysqlAnalyzeInputs) {
+  mysqlAnalyzeRows.push(benchmarkMysqlAnalyze(input));
+}
+
+// The deterministic synthetic analyze row: same input as the MySQL parse/toDatabaseSchema rows,
+// which is synthesizeMysql(25) at the documented default --mysql-tables.
+const checkMysqlAnalyzeSynthetic = () => {
+  const analysis = mysqlService.analyze(mysqlSynthetic);
+  if (analysis.diagnostics.length !== 0 || analysis.ast === undefined) {
+    throw new Error(`${mysqlLabel}: the synthetic schema must analyze cleanly with an AST`);
+  }
+};
+if (mysqlParse(mysqlSynthetic).length !== mysqlSyntheticStatements) {
+  throw new Error(`${mysqlLabel}: statement count does not match the generator`);
+}
+checkMysqlAnalyzeSynthetic();
+mysqlAnalyzeRows.push(
+  measure(
+    demoIterations,
+    mysqlLabel,
+    "languageService.analyze",
+    Buffer.byteLength(mysqlSynthetic),
+    mysqlSyntheticStatements,
+    checkMysqlAnalyzeSynthetic,
+  ),
+);
+
+// The separate analyze output section, printed only after the legacy Ordering section.
+console.log(
+  `\n## MySQL analyze (MYF-01 amendment, MYF-02)\n\n` +
+    `\`languageService.analyze\` imported from libs/mysql/src/language-service.ts (internal, no ` +
+    `package export); ${mysqlAnalyzeInputs.length} explicit named fixtures (no recursive glob) plus ` +
+    `the deterministic synthetic schema (synthesizeMysql(${mysqlTableCount}) at the documented ` +
+    `default --mysql-tables); ${demoIterations.warmup} warm-up + ${demoIterations.runs} samples per ` +
+    `row, median and p95; baseline pending — no performance claim.\n`,
+);
+console.log(
+  "| Document | Bytes | Stmts | Operation | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |",
+);
+console.log("| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |");
+for (const row of mysqlAnalyzeRows) {
+  const seconds = row.medianMs / 1000;
+  console.log(
+    `| ${row.document} | ${row.bytes} | ${row.statements} | ${row.operation} | ` +
+      `${row.medianMs.toFixed(3)} | ${row.p95Ms.toFixed(3)} | ` +
+      `${(row.bytes / seconds / 1000).toFixed(1)} | ${(row.statements / seconds).toFixed(0)} |`,
   );
 }
