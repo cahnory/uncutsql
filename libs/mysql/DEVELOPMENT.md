@@ -510,7 +510,24 @@ The named inputs are `libs/mysql/tests/fixtures/schema/valid/foreign-keys.sql`, 
 
 At MYF-13, repeat the same command, machine, inputs and iteration counts. Each named fixture's analyze median may be at most **1.25×** its recorded baseline; record its p95 and median ratio beside the baseline. This ratio does not inherit ADR 0025's completion budget. `complete` keeps ADR 0025 Decision 6 independently at every approved MySQL site.
 
-**Baseline: pending.** No analyze performance claim is made yet.
+**Baseline recorded 2026-12-24.** The recorded invocation is `node scripts/bench/dialect-baseline.ts` with default `--runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --mysql-tables 25 --postgresql-tables 25`; the canonical equivalent launcher is `pnpm bench:dialects`. It exited 0 on clean HEAD `d912d9a7`; `git status --short` was empty before and after the run. Machine: darwin 27.3.0 arm64, Apple M5 Pro, 18 logical cores, Node 24.22.2. `libs/mysql/src/language-service.ts` is byte-identical to the pushed bounded analyzer at `2a87b73d` (`git diff --exit-code 2a87b73d..d912d9a7 -- libs/mysql/src/language-service.ts`); the measurement explicitly includes the subsequently landed seeded-replay changes in `database.ts` and `model/externals.ts`/`key-alterations.ts` from `5675f322`. It makes no claim about the still-unwired `name()` or unimplemented `complete`.
+
+| Document                                     |  Bytes | Stmts | Median ms | p95 ms |
+| -------------------------------------------- | -----: | ----: | --------: | -----: |
+| `schema/valid/foreign-keys.sql`              |    414 |     2 |     0.595 |  0.649 |
+| `schema/valid/qualified-names.sql`           |    258 |     3 |     0.396 |  0.489 |
+| `schema/valid/indexes.sql`                   |    628 |     4 |     0.818 |  0.963 |
+| `schema/valid/checks.sql`                    |    244 |     1 |     0.812 |  0.931 |
+| `schema/valid/defaults.sql`                  |    589 |     1 |     1.040 |  1.191 |
+| `schema/valid/generated.sql`                 |    212 |     1 |     0.838 |  0.902 |
+| `schema/valid/views.sql`                     |  1,352 |     8 |     2.435 |  4.557 |
+| `equivalence/column-actions.a.sql`           |    327 |     4 |     0.593 |  0.661 |
+| `equivalence/key-actions.a.sql`              |    724 |    10 |     1.253 |  3.320 |
+| `equivalence/rename-table.a.sql`             |     54 |     2 |     0.105 |  0.136 |
+| `schema/rejected/invalid/trailing-comma.sql` |     25 |     1 |     0.066 |  0.067 |
+| synthetic `synthesizeMysql(25)`              | 13,239 |    60 |    22.501 | 24.976 |
+
+The MYF-13 regression comparison uses these displayed medians as the denominators for the per-fixture 1.25× ratios, with p95 recorded beside each new median. This is an analyze baseline only; ADR 0025 Decision 6 remains separate for `complete`.
 
 ## Static replay: databases (ADR 0036 S6-1)
 

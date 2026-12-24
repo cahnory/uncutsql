@@ -257,6 +257,27 @@ After the algorithm pass, each operand still tried its dialect's primary forms i
 
 PostgreSQL gains less because its fixtures hold fewer expressions per byte; the fixtures that gain nothing (sequences, columns, functions) are mostly declarations.
 
+## MySQL bounded analyze baseline (2026-12-24)
+
+Recorded invocation: `node scripts/bench/dialect-baseline.ts` with default `--runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --mysql-tables 25 --postgresql-tables 25` (canonical equivalent launcher: `pnpm bench:dialects`), exit 0 on clean HEAD `d912d9a7`, with empty `git status --short` before and after. Machine: darwin 27.3.0 arm64, Apple M5 Pro (18 logical cores), Node 24.22.2. The internal `libs/mysql/src/language-service.ts` is byte-identical to bounded analyzer commit `2a87b73d`; the run explicitly includes the seeded-replay dependency changes landed at `5675f322`. Every row uses five warm-ups plus 30 samples and runs after the legacy completion/ordering measurements. These are analyze baselines only, not `complete` measurements.
+
+| Document                                     |  Bytes | Stmts | Median ms | p95 ms |
+| -------------------------------------------- | -----: | ----: | --------: | -----: |
+| `schema/valid/foreign-keys.sql`              |    414 |     2 |     0.595 |  0.649 |
+| `schema/valid/qualified-names.sql`           |    258 |     3 |     0.396 |  0.489 |
+| `schema/valid/indexes.sql`                   |    628 |     4 |     0.818 |  0.963 |
+| `schema/valid/checks.sql`                    |    244 |     1 |     0.812 |  0.931 |
+| `schema/valid/defaults.sql`                  |    589 |     1 |     1.040 |  1.191 |
+| `schema/valid/generated.sql`                 |    212 |     1 |     0.838 |  0.902 |
+| `schema/valid/views.sql`                     |  1,352 |     8 |     2.435 |  4.557 |
+| `equivalence/column-actions.a.sql`           |    327 |     4 |     0.593 |  0.661 |
+| `equivalence/key-actions.a.sql`              |    724 |    10 |     1.253 |  3.320 |
+| `equivalence/rename-table.a.sql`             |     54 |     2 |     0.105 |  0.136 |
+| `schema/rejected/invalid/trailing-comma.sql` |     25 |     1 |     0.066 |  0.067 |
+| synthetic `synthesizeMysql(25)`              | 13,239 |    60 |    22.501 | 24.976 |
+
+At MYF-13, each named row's median ratio against this table must be at most 1.25 under the same command, machine, inputs and iteration counts; record p95 and the ratio beside the new median. The full contract and machine/source verification are also in `libs/mysql/DEVELOPMENT.md`.
+
 ## Observations
 
 - Parsing dominates. Encoding runs at about 0.7–1.6 MB/s, while parsing runs at about 150–350 KB/s since the [parser algorithm pass](#parser-algorithm-pass-2026-12-10), so parsing is still roughly 5× slower.

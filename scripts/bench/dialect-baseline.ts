@@ -1031,7 +1031,8 @@ console.log(
     `package export); ${mysqlAnalyzeInputs.length} explicit named fixtures (no recursive glob) plus ` +
     `the deterministic synthetic schema (synthesizeMysql(${mysqlTableCount}) at the documented ` +
     `default --mysql-tables); ${demoIterations.warmup} warm-up + ${demoIterations.runs} samples per ` +
-    `row, median and p95; baseline pending — no performance claim.\n`,
+    `row, median and p95; baseline d912d9a7 is recorded in docs/dialects-baseline.md and ` +
+    `libs/mysql/DEVELOPMENT.md.\n`,
 );
 console.log(
   "| Document | Bytes | Stmts | Operation | Median ms | p95 ms | KB/s (median) | Stmts/s (median) |",
