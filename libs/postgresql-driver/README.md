@@ -271,11 +271,13 @@ layout. To keep using the source database, generate the first migration from the
   `unsupported privileges granted by <role>`, and `compact` refuses it.
 - **Default privileges.** Entries without schema, of every role, and of managed schemas are written
   with `ALTER DEFAULT PRIVILEGES`, and each role they name is declared.
+- **Tablespaces.** Tables, indexes and materialized views keep their tablespace, and each one other
+  than `pg_default` is declared with `DECLARE EXTERNAL TABLESPACE`.
 - **Ignored.** The objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
-  parameters, replica identity, tablespaces and clustering are listed, and their object is written
+  parameters, replica identity and clustering are listed, and their object is written
   without them. Table columns' `STORAGE`, `COMPRESSION` and statistics targets are extracted;
   statistics targets of index columns are listed the same way. A materialized view keeps its
   indexes, storage parameters, access method, tablespace, clustering and column properties, which
@@ -333,7 +335,7 @@ Owners, privileges and default privileges are compared too: the connected role s
 that runs the migrations. A `GRANT` missing from your files is a difference.
 
 **Ignored.** Other schemas, objects that extensions own, rows and physical settings such as
-`fillfactor`, statistics targets, tablespaces or clustering.
+`fillfactor`, statistics targets or clustering.
 
 **Refused.** A database that already has UncutSQL history or an unfinished migration. Unsupported
 objects, invalid indexes, row-level security, policies and rules in the managed schemas are all

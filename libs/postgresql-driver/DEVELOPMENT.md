@@ -121,7 +121,7 @@ compares definitions as presence, a changed expression is written as the new one
     materialized views, indexes, `toast.` ones included), `column statistics target`
     (materialized-view and index columns; table columns are read into the model), `column
     storage` (materialized-view columns; table columns are read into the model),
-    `replica identity`, `tablespace <name>`, `clustered index` and
+    `replica identity`, `clustered index` and
     `not-null constraint name` (name `schema.table.column`, `detail` the constraint name). The
     latter is reported when the name differs from `defaultNotNullName`: PostgreSQL's
     `<table>_<column>_not_null`, shortening the longer of table and column (the column when equal)
@@ -903,6 +903,20 @@ Tests: `tests/owners.native.test.ts`, `tests/privileges.native.test.ts`, `tests/
 - `inspectDatabase` and `canonicalDatabaseSchema` give access lists, the fingerprint has a `privileges` entry, `extract` writes `GRANT` and `REVOKE`, and a grant added by hand is drift.
 - `HeldObjects` has `builtins`.
 - `inspectDatabase` and `canonicalDatabaseSchema` give default privileges, the fingerprint has a `defaultPrivileges` entry, `extract` writes `ALTER DEFAULT PRIVILEGES`, an entry set by hand is drift, and `HeldObjects` has `defaultPrivileges`.
+
+## Tablespaces (ADR 0074, PGP-08)
+
+Planner decision J9 (`tests/tablespaces.native.test.ts`).
+
+- **Read** (`inspect.ts`). `tablespaceName` names the tablespace of a relation, NULL when `reltablespace` is 0 or `pg_default`. It gives `postgresql:tablespace` of tables, partitioned tables, partitions, materialized views and plain indexes, and `tablespace` of a key's index.
+- **Fingerprint.** `relations` (tables) and `indexes` entries have `tablespace`, as `views` does; lines read `changed table s.t: tablespace x instead of none`. A history row without the value reads as the default.
+- **Extract.** One `DECLARE EXTERNAL TABLESPACE` per tablespace that the written tables, materialized views and indexes name (`externalTablespaces`, `references.ts`); the self-check compares them.
+- **Partitions.** A partition that writes no tablespace takes its parent's, and the dialect writes `TABLESPACE pg_default` for one in the default tablespace under such a parent. PostgreSQL refuses that on a partitioned table: a partitioned partition moved to `pg_default` under such a parent cannot be written, and `extract` fails its read-back.
+
+### Breaking changes
+
+- `inspectDatabase` gives the tablespace of tables and plain indexes, and the fingerprint has `tablespace` on `relations` and `indexes`: databases with tablespaces differ from snapshots written before.
+- `extract` writes `DECLARE EXTERNAL TABLESPACE` and `TABLESPACE` instead of listing `unsupported tablespace <name>`.
 
 ## Security labels (ADR 0073 Decision 13, PGC-09-7)
 

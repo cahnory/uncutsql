@@ -305,6 +305,15 @@ export const storageParameterOf = (text: string): StorageParameter => {
   };
 };
 
+/** The tablespace option a partition that writes none takes from its parent, as PostgreSQL does. */
+export const inheritedTablespace = (
+  written: string | undefined,
+  parent: DatabaseTable | undefined,
+): Readonly<Record<string, SchemaValue>> => {
+  const name = written === undefined ? parent?.options?.[tablespaceOption] : undefined;
+  return name === undefined ? {} : { [tablespaceOption]: name };
+};
+
 /** The unlogged, access method, parameters and tablespace of a table model, for `CREATE TABLE`. */
 export const tableClauses = (
   options: DatabaseTable["options"],

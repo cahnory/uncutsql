@@ -891,6 +891,7 @@ import {
   alteredTableOptions,
   clusterOnOption,
   foreignOptionsOption,
+  inheritedTablespace,
   movedByAll,
   ofTypeOption,
   partitionByOption,
@@ -5275,7 +5276,15 @@ const replayWalk = (
       }
       table = {
         ...table,
-        options: { ...options, ...partitionOfEntry(table), ...typed.option, ...foreignEntries },
+        options: {
+          ...options,
+          ...(foreign === undefined
+            ? inheritedTablespace(statement.tablespace, parent?.table)
+            : {}),
+          ...partitionOfEntry(table),
+          ...typed.option,
+          ...foreignEntries,
+        },
       };
       if (statement.inherits !== undefined) {
         const verb = `${head} ${identity.schema}.${identity.name}`;
@@ -13770,7 +13779,12 @@ const replayWalk = (
       const table: DatabaseTable = {
         ...named,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options: { ...options, ...partitionOfEntry(named), ...typed.option },
+        options: {
+          ...options,
+          ...inheritedTablespace(definition.tablespace, parent?.table),
+          ...partitionOfEntry(named),
+          ...typed.option,
+        },
       };
       if (foreignKeyReferences(table).length) {
         report(

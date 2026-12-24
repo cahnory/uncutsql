@@ -10,6 +10,7 @@ import type {
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
+  DatabaseIndex,
   DatabaseSchema,
   DatabaseTable,
   ExtractOmission,
@@ -601,6 +602,35 @@ export const externalRoles = (model: DatabaseSchema): readonly { readonly name: 
   const predefined = new Set(builtinRoles());
   return [...names]
     .filter((name) => !predefined.has(name))
+    .toSorted(compareCodePoints)
+    .map((name) => ({ name }));
+};
+
+/**
+ * The tablespaces that the tables, materialized views and indexes of `model` name, by name
+ * (ADR 0074 planner decision J8). The model never names `pg_default`.
+ */
+export const externalTablespaces = (
+  model: DatabaseSchema,
+): readonly { readonly name: string }[] => {
+  const options = [...model.tables, ...(model.views ?? [])].flatMap((relation) => [
+    relation.options,
+    ...((relation.options?.["postgresql:indexes"] ?? []) as unknown as DatabaseIndex[]).map(
+      (index) => index.options,
+    ),
+  ]);
+  const found = [
+    ...options.map((item) => item?.["postgresql:tablespace"]),
+    ...model.tables.flatMap((table) => [
+      ...(table.indexes ?? []).map((index) => index.options?.["postgresql:tablespace"]),
+      // The index of a key.
+      ...table.constraints.map((item) => item.properties["tablespace"]),
+      ...table.columns.flatMap((column) =>
+        column.constraints.map((item) => item.properties["tablespace"]),
+      ),
+    ]),
+  ];
+  return [...new Set(found.filter((name) => typeof name === "string"))]
     .toSorted(compareCodePoints)
     .map((name) => ({ name }));
 };

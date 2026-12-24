@@ -913,6 +913,8 @@ them from the application, not from a migration`), after their role names are ch
 `COMMENT ON ROLE` and `SECURITY LABEL ON ROLE` take any role that exists; a missing one is
 `UndeclaredRole`. `IS NULL`, or `''` for a comment, removes it.
 
+A partition written without `TABLESPACE` takes the tablespace of its parent, as in PostgreSQL.
+
 A tablespace other than `pg_default` and `pg_global`, in `CREATE TABLE`, `CREATE INDEX`, `CREATE
 MATERIALIZED VIEW`, `USING INDEX TABLESPACE`, `SET TABLESPACE` or `ALL IN TABLESPACE`, must be declared
 with `DECLARE EXTERNAL TABLESPACE`; otherwise it is `UndeclaredTablespace` (`tablespace "x" does not
@@ -1689,10 +1691,11 @@ are current limits.
   unlogged and temporary tables, row-level security (enabled or forced), triggers that are disabled
   or enabled only for replication, and constraints it cannot model: `EXCLUDE`, `PERIOD`, and a
   `NO INHERIT` `CHECK`. It reads column `STORAGE`, `COMPRESSION` and statistics targets, and the
-  included columns, parameters and tablespace of a key's index, and every object's owner, but not the
-  storage parameters, access method, tablespace, replica identity or clustering index of a table.
+  included columns, parameters and tablespace of a key's index, the tablespace of tables and indexes, and
+  every object's owner, but not the storage parameters, access method, replica identity or clustering
+  index of a table.
   `extract` lists
-  the storage parameters, replica identity, tablespaces and clustering it finds as unsupported and
+  the storage parameters, replica identity and clustering it finds as unsupported and
   writes their object without them; it does not see a table's access method. `drift` and `apply` do
   not see a change of these or of the access method. So `apply` cannot verify a migration that sets
   one of these properties or that leaves a table the driver refuses. `DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are refused by the

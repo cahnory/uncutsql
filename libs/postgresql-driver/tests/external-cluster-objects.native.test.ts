@@ -76,8 +76,7 @@ const chain = (schemas: readonly string[]) => {
   return { desired, files };
 };
 
-// The live schema does not read tablespaces back yet (a later PGP task), so the
-// post-migration comparison is out of this test: it is about the preflight.
+// The post-migration comparison is out of this test: it is about the preflight.
 const verify = () => Effect.void;
 
 const urlOf = async (client: pg.Client) => (await server.cluster()).url(client.database!);

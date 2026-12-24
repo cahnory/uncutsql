@@ -112,7 +112,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   enums: { ...columns("schema", "name"), attributes: sameNames("labels"), kind: () => "type" },
   relations: {
     ...columns("schema", "name"),
-    attributes: sameNames("persistence", "method"),
+    attributes: sameNames("persistence", "method", "tablespace"),
     key: (row) => [row["kind"] ?? null, row["schema"] ?? null, row["name"] ?? null],
     kind: (row) => relationKinds[String(row["kind"])] ?? "relation",
   },
@@ -135,7 +135,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   },
   indexes: {
     ...columns("schema", "name"),
-    attributes: sameNames("table", "definition"),
+    attributes: sameNames("table", "definition", "tablespace"),
     kind: () => "index",
     parent: parentOf("name"),
   },

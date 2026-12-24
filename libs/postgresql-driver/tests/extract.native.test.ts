@@ -139,7 +139,6 @@ native("physical attributes are reported and the objects are kept", () =>
         "unsupported column statistics target public.t_expr.expr",
         "unsupported clustered index public.t_n",
         "unsupported storage parameter fillfactor public.t_pkey",
-        "unsupported tablespace extract_space public.u",
       ]);
       assert.deepEqual(
         model,

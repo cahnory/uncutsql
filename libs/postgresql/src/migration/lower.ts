@@ -129,6 +129,7 @@ import {
   indexPropertyStatements,
   tableAdditionConstraints,
   tableSyntax,
+  withWrittenTablespace,
 } from "../model/tables.ts";
 import { namedTextSearchKeys, textSearchScopeOf } from "../model/text-search-uses.ts";
 import {
@@ -5037,8 +5038,9 @@ export const lowerMigration = (
       }
     }
     const createTableOps: MigrationOperation[] = [];
+    const afterByKey = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
     for (const table of createdTables) {
-      const named = namedTable(table);
+      const named = withWrittenTablespace(namedTable(table), afterByKey);
       // A foreign table has no rows to fill: it is written whole, after its server.
       createTableOps.push(
         isForeignTable(table)

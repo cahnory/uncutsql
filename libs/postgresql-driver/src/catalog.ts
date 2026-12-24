@@ -32,6 +32,7 @@ import {
   privilegeItems,
   privilegeQuery,
   securityLabelQuery,
+  tablespaceName,
 } from "./inspect.ts";
 import type { HeldTypeTexts } from "./inspect.ts";
 import type { Scope } from "./scope.ts";
@@ -405,7 +406,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
     ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      pg_get_indexdef(i.oid) AS definition
+      pg_get_indexdef(i.oid) AS definition, ${tablespaceName("i")} AS tablespace
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
@@ -589,7 +590,8 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       c.relpersistence AS persistence,
       -- ADR 0073 Decision 6.3: the access method of a table, absent for heap.
       CASE WHEN c.relkind IN ('r', 'p') THEN (SELECT am.amname FROM pg_am am
-        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method
+        WHERE am.oid = c.relam AND am.oid >= 16384) END AS method,
+      CASE WHEN c.relkind IN ('r', 'p') THEN ${tablespaceName("c")} END AS tablespace
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
@@ -756,8 +758,7 @@ const queries = (full: Scope, texts: HeldTypeTexts, { namespaces: scope, objects
       -- ADR 0061 Decision 5, Keys: the properties of a materialized view, none for a plain view.
       CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
         AS method,
-      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
-        WHERE s.oid = c.reltablespace) END AS tablespace,
+      CASE WHEN c.relkind = 'm' THEN ${tablespaceName("c")} END AS tablespace,
       CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
         JOIN pg_class ci ON ci.oid = x.indexrelid
         WHERE x.indrelid = c.oid AND x.indisclustered) END AS clustered,

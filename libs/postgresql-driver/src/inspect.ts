@@ -209,6 +209,10 @@ export const description = (catalog: string, oid: string, subobject = "0"): stri
 export const ownerRole = (owner: string): string =>
   `NULLIF(pg_get_userbyid(${owner}), current_user)`;
 
+/** The tablespace of `relation`, NULL for the default one and for `pg_default`. */
+export const tablespaceName = (relation: string): string => `(SELECT s.spcname FROM pg_tablespace s
+  WHERE s.oid = ${relation}.reltablespace AND s.spcname <> 'pg_default')`;
+
 /** `ownerRole` of the schema `namespace`: the `pg_database_owner` of a fresh `public` reads as none. */
 export const namespaceOwnerRole = (namespace: string): string => `CASE
     WHEN ${namespace}.nspname = 'public' AND pg_get_userbyid(${namespace}.nspowner) = 'pg_database_owner'
@@ -929,7 +933,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
         JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[k.i - 1]
         ORDER BY k.i) AS include,
       (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(ci.reloptions) o) AS parameters,
-      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = ci.reltablespace) AS tablespace,
+      ${tablespaceName("ci")} AS tablespace,
       ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
@@ -1084,6 +1088,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
     SELECT ${unitAddress("pg_class", "i.oid")} AS unit,
       n.nspname AS schema, t.relname AS "table", i.relname AS name,
       t.relkind AS "tableKind", x.indisunique AS "unique", x.indnkeyatts AS "keyCount", x.indnatts AS count,
+      ${tablespaceName("i")} AS tablespace,
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       am.oid >= 16384 AND ${notExtensionOwned("pg_am", "am.oid")} AS "methodUser",
@@ -1348,8 +1353,7 @@ const queries = (full: Scope, { namespaces: scope, objects } = full) => ({
       -- ADR 0061 Decision 5, Keys: the properties of a materialized view.
       CASE WHEN c.relkind = 'm' THEN (SELECT am.amname FROM pg_am am WHERE am.oid = c.relam) END
         AS "viewMethod",
-      CASE WHEN c.relkind = 'm' THEN (SELECT s.spcname FROM pg_tablespace s
-        WHERE s.oid = c.reltablespace) END AS "viewTablespace",
+      ${tablespaceName("c")} AS tablespace,
       CASE WHEN c.relkind = 'm' THEN (SELECT ci.relname FROM pg_index x
         JOIN pg_class ci ON ci.oid = x.indexrelid
         WHERE x.indrelid = c.oid AND x.indisclustered) END AS "viewClustered",
@@ -1744,10 +1748,6 @@ const attributeQuery = (scope: readonly string[]): string => {
     UNION ALL
     SELECT 'replica identity', n.nspname, c.relname, NULL
     ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
-    UNION ALL
-    SELECT 'tablespace ' || space.spcname, n.nspname, c.relname, NULL
-    ${indexes} JOIN pg_tablespace space ON space.oid = c.reltablespace
-    WHERE ${relations("'r', 'p', 'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'clustered index', n.nspname, c.relname, NULL
     ${indexes} WHERE x.indisclustered AND ${relations("'i', 'I'")} AND ${notHistoryIndex}
@@ -2582,6 +2582,10 @@ const deferrability = (row: Row): Record<string, SchemaValue> => ({
   ...(row["deferred"] === true ? { initially: "DEFERRED" } : {}),
 });
 
+/** The `postgresql:tablespace` of the options of a relation or index row. */
+const tablespaceOptions = (row: Row): Record<string, SchemaValue> =>
+  typeof row["tablespace"] === "string" ? { "postgresql:tablespace": row["tablespace"] } : {};
+
 /** The `include`, `parameters` and `tablespace` of the index of a key. */
 const keyIndex = (row: Row): Record<string, SchemaValue> => ({
   ...(strings(row["include"]).length === 0 ? {} : { include: strings(row["include"]) }),
@@ -2862,6 +2866,7 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     const options = {
       ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
       ...(method === "btree" ? {} : { "postgresql:method": method }),
+      ...tablespaceOptions(row),
       ...(attachedTo === null
         ? {}
         : { "postgresql:attachedTo": { name: attachedTo.name, schema: attachedTo.schema } }),
@@ -4295,9 +4300,7 @@ const viewOptions = (
           ? { "postgresql:accessMethod": row["viewMethod"] }
           : {}),
         ...(parameters.length === 0 ? {} : { "postgresql:parameters": parameters }),
-        ...(typeof row["viewTablespace"] === "string"
-          ? { "postgresql:tablespace": row["viewTablespace"] }
-          : {}),
+        ...tablespaceOptions(row),
         ...(typeof row["viewClustered"] === "string"
           ? { "postgresql:clusterOn": row["viewClustered"] }
           : {}),
@@ -4509,6 +4512,7 @@ const buildModel = (
             ...(typeof row["tableMethod"] === "string"
               ? { "postgresql:accessMethod": row["tableMethod"] }
               : {}),
+            ...tablespaceOptions(row),
             ...(row["ofType"] === null
               ? {}
               : {
