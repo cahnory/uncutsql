@@ -128,7 +128,7 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Roles.** A migration may create, alter, rename and drop roles (`ROLE`, `USER`, `GROUP`),
   grant and revoke membership, and comment or label a role. Roles belong to the server, not to the
   database: `inspect` does not read them. Comments and labels on large objects are not allowed.
-  Error messages show a role's password as `'***'`.
+  Error messages show passwords, `CONNECTION` strings and `primary_conninfo` as `'***'`.
 - **State set outside UncutSQL.** Owners, privileges, default privileges and tablespaces that your
   schema files do not declare show as drift. On a database without UncutSQL history, run `extract`,
   then `adopt`. A database with history cannot be adopted, and `apply` is refused before it runs
