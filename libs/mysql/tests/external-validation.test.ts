@@ -14,12 +14,20 @@ import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import { SchemaDiffError } from "@uncutsql/core";
-import type { DatabaseNamespace, DatabaseSchema, DatabaseTable } from "@uncutsql/core";
+import type {
+  DatabaseMigration,
+  DatabaseNamespace,
+  DatabaseSchema,
+  DatabaseTable,
+} from "@uncutsql/core";
 
 import { externalDeclarations } from "../src/database.ts";
+import type { MigrationPlan } from "../src/index.ts";
 import {
   canonicalDatabaseSchema,
   fromDatabaseSchema,
+  lowerMigration,
+  MigrationPlanError,
   mysqlModel,
   schema,
   toDatabaseSchema,
@@ -702,4 +710,189 @@ test("malformed managed namespaces fail as EncodeError, never a defect, on every
   assert.ok(Result.isFailure(fromLenient));
   assert.doesNotMatch(fromLenient.failure.message, /malformed namespaces/);
   assert.match(fromLenient.failure.message, /Databases App and app differ only by case/);
+});
+
+// MYF-03 G1: lowering runs the same defensive gate on both models before its collectors, pins
+// the shape error ahead of every plan diagnostic, and gates the external refusal by profile and
+// kind — the function refusal and the closed-profile refusal stay distinct.
+
+const lowerResult = (before: DatabaseSchema, after: DatabaseSchema) =>
+  callResult(() => lowerMigration({ procedures: [] }, before, after));
+
+test("lowering runs the defensive shape gate on both models before its collectors (MYF-03 G1)", () => {
+  const managed = modelOf("CREATE TABLE t (a INT)");
+  const shapes: readonly [string, unknown][] = [
+    ["externals null", null],
+    ["tables not an array", { tables: {} }],
+    ["null table entry", { tables: [null] }],
+    ["identity-less table", { tables: [{}] }],
+    ["empty function record", { functions: [{}] }],
+    ["enum without identity", { enums: [{}] }],
+    ["extension without name", { extensions: [{}] }],
+  ];
+  for (const [what, externals] of shapes) {
+    // The malformed model in the before position and in the after position alike.
+    for (const [before, after] of [
+      [{ ...managed, externals }, managed],
+      [managed, { ...managed, externals }],
+    ] as const) {
+      const result = lowerResult(before as DatabaseSchema, after as DatabaseSchema);
+      assert.ok(Result.isFailure(result), `${what} is accepted`);
+      assert.ok(
+        result.failure instanceof EncodeError,
+        `${what} failed as ${result.failure.constructor.name}: ${result.failure.message}`,
+      );
+      assert.match(result.failure.message, /malformed externals/, what);
+    }
+  }
+});
+
+test("lowering pins the shape error ahead of every plan diagnostic (MYF-03 G1)", () => {
+  // A reserved name would be a plan diagnostic; the malformed externals win as an EncodeError.
+  const reserved = modelOf("CREATE TABLE __uncutsql_x (a INT)");
+  const result = lowerResult(modelOf(""), {
+    ...reserved,
+    externals: { tables: [{}] },
+  } as unknown as DatabaseSchema);
+  assert.ok(Result.isFailure(result), "the model is accepted");
+  assert.ok(result.failure instanceof EncodeError, result.failure.constructor.name);
+  assert.match(result.failure.message, /malformed externals/);
+  assert.doesNotMatch(result.failure.message, /__uncutsql_/);
+});
+
+test("lowering gates the external refusal by profile and kind (MYF-03 G1)", () => {
+  const managed = modelOf("CREATE TABLE t (a INT)");
+  // An external function is refused by name as a plan diagnostic, even under the open profile.
+  const withFunction = {
+    ...managed,
+    externals: {
+      functions: [
+        { definition: {}, identity: { name: "f", schema: "auth" }, name: "f", signature: [] },
+      ],
+    },
+  } as DatabaseSchema;
+  const fnResult = lowerResult(managed, withFunction);
+  assert.ok(Result.isFailure(fnResult), "the function is accepted");
+  assert.ok(fnResult.failure instanceof MigrationPlanError, fnResult.failure.constructor.name);
+  assert.deepEqual(
+    fnResult.failure.diagnostics.map(({ code, table }) => ({ code, table })),
+    [{ code: "UnsupportedExternal", table: { name: "f", schema: "auth" } }],
+  );
+  assert.match(fnResult.failure.diagnostics[0]!.message, /no external functions yet/);
+  // An external table under the open profile proceeds to the strict validation: a value the
+  // subset cannot write fails in the error channel, not as a plan diagnostic.
+  const outOfBounds = {
+    ...managed,
+    externals: {
+      tables: [
+        {
+          ...base(),
+          columns: [
+            {
+              constraints: [],
+              dataType: { length: 65536, name: "varchar" },
+              key: "id",
+              name: "ID",
+            },
+          ],
+          constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+        },
+      ],
+    },
+  } as DatabaseSchema;
+  const oobResult = lowerResult(managed, outOfBounds);
+  assert.ok(Result.isFailure(oobResult), "the out-of-bounds table is accepted");
+  assert.ok(
+    oobResult.failure instanceof EncodeError || oobResult.failure instanceof SchemaDiffError,
+    oobResult.failure.constructor.name,
+  );
+  assert.ok(!(oobResult.failure instanceof MigrationPlanError), "refused as a plan diagnostic");
+  assert.match(oobResult.failure.message, /VARCHAR length 65536 must be at most 65535/);
+  // A valid external table lowers with no plan diagnostic and no statement.
+  const valid = lowerResult(modelWith([base()]), modelWith([base()]));
+  assert.ok(Result.isSuccess(valid), Result.isFailure(valid) ? valid.failure.message : "");
+  assert.deepEqual((valid.success as MigrationPlan).statements, []);
+});
+
+test("lowering's identity gate is total for every field the registries read (MYF-03 G1 review)", () => {
+  const managed = modelOf("CREATE TABLE t (a INT)");
+  const modelWithIdentity = (identity: unknown): DatabaseSchema =>
+    ({ ...managed, externals: { tables: [{ ...base(), identity }] } }) as unknown as DatabaseSchema;
+  const lowerWith = (migration: DatabaseMigration, model: DatabaseSchema) =>
+    callResult(() => lowerMigration(migration, model, model));
+  const procedureBearing: DatabaseMigration = {
+    procedures: [{ _tag: "DropTable", table: base() }],
+  };
+  const migrations: readonly [string, DatabaseMigration][] = [
+    ["no procedures", { procedures: [] }],
+    ["procedure-bearing", procedureBearing],
+  ];
+  // Object, null and numeric schemas fail as typed EncodeErrors — never a TypeError from a
+  // registry fold — with and without procedures, the gate preceding every registry and every
+  // procedure refusal.
+  for (const [schemaLabel, schema] of [
+    ["object", { bad: true }],
+    ["null", null],
+    ["numeric", 7],
+  ] as const) {
+    for (const [procedureLabel, migration] of migrations) {
+      const model = modelWithIdentity({ name: "t", schema });
+      assert.doesNotThrow(() => lowerWith(migration, model), `${schemaLabel} schema threw`);
+      const result = lowerWith(migration, model);
+      assert.ok(Result.isFailure(result), `${schemaLabel} schema, ${procedureLabel}: accepted`);
+      assert.ok(
+        result.failure instanceof EncodeError,
+        `${schemaLabel} schema, ${procedureLabel}: ${result.failure.constructor.name}`,
+      );
+      assert.match(
+        result.failure.message,
+        /malformed externals: an external table identity has a schema that is not a string/,
+        `${schemaLabel} schema, ${procedureLabel}`,
+      );
+    }
+  }
+  // An ill-typed catalog fails in the same gate, before any procedure refusal.
+  for (const [procedureLabel, migration] of migrations) {
+    const badCatalog = lowerWith(
+      migration,
+      modelWithIdentity({ catalog: { bad: true }, name: "t", schema: "app" }),
+    );
+    assert.ok(Result.isFailure(badCatalog), `catalog object, ${procedureLabel}: accepted`);
+    assert.ok(badCatalog.failure instanceof EncodeError, badCatalog.failure.constructor.name);
+    assert.match(
+      badCatalog.failure.message,
+      /malformed externals: an external table identity has a catalog that is not a string/,
+    );
+  }
+  // A string catalog with no procedure reaches the writer's own typed refusal, so S3 writer
+  // behavior is unchanged through lowering. The procedure-bearing migration is doubly invalid —
+  // its DropTable targets the external table — and the procedure refusal precedes writer
+  // validation by design; that precedence is pinned here so later changes cannot alter it.
+  const stringCatalog = lowerWith(
+    { procedures: [] },
+    modelWithIdentity({ catalog: "c", name: "t", schema: "app" }),
+  );
+  assert.ok(Result.isFailure(stringCatalog), "catalog string, no procedures: accepted");
+  assert.ok(stringCatalog.failure instanceof EncodeError, stringCatalog.failure.constructor.name);
+  assert.match(
+    stringCatalog.failure.message,
+    /no catalog, a database and a name equal to the table name/,
+  );
+  const stringCatalogProcedure = lowerWith(
+    procedureBearing,
+    modelWithIdentity({ catalog: "c", name: "t", schema: "app" }),
+  );
+  assert.ok(
+    Result.isFailure(stringCatalogProcedure),
+    "catalog string, procedure-bearing: accepted",
+  );
+  assert.ok(
+    stringCatalogProcedure.failure instanceof MigrationPlanError,
+    stringCatalogProcedure.failure.constructor.name,
+  );
+  assert.match(stringCatalogProcedure.failure.message, /no procedure targets an external table/);
+  // An ill-typed name keeps the gate's existing message.
+  const badName = lowerWith({ procedures: [] }, modelWithIdentity({ name: 7, schema: "app" }));
+  assert.ok(Result.isFailure(badName) && badName.failure instanceof EncodeError);
+  assert.match(badName.failure.message, /no identity record with a name/);
 });

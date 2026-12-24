@@ -294,3 +294,20 @@ test("lossy canonical models are refused by fromDatabaseSchema", () => {
     assert.ok(Result.isFailure(result), sql);
   }
 });
+
+test("the canonical form omits external tables but retains a managed foreign key to one (MYF-03 G1)", () => {
+  const model = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE DATABASE app;
+    CREATE TABLE app.c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const canonical = Effect.runSync(canonicalDatabaseSchema(model, defaults));
+  // The externals are omitted only after the shared gateway validates them; the managed table
+  // and its qualified foreign key are retained, referencing the external table by name.
+  assert.equal(canonical.externals, undefined);
+  const table = canonical.tables.find((item) => item.name === "c");
+  assert.ok(table !== undefined, "the managed table is retained");
+  const foreignKey = table.constraints.find((item) => item.kind === "ForeignKey");
+  assert.ok(foreignKey !== undefined, "the managed foreign key is retained");
+  assert.equal(foreignKey.properties["database"], "auth");
+  assert.equal(foreignKey.properties["table"], "users");
+  assert.deepEqual(foreignKey.properties["referencedColumns"], ["id"]);
+});

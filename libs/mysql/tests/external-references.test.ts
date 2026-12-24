@@ -13,7 +13,7 @@ import { Effect, Result } from "effect";
 
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { dialect, mysqlModel, resolveSemanticSchema } from "../src/index.ts";
+import { dialect, MigrationPlanError, mysqlModel, resolveSemanticSchema } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const parse = (text: string) => run(dialect.parse(text));
@@ -1058,4 +1058,100 @@ test("a profile without external support keeps references on the managed path", 
       ["UnsupportedExternal", 1],
     ],
   );
+});
+
+// MYF-03 G1 (static control, user decision): the walk resolves an external foreign key without
+// comparing types; generate refuses the incompatible ones statically, by the managed rules and
+// the walk's target precedence. These tests lower through the dialect interface.
+
+const lowerOf = (model: DatabaseSchema) =>
+  run(Effect.result(dialect.lowerMigration({ procedures: [] }, model, model)));
+
+test("the walk resolves an external foreign key untyped; generate refuses it statically (MYF-03 G1 static control)", () => {
+  // The reverse signedness direction: the external parent is UNSIGNED, the child signed.
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE auth.users (id INT UNSIGNED PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  // The walk resolves the reference against the external parent without comparing types.
+  assert.deepEqual(foreignKeyOf(model, "c").properties["referencedColumns"], ["id"]);
+  // Generate refuses the incompatible types statically, as a plan diagnostic.
+  const result = lowerOf(model);
+  assert.ok(Result.isFailure(result), "the incompatible foreign key lowers");
+  assert.ok(result.failure instanceof MigrationPlanError, result.failure.constructor.name);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, column, table }) => ({ code, column, table })),
+    [{ code: "IncompatibleForeignKey", column: "x", table: { name: "c" } }],
+  );
+  // Exact parity with the equivalent managed target, through the same interface.
+  const managed = modelOf(`
+    CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT UNSIGNED PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  const managedResult = lowerOf(managed);
+  assert.ok(Result.isFailure(managedResult) && managedResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(result.failure.diagnostics, managedResult.failure.diagnostics);
+});
+
+test("the static control names the incompatible column of a composite external key (MYF-03 G1 static control)", () => {
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE auth.pair (a INT, b INT, PRIMARY KEY (a, b));
+    CREATE TABLE c (x INT, y BIGINT, FOREIGN KEY (x, y) REFERENCES auth.pair (a, b));
+  `);
+  const result = lowerOf(model);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  // x INT against a INT is compatible; only the y BIGINT against b INT pair is diagnosed.
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, column }) => ({ code, column })),
+    [{ code: "IncompatibleForeignKey", column: "y" }],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /joins column y to auth\.pair\.b/);
+});
+
+test("an unqualified foreign-key target never type-checks against an external table (MYF-03 G1 static control)", () => {
+  // The reference stays on the managed path: an unqualified target inherits the child's
+  // database and never resolves externally, so no external type diagnostic can fire.
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  const unqualified: DatabaseSchema = {
+    ...model,
+    tables: model.tables.map((table) =>
+      table.name === "c"
+        ? {
+            ...table,
+            constraints: table.constraints.map((item) =>
+              item.kind === "ForeignKey"
+                ? {
+                    ...item,
+                    properties: Object.fromEntries(
+                      Object.entries(item.properties).filter(([key]) => key !== "database"),
+                    ),
+                  }
+                : item,
+            ),
+          }
+        : table,
+    ),
+  };
+  const result = lowerOf(unqualified);
+  const plan =
+    Result.isFailure(result) && result.failure instanceof MigrationPlanError
+      ? result.failure.diagnostics
+      : [];
+  assert.deepEqual(
+    plan.filter((item) => item.code === "IncompatibleForeignKey"),
+    [],
+  );
+});
+
+test("a compatible external foreign key lowers through the dialect (MYF-03 G1 static control)", () => {
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE auth.users (id VARCHAR(20) PRIMARY KEY);
+    CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  const result = lowerOf(model);
+  assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
 });

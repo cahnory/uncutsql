@@ -3,6 +3,9 @@
 // bypasses the grammar hook and hands the model a declaration AST directly is still refused.
 // MYF-03 S3: the shared writer and canonical paths refuse a model with nonempty externals under
 // MariaDB's closed profile, and lowering still refuses it.
+// MYF-03 G1: lowering gates the refusal by profile and kind — the closed profile refuses an
+// external table by name, and an external function is refused by name under every profile, the
+// two messages distinct.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -99,13 +102,42 @@ test("canonicalDatabaseSchema refuses external tables by name (MYF-03 S3)", () =
   assert.equal(result.failure.message, refusal);
 });
 
-test("lowerMigration still refuses external tables (MYF-03 S3)", () => {
+test("lowerMigration still refuses external tables (MYF-03 S3, G1 closed profile)", () => {
   const result = run(Effect.result(lowerMigration({ procedures: [] }, external, external)));
   assert.ok(Result.isFailure(result), "the migration lowers");
   assert.ok(result.failure instanceof MigrationPlanError);
   assert.deepEqual(
     result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
     [{ code: "UnsupportedExternal", table: { name: "users", schema: "auth" } }],
+  );
+  // The closed-profile refusal names the profile's subset, distinct from the function refusal.
+  assert.equal(
+    result.failure.diagnostics[0]!.message,
+    "External table auth.users cannot be written: the MariaDB subset has no external objects yet; remove the external declaration",
+  );
+});
+
+test("lowerMigration refuses an external function by name, distinct from the closed profile (MYF-03 G1)", () => {
+  // The kind gate refuses a function under every profile, so its message is the function one,
+  // not the closed-profile table one.
+  const withFunction: DatabaseSchema = {
+    ...external,
+    externals: {
+      functions: [
+        { definition: {}, identity: { name: "f", schema: "auth" }, name: "f", signature: [] },
+      ],
+    },
+  };
+  const result = run(Effect.result(lowerMigration({ procedures: [] }, withFunction, withFunction)));
+  assert.ok(Result.isFailure(result), "the migration lowers");
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
+    [{ code: "UnsupportedExternal", table: { name: "f", schema: "auth" } }],
+  );
+  assert.equal(
+    result.failure.diagnostics[0]!.message,
+    "External function auth.f() cannot be written: the MariaDB subset has no external functions yet; remove the external declaration",
   );
 });
 
@@ -304,4 +336,56 @@ test("the seed and the use callback are ignored under the closed profile (MYF-03
   } as unknown as DatabaseExternals;
   assert.deepEqual(read(sql, { externals: outOfBounds, onExternalUse: tell }), read(sql));
   assert.deepEqual(uses, []);
+});
+
+test("the closed profile adds no external type diagnostic (MYF-03 G1 static control)", () => {
+  // An incompatible foreign key to an external table adds nothing under the closed profile: the
+  // table is refused by name, and the external target lookup is disabled with the profile, so
+  // the closed-profile and external-function behavior is unchanged by the static control.
+  const model: DatabaseSchema = {
+    ...external,
+    tables: [
+      {
+        columns: [{ constraints: [], dataType: { name: "bigint" }, key: "x", name: "x" }],
+        constraints: [
+          {
+            kind: "ForeignKey",
+            properties: {
+              columns: ["x"],
+              database: "auth",
+              referencedColumns: ["id"],
+              table: "users",
+            },
+          },
+        ],
+        identity: { name: "c" },
+        name: "c",
+        options: {},
+      },
+    ],
+  };
+  const result = run(Effect.result(lowerMigration({ procedures: [] }, model, model)));
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
+    [{ code: "UnsupportedExternal", table: { name: "users", schema: "auth" } }],
+  );
+});
+
+test("a caller-supplied procedure targeting an external table keeps the closed-profile refusal (MYF-03 G1 review)", () => {
+  // The procedure check reads no external target under the closed profile: the by-name refusal
+  // of the models is unchanged — the table-gate message, not a procedure diagnostic.
+  const users = external.externals!.tables![0]!;
+  const result = run(
+    Effect.result(
+      lowerMigration({ procedures: [{ _tag: "DropTable", table: users }] }, external, external),
+    ),
+  );
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /no external objects yet/);
+  assert.doesNotMatch(result.failure.diagnostics[0]!.message, /cannot be lowered/);
 });

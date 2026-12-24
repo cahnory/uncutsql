@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { EncodeError } from "@uncutsql/codec";
+import { EncodeError } from "@uncutsql/codec";
 import {
   commentObjects,
   enumObjects,
@@ -35,6 +35,7 @@ import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
+import { checkExternalShape, externalReferenceCaseKey } from "../model/externals.ts";
 import {
   charsetOption,
   collationOption,
@@ -42,7 +43,7 @@ import {
   relationLabel,
 } from "../model/identity.ts";
 import { supportIndexes } from "../model/indexes.ts";
-import { foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
+import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "../model/names.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import { optionsPair, tableSyntax } from "../model/tables.ts";
 import { queryRelations, viewsInDependencyOrder, viewSyntax } from "../model/views.ts";
@@ -124,9 +125,51 @@ const foreignKeyDiagnostics = (
   model: DatabaseSchema,
 ): readonly MigrationDiagnostic[] => {
   const tables = new Map(model.tables.map((table) => [tableKey(table.identity), table]));
+  // MYF-03 G1 (static control, user decision): an external table is a foreign-key target too,
+  // under exactly the precedence the walk's reference resolution uses — a managed relation wins
+  // on an exact key, a live managed relation or view case-matching the target keeps the
+  // reference on the managed path and blocks the external lookup, and only a qualified target
+  // resolves externally, by exact key, the first declaration winning. A folded-only match is a
+  // case mismatch, not a resolution, so it produces no type diagnostic on either side. A closed
+  // profile reads no external target: it refuses the tables by name instead, and its behavior
+  // is unchanged. Ill-typed identities are never folded (MYF-03 G1 review): the registries skip
+  // them and the writer refuses them with a typed error.
+  const views = new Set<string>();
+  for (const view of model.views ?? []) {
+    const key = exactIdentityKey(view.identity);
+    if (key !== undefined) {
+      views.add(key);
+    }
+  }
+  const managedCaseKeys = new Set<string>();
+  for (const relation of [...model.tables, ...(model.views ?? [])]) {
+    const folded = foldedIdentityKey(relation.identity);
+    if (folded !== undefined) {
+      managedCaseKeys.add(folded);
+    }
+  }
+  const externals = new Map<string, DatabaseTable>();
+  if (rules.model.supportsExternalTables) {
+    for (const table of model.externals?.tables ?? []) {
+      const key = exactIdentityKey(table.identity);
+      if (key !== undefined && !externals.has(key)) {
+        externals.set(key, table);
+      }
+    }
+  }
   return model.tables.flatMap((table) =>
     constraintNames(table, rules.derivedNames).flatMap(({ constraint, kind, name }) => {
-      const target = tables.get(tableKey(foreignKeyTarget(constraint)));
+      const identity = foreignKeyTarget(constraint);
+      const key = tableKey(identity);
+      const folded = foldedIdentityKey(identity);
+      const target =
+        tables.get(key) ??
+        (kind === "ForeignKey" &&
+        identity.schema !== undefined &&
+        !views.has(key) &&
+        (folded === undefined || !managedCaseKeys.has(folded))
+          ? externals.get(key)
+          : undefined);
       const columns = constraint.properties["columns"];
       const referenced = constraint.properties["referencedColumns"];
       if (
@@ -315,6 +358,10 @@ const viewDiagnostics = (model: DatabaseSchema): readonly MigrationDiagnostic[] 
   const relations = new Set([
     ...model.tables.map((table) => tableKey(table.identity)),
     ...views.keys(),
+    // MYF-03 G1: a managed view may read an external table, so the external tables are relations
+    // too. They create no cycle or ordering edge: the walk below still visits managed views
+    // only, and `foreignKeyOrder` never sees them.
+    ...(model.externals?.tables ?? []).map((table) => tableKey(table.identity)),
   ]);
   for (const view of views.values()) {
     for (const target of viewReads(view)) {
@@ -379,6 +426,8 @@ const foreignKeyOrder = (
     const table = byKey.get(key)!;
     for (const item of foreignKeysOf(table)) {
       const target = tableKey(foreignKeyTarget(item));
+      // MYF-03 G1: an external parent is never in `byKey` — `foreignKeyOrder` reads managed
+      // tables only — so it creates no managed ordering edge and no cycle.
       if (target === key || !byKey.has(target)) {
         continue;
       }
@@ -494,6 +543,300 @@ const emptyBaseline = (model: DatabaseSchema): DatabaseSchema =>
     : model;
 
 /**
+ * The one external shape the collectors read that `checkExternalShape` deliberately leaves to
+ * the writer: an external table's identity record. `fromDatabaseSchema` and the canonical form
+ * run the writer before `externalObjects`, and the writer is what refuses an identity-less
+ * table there; lowering runs the collectors first (MYF-03 G1), so it refuses the shape itself,
+ * as an `EncodeError` in the same malformed-externals channel, before any collector reads it
+ * and before any plan diagnostic. Content rules stay with the writer and the strict validation;
+ * this only makes the collectors total.
+ */
+const checkExternalTableIdentities = (model: DatabaseSchema): Effect.Effect<void, EncodeError> =>
+  Effect.gen(function* () {
+    const externals: unknown = model.externals;
+    const tables: unknown = isRecord(externals) ? externals["tables"] : undefined;
+    if (!Array.isArray(tables)) {
+      return; // not an array: the shape gate already refused it
+    }
+    for (const entry of tables) {
+      // The shape gate guarantees a record entry; only the identity is left to the writer.
+      const identity: unknown = isRecord(entry) ? entry["identity"] : undefined;
+      if (!isRecord(identity) || typeof identity["name"] !== "string") {
+        return yield* Effect.fail(
+          new EncodeError({
+            message:
+              "Database model contains malformed externals: an external table has no identity record with a name",
+          }),
+        );
+      }
+      // MYF-03 G1 review: every identity field the lowering registries read must be well-typed
+      // before any caseKey fold — an object, null or numeric schema or catalog would otherwise
+      // throw a TypeError instead of failing in the typed error channel. The writer refuses the
+      // same identities with its own typed error; this gate only makes the registries total.
+      const schema: unknown = identity["schema"];
+      if (schema !== undefined && typeof schema !== "string") {
+        return yield* Effect.fail(
+          new EncodeError({
+            message:
+              "Database model contains malformed externals: an external table identity has a schema that is not a string",
+          }),
+        );
+      }
+      const catalog: unknown = identity["catalog"];
+      if (catalog !== undefined && typeof catalog !== "string") {
+        return yield* Effect.fail(
+          new EncodeError({
+            message:
+              "Database model contains malformed externals: an external table identity has a catalog that is not a string",
+          }),
+        );
+      }
+    }
+  });
+
+/**
+ * The folded comparison key of an identity, or `undefined` when any field the fold reads is
+ * ill-typed. The registries skip such identities rather than folding them — `caseKey` would
+ * throw on a non-string — and the writer refuses them with a typed error, so a JSON-restored
+ * model or procedure never defects the lowering (MYF-03 G1 review).
+ */
+const foldedIdentityKey = (identity: unknown): string | undefined => {
+  if (!isRecord(identity)) {
+    return undefined;
+  }
+  const name = identity["name"];
+  const schema = identity["schema"];
+  const catalog = identity["catalog"];
+  if (typeof name !== "string") {
+    return undefined;
+  }
+  if (schema !== undefined && typeof schema !== "string") {
+    return undefined;
+  }
+  if (catalog !== undefined && typeof catalog !== "string") {
+    return undefined;
+  }
+  return externalReferenceCaseKey(identity as unknown as TableIdentity);
+};
+
+/** The exact key of an identity, or `undefined` when it is not a record. `tableKey` itself only
+ * JSON-stringifies, so it never throws on ill-typed fields. */
+const exactIdentityKey = (identity: unknown): string | undefined =>
+  isRecord(identity) ? tableKey(identity as unknown as TableIdentity) : undefined;
+
+/** The folded key of a namespace name, or `undefined` when it is not a string. */
+const foldedNamespaceKey = (name: unknown): string | undefined =>
+  typeof name === "string" ? caseKey(name) : undefined;
+
+/** The per-model target registries of `externalProcedureDiagnostics`. */
+interface TargetRegistries {
+  readonly externalCaseKeys: ReadonlySet<string>;
+  readonly externalKeys: ReadonlySet<string>;
+  readonly externalSchemaCaseKeys: ReadonlySet<string>;
+  readonly externalSchemas: ReadonlySet<string>;
+  readonly managedCaseKeys: ReadonlySet<string>;
+  readonly managedKeys: ReadonlySet<string>;
+  readonly managedNamespaceCaseKeys: ReadonlySet<string>;
+  readonly managedNamespaces: ReadonlySet<string>;
+}
+
+const targetRegistries = (model: DatabaseSchema): TargetRegistries => {
+  const externalKeys = new Set<string>();
+  const externalCaseKeys = new Set<string>();
+  const externalSchemas = new Set<string>();
+  const externalSchemaCaseKeys = new Set<string>();
+  const managedKeys = new Set<string>();
+  const managedCaseKeys = new Set<string>();
+  const managedNamespaces = new Set<string>();
+  const managedNamespaceCaseKeys = new Set<string>();
+  for (const table of model.externals?.tables ?? []) {
+    const key = exactIdentityKey(table.identity);
+    if (key !== undefined) {
+      externalKeys.add(key);
+    }
+    const folded = foldedIdentityKey(table.identity);
+    if (folded !== undefined) {
+      externalCaseKeys.add(folded);
+    }
+    if (isRecord(table.identity) && typeof table.identity["schema"] === "string") {
+      externalSchemas.add(table.identity["schema"]);
+      externalSchemaCaseKeys.add(caseKey(table.identity["schema"]));
+    }
+  }
+  for (const relation of [...model.tables, ...(model.views ?? [])]) {
+    const key = exactIdentityKey(relation.identity);
+    if (key !== undefined) {
+      managedKeys.add(key);
+    }
+    const folded = foldedIdentityKey(relation.identity);
+    if (folded !== undefined) {
+      managedCaseKeys.add(folded);
+    }
+  }
+  for (const namespace of model.namespaces ?? []) {
+    if (typeof namespace.name === "string") {
+      managedNamespaces.add(namespace.name);
+      managedNamespaceCaseKeys.add(caseKey(namespace.name));
+    }
+  }
+  return {
+    externalCaseKeys,
+    externalKeys,
+    externalSchemaCaseKeys,
+    externalSchemas,
+    managedCaseKeys,
+    managedKeys,
+    managedNamespaceCaseKeys,
+    managedNamespaces,
+  };
+};
+
+/**
+ * MYF-03 G1 review: the diagnostics of caller-supplied procedures and drop guards that target an
+ * external table or namespace. Diff-generated procedures never do (ADR 0024: the diff ignores
+ * externals), but the public lowering accepts caller-supplied ones, and lowering such a target
+ * would either emit SQL naming an external object (DROP TABLE, RENAME TABLE, DROP DATABASE, a
+ * guard's ALTER TABLE, a view statement) or silently return an empty plan for the requested
+ * operation (CREATE TABLE, ALTER TABLE, CREATE VIEW). Every target-bearing variant is checked —
+ * CreateTable and DropTable on their table, AlterTable and RenameTable on both their before and
+ * after identities, CreateView, DropView and ReplaceView (view identities share the table name
+ * space, so a view procedure can name an external table), CreateNamespace and DropNamespace on
+ * their namespace, AlterNamespace on both, and every drop guard.
+ *
+ * Each endpoint is resolved in the model where its phase operates, with registries built PER
+ * MODEL — an opposite-model managed decoy neither suppresses nor causes a refusal:
+ * - before endpoints — DropTable, DropView, DropNamespace, the before side of AlterTable,
+ *   RenameTable, ReplaceView and AlterNamespace, and every drop guard — resolve against BEFORE;
+ * - after endpoints — CreateTable, CreateView, CreateNamespace, and the after side of AlterTable,
+ *   RenameTable, ReplaceView and AlterNamespace — resolve against AFTER.
+ * Within that endpoint's model only, a managed table, view or namespace wins on an exact key or
+ * a folded case-match, and only then does an external exact or folded match refuse the target,
+ * so no SQL naming an external object is ever emitted and no requested external operation is
+ * silently dropped. Cross-model collisions are not blanket-refused: a managed DropTable whose
+ * after model holds an external decoy of the same key, and a managed CreateTable whose before
+ * model holds one, remain allowed. Ill-typed identities are never folded: the registries skip
+ * them and the writer refuses them with a typed error. A closed profile reads no external
+ * target: its by-name refusal of the models is unchanged. SetComment procedures are already
+ * refused by name as comments, and function, sequence and trigger procedures by
+ * `procedureDiagnostics`.
+ */
+const externalProcedureDiagnostics = (
+  rules: LoweringRules,
+  migration: DatabaseMigration,
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly MigrationDiagnostic[] => {
+  if (!rules.model.supportsExternalTables) {
+    return [];
+  }
+  const beforeRegistries = targetRegistries(before);
+  const afterRegistries = targetRegistries(after);
+  const isExternalTable = (registries: TargetRegistries, identity: unknown): boolean => {
+    const key = exactIdentityKey(identity);
+    const folded = foldedIdentityKey(identity);
+    if (key === undefined) {
+      return false;
+    }
+    if (
+      registries.managedKeys.has(key) ||
+      (folded !== undefined && registries.managedCaseKeys.has(folded))
+    ) {
+      return false;
+    }
+    return (
+      registries.externalKeys.has(key) ||
+      (folded !== undefined && registries.externalCaseKeys.has(folded))
+    );
+  };
+  const isExternalNamespace = (registries: TargetRegistries, name: unknown): boolean => {
+    if (typeof name !== "string") {
+      return false;
+    }
+    const folded = foldedNamespaceKey(name);
+    if (
+      registries.managedNamespaces.has(name) ||
+      (folded !== undefined && registries.managedNamespaceCaseKeys.has(folded))
+    ) {
+      return false;
+    }
+    return (
+      registries.externalSchemas.has(name) ||
+      (folded !== undefined && registries.externalSchemaCaseKeys.has(folded))
+    );
+  };
+  const diagnostics: MigrationDiagnostic[] = [];
+  const seen = new Set<string>();
+  const table = (registries: TargetRegistries, identity: unknown): void => {
+    const key = exactIdentityKey(identity);
+    if (key === undefined || seen.has(`table ${key}`) || !isExternalTable(registries, identity)) {
+      return;
+    }
+    seen.add(`table ${key}`);
+    diagnostics.push({
+      code: "UnsupportedExternal",
+      message: `External table ${relationLabel(identity as unknown as TableIdentity)} cannot be lowered: no procedure targets an external table in the ${rules.model.subsetName} subset; remove the procedure`,
+      table: identity as unknown as TableIdentity,
+    });
+  };
+  const namespace = (registries: TargetRegistries, name: unknown): void => {
+    if (
+      typeof name !== "string" ||
+      seen.has(`database ${name}`) ||
+      !isExternalNamespace(registries, name)
+    ) {
+      return;
+    }
+    seen.add(`database ${name}`);
+    diagnostics.push({
+      code: "UnsupportedExternal",
+      message: `External database ${name} cannot be lowered: no procedure targets an external database in the ${rules.model.subsetName} subset; remove the procedure`,
+      table: { name },
+    });
+  };
+  for (const procedure of migration.procedures) {
+    switch (procedure._tag) {
+      case "CreateTable":
+        table(afterRegistries, procedure.table.identity);
+        break;
+      case "DropTable":
+        table(beforeRegistries, procedure.table.identity);
+        break;
+      case "AlterTable":
+      case "RenameTable":
+        table(beforeRegistries, procedure.before.identity);
+        table(afterRegistries, procedure.after.identity);
+        break;
+      case "CreateView":
+        table(afterRegistries, procedure.view.identity);
+        break;
+      case "DropView":
+        table(beforeRegistries, procedure.view.identity);
+        break;
+      case "ReplaceView":
+        table(beforeRegistries, procedure.before.identity);
+        table(afterRegistries, procedure.after.identity);
+        break;
+      case "CreateNamespace":
+        namespace(afterRegistries, procedure.namespace.name);
+        break;
+      case "DropNamespace":
+        namespace(beforeRegistries, procedure.namespace.name);
+        break;
+      case "AlterNamespace":
+        namespace(beforeRegistries, procedure.before.name);
+        namespace(afterRegistries, procedure.after.name);
+        break;
+      default:
+        break;
+    }
+  }
+  for (const guard of migration.dropGuards ?? []) {
+    table(beforeRegistries, guard.table);
+  }
+  return diagnostics;
+};
+
+/**
  * Lowers caller-approved logical procedures to a physical plan in the execution order of
  * ADR 0010 Decision 2. Unsupported changes fail with `MigrationPlanError` before any SQL is
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
@@ -513,8 +856,25 @@ export const lowerMigrationOf = (
   after: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    // MYF-03 G1: the defensive external shape gate runs on both models before every collector
+    // that reads their externals — the enum, comment, extension and external collectors below
+    // and the external-table lookup of `viewDiagnostics` — so a malformed JSON-restored model
+    // fails as an `EncodeError`, never a defect. It also precedes every plan diagnostic: the
+    // precedence is pinned, shape error first.
+    yield* checkExternalShape(before);
+    yield* checkExternalShape(after);
+    yield* checkExternalTableIdentities(before);
+    yield* checkExternalTableIdentities(after);
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
+    // MYF-03 G1 review: caller-supplied procedures and drop guards never target an external
+    // table or namespace. The refusal runs after the shape and identity gates and before any
+    // other diagnostic or phase construction, so no external SQL is emitted and no requested
+    // external operation returns an empty plan.
+    const externalProcedures = externalProcedureDiagnostics(rules, migration, before, after);
+    if (externalProcedures.length) {
+      return yield* fail(externalProcedures);
+    }
     const procedures = migration.procedures;
     const droppedTables = procedures.flatMap((procedure) =>
       procedure._tag === "DropTable" ? [procedure.table] : [],
@@ -558,12 +918,32 @@ export const lowerMigrationOf = (
             ? { name: item.name }
             : { name: item.name, schema: item.schema },
       })),
-      // ADR 0024: externals never produce procedures, so the models are checked.
-      ...externalObjects(before, after).map((item): MigrationDiagnostic => ({
-        code: "UnsupportedExternal",
-        message: `${item.label} cannot be written: the MySQL subset has no external objects yet; remove the external declaration`,
-        table: item.identity,
-      })),
+      // ADR 0024: externals never produce procedures, so the models are checked. MYF-03 G1: the
+      // refusal is gated by profile and kind, and the two refusals stay distinct — an external
+      // function is refused by name under every profile (the schema objects roadmap brings
+      // functions), an external table under a closed profile is refused by name, and an external
+      // table under an open profile proceeds to the strict `rules.fromDatabaseSchema` validation
+      // below, which refuses what the subset cannot write. No external is ever lowered.
+      ...externalObjects(before, after).flatMap((item): MigrationDiagnostic[] => {
+        if (item.function !== undefined) {
+          return [
+            {
+              code: "UnsupportedExternal",
+              message: `${item.label} cannot be written: the ${rules.model.subsetName} subset has no external functions yet; remove the external declaration`,
+              table: item.identity,
+            },
+          ];
+        }
+        return rules.model.supportsExternalTables
+          ? []
+          : [
+              {
+                code: "UnsupportedExternal",
+                message: `${item.label} cannot be written: the ${rules.model.subsetName} subset has no external objects yet; remove the external declaration`,
+                table: item.identity,
+              },
+            ];
+      }),
       ...reservedNames(rules, after),
       ...foreignKeyDiagnostics(rules, after),
     ];
@@ -585,7 +965,12 @@ export const lowerMigrationOf = (
       return yield* fail(early);
     }
     // Lowering refuses exactly what materialization refuses. Core's default baseline
-    // `{ tables: [] }` is the empty database (ADR 0010 Decision 6).
+    // `{ tables: [] }` is the empty database (ADR 0010 Decision 6). MYF-03 G1: under an open
+    // profile these calls also validate the externals strictly, through `fromDatabaseSchema`'s
+    // shared gateway. Their returned statements — `DECLARE EXTERNAL` included — are validation
+    // only and are never appended: DECLARE EXTERNAL stays outside the migration statement
+    // allowlist (ADR 0065 Decision 10.4), and no external CREATE, ALTER, DROP or RENAME is
+    // lowered. The plan holds managed procedures and qualified references only.
     yield* rules.fromDatabaseSchema(emptyBaseline(before));
     yield* rules.fromDatabaseSchema(emptyBaseline(after));
     const nameScope = rules.model.constraintNameScope;

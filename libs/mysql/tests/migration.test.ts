@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
-import type { DatabaseMigration, DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseMigration, DatabaseSchema, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import {
   encodeMigration,
@@ -152,16 +152,67 @@ test("fromDatabaseSchema refuses extensions by name", () => {
   );
 });
 
-test("fromDatabaseSchema writes the external of the unsupported-external fixture; lowering still refuses it", () => {
-  const model = caseModel(new URL("unsupported-external/", unsupported), "after");
-  assert.equal(
-    Effect.runSync(
-      Effect.flatMap(fromDatabaseSchema(model), (ast) =>
-        document(grammar.schema, trivia).encode(ast),
-      ),
-    ),
-    "DECLARE EXTERNAL TABLE auth.users ();\nCREATE TABLE t (\n  a INT\n);",
-  );
+// ---------------------------------------------------------------------------
+// MYF-03 G1: valid external tables under the open profile lower with the managed procedures.
+// External foreign keys are type-checked statically at generate — the user decision is static
+// control, not deferral to the server — by the same rules as managed targets; the incompatible
+// cases, their managed parity and the target-precedence controls are covered below and in
+// external-references.test.ts. A native type-compatibility proof remains a separate gate before
+// public enablement.
+
+test("valid external tables lower up and down with two managed databases (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.t (id INT PRIMARY KEY);`);
+  const after = modelOf(`CREATE DATABASE app;
+    CREATE DATABASE other;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.t (id INT PRIMARY KEY);
+    CREATE TABLE other.c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const up = migrationScript(before, after);
+  // Only managed procedures and qualified references are lowered: no DECLARE EXTERNAL and no
+  // statement creates, alters or drops the external table (ADR 0065 Decision 10.4).
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), [
+    "CREATE DATABASE other",
+    "CREATE TABLE other.c (x INT, INDEX x (x), CONSTRAINT c_ibfk_1 FOREIGN KEY (x) REFERENCES auth.users (id))",
+  ]);
+  const down = downScript(before, after);
+  assert.ok(down !== undefined, "the down migration lowers");
+  assert.ok(!down.includes("DECLARE EXTERNAL"), down);
+  assert.deepEqual(scriptStatements(down), [
+    "ALTER TABLE other.c ADD CONSTRAINT __uncutsql_guard_1 CHECK (FALSE)",
+    "DROP TABLE other.c",
+    "DROP DATABASE other",
+  ]);
+});
+
+test("an external foreign key parent creates no managed ordering edge (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);`);
+  // Model order puts b first; the foreign keys order a before b, and the external parent
+  // auth.users creates no edge: no statement creates, alters or drops it.
+  const after = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE app.b (y INT, FOREIGN KEY (y) REFERENCES app.a (x));
+    CREATE TABLE app.a (x INT PRIMARY KEY, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const up = migrationScript(before, after);
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), [
+    "CREATE TABLE app.a (x INT NOT NULL, PRIMARY KEY (x), CONSTRAINT a_ibfk_1 FOREIGN KEY (x) REFERENCES auth.users (id))",
+    "CREATE TABLE app.b (y INT, INDEX y (y), CONSTRAINT b_ibfk_1 FOREIGN KEY (y) REFERENCES app.a (x))",
+  ]);
+});
+
+test("a managed view reading an external table lowers (MYF-03 G1)", () => {
+  const before = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);`);
+  const after = modelOf(`CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE VIEW app.v AS SELECT id FROM auth.users;`);
+  const up = migrationScript(before, after);
+  assert.ok(!up.includes("DECLARE EXTERNAL"), up);
+  assert.deepEqual(scriptStatements(up), ["CREATE VIEW app.v AS SELECT id FROM auth.users"]);
 });
 
 test("values the subset cannot write fail as fromDatabaseSchema refuses them", () => {
@@ -931,5 +982,448 @@ test("IncompatibleForeignKey compares integer and decimal size and sign, and str
       "ALTER TABLE c DROP INDEX p_id, MODIFY COLUMN p_id VARCHAR(9), ADD INDEX p_id (p_id)",
       "ALTER TABLE c ADD CONSTRAINT c_ibfk_1 FOREIGN KEY (p_id) REFERENCES p (id)",
     ],
+  );
+});
+
+/** An external `auth.users (id <type> PRIMARY KEY)` table for the static-control tests. */
+const externalUsers = (dataType: SchemaValue): DatabaseTable => ({
+  columns: [{ constraints: [], dataType, key: "id", name: "id" }],
+  constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+  identity: { name: "users", schema: "auth" },
+  name: "users",
+  options: {},
+});
+
+test("generate refuses type-incompatible external foreign keys statically (MYF-03 G1 static control)", () => {
+  const cases: readonly [string, string][] = [
+    [
+      "integer size",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "signedness",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x INT UNSIGNED, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "decimal scale",
+      `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,3) PRIMARY KEY);
+       CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "charset pair",
+      `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) CHARACTER SET utf8mb4 PRIMARY KEY);
+       CREATE TABLE c (x VARCHAR(10) CHARACTER SET latin1, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+  ];
+  for (const [what, sql] of cases) {
+    const model = modelOf(sql);
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isFailure(result), what);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, column, table }) => ({ code, column, table })),
+      [{ code: "IncompatibleForeignKey", column: "x", table: { name: "c" } }],
+      what,
+    );
+    assert.match(
+      result.failure.diagnostics[0]!.message,
+      /joins column x to auth\.users\.id, whose type differs in size, sign, charset or collation/,
+      what,
+    );
+  }
+});
+
+test("the external-target diagnostic is exactly the managed-target one (MYF-03 G1 static control)", () => {
+  const diagnosticsOf = (model: DatabaseSchema) => {
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+    return result.failure.diagnostics;
+  };
+  // The same identities, columns and foreign key, the parent external then managed: the
+  // diagnostics are byte-identical, the static control applying the managed rules unchanged.
+  const external = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const managed = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  assert.deepEqual(diagnosticsOf(external), diagnosticsOf(managed));
+});
+
+test("compatible external foreign keys still lower (MYF-03 G1 static control)", () => {
+  for (const sql of [
+    `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+     CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    // String lengths alone are not compared: only a declared charset pair is.
+    `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(20) PRIMARY KEY);
+     CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) CHARACTER SET utf8mb4 PRIMARY KEY);
+     CREATE TABLE c (x VARCHAR(10) CHARACTER SET utf8mb4, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+  ]) {
+    const model = modelOf(sql);
+    const result = lower({ procedures: [] }, model, model);
+    assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : sql);
+  }
+});
+
+test("a target that is both managed and external type-checks once, against the managed table (MYF-03 G1 static control)", () => {
+  // Managed auth.users INT and external auth.users BIGINT share the exact key; the child's
+  // BIGINT column is incompatible with the managed INT and compatible with the external BIGINT.
+  // The managed target wins, so exactly one diagnostic fires — no duplicate from the external.
+  const model = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const both: DatabaseSchema = {
+    ...model,
+    externals: { tables: [externalUsers({ name: "bigint" })] },
+  };
+  const result = lower({ procedures: [] }, both, both);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, column }) => ({ code, column })),
+    [{ code: "IncompatibleForeignKey", column: "x" }],
+  );
+  // The reverse assignment — managed compatible, external incompatible — produces no type
+  // diagnostic at all: the external target is never consulted on a shared key.
+  const reversed = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id BIGINT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const reversedBoth: DatabaseSchema = {
+    ...reversed,
+    externals: { tables: [externalUsers({ name: "int" })] },
+  };
+  const reversedResult = lower({ procedures: [] }, reversedBoth, reversedBoth);
+  assert.ok(Result.isFailure(reversedResult));
+  assert.ok(
+    !(reversedResult.failure instanceof MigrationPlanError),
+    "the external target produced a plan diagnostic",
+  );
+  assert.doesNotMatch(reversedResult.failure.message, /type differs/);
+});
+
+test("an ambiguous case-folded target produces no external type diagnostic (MYF-03 G1 static control)", () => {
+  // Managed auth.Users case-matches the reference auth.users, so the reference stays on the
+  // managed path and the external auth.users is never a target: no type diagnostic fires.
+  const model = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.Users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.Users (id));`);
+  const ambiguous: DatabaseSchema = {
+    ...model,
+    externals: { tables: [externalUsers({ name: "bigint" })] },
+    tables: model.tables.map((table) =>
+      table.name === "c"
+        ? {
+            ...table,
+            constraints: table.constraints.map((item) =>
+              item.kind === "ForeignKey"
+                ? { ...item, properties: { ...item.properties, table: "users" } }
+                : item,
+            ),
+          }
+        : table,
+    ),
+  };
+  const result = lower({ procedures: [] }, ambiguous, ambiguous);
+  assert.ok(Result.isFailure(result));
+  assert.ok(
+    !(result.failure instanceof MigrationPlanError),
+    "the ambiguous target produced a plan diagnostic",
+  );
+  assert.doesNotMatch(result.failure.message, /type differs/);
+});
+
+// ---------------------------------------------------------------------------
+// MYF-03 G1 review: caller-supplied procedures and drop guards never target an external table or
+// namespace. The public lowering accepts them, so it refuses them upfront — after the shape and
+// identity gates, before any other diagnostic or phase — with a typed UnsupportedExternal
+// diagnostic: no external SQL is emitted and no requested external operation returns an empty
+// plan. The diff-generated controls are the external-table up/down, ordering and view tests
+// above, which are unchanged.
+
+const procedureModel = () =>
+  modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+
+test("caller-supplied procedures targeting an external table or namespace are refused (MYF-03 G1 review)", () => {
+  const model = procedureModel();
+  const users = model.externals!.tables![0]!;
+  const people: DatabaseTable = {
+    ...users,
+    identity: { name: "people", schema: "auth" },
+    name: "people",
+  };
+  const usersCaseVariant: DatabaseTable = {
+    ...users,
+    identity: { name: "Users", schema: "auth" },
+    name: "Users",
+  };
+  const view = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;`).views![0]!;
+  const externalView = { ...view, identity: { name: "users", schema: "auth" }, name: "users" };
+  const externalViewPeople = {
+    ...view,
+    identity: { name: "people", schema: "auth" },
+    name: "people",
+  };
+  const authNamespace = { identity: { name: "auth" }, name: "auth", options: {} };
+  const cases: readonly [string, DatabaseMigration][] = [
+    [
+      "RenameTable",
+      { procedures: [{ _tag: "RenameTable", after: people, before: users, changes: [] }] },
+    ],
+    [
+      "RenameTable case variant",
+      {
+        procedures: [{ _tag: "RenameTable", after: people, before: usersCaseVariant, changes: [] }],
+      },
+    ],
+    ["DropTable", { procedures: [{ _tag: "DropTable", table: users }] }],
+    ["CreateTable", { procedures: [{ _tag: "CreateTable", table: users }] }],
+    [
+      "AlterTable",
+      { procedures: [{ _tag: "AlterTable", after: users, before: users, changes: [] }] },
+    ],
+    ["CreateView", { procedures: [{ _tag: "CreateView", view: externalView }] }],
+    ["DropView", { procedures: [{ _tag: "DropView", view: externalView }] }],
+    [
+      "ReplaceView",
+      { procedures: [{ _tag: "ReplaceView", after: externalViewPeople, before: externalView }] },
+    ],
+    ["CreateNamespace", { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] }],
+    ["DropNamespace", { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] }],
+    [
+      "AlterNamespace",
+      { procedures: [{ _tag: "AlterNamespace", after: authNamespace, before: authNamespace }] },
+    ],
+    ["dropGuard", { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] }],
+  ];
+  for (const [what, migration] of cases) {
+    const result = lower(migration, model, model);
+    assert.ok(Result.isFailure(result), `${what} lowers`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+      what,
+    );
+    assert.match(
+      result.failure.diagnostics[0]!.message,
+      /cannot be lowered: no procedure targets an external (table|database) in the MySQL subset; remove the procedure/,
+      what,
+    );
+  }
+});
+
+test("the procedure refusal reads the externals of both models, and managed procedures are unchanged (MYF-03 G1 review)", () => {
+  const withExternal = procedureModel();
+  const without = modelOf("CREATE TABLE c (x INT);");
+  const users = withExternal.externals!.tables![0]!;
+  // External in the before model only: a drop of it is still refused.
+  const beforeOnly = lower(
+    { procedures: [{ _tag: "DropTable", table: users }] },
+    withExternal,
+    without,
+  );
+  assert.ok(Result.isFailure(beforeOnly) && beforeOnly.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    beforeOnly.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  // External in the after model only: a create of it is still refused, not an empty plan.
+  const afterOnly = lower(
+    { procedures: [{ _tag: "CreateTable", table: users }] },
+    without,
+    withExternal,
+  );
+  assert.ok(Result.isFailure(afterOnly) && afterOnly.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    afterOnly.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  // Managed-procedure control: a drop of the managed child lowers exactly as before.
+  const managed = lower(
+    { procedures: [{ _tag: "DropTable", table: withExternal.tables[0]! }] },
+    withExternal,
+    withExternal,
+  );
+  assert.ok(Result.isSuccess(managed), Result.isFailure(managed) ? managed.failure.message : "");
+  assert.deepEqual(managed.success.statements, [{ _tag: "DropTables", tables: [{ name: "c" }] }]);
+});
+
+test("doubly-invalid models keep the early-plan and first-declaration order (MYF-03 G1 review)", () => {
+  // An invalid external declaration (VARCHAR 65536) together with an incompatible foreign key:
+  // the early plan diagnostics fire before fromDatabaseSchema validation, so the type diagnostic
+  // wins and the invalid declaration is never reached.
+  const invalid = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const badDeclaration: DatabaseSchema = {
+    ...invalid,
+    externals: { tables: [externalUsers({ length: 65536, name: "varchar" })] },
+  };
+  const badResult = lower({ procedures: [] }, badDeclaration, badDeclaration);
+  assert.ok(Result.isFailure(badResult) && badResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    badResult.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // Duplicate external declarations, hand-restored: the external target lookup is
+  // first-declaration-wins, as the walk's registry is, and the early plan diagnostics still
+  // precede the validation that refuses the duplicates. First INT, then BIGINT, child BIGINT:
+  // the first declaration is incompatible, so the type diagnostic fires.
+  const duplicated = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x BIGINT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const firstInt: DatabaseSchema = {
+    ...duplicated,
+    externals: { tables: [externalUsers({ name: "int" }), externalUsers({ name: "bigint" })] },
+  };
+  const firstResult = lower({ procedures: [] }, firstInt, firstInt);
+  assert.ok(Result.isFailure(firstResult) && firstResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    firstResult.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // Reversed declarations: the first (BIGINT) is compatible with the child, so no plan
+  // diagnostic fires and the validation that refuses the duplicates runs instead.
+  const firstBigint: DatabaseSchema = {
+    ...duplicated,
+    externals: { tables: [externalUsers({ name: "bigint" }), externalUsers({ name: "int" })] },
+  };
+  const reversedResult = lower({ procedures: [] }, firstBigint, firstBigint);
+  assert.ok(Result.isFailure(reversedResult));
+  assert.ok(
+    !(reversedResult.failure instanceof MigrationPlanError),
+    "the second declaration produced a plan diagnostic",
+  );
+  assert.doesNotMatch(reversedResult.failure.message, /type differs/);
+});
+
+test("procedure endpoints resolve in the model where their phase operates (MYF-03 G1 review)", () => {
+  // Registries are per model: an opposite-model managed decoy neither suppresses nor causes a
+  // refusal. Before endpoints and drop guards resolve against before; after endpoints against
+  // after; both sides of ALTER/RENAME/REPLACE independently.
+  const externalBefore = procedureModel();
+  const externalAfter = procedureModel();
+  const managedBoth = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE auth.people (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const managedUsers = managedBoth.tables.find((table) => table.name === "users")!;
+  const managedPeople = managedBoth.tables.find((table) => table.name === "people")!;
+  const users = externalBefore.externals!.tables![0]!;
+  const externalPeopleAfter = modelOf(`DECLARE EXTERNAL TABLE auth.people (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const extPeople = externalPeopleAfter.externals!.tables![0]!;
+  const authNamespace = { identity: { name: "auth" }, name: "auth", options: {} };
+  const refuse = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) => {
+    const result = lower(migration, before, after);
+    assert.ok(Result.isFailure(result), "the external endpoint lowers");
+    assert.ok(result.failure instanceof MigrationPlanError, result.failure.constructor.name);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+    );
+  };
+  const allow = (migration: DatabaseMigration, before: DatabaseSchema, after: DatabaseSchema) => {
+    const result = lower(migration, before, after);
+    assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
+  };
+  // DropTable: the dropped table exists in before. External before + managed after decoy refuses;
+  // managed before + external after decoy is a legitimate managed drop.
+  refuse({ procedures: [{ _tag: "DropTable", table: users }] }, externalBefore, managedBoth);
+  allow({ procedures: [{ _tag: "DropTable", table: managedUsers }] }, managedBoth, externalAfter);
+  // CreateTable: the created table exists in after. Managed before decoy + external after refuses;
+  // external before decoy + managed after is a legitimate managed create.
+  refuse({ procedures: [{ _tag: "CreateTable", table: users }] }, managedBoth, externalAfter);
+  allow(
+    { procedures: [{ _tag: "CreateTable", table: managedUsers }] },
+    externalBefore,
+    managedBoth,
+  );
+  // DropNamespace / CreateNamespace resolve the same way.
+  refuse(
+    { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] },
+    externalBefore,
+    managedBoth,
+  );
+  allow(
+    { procedures: [{ _tag: "DropNamespace", namespace: authNamespace }] },
+    managedBoth,
+    externalAfter,
+  );
+  refuse(
+    { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] },
+    managedBoth,
+    externalAfter,
+  );
+  allow(
+    { procedures: [{ _tag: "CreateNamespace", namespace: authNamespace }] },
+    externalBefore,
+    managedBoth,
+  );
+  // RenameTable: each side resolves in its own model — the before endpoint against before, the
+  // after endpoint against after.
+  refuse(
+    { procedures: [{ _tag: "RenameTable", after: managedPeople, before: users, changes: [] }] },
+    externalBefore,
+    managedBoth,
+  );
+  refuse(
+    { procedures: [{ _tag: "RenameTable", after: extPeople, before: managedUsers, changes: [] }] },
+    managedBoth,
+    externalPeopleAfter,
+  );
+  allow(
+    {
+      procedures: [
+        { _tag: "RenameTable", after: managedPeople, before: managedUsers, changes: [] },
+      ],
+    },
+    managedBoth,
+    managedBoth,
+  );
+  // Folded decoys resolve per model as well: an opposite-model folded managed match neither
+  // suppresses nor causes a refusal.
+  const foldedManagedAfter = modelOf(`CREATE DATABASE auth;
+    CREATE TABLE auth.Users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  refuse({ procedures: [{ _tag: "DropTable", table: users }] }, externalBefore, foldedManagedAfter);
+  const foldedManagedUsers = foldedManagedAfter.tables.find((table) => table.name === "Users")!;
+  allow(
+    { procedures: [{ _tag: "DropTable", table: foldedManagedUsers }] },
+    foldedManagedAfter,
+    externalAfter,
+  );
+  // Views and drop guards resolve by the same endpoint rule.
+  const view = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;`).views![0]!;
+  const extView = { ...view, identity: { name: "users", schema: "auth" }, name: "users" };
+  refuse({ procedures: [{ _tag: "DropView", view: extView }] }, externalBefore, managedBoth);
+  refuse({ procedures: [{ _tag: "CreateView", view: extView }] }, managedBoth, externalAfter);
+  const managedViewBefore = modelOf(`CREATE DATABASE app;
+    CREATE VIEW app.v AS SELECT 1 AS id;
+    CREATE TABLE c (x INT);`);
+  const externalViewAfter = modelOf(`DECLARE EXTERNAL TABLE app.v (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  allow(
+    { procedures: [{ _tag: "DropView", view: managedViewBefore.views![0]! }] },
+    managedViewBefore,
+    externalViewAfter,
+  );
+  refuse(
+    { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] },
+    externalBefore,
+    managedBoth,
+  );
+  allow(
+    { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] },
+    managedBoth,
+    externalAfter,
   );
 });
