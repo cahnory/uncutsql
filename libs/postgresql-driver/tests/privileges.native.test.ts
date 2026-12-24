@@ -258,6 +258,26 @@ native("a built-in list outside the model is ignored, one a migration sets is tr
   ),
 );
 
+native("a grant the database already had when the last migration sets it is tracked", () =>
+  server.withDatabase((client) =>
+    withRoles(client, async () => {
+      const url = await urlOf(client);
+      const grant = `${table}; GRANT EXECUTE ON FUNCTION ${reload} TO ${r}`;
+      const { files, models } = await chain([table, grant]);
+      await Effect.runPromise(applyMigrations(url, files.slice(0, 1), models[0]!, verify));
+      // Set by hand before the last migration: the script changes nothing, and the list still holds.
+      await client.query(`GRANT EXECUTE ON FUNCTION ${reload} TO ${r}`);
+      await Effect.runPromise(applyMigrations(url, files, models[1]!, verify));
+      assert.equal(await granted(client, r), true);
+      await client.query(`GRANT EXECUTE ON FUNCTION ${reload} TO ${s}`);
+      const { message } = await Effect.runPromise(
+        Effect.flip(applyMigrations(url, files, models[1]!, () => Effect.void)),
+      );
+      assert.match(message, /privileges on function pg_catalog\.pg_reload_conf\(\)/);
+    }),
+  ),
+);
+
 native("a role that is not a superuser applies and reads the snapshot a superuser reads", () =>
   server.withDatabase((client) =>
     withRoles(client, async () => {

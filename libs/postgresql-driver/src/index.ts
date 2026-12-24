@@ -68,6 +68,7 @@ import { differsMessage, exemptIndexes, resumption } from "./progress.ts";
 import type { ObjectName, ProgressState } from "./progress.ts";
 import { checkPrefix, redacted, replay, replayScripts, withReplayDatabase } from "./replay.ts";
 import type { ReplayScript } from "./replay.ts";
+import { heldObjects, withHeldLists } from "./scope.ts";
 import type { Scope } from "./scope.ts";
 import { excerpt, parseScript } from "./script.ts";
 import type { Script, ScriptStep } from "./script.ts";
@@ -694,7 +695,12 @@ const runMigrations = <V extends Error, RV>(
                   rolledBackId: next.id,
                 } as const;
               }
-              const after = yield* executeUp(session, next.id, script, scope);
+              const executed = yield* executeUp(session, next.id, script, scope);
+              // planner decision J6: after the last migration, the lists the desired model holds count too.
+              const after =
+                next.id === lastId
+                  ? withHeldLists(executed, heldObjects(desired, desired.externals))
+                  : executed;
               const updated = yield* inspect(session, after);
               if (stepsTotal) {
                 yield* startProgress(session, next, "up", stepsTotal, stateOf(updated));

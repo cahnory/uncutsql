@@ -160,3 +160,24 @@ export const grownObjects = (
     wrappers: grown(held.wrappers, before.wrappers, after.wrappers),
   };
 };
+
+/**
+ * `scope` with the built-in lists and default privileges of `desired` added, for the last migration
+ * of an up run (planner decision J6): a list the database already had is not changed by the script
+ * that sets it, so the script alone would not hold it. Other kinds are not widened.
+ */
+export const withHeldLists = (scope: Scope, desired: HeldObjects): Scope => {
+  if (scope.objects === everyObject) {
+    return scope;
+  }
+  return {
+    namespaces: scope.namespaces,
+    objects: {
+      ...scope.objects,
+      builtins: [...new Set([...scope.objects.builtins, ...desired.builtins])],
+      defaultPrivileges: [
+        ...new Set([...scope.objects.defaultPrivileges, ...desired.defaultPrivileges]),
+      ],
+    },
+  };
+};

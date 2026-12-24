@@ -229,6 +229,46 @@ native("an entry set by hand is drift, but not one of another role without schem
   ),
 );
 
+const handSet = `ALTER DEFAULT PRIVILEGES FOR ROLE ${s} GRANT SELECT ON TABLES TO ${r}`;
+
+native("a default privileges entry the database already had when the last migration sets it", () =>
+  server.withDatabase((client) =>
+    withRoles(client, async () => {
+      const url = await urlOf(client);
+      const { files, models } = await chain([table, `${table}; ${handSet}`]);
+      await Effect.runPromise(applyMigrations(url, files.slice(0, 1), models[0]!, verify));
+      // Set by hand before the last migration: the script changes nothing, and the entry still holds.
+      await client.query(handSet);
+      await Effect.runPromise(applyMigrations(url, files, models[1]!, verify));
+      await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE ${s} GRANT INSERT ON TABLES TO ${r}`);
+      const { message } = await Effect.runPromise(
+        Effect.flip(applyMigrations(url, files, models[1]!, () => Effect.void)),
+      );
+      assert.match(message, new RegExp(`changed default privileges for role ${s} on tables`));
+    }),
+  ),
+);
+
+native("the steps of the last migration track a default privileges entry already held", () =>
+  server.withDatabase((client) =>
+    withRoles(client, async () => {
+      const url = await urlOf(client);
+      const { files, models } = await chain([table]);
+      const index = "CREATE INDEX CONCURRENTLY a_id ON a (id)";
+      const desired = await modelOf([...declared, table, handSet, index].join(";\n"));
+      const last = migrationSource({
+        down: { reason: "Fixture has no rollback SQL." },
+        id: 2,
+        up: `BEGIN;\n${handSet};\nCOMMIT;\n${index};\n`,
+      });
+      await Effect.runPromise(applyMigrations(url, files, models[0]!, verify));
+      await client.query(handSet);
+      await Effect.runPromise(applyMigrations(url, [files[0]!, last], desired, verify));
+      assert.ok((await inspected(client)).defaultPrivileges?.length);
+    }),
+  ),
+);
+
 native("extension objects get default privileges that a REVOKE settles", () =>
   server.withDatabase((client) =>
     withRoles(client, async () => {
