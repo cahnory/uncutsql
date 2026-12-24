@@ -1,0 +1,68 @@
+name: uncutsql
+description: Check schema and migrations with uncutsql ci, then annotate, summarize, comment and label the pull request.
+branding:
+  icon: database
+  color: gray-dark
+
+inputs:
+  working-directory:
+    description: Directory holding uncutsql.config.json, relative to the repository root.
+    default: "."
+  command:
+    description: Command that runs the project's uncutsql CLI. Install the dependencies before this step.
+    default: npx --no-install uncutsql
+  checks:
+    description: "Checks to run, comma-separated: check, verify, drift, codegen, rebase."
+    default: check,verify,drift
+  base:
+    description: Git revision the branch is compared to. Defaults to the pull request's base; empty outside pull requests.
+    default: ""
+  fail-on:
+    description: "Fail the step when any of these hold, comma-separated: error, warning, schema-change, destructive, data-migration, codegen-stale, needs-rebase; or none."
+    default: error
+  annotations:
+    description: Annotate the files the checks report on.
+    default: "true"
+  summary:
+    description: Write the report to the job summary.
+    default: "true"
+  comment:
+    description: Keep one comment with the report on the pull request (needs pull-requests write).
+    default: "false"
+  labels:
+    description: >-
+      Labels for the situations found (needs pull-requests write). Empty: none; true: uncutsql:<situation>;
+      or one "situation: label" per line, an empty label leaving the situation out.
+    default: ""
+  github-token:
+    description: Token for the comment and the labels.
+    default: ${{ github.token }}
+
+outputs:
+  report:
+    description: The JSON report of uncutsql ci.
+    value: ${{ steps.ci.outputs.report }}
+  situations:
+    description: The situations found, comma-separated.
+    value: ${{ steps.ci.outputs.situations }}
+  status:
+    description: pass or fail.
+    value: ${{ steps.ci.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - id: ci
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.ts"
+      env:
+        UNCUTSQL_ANNOTATIONS: ${{ inputs.annotations }}
+        UNCUTSQL_BASE: ${{ inputs.base }}
+        UNCUTSQL_CHECKS: ${{ inputs.checks }}
+        UNCUTSQL_COMMAND: ${{ inputs.command }}
+        UNCUTSQL_COMMENT: ${{ inputs.comment }}
+        UNCUTSQL_FAIL_ON: ${{ inputs.fail-on }}
+        UNCUTSQL_LABELS: ${{ inputs.labels }}
+        UNCUTSQL_SUMMARY: ${{ inputs.summary }}
+        UNCUTSQL_TOKEN: ${{ inputs.github-token }}
+        UNCUTSQL_WORKING_DIRECTORY: ${{ inputs.working-directory }}
