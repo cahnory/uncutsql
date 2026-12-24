@@ -1,21 +1,13 @@
-import { Console, Effect, Result } from "effect";
+import { Console, Effect } from "effect";
 import { Command } from "effect/cli";
-
-import {
-  NotModelledYet,
-  OpaqueStatement,
-  SchemaDiffError,
-  UnmatchedTransaction,
-} from "@uncutsql/core";
-import type { StatementOutcomeCode } from "@uncutsql/core";
 
 import { preconditionMessage, replayDocuments } from "../chain.ts";
 import { resolveConfig, UsageError } from "../config.ts";
 import { downContext, downSkipReason } from "../down-context.ts";
+import { checkSchema } from "../schema-check.ts";
 import {
   InputError,
   loadConfiguredDialect,
-  readSchemaDocuments,
   readSchemaWith,
   readStandaloneDown,
 } from "../schema-input.ts";
@@ -35,32 +27,6 @@ const readInput = ({ config, path }: Effect.Success<ReturnType<typeof resolveInp
     const dialect = yield* loadConfiguredDialect(config);
     const statements = yield* readSchemaWith(dialect, path, process.stdin);
     return { dialect, statements };
-  });
-
-const outcomeCodes: ReadonlySet<string> = new Set<StatementOutcomeCode>([
-  NotModelledYet,
-  OpaqueStatement,
-  UnmatchedTransaction,
-]);
-
-/**
- * ADR 0053 Decision 3.3: replays the schema and reports the statement outcomes. Other failures are
- * left out, since one file of a multi-file schema may refer to its siblings.
- */
-const checkSchema = (input: Effect.Success<ReturnType<typeof resolveInput>>) =>
-  Effect.gen(function* () {
-    const dialect = yield* loadConfiguredDialect(input.config);
-    const { ast, files } = yield* readSchemaDocuments(dialect, input.path, process.stdin);
-    const replayed = yield* Effect.result(dialect.toDatabaseSchema(ast, "after"));
-    if (Result.isSuccess(replayed) || !(replayed.failure instanceof SchemaDiffError)) {
-      return;
-    }
-    const diagnostics = replayed.failure.diagnostics.filter(({ code }) => outcomeCodes.has(code));
-    if (diagnostics.length) {
-      return yield* new InputError({
-        message: preconditionMessage(files, new SchemaDiffError({ diagnostics }), input.path),
-      });
-    }
   });
 
 /** ADR 0046 Decision 6: checks a down against the schema after its up; the skip reason if not. */
@@ -92,7 +58,7 @@ export const check = Command.make("check", { schemaPath }, ({ schemaPath }) =>
     const input = yield* resolveInput(schemaPath);
     const down = yield* readStandaloneDown(input.path);
     if (down === undefined) {
-      yield* checkSchema(input);
+      yield* checkSchema(input.config, input.path);
     } else {
       const skip = yield* checkDown(input, down);
       if (skip !== undefined) {

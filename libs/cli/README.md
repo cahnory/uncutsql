@@ -199,6 +199,7 @@ All commands accept `--config`, `--dialect`, `--driver`, `--experimental-dialect
 | `uncutsql finalize [migrations]`                     | Check the draft and publish it as the next migration.                                                                                         |
 | `uncutsql discard [migrations]`                      | Remove the draft.                                                                                                                             |
 | `uncutsql verify [migrations]`                       | Check the whole migration chain and the lock, without a database.                                                                             |
+| `uncutsql ci [migrations]`                           | Run the CI checks and print one report (text, markdown or JSON). See [Continuous integration](../../docs/ci.md).                              |
 | `uncutsql apply <database> [migrations]`             | Apply pending migrations. `up` is an alias.                                                                                                   |
 | `uncutsql down <database> [migrations]`              | Roll back the most recently applied migration.                                                                                                |
 | `uncutsql extract <database> [destination]`          | Write the schema of an existing database.                                                                                                     |
