@@ -182,6 +182,25 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 
 **Progress (2026-12-24): MySQL-native FK type alignment and its serial native proof are done.** Following the user's **Aligner sur MySQL** and **Aligner ces cas aussi** decisions, the MySQL profile refuses numeric-family and same-integer signedness differences, ignores same-integer display-width precision/scale and same-DECIMAL precision/scale/unsigned, and preserves string length/charset/collation behavior for managed and external targets. The rule is profile-specific: MariaDB explicitly pins `historicIncompatibleTypes`, retaining its previous numeric comparisons and early diagnostic precedence rather than inheriting MySQL facts without proof. The additive historic-rule export is only the cross-package pin; no grammar or public capability changed. The independent review is APPROVE after the shared-profile blocker was closed, including 64 SQL and 20 JSON probes and managed+external numeric/string parity. Parent pure proof: 592/592 explicit MySQL/MariaDB tests, root TypeScript and scoped format/lint/boundary/group checks. The full `libs/mysql/tests/native.test.ts` then passes **206/206**, run serially; its new `externalTypeCases` matrix has 7 cases/20 children with 13 accepted and 7 errno-3780 results covering every probed alignment and refusal. Native real apply/resumption acceptance and public `supportsExternals` remain open.
 
+**Progress (2026-12-24): native driver apply/resumption acceptance passes 5/5 with captured broad-read measurements.** `libs/mysql-driver/tests/externals-apply.native.test.ts` now proves a fresh middle-migration mismatch with exact attribution and no managed/history/progress writes; a post-commit external change stopping migration 2 with `appliedIds: [1]`; down refusal before further SQL; interrupted resumption with complete progress-row equality (including exact six-digit `updated_at` text), unchanged history/JSON/DDL and exactly-once remaining statements; and no-op recheck success/refusal with unrelated objects ignored and no external shapes in managed history/progress/fingerprints. The post-commit observer asserts cross-connection-visible history `[1]` before mutating the external. The independent definition review is APPROVE. Parent pure proof: 116/116 explicit driver tests, both driver typechecks and scoped format/lint/boundary/group/publishability checks. The parent then ran the native file alone on the pinned MySQL 8.4.13.1 harness: **5/5 passed**, exercising the new observer and microsecond comparison for the first time. HEAD was `3744d09f`, production driver sources were unchanged, and the new test file was the only driver-test addition; unrelated language-service/demo WIP was not imported.
+
+Broad `INFORMATION_SCHEMA.TABLES` measurements below are informational only—no row-count or latency threshold is asserted. Machine: darwin 27.3.0 arm64, Apple M5 Pro, Node 24.22.2. Rows are shown in read order; ms ranges cover that run's reads.
+
+| Scenario / run          | Broad reads | Visible rows    |  Elapsed ms |
+| ----------------------- | ----------: | --------------- | ----------: |
+| N1-1 fresh up           |           1 | 333             |       1.217 |
+| N1-2 post-commit change |           3 | 332 / 332 / 335 | 0.884–1.025 |
+| N1-3 up seed            |           3 | 332 / 332 / 335 | 0.891–2.374 |
+| N1-3 down refused       |           1 | 335             |       1.083 |
+| N1-4 interrupted        |           2 | 332 / 332       | 0.825–0.846 |
+| N1-4 refused            |           1 | 335             |       0.875 |
+| N1-4 resumed            |           3 | 335 / 335 / 336 | 0.807–0.891 |
+| N1-5 initial apply      |           3 | 332 / 332 / 335 | 0.787–1.075 |
+| N1-5 no-op              |           1 | 336             |       1.041 |
+| N1-5 no-op refused      |           1 | 336             |       1.075 |
+
+Scenario totals are N1-1=1, N1-2=3, N1-3=4, N1-4=6 and N1-5=5 broad reads, matching the pure control flow. Real CLI two-database acceptance, identity-setting matrices, rebase and removal of the test-only capability wrapper remain open; `supportsExternals` stays unset.
+
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decision 10; ADRs 0024, 0038, 0062. Reuses PGA-02 and SLO-02.
