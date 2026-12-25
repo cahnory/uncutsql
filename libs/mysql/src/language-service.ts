@@ -1,16 +1,18 @@
 // The bounded FIRST MySQL language-service slice (ADR 0036 Decision 6, MYF-02b): `analyze` only —
-// parse and replay diagnostics, Outline symbols, declarations and the foreign-key and view FROM
-// references, built on the core LanguageService frames and the script lifetimes and diagnostics
-// adapters. Managed table and column declarations layer `kind`, `scope`, conditional-backtick
-// `text`, a self-describing family `nameKey` (`preserve` for relations, `foldAscii` for columns)
+// parse and replay diagnostics, Outline symbols, declarations, the foreign-key and view FROM
+// references and the proven non-ALTER occurrences (ADR 0018 Decision 2), built on the core
+// LanguageService frames and the script lifetimes and diagnostics adapters. Managed table and
+// column declarations layer `kind`, `scope`, conditional-backtick `text`, a self-describing
+// family `nameKey` (`preserve` for relations, `foldAscii` for columns)
 // and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
 // and a surviving managed `subject`; ended lifetimes keep their tagged `nameKey` for future rename
 // context but lose `kind` and `subject`, so they are never completion candidates, and views stay
 // base-only. Semantic-name validity (the language-service-name rules) is enforced twice: at
 // declaration time on each declaration's own parts, and at assembly time for live declarations
 // against their FINAL owning relation and database, so a column traveling to an invalid final
-// owner keeps only its base key and selection. No completion, name reading, occurrences or
-// unresolved names. FAIL CLOSED for unsupported graph shapes: any ALTER TABLE closes the whole
+// owner keeps only its base key and selection. No completion, name reading, unresolved names or
+// occurrence sites beyond the proven non-ALTER list above. FAIL CLOSED for unsupported graph
+// shapes: any ALTER TABLE closes the whole
 // graph, a DECLARE EXTERNAL TABLE binds nothing, and seeded context externals are refused
 // outright. Deliberately not exported from the package root.
 import { Effect } from "effect";
@@ -43,7 +45,7 @@ import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
 import { scriptDiagnostics } from "./script-diagnostics.ts";
 import { databaseScope, lifetimes, relationKey } from "./script-lifetimes.ts";
-import type { Key, Relation, WrittenName } from "./script-lifetimes.ts";
+import type { Key, Relation, RelationName, WrittenName } from "./script-lifetimes.ts";
 import { trivia } from "./tokens.ts";
 
 type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[] };
@@ -193,6 +195,7 @@ const walk = (
 ): SchemaAnalysis<readonly Statement[]> => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
+  const occurrences: Use[] = [];
   const references: Use[] = [];
   const symbols: SchemaSymbol[] = [];
 
@@ -270,6 +273,11 @@ const walk = (
       return subject === undefined ? found : { ...found, subject };
     }),
     diagnostics,
+    // Occurrences are additive and omitted when a document has no site, keeping the shape documents
+    // had before the field existed (ADR 0018 Decision 2; PostgreSQL and SQLite omit it the same way).
+    ...(occurrences.length === 0
+      ? {}
+      : { occurrences: occurrences.map((use) => ({ ...use, key: use.key() })) }),
     references: references.map((use) => ({ ...use, key: use.key() })),
     symbols,
   });
@@ -366,6 +374,51 @@ const walk = (
     }
   };
 
+  /**
+   * The semantic name of an identifier node, re-read with the identifier codec so quoted names are
+   * unquoted; falls back to the written token. PostgreSQL and SQLite read occurrence names the
+   * same way, so doubled backticks and reserved words read exactly as declarations read them.
+   */
+  const nameOf = (node: SourceNode): string => {
+    const read = Effect.runSync(Effect.result(identifier.decode({ offset: node.start, source })));
+    return read._tag === "Success" && read.success.next.offset === node.end
+      ? read.success.value
+      : source.slice(node.start, node.end);
+  };
+
+  /**
+   * An occurrence: one exact identifier token — never a qualifier, prefix length, order, functional
+   * expression or alias — keyed exactly as the declarations build theirs (ADR 0018 Decision 2).
+   * Occurrences are rename edit sites only; hover and Find references read `references` alone.
+   */
+  const occur = (node: SourceNode, key: Key): void => {
+    occurrences.push({ end: node.end, key, start: node.start });
+  };
+
+  /**
+   * An occurrence of the column `node` names in the relation `database.name` at `statement`.
+   * The entire `names.columnKey` lookup defers to assembly, inside the stored key thunk: elements
+   * are walked in source order, so a key list can name a column whose declaration falls LATER in
+   * the same CREATE TABLE, and a later RENAME or DROP finalizes the relation name and ended
+   * suffix the declaration keys carry. Read at assembly, the lookup finds the declared lifetime
+   * and builds the very key the declaration builds, so core rename grouping sees the token; a
+   * column the relation never declares keeps the plain written key, as references do. References
+   * keep their statement-time lookup, byte-identical.
+   */
+  const columnOccurrence = (
+    node: SourceNode,
+    found: RelationName | undefined,
+    database: string | undefined,
+    name: string,
+    statement: number,
+  ): void => {
+    const column = nameOf(node);
+    occur(node, () => {
+      const key = names.columnKey(found, database, name, column, statement);
+      return key();
+    });
+  };
+
   for (const [index, outer] of sourceMap.entries()) {
     const statement = statements[index]!;
     const node = own(outer);
@@ -382,7 +435,12 @@ const walk = (
         break;
       }
       case "CreateIndex": {
-        // Index Outline only; the target and terms are later occurrences, not references here.
+        // Index Outline only; the target and bare terms are occurrences, never references
+        // (ADR 0018 Decision 2). They convert only from statements the SELECTED failure mode
+        // leaves unfailed — `failed` above: the combined replay's current-document failures when
+        // a context replay ran, otherwise the local script-diagnostics failures, which suppress
+        // an absence whose target the document nowhere declares — and never under the accepted
+        // ALTER closure or an external binding.
         symbols.push({
           children: [],
           kind: "index",
@@ -390,6 +448,29 @@ const walk = (
           range: span(outer),
           selection: span(identifiers(node)[0]!),
         });
+        if (!graphClosed && !failed.has(index)) {
+          const target = node.children.find((child) => child.kind === "QualifiedName");
+          if (target !== undefined) {
+            const { external, found, key } = resolve(statement.database, statement.table, index);
+            if (!external) {
+              // The target is one exact name token; the qualifier is never part of the span.
+              occur(finalToken(target), key);
+              // Bare terms only: a functional term names no column (it would be an unresolved
+              // name, which this slice does not report).
+              for (const term of descendants(node, "IndexTerm")) {
+                for (const part of descendants(term, "IndexColumn")) {
+                  columnOccurrence(
+                    identifiers(part)[0]!,
+                    found,
+                    statement.database,
+                    statement.table,
+                    index,
+                  );
+                }
+              }
+            }
+          }
+        }
         break;
       }
       case "CreateView": {
@@ -415,8 +496,8 @@ const walk = (
             });
           }
         }
-        // A refused statement converts nothing: no lifetime, declaration or reference is
-        // registered, but the independent Outline symbol above is retained.
+        // A refused statement converts nothing: no lifetime, declaration, reference or occurrence
+        // is registered, but the independent Outline symbol above is retained.
         if (graphClosed || failed.has(index)) {
           break;
         }
@@ -445,9 +526,9 @@ const walk = (
           selection: span(finalToken(target)),
         };
         symbols.push(symbol);
-        // A refused statement converts nothing: no lifetime, declaration or reference is
-        // registered, so a duplicate or otherwise refused CREATE cannot add columns to an earlier
-        // relation. The independent Outline symbol and its column children are retained.
+        // A refused statement converts nothing: no lifetime, declaration, reference or occurrence
+        // is registered, so a duplicate or otherwise refused CREATE cannot add columns to an
+        // earlier relation. The independent Outline symbol and its column children are retained.
         const found =
           graphClosed || failed.has(index)
             ? undefined
@@ -529,6 +610,31 @@ const walk = (
             }
           } else if (element._tag === "ForeignKey" && found !== undefined) {
             foreignKey(element, elementNode, statement.database, index);
+            // The local columns are occurrences in the declaring table (ConstraintColumns role);
+            // the referenced columns stay references, grouped with their parent.
+            const local = [...descendants(elementNode, "ConstraintColumns")][0];
+            if (local !== undefined) {
+              for (const column of identifiers(local)) {
+                columnOccurrence(column, found, statement.database, statement.name, index);
+              }
+            }
+          } else if (
+            (element._tag === "PrimaryKey" ||
+              element._tag === "Unique" ||
+              element._tag === "Index") &&
+            found !== undefined
+          ) {
+            // Bare key-part columns are occurrences in the declaring table (IndexColumn role);
+            // prefix lengths, orders and functional parts are never part of the span.
+            for (const part of descendants(elementNode, "IndexColumn")) {
+              columnOccurrence(
+                identifiers(part)[0]!,
+                found,
+                statement.database,
+                statement.name,
+                index,
+              );
+            }
           }
         }
         break;
@@ -548,7 +654,7 @@ const walk = (
         // declaration, never with a table subject.
         const targets = node.children.filter((child) => child.kind === "QualifiedName");
         for (const [order, pair] of applied.entries()) {
-          const to = statement.renames[order]!.to;
+          const { from, to } = statement.renames[order]!;
           const selection = span(finalToken(targets[order * 2 + 1]!));
           const base = {
             endedAt: () => pair.created.endedAt,
@@ -578,6 +684,14 @@ const walk = (
                 }
               : { ...base, fields: { selection } },
           );
+          // The source is an occurrence of the lifetime the pair ends — one exact name token,
+          // never the qualifier — grouped with the source's own declarations by key (ADR 0036).
+          // The destination is the declaration above; pairs apply atomically, so a refused rename
+          // emits no source occurrences at all.
+          occur(
+            finalToken(targets[order * 2]!),
+            names.relationKeyOf(pair.source, from.database, from.name),
+          );
         }
         break;
       }
@@ -585,9 +699,22 @@ const walk = (
         if (graphClosed || failed.has(index)) {
           break;
         }
-        // DROP ends the subjects of the names it drops and declares nothing.
-        for (const table of statement.tables) {
-          const found = names.relations.live(relationKey(table.database, table.name));
+        // DROP ends the subjects of the names it drops and declares nothing; each target is an
+        // occurrence of the lifetime it ends (ADR 0036) — one exact name token, never the
+        // qualifier. Node-to-AST pairing is by order; a mismatch reads no occurrences (fail closed).
+        const targets = node.children.filter((child) => child.kind === "QualifiedName");
+        const matched = targets.length === statement.tables.length;
+        for (const [order, table] of statement.tables.entries()) {
+          const written = relationKey(table.database, table.name);
+          const found = names.relations.live(written);
+          // Fail closed on external binding, as for references; an undeclared target keeps the
+          // plain written key so context documents still group by equal opaque keys.
+          if (matched && (found !== undefined || !externalKeys.has(written))) {
+            occur(
+              finalToken(targets[order]!),
+              names.relationKeyOf(found, table.database, table.name),
+            );
+          }
           if (found !== undefined) {
             names.drop(found, index);
           }
@@ -598,9 +725,19 @@ const walk = (
         if (graphClosed || failed.has(index)) {
           break;
         }
-        // DROP VIEW ends the view relation's lifetime, as DROP TABLE ends a table's.
-        for (const view of statement.views) {
-          const found = names.relations.live(relationKey(view.database, view.name));
+        // DROP VIEW ends the view relation's lifetime, as DROP TABLE ends a table's; each target
+        // is an occurrence of that lifetime, read exactly as DROP TABLE reads its targets.
+        const targets = node.children.filter((child) => child.kind === "QualifiedName");
+        const matched = targets.length === statement.views.length;
+        for (const [order, view] of statement.views.entries()) {
+          const written = relationKey(view.database, view.name);
+          const found = names.relations.live(written);
+          if (matched && (found !== undefined || !externalKeys.has(written))) {
+            occur(
+              finalToken(targets[order]!),
+              names.relationKeyOf(found, view.database, view.name),
+            );
+          }
           if (found !== undefined) {
             names.drop(found, index);
           }
