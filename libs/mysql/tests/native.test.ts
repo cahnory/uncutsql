@@ -41,6 +41,7 @@ import { cacheDirectory, ensureServer, pinnedArchives, serverVersion } from "./n
 import {
   externalKeyCases,
   externalKeySetupRefusals,
+  externalTypeCases,
   otherDatabase,
   readExternalCatalog,
 } from "./native/externals.ts";
@@ -1341,6 +1342,34 @@ native(
       }
       for (const refusal of externalKeySetupRefusals) {
         await assert.rejects(client.query(refusal.sql), { errno: refusal.errno }, refusal.sql);
+      }
+    });
+  },
+);
+
+// MYF-03 (user decision 2026-12-24): the proven foreign-key column type alignment the static
+// generate rule follows for managed and external targets alike. Every refusal is errno 3780,
+// the only incompatibility errno the probes observed; INT(n) display width and UNSIGNED on
+// DECIMAL are raw SQL here because the schema grammar refuses them.
+native(
+  "MYF-03 externals: foreign-key column types align as the proven server behavior",
+  async () => {
+    await server.withDatabase(async (client) => {
+      for (const item of externalTypeCases) {
+        await client.query(item.setup);
+        for (const child of item.children) {
+          if (child.errno === undefined) {
+            await client.query(child.sql);
+            await client.query("DROP TABLE c_case");
+          } else {
+            await assert.rejects(
+              client.query(child.sql),
+              { errno: child.errno },
+              `${item.name}: ${child.sql}`,
+            );
+          }
+        }
+        await client.query("DROP TABLE p_type");
       }
     });
   },

@@ -1155,3 +1155,76 @@ test("a compatible external foreign key lowers through the dialect (MYF-03 G1 st
   const result = lowerOf(model);
   assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : "");
 });
+
+test("the static control follows the proven DECIMAL and family alignment through the dialect (MYF-03 native alignment)", () => {
+  // DECIMAL precision and scale differences are compatible, as the pinned server accepts them.
+  for (const sql of [
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,2) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(12,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,3) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+  ]) {
+    const result = lowerOf(modelOf(sql));
+    assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : sql);
+  }
+  // A numeric-family difference is still refused, with exact managed-target parity.
+  const external = modelOf(`
+    DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  const managed = modelOf(`
+    CREATE DATABASE auth;
+    CREATE TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));
+  `);
+  const externalResult = lowerOf(external);
+  const managedResult = lowerOf(managed);
+  assert.ok(
+    Result.isFailure(externalResult) && externalResult.failure instanceof MigrationPlanError,
+  );
+  assert.ok(Result.isFailure(managedResult) && managedResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    externalResult.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  assert.deepEqual(externalResult.failure.diagnostics, managedResult.failure.diagnostics);
+});
+
+test("the numeric-vs-string boundary refuses managed and external targets with parity (MYF-03 review)", () => {
+  // A numeric column and a string column never join, in either direction, whether the target is
+  // managed or external: the boundary diagnostic is the managed one, byte-identical.
+  for (const [parent, child] of [
+    ["INT", "VARCHAR(10)"],
+    ["VARCHAR(10)", "INT"],
+  ] as const) {
+    const external = modelOf(`
+      DECLARE EXTERNAL TABLE auth.users (id ${parent} PRIMARY KEY);
+      CREATE TABLE c (x ${child}, FOREIGN KEY (x) REFERENCES auth.users (id));
+    `);
+    const managed = modelOf(`
+      CREATE DATABASE auth;
+      CREATE TABLE auth.users (id ${parent} PRIMARY KEY);
+      CREATE TABLE c (x ${child}, FOREIGN KEY (x) REFERENCES auth.users (id));
+    `);
+    const externalResult = lowerOf(external);
+    const managedResult = lowerOf(managed);
+    assert.ok(
+      Result.isFailure(externalResult) && externalResult.failure instanceof MigrationPlanError,
+      `${parent} / ${child}: external accepted`,
+    );
+    assert.ok(
+      Result.isFailure(managedResult) && managedResult.failure instanceof MigrationPlanError,
+      `${parent} / ${child}: managed accepted`,
+    );
+    assert.deepEqual(
+      externalResult.failure.diagnostics.map(({ code }) => code),
+      ["IncompatibleForeignKey"],
+      `${parent} / ${child}`,
+    );
+    assert.deepEqual(
+      externalResult.failure.diagnostics,
+      managedResult.failure.diagnostics,
+      `${parent} / ${child}: parity`,
+    );
+  }
+});

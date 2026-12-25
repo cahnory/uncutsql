@@ -205,6 +205,113 @@ export const externalKeySetupRefusals = [
   },
 ] as const;
 
+/**
+ * MYF-03 native facts for foreign-key column type alignment (user decision 2026-12-24). The
+ * static generate rule (`incompatibleTypes` of src/migration/lower.ts) follows these proven
+ * results for managed and external targets alike — the server sees no difference between them.
+ * Raw SQL on purpose: the schema grammar refuses INT(n) display width and UNSIGNED on DECIMAL,
+ * so those two proofs can only live here. Every refusal is errno 3780, the only incompatibility
+ * errno the probes observed; an accepted child is created and dropped, and each case drops its
+ * parent. The parent of every case carries a primary key, so a refusal is the type check and
+ * never the key-eligibility check.
+ */
+export const externalTypeCases: readonly ExternalKeyCase[] = [
+  {
+    children: [
+      { sql: "CREATE TABLE c_case (x INT, FOREIGN KEY (x) REFERENCES p_type (id))" },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x BIGINT, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x INT UNSIGNED, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "INT parent: same name and signedness accepted; size, signedness and family refused",
+    setup: "CREATE TABLE p_type (id INT PRIMARY KEY)",
+  },
+  {
+    children: [
+      { sql: "CREATE TABLE c_case (x INT UNSIGNED, FOREIGN KEY (x) REFERENCES p_type (id))" },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x INT, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "INT UNSIGNED parent: identical accepted; reverse signedness refused",
+    setup: "CREATE TABLE p_type (id INT UNSIGNED PRIMARY KEY)",
+  },
+  {
+    children: [
+      { sql: "CREATE TABLE c_case (x INT(10), FOREIGN KEY (x) REFERENCES p_type (id))" },
+      { sql: "CREATE TABLE c_case (x INT(5), FOREIGN KEY (x) REFERENCES p_type (id))" },
+    ],
+    name: "INT(5) parent: display-width-only difference accepted (native-only proof)",
+    setup: "CREATE TABLE p_type (id INT(5) PRIMARY KEY)",
+  },
+  {
+    children: [
+      { sql: "CREATE TABLE c_case (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES p_type (id))" },
+      { sql: "CREATE TABLE c_case (x DECIMAL(12,2), FOREIGN KEY (x) REFERENCES p_type (id))" },
+      { sql: "CREATE TABLE c_case (x DECIMAL(10,3), FOREIGN KEY (x) REFERENCES p_type (id))" },
+      {
+        sql: "CREATE TABLE c_case (x DECIMAL(10,2) UNSIGNED, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x INT, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "DECIMAL parent: precision, scale and signedness accepted; integer family refused",
+    setup: "CREATE TABLE p_type (id DECIMAL(10,2) PRIMARY KEY)",
+  },
+  {
+    children: [
+      { sql: "CREATE TABLE c_case (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES p_type (id))" },
+      {
+        sql: "CREATE TABLE c_case (x DECIMAL(10,2) UNSIGNED, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "DECIMAL UNSIGNED parent: reverse signedness accepted (native-only proof)",
+    setup: "CREATE TABLE p_type (id DECIMAL(10,2) UNSIGNED PRIMARY KEY)",
+  },
+  {
+    children: [
+      {
+        sql: "CREATE TABLE c_case (x VARCHAR(5) CHARACTER SET utf8mb4, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        sql: "CREATE TABLE c_case (x VARCHAR(9) CHARACTER SET utf8mb4, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x VARCHAR(5) CHARACTER SET latin1, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "VARCHAR parent: identical and length-only accepted; charset difference refused",
+    setup: "CREATE TABLE p_type (id VARCHAR(5) CHARACTER SET utf8mb4 PRIMARY KEY)",
+  },
+  {
+    children: [
+      {
+        sql: "CREATE TABLE c_case (x VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+      {
+        errno: 3780,
+        sql: "CREATE TABLE c_case (x VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci, FOREIGN KEY (x) REFERENCES p_type (id))",
+      },
+    ],
+    name: "VARCHAR collation pair: same pair accepted; collation difference refused",
+    setup:
+      "CREATE TABLE p_type (id VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY)",
+  },
+];
+
 const catalogQueries = {
   columns: `
     SELECT REPLACE(TABLE_SCHEMA, DATABASE(), '<default>') AS db, TABLE_NAME AS tbl,

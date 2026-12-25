@@ -31,8 +31,6 @@ import type {
   TableElement,
 } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { charsetTypes } from "../codecs/type-name.ts";
-import type { TypeNameKey } from "../codecs/type-name.ts";
 import { constraintNames } from "../model/constraint-names.ts";
 import { indexSyntax } from "../model/constraints.ts";
 import { checkExternalShape, externalReferenceCaseKey } from "../model/externals.ts";
@@ -81,43 +79,6 @@ const reservedPrefix = "__uncutsql_";
 
 /** The name of the `n`th drop guard of a script (Decision 4). */
 const guardName = (n: number): string => `${reservedPrefix}guard_${n}`;
-
-const integerNames: ReadonlySet<string> = new Set([
-  "tinyint",
-  "smallint",
-  "mediumint",
-  "int",
-  "bigint",
-]);
-
-/**
- * Whether two column types cannot be joined by a foreign key: integers or decimals that differ in
- * size or sign, or strings whose resolved charset or collation differ
- * (`create-table-foreign-keys.html`). Types whose charset inherits a default are not compared.
- */
-const incompatibleTypes = (left: unknown, right: unknown): boolean => {
-  if (!isRecord(left) || !isRecord(right)) {
-    return false;
-  }
-  const name = (value: Readonly<Record<string, unknown>>) => String(value["name"]);
-  const numeric = (value: Readonly<Record<string, unknown>>) =>
-    integerNames.has(name(value)) || name(value) === "decimal";
-  if (numeric(left) || numeric(right)) {
-    return (
-      name(left) !== name(right) ||
-      left["unsigned"] !== right["unsigned"] ||
-      left["precision"] !== right["precision"] ||
-      left["scale"] !== right["scale"]
-    );
-  }
-  const string = (value: Readonly<Record<string, unknown>>) =>
-    charsetTypes.has(name(value) as TypeNameKey) && value["charset"] !== undefined;
-  return (
-    string(left) &&
-    string(right) &&
-    (left["charset"] !== right["charset"] || left["collation"] !== right["collation"])
-  );
-};
 
 /** `IncompatibleForeignKey` for every foreign key of the `after` model. */
 const foreignKeyDiagnostics = (
@@ -185,7 +146,7 @@ const foreignKeyDiagnostics = (
         const other = target.columns.find((column) => column.key === referenced[index]);
         return own !== undefined &&
           other !== undefined &&
-          incompatibleTypes(own.dataType, other.dataType)
+          rules.incompatibleTypes(own.dataType, other.dataType)
           ? [
               {
                 code: "IncompatibleForeignKey",

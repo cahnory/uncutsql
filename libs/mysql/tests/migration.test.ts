@@ -157,8 +157,10 @@ test("fromDatabaseSchema refuses extensions by name", () => {
 // External foreign keys are type-checked statically at generate — the user decision is static
 // control, not deferral to the server — by the same rules as managed targets; the incompatible
 // cases, their managed parity and the target-precedence controls are covered below and in
-// external-references.test.ts. A native type-compatibility proof remains a separate gate before
-// public enablement.
+// external-references.test.ts. The rule follows the server behavior proven natively on the
+// pinned MySQL 8.4 (user decision 2026-12-24): the permanent definitions are the
+// `externalTypeCases` of tests/native/externals.ts, run by tests/native.test.ts — UNRUN in this
+// repo state, the parent runs them serially before public enablement.
 
 test("valid external tables lower up and down with two managed databases (MYF-03 G1)", () => {
   const before = modelOf(`CREATE DATABASE app;
@@ -962,19 +964,36 @@ test("foreign keys on retyped columns or referencing a dropped key go through ph
   ]);
 });
 
-test("IncompatibleForeignKey compares integer and decimal size and sign, and string charsets", () => {
+test("IncompatibleForeignKey follows the proven server type alignment (MYF-03 native alignment)", () => {
   const pair = (parent: string, child: string) =>
     `CREATE TABLE p (id ${parent} PRIMARY KEY); CREATE TABLE c (p_id ${child}, FOREIGN KEY (p_id) REFERENCES p (id))`;
+  // Refused, as the pinned server refuses them with errno 3780: integer size and signedness,
+  // numeric families, and declared string charset or collation pairs.
   for (const [parent, child] of [
     ["INT", "INT UNSIGNED"],
+    ["INT UNSIGNED", "INT"],
     ["INT", "BIGINT"],
-    ["DECIMAL(5, 2)", "DECIMAL(6, 2)"],
+    ["INT", "DECIMAL(10, 2)"],
+    ["DECIMAL(10, 2)", "INT"],
+    ["INT", "VARCHAR(10)"],
+    ["VARCHAR(10)", "INT"],
     ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5) CHARACTER SET ascii"],
     ["VARCHAR(5) COLLATE utf8mb4_bin", "VARCHAR(5) COLLATE utf8mb4_0900_ai_ci"],
   ] as const) {
     assert.deepEqual(codesOf(pair("INT", "INT"), pair(parent, child)), ["IncompatibleForeignKey"]);
   }
-  // String lengths may differ.
+  // Compatible, as the pinned server accepts them: DECIMAL precision and scale differences and
+  // string lengths alone never refuse the join — the migration retypes the child and recreates
+  // the foreign key instead of refusing it.
+  for (const [parent, child] of [
+    ["DECIMAL(5, 2)", "DECIMAL(6, 2)"],
+    ["DECIMAL(10, 3)", "DECIMAL(10, 2)"],
+    ["VARCHAR(5)", "VARCHAR(9)"],
+  ] as const) {
+    const script = sqlOf(pair(parent, parent), pair(parent, child));
+    assert.ok(script.includes("FOREIGN KEY"), `${parent} / ${child}:\n${script}`);
+  }
+  // String lengths may differ, with the exact retyped-child statements.
   assert.deepEqual(
     scriptStatements(sqlOf(pair("VARCHAR(5)", "VARCHAR(5)"), pair("VARCHAR(5)", "VARCHAR(9)"))),
     [
@@ -1007,9 +1026,24 @@ test("generate refuses type-incompatible external foreign keys statically (MYF-0
        CREATE TABLE c (x INT UNSIGNED, FOREIGN KEY (x) REFERENCES auth.users (id));`,
     ],
     [
-      "decimal scale",
-      `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,3) PRIMARY KEY);
+      "numeric family",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
        CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "numeric family, reverse",
+      `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,2) PRIMARY KEY);
+       CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "numeric vs string",
+      `DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+       CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    ],
+    [
+      "string vs numeric",
+      `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) PRIMARY KEY);
+       CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`,
     ],
     [
       "charset pair",
@@ -1063,11 +1097,102 @@ test("compatible external foreign keys still lower (MYF-03 G1 static control)", 
      CREATE TABLE c (x VARCHAR(10), FOREIGN KEY (x) REFERENCES auth.users (id));`,
     `DECLARE EXTERNAL TABLE auth.users (id VARCHAR(10) CHARACTER SET utf8mb4 PRIMARY KEY);
      CREATE TABLE c (x VARCHAR(10) CHARACTER SET utf8mb4, FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    // DECIMAL precision and scale differences are compatible, as the pinned server accepts them.
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,2) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(12,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
+    `DECLARE EXTERNAL TABLE auth.users (id DECIMAL(10,3) PRIMARY KEY);
+     CREATE TABLE c (x DECIMAL(10,2), FOREIGN KEY (x) REFERENCES auth.users (id));`,
   ]) {
     const model = modelOf(sql);
     const result = lower({ procedures: [] }, model, model);
     assert.ok(Result.isSuccess(result), Result.isFailure(result) ? result.failure.message : sql);
   }
+});
+
+test("the type rule ignores display width and decimal signedness on JSON-restored shapes (MYF-03 native alignment)", () => {
+  // INT(n) display width and UNSIGNED on DECIMAL are refused by the grammar ("integer display
+  // widths are deprecated", "UNSIGNED is deprecated on DECIMAL"), so their native acceptance is
+  // proven native-only — the `externalTypeCases` of tests/native/externals.ts, which the parent
+  // runs serially. The rule itself is covered here through direct model dataType shapes: on the
+  // same integer name display-width precision is ignored while signedness is still compared, and
+  // the same DECIMAL name ignores unsigned in both directions. The writer refuses the
+  // non-canonical shapes afterwards in its own channel — never as an IncompatibleForeignKey plan
+  // diagnostic, which would mean the rule itself refused the join.
+  const swapColumns = (table: DatabaseTable, dataType: SchemaValue): DatabaseTable => ({
+    ...table,
+    columns: table.columns.map((column) => ({ ...column, dataType })),
+  });
+  const managed = modelOf(`CREATE TABLE p (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES p (id));`);
+  const external = modelOf(`DECLARE EXTERNAL TABLE auth.users (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.users (id));`);
+  const managedWith = (parent: SchemaValue, child: SchemaValue): DatabaseSchema => ({
+    ...managed,
+    tables: managed.tables.map((table) => swapColumns(table, table.name === "c" ? child : parent)),
+  });
+  const externalWith = (parent: SchemaValue, child: SchemaValue): DatabaseSchema => ({
+    ...external,
+    externals: {
+      tables: (external.externals?.tables ?? []).map((table) => swapColumns(table, parent)),
+    },
+    tables: external.tables.map((table) => swapColumns(table, child)),
+  });
+  const lower0 = (model: DatabaseSchema) => lower({ procedures: [] }, model, model);
+  // Display width on the same integer name is ignored, for a managed and an external target
+  // alike: no IncompatibleForeignKey fires; the writer refuses the shape in its own channel.
+  for (const [label, model] of [
+    ["managed", managedWith({ name: "int", precision: 5 }, { name: "int", precision: 10 })],
+    ["external", externalWith({ name: "int", precision: 5 }, { name: "int", precision: 10 })],
+  ] as const) {
+    const result = lower0(model);
+    assert.ok(Result.isFailure(result), `${label}: accepted`);
+    assert.ok(
+      result.failure instanceof EncodeError,
+      `${label}: ${result.failure.constructor.name}`,
+    );
+    assert.match(result.failure.message, /unsupported column data type/, label);
+  }
+  // Signedness is still compared on the same shape family, before the writer runs.
+  const signedness = lower0(
+    managedWith({ name: "int", precision: 5 }, { name: "int", precision: 10, unsigned: true }),
+  );
+  assert.ok(Result.isFailure(signedness) && signedness.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    signedness.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // The same DECIMAL name ignores unsigned in both directions.
+  for (const [label, parent, child] of [
+    [
+      "signed parent",
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+    ],
+    [
+      "unsigned parent",
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+      { name: "decimal", precision: 10, scale: 2 },
+    ],
+  ] as const) {
+    const result = lower0(managedWith(parent, child));
+    assert.ok(Result.isFailure(result), `${label}: accepted`);
+    assert.ok(
+      result.failure instanceof EncodeError,
+      `${label}: ${result.failure.constructor.name}`,
+    );
+    assert.match(result.failure.message, /unsupported column data type/, label);
+  }
+  // A writer-valid DECIMAL precision difference on JSON shapes lowers cleanly.
+  const precision = lower0(
+    managedWith(
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 12, scale: 2 },
+    ),
+  );
+  assert.ok(
+    Result.isSuccess(precision),
+    Result.isFailure(precision) ? precision.failure.message : "",
+  );
 });
 
 test("a target that is both managed and external type-checks once, against the managed table (MYF-03 G1 static control)", () => {

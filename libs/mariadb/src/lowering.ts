@@ -1,4 +1,4 @@
-import { mysqlLowering } from "@uncutsql/mysql";
+import { historicIncompatibleTypes, mysqlLowering } from "@uncutsql/mysql";
 import type { LoweringProfile, MysqlLowering } from "@uncutsql/mysql";
 
 import { mariadbDerivedNames, mariadbModelProfile, mariadbRenameRule } from "./model.ts";
@@ -22,6 +22,11 @@ const mariadbLoweringProfile: LoweringProfile = Object.freeze({
   derivedNames: mariadbDerivedNames,
   dropCheck: "dropConstraint",
   dropTables: "perTable",
+  // MariaDB pins the historic foreign-key type comparison — numeric name, sign, precision and
+  // scale all compared — explicitly: the rule is shared through mysqlLowering, whose merge would
+  // otherwise inherit MySQL's native alignment of 2026-12-24. MariaDB's own server behavior is
+  // not yet proven and approved, so its previous refusals and their precedence are preserved.
+  incompatibleTypes: historicIncompatibleTypes,
   model: mariadbModelProfile,
   // REFERENTIAL_CONSTRAINTS reports an omitted action as RESTRICT (DIA-11-14).
   omittedAction: "RESTRICT",

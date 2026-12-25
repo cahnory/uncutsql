@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import type { DatabaseSchema, SchemaValue } from "@uncutsql/core";
 import { MigrationPlanError } from "@uncutsql/mysql";
 
 import { canonicalDatabaseSchema, encodeMigration, lowerMigration } from "../src/index.ts";
@@ -135,4 +136,141 @@ test("the canonical form names checks and foreign keys with MariaDB's rules", ()
     "a",
   ]);
   assert.equal(typeof encodeMigration, "function");
+});
+
+// MYF-03 review blocker: the foreign-key type rule is profile-specific. MySQL's native alignment
+// of 2026-12-24 (DECIMAL precision/scale/unsigned and INT display width ignored) must not leak
+// through the shared lowering into MariaDB, whose own server behavior is not yet proven and
+// approved. These regressions pin MariaDB's exact previous comparison — numeric name, unsigned,
+// precision and scale all compared — and its diagnostic/error precedence.
+
+const fkPair = (parent: string, child: string) =>
+  `CREATE TABLE p (id ${parent} PRIMARY KEY); CREATE TABLE c (p_id ${child}, FOREIGN KEY (p_id) REFERENCES p (id))`;
+
+const lowerModel = (model: DatabaseSchema) =>
+  Effect.runSync(Effect.result(lowerMigration({ procedures: [] }, model, model)));
+
+test("MariaDB keeps the historic numeric comparison for managed foreign keys (MYF-03 review)", () => {
+  // Refused, exactly as before the profile threading: precision, scale, signedness, size, family
+  // and declared charset pairs all compare.
+  for (const [parent, child] of [
+    ["DECIMAL(10,2)", "DECIMAL(12,2)"],
+    ["DECIMAL(10,3)", "DECIMAL(10,2)"],
+    ["INT", "INT UNSIGNED"],
+    ["INT", "BIGINT"],
+    ["INT", "DECIMAL(10,2)"],
+    ["VARCHAR(5) CHARACTER SET latin1", "VARCHAR(5) CHARACTER SET ascii"],
+  ] as const) {
+    const result = lowerModel(modelOf(fkPair(parent, child)));
+    assert.ok(Result.isFailure(result), `${parent} / ${child}: accepted`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${parent} / ${child}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["IncompatibleForeignKey"],
+      `${parent} / ${child}`,
+    );
+  }
+  // The reviewer's reproduction: retyping the child's DECIMAL precision refuses the migration
+  // instead of emitting an ALTER.
+  const before = modelOf(fkPair("DECIMAL(10,2)", "DECIMAL(10,2)"));
+  const after = modelOf(fkPair("DECIMAL(10,2)", "DECIMAL(12,2)"));
+  const retype = Effect.runSync(
+    Effect.result(lowerMigration(upMigration(before, after), before, after)),
+  );
+  assert.ok(Result.isFailure(retype) && retype.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    retype.failure.diagnostics.map(({ code }) => code),
+    ["IncompatibleForeignKey"],
+  );
+  // Compatible controls: identical types and string lengths alone still lower.
+  for (const [parent, child] of [
+    ["INT", "INT"],
+    ["DECIMAL(10,2)", "DECIMAL(10,2)"],
+    ["VARCHAR(5)", "VARCHAR(9)"],
+  ] as const) {
+    const result = lowerModel(modelOf(fkPair(parent, child)));
+    assert.ok(
+      Result.isSuccess(result),
+      `${parent} / ${child}: ${Result.isFailure(result) ? result.failure.message : ""}`,
+    );
+  }
+});
+
+test("MariaDB's historic rule refuses JSON-only shapes before writer validation (MYF-03 review)", () => {
+  // UNSIGNED on DECIMAL and INT(n) display width are refused by the grammar, so these shapes
+  // arrive only as JSON-restored models. The historic rule compares unsigned and precision, so
+  // the IncompatibleForeignKey plan diagnostic fires BEFORE the writer refuses a non-canonical
+  // shape — the previous diagnostic/error precedence, not the MySQL-native ignore.
+  const base = modelOf(fkPair("INT", "INT"));
+  const withTypes = (parent: SchemaValue, child: SchemaValue): DatabaseSchema => ({
+    ...base,
+    tables: base.tables.map((table) => ({
+      ...table,
+      columns: table.columns.map((column) => ({
+        ...column,
+        dataType: table.name === "c" ? child : parent,
+      })),
+    })),
+  });
+  for (const [label, parent, child] of [
+    [
+      "decimal unsigned",
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+    ],
+    [
+      "decimal unsigned, reverse",
+      { name: "decimal", precision: 10, scale: 2, unsigned: true },
+      { name: "decimal", precision: 10, scale: 2 },
+    ],
+    ["int display width", { name: "int", precision: 5 }, { name: "int", precision: 10 }],
+    [
+      "decimal precision",
+      { name: "decimal", precision: 10, scale: 2 },
+      { name: "decimal", precision: 12, scale: 2 },
+    ],
+  ] as const) {
+    const result = lowerModel(withTypes(parent, child));
+    assert.ok(Result.isFailure(result), `${label}: accepted`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${label}: ${result.failure.constructor.name} — the plan diagnostic must precede writer validation`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["IncompatibleForeignKey"],
+      label,
+    );
+  }
+});
+
+test("the closed-profile external refusal is byte-unchanged by the profile threading (MYF-03 review)", () => {
+  const external: DatabaseSchema = {
+    externals: {
+      tables: [
+        {
+          columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
+          constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"] } }],
+          identity: { name: "users", schema: "auth" },
+          name: "users",
+          options: {},
+        },
+      ],
+    },
+    namespaces: [],
+    tables: [],
+  };
+  const result = lowerModel(external);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  assert.equal(
+    result.failure.diagnostics[0]!.message,
+    "External table auth.users cannot be written: the MariaDB subset has no external objects yet; remove the external declaration",
+  );
 });
