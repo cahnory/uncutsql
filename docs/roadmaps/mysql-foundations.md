@@ -201,6 +201,19 @@ Broad `INFORMATION_SCHEMA.TABLES` measurements below are informational only—no
 
 Scenario totals are N1-1=1, N1-2=3, N1-3=4, N1-4=6 and N1-5=5 broad reads, matching the pure control flow. Real CLI two-database acceptance, identity-setting matrices, rebase and removal of the test-only capability wrapper remain open; `supportsExternals` stays unset.
 
+**Progress (2026-12-24): real CLI two-database external-FK acceptance passes 10/10 natively.** `apps/demo/tests/mysql-externals.test.ts` creates `auth.users` only through raw SQL, generates v1/v2 through the real unwrapped CLI with managed `app`/`audit` and a separate connection database, and uses the test-only capability wrapper solely for verify/apply-gated paths. It proves generated files/locks and destination-aware external-DDL hygiene; wrapped verify success and declaration/column/ordered-key failures; fresh preflight refusal with migration-1 attribution and no managed DDL/history/progress; compatible apply; unrelated-table and `auth.users` snapshot preservation across no-op/apply/down/up; declared-but-unused-key no-op refusal; migration-2 down attribution and restored down/up; and complete history/progress rows with no external shapes while the managed FK reference remains. Every dependent subtest stops on failure, full history rows and exact external snapshots are compared before restorative commands, and the independent definition review is APPROVE. Parent pure proof: demo 7 passed/3 environment skips, CLI 163 passed and MySQL 138 passed, with affected typechecks and scoped checks green. The parent then ran the native file alone on pinned MySQL 8.4.13.1: **10/10 passed**. HEAD was `744ef11c`, production sources were unchanged and only the new demo test was added; unrelated language-service WIP was not imported.
+
+The native broad-read diagnostics are informational, with no row/latency threshold. Machine: darwin 27.3.0 arm64, Apple M5 Pro, Node 24.22.2.
+
+| Measurement point          | Visible rows | Elapsed ms |
+| -------------------------- | -----------: | ---------: |
+| Before refused fresh apply |          332 |        1.3 |
+| After refused fresh apply  |          332 |        0.9 |
+| After successful apply     |          336 |        0.8 |
+| After down and up          |          337 |        0.8 |
+
+Identity-setting matrices, external rebase coverage and the final unwrapped rerun remain open before public `supportsExternals` can be enabled; the production flag is still unset.
+
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decision 10; ADRs 0024, 0038, 0062. Reuses PGA-02 and SLO-02.
