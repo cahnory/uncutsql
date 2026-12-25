@@ -1,0 +1,746 @@
+// Characterization of the bounded MYF-02 minimal ALTER graph slice: only statements whose every
+// action is in the parent-settled whitelist — AddColumn, AddPrimaryKey, AddIndex (unique or not),
+// AddForeignKey — are analyzed; any other ALTER action keeps the document-wide fail-closed graph
+// boundary. AddColumn declares the added column (managed subject, or the external placeholder of
+// one unambiguous context-declared relation with plain keys and no subject), and reads the target
+// and AFTER column as occurrences; AddPrimaryKey/AddIndex read the target and bare local-key
+// columns as occurrences (no completion site); AddForeignKey reads target/local-column occurrences
+// plus parent and referenced-column references. Atomic statement behavior, the selected
+// diagnostic-mode gate, and external/case/ambiguity fail-closed refusals are preserved. No
+// unresolvedNames, expression/view/trigger bodies, complete, name() wiring or package exports.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect } from "effect";
+
+import { document } from "@uncutsql/codec";
+import { completionCandidates, referenceAt, renameSpans } from "@uncutsql/core";
+import type { DatabaseTable, SchemaCompletion, SchemaReference } from "@uncutsql/core";
+
+import { toDatabaseSchema } from "../src/database.ts";
+import { schema } from "../src/grammar.ts";
+import { languageService } from "../src/language-service.ts";
+import { trivia } from "../src/tokens.ts";
+
+const { analyze } = languageService;
+const parser = document(schema, trivia);
+
+const text = (source: string, span: { end: number; start: number }) =>
+  source.slice(span.start, span.end);
+
+/** Occurrences as [start, end, span text, key] tuples, in document order. */
+const occ = (source: string, occurrences: readonly SchemaReference[] | undefined) =>
+  (occurrences ?? []).map((occurrence) => [
+    occurrence.start,
+    occurrence.end,
+    text(source, occurrence),
+    occurrence.key,
+  ]);
+
+/** The replayed schema of a source, for subject cross-checks. */
+const replayed = (source: string) => {
+  const parsed = Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+  assert.equal(parsed._tag, "Success");
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(parsed.success.value)));
+  assert.equal(result._tag, "Success");
+  return result.success;
+};
+
+test("ADD COLUMN declares the added column with its subject; target and AFTER column are occurrences", () => {
+  const source = "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT AFTER a;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [36, 37, "t", '[null,null,"t"]'],
+    [61, 62, "a", '[null,null,"t","a"]'],
+  ]);
+  const added = analysis.declarations[2]!;
+  assert.deepEqual(added, {
+    key: '[null,null,"t","b"]',
+    kind: "column",
+    nameKey: '["foldAscii","b"]',
+    scope: '[null,null,"t"]',
+    selection: { end: 50, start: 49 },
+    subject: { column: { key: "b", table: { name: "t" } } },
+    text: "b",
+  });
+  // Core rename grouping sees the ALTER target with the table declaration and the AFTER column
+  // with its declaration.
+  assert.deepEqual(
+    renameSpans('[null,null,"t"]', analysis).map((span) => [span.start, span.end]),
+    [
+      [13, 14],
+      [36, 37],
+    ],
+  );
+  assert.deepEqual(
+    renameSpans('[null,null,"t","a"]', analysis).map((span) => [span.start, span.end]),
+    [
+      [16, 17],
+      [61, 62],
+    ],
+  );
+  // The subject matches the replayed schema: toDatabaseSchema applies the ALTER and holds column
+  // b on table t, the identity the subject claims.
+  const schema = replayed(source);
+  const table = schema.tables.find((candidate) => candidate.identity.name === "t")!;
+  assert.deepEqual(
+    table.columns.map((column) => column.name),
+    ["a", "b"],
+  );
+  assert.deepEqual(added.subject, { column: { key: "b", table: { name: "t" } } });
+});
+
+test("ADD COLUMN with FIRST names no AFTER column; a qualified target keeps the qualifier out of the span", () => {
+  const first = analyze("CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT FIRST;");
+  assert.deepEqual(first.diagnostics, []);
+  assert.deepEqual(
+    occ("CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT FIRST;", first.occurrences).map(
+      ([, , span]) => span,
+    ),
+    ["t"],
+  );
+
+  const source = "CREATE TABLE db.t (a INT); ALTER TABLE db.t ADD COLUMN b INT;";
+  const qualified = analyze(source);
+  assert.deepEqual(qualified.diagnostics, []);
+  // The occurrence span is the final token only; the qualifier db is never part of it.
+  assert.deepEqual(occ(source, qualified.occurrences), [[42, 43, "t", '[null,"db","t"]']]);
+  const added = qualified.declarations[2]!;
+  assert.equal(added.key, '[null,"db","t","b"]');
+  assert.equal(added.scope, '[null,"db","t"]');
+  assert.deepEqual(added.subject, { column: { key: "b", table: { name: "t", schema: "db" } } });
+});
+
+test("ADD COLUMN is atomic and left-to-right within the statement", () => {
+  // A duplicate column refuses the whole statement: no occurrence, no declaration from it.
+  const duplicateSource =
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT, ADD COLUMN b INT;";
+  const duplicate = analyze(duplicateSource);
+  assert.equal(duplicate.diagnostics.length, 1);
+  assert.match(duplicate.diagnostics[0]!.message, /column b already exists/);
+  assert.equal(duplicate.occurrences, undefined);
+  assert.deepEqual(
+    duplicate.declarations.map((declaration) => text(duplicateSource, declaration.selection)),
+    ["t", "a"],
+  );
+
+  // Left to right: a later action's key list reads the column an earlier action declared.
+  const source = "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT, ADD PRIMARY KEY (b);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const added = analysis.declarations[2]!;
+  assert.equal(text(source, added.selection), "b");
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [36, 37, "t", '[null,null,"t"]'],
+    [73, 74, "b", added.key],
+  ]);
+  assert.deepEqual(
+    renameSpans(added.key, analysis).map((span) => [span.start, span.end]),
+    [
+      [49, 50],
+      [73, 74],
+    ],
+  );
+
+  // AFTER reads the column the same statement declared earlier.
+  const multiSource =
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT, ADD COLUMN c INT AFTER b;";
+  const multi = analyze(multiSource);
+  assert.deepEqual(multi.diagnostics, []);
+  const b = multi.declarations[2]!;
+  assert.deepEqual(occ(multiSource, multi.occurrences), [
+    [36, 37, "t", '[null,null,"t"]'],
+    [79, 80, "b", b.key],
+  ]);
+});
+
+test("ADD PRIMARY KEY and ADD INDEX read bare key columns only, with exact spans and no completion site", () => {
+  const pkSource = "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD PRIMARY KEY (a, b(4) DESC);";
+  const pk = analyze(pkSource);
+  assert.deepEqual(pk.diagnostics, []);
+  // Prefix length (4) and order DESC are outside the spans.
+  assert.deepEqual(occ(pkSource, pk.occurrences), [
+    [43, 44, "t", '[null,null,"t"]'],
+    [62, 63, "a", '[null,null,"t","a"]'],
+    [65, 66, "b", '[null,null,"t","b"]'],
+  ]);
+
+  const indexSource =
+    "CREATE TABLE t (a INT, b INT); ALTER TABLE t ADD INDEX ix (a, (b + 1)), ADD UNIQUE INDEX uq (b);";
+  const index = analyze(indexSource);
+  assert.deepEqual(index.diagnostics, []);
+  // The functional term (b + 1) and the index names ix/uq name no occurrence.
+  assert.deepEqual(occ(indexSource, index.occurrences), [
+    [43, 44, "t", '[null,null,"t"]'],
+    [59, 60, "a", '[null,null,"t","a"]'],
+    [93, 94, "b", '[null,null,"t","b"]'],
+  ]);
+  // No completion site: ALTER outlines nothing, so no index symbol appears.
+  assert.deepEqual(
+    index.symbols.map((symbol) => symbol.kind),
+    ["table"],
+  );
+
+  // Atomic refusal: a duplicate key or index name in the statement converts nothing.
+  const dupPk = analyze(
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD PRIMARY KEY (a), ADD PRIMARY KEY (a);",
+  );
+  assert.equal(dupPk.diagnostics.length, 1);
+  assert.equal(dupPk.occurrences, undefined);
+  const dupIndex = analyze(
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD INDEX ix (a), ADD INDEX ix (a);",
+  );
+  assert.equal(dupIndex.diagnostics.length, 1);
+  assert.match(dupIndex.diagnostics[0]!.message, /Index name ix is used twice/);
+  assert.equal(dupIndex.occurrences, undefined);
+});
+
+test("ADD FOREIGN KEY reads local columns as occurrences and the parent as references", () => {
+  const source =
+    "CREATE TABLE p (id INT, PRIMARY KEY (id)); CREATE TABLE t (a INT); ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (id);";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [37, 39, "id", '[null,null,"p","id"]'], // p's own PRIMARY KEY, from CREATE TABLE
+    [79, 80, "t", '[null,null,"t"]'], // the ALTER target
+    [112, 113, "a", '[null,null,"t","a"]'], // the local foreign key column
+  ]);
+  // The parent and the referenced column are references, not occurrences.
+  assert.deepEqual(
+    analysis.references.map((reference) => [
+      reference.start,
+      reference.end,
+      text(source, reference),
+      reference.key,
+      reference.selection && text(source, reference.selection),
+    ]),
+    [
+      [126, 127, "p", '[null,null,"p"]', "p"],
+      [129, 131, "id", '[null,null,"p","id"]', undefined],
+    ],
+  );
+  assert.equal(referenceAt(analysis, 112), undefined); // local column: occurrence only
+  assert.equal(referenceAt(analysis, 129)?.key, '[null,null,"p","id"]'); // referenced: reference only
+  assert.deepEqual(
+    renameSpans('[null,null,"t","a"]', analysis).map((span) => [span.start, span.end]),
+    [
+      [59, 60],
+      [112, 113],
+    ],
+  );
+
+  // A parent without a required key refuses the statement visibly: nothing from the ALTER.
+  const refusedSource =
+    "CREATE TABLE p (id INT); CREATE TABLE t (a INT); ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES p (id);";
+  const refused = analyze(refusedSource);
+  assert.equal(refused.diagnostics.length, 1);
+  assert.match(refused.diagnostics[0]!.message, /has no primary key or unique index/);
+  assert.equal(refused.occurrences, undefined);
+  assert.deepEqual(refused.references, []);
+});
+
+test("a mixed allowed+unsupported statement keeps the document-wide closure", () => {
+  const source =
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT, DROP COLUMN a; CREATE INDEX i ON t (a);";
+  const analysis = analyze(source);
+  // The replay applies the DROP COLUMN, so the CREATE INDEX fails visibly; the analyzer keeps the
+  // accepted boundary: no declaration, reference or occurrence converts, symbols and diagnostics stay.
+  assert.deepEqual(analysis.declarations, []);
+  assert.deepEqual(analysis.references, []);
+  assert.equal(analysis.occurrences, undefined);
+  assert.deepEqual(
+    analysis.symbols.map((symbol) => [symbol.kind, symbol.name]),
+    [
+      ["table", "t"],
+      ["index", "i"],
+    ],
+  );
+  assert.equal(analysis.diagnostics.length, 1);
+  assert.match(analysis.diagnostics[0]!.message, /unknown column a/);
+
+  // An unsupported action alone closes the document the same way.
+  const unsupported = analyze(
+    "CREATE TABLE t (a INT); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX i ON t (a);",
+  );
+  assert.deepEqual(unsupported.declarations, []);
+  assert.equal(unsupported.occurrences, undefined);
+  assert.deepEqual(unsupported.diagnostics, []);
+});
+
+test("local create, alter, drop and rename sequences group through ended and traveling lifetimes", () => {
+  // Create, alter, drop: the ALTER target and DROP target occurrences carry the ended key, equal
+  // to the ended table declaration; the added column's declaration ends with it.
+  const source = "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT; DROP TABLE t;";
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const [table, , added] = analysis.declarations;
+  assert.ok(table!.key.startsWith('[null,null,"t"]#'));
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [36, 37, "t", table!.key],
+    [67, 68, "t", table!.key],
+  ]);
+  assert.ok(added!.key.startsWith('[null,null,"t","b"]#'));
+  assert.equal("kind" in added!, false);
+  assert.equal("subject" in added!, false);
+
+  // Rename destination: the ALTER on the new name declares into the traveling relation.
+  const renamedSource =
+    "CREATE TABLE t (a INT); RENAME TABLE t TO u; ALTER TABLE u ADD COLUMN b INT;";
+  const renamed = analyze(renamedSource);
+  assert.deepEqual(renamed.diagnostics, []);
+  const destination = renamed.declarations.find(
+    (declaration) => declaration.key === '[null,null,"u"]',
+  )!;
+  const addedUnderU = renamed.declarations[3]!;
+  assert.equal(addedUnderU.key, '[null,null,"u","b"]');
+  assert.deepEqual(addedUnderU.subject, { column: { key: "b", table: { name: "u" } } });
+  assert.deepEqual(occ(renamedSource, renamed.occurrences), [
+    [37, 38, "t", renamed.declarations[0]!.key],
+    [57, 58, "u", destination.key],
+  ]);
+
+  // Renamed away and dropped targets are visible local failures: nothing from the ALTER.
+  for (const refusedSource of [
+    "CREATE TABLE t (a INT); RENAME TABLE t TO u; ALTER TABLE t ADD COLUMN b INT;",
+    "CREATE TABLE t (a INT); DROP TABLE t; ALTER TABLE t ADD COLUMN b INT;",
+  ]) {
+    const refused = analyze(refusedSource);
+    assert.equal(refused.diagnostics.length, 1, refusedSource);
+    assert.equal(
+      (refused.occurrences ?? []).some((o) => o.start >= refusedSource.indexOf("ALTER")),
+      false,
+    );
+    assert.equal(
+      refused.declarations.some(
+        (declaration) => text(refusedSource, declaration.selection) === "b",
+      ),
+      false,
+    );
+  }
+});
+
+test("context-declared targets use the external placeholder: plain keys, no managed subject", () => {
+  const context = { documents: ["CREATE TABLE t (a INT);"] };
+  const source = "ALTER TABLE t ADD COLUMN b INT AFTER a;";
+  const analysis = analyze(source, context);
+  assert.deepEqual(analysis.diagnostics, []);
+  assert.deepEqual(occ(source, analysis.occurrences), [
+    [12, 13, "t", '[null,null,"t"]'],
+    [37, 38, "a", '[null,null,"t","a"]'],
+  ]);
+  // Exactly one declaration: the added column, with metadata but no managed subject.
+  assert.equal(analysis.declarations.length, 1);
+  const added = analysis.declarations[0]!;
+  assert.deepEqual(added, {
+    key: '[null,null,"t","b"]',
+    kind: "column",
+    nameKey: '["foldAscii","b"]',
+    scope: '[null,null,"t"]',
+    selection: { end: 26, start: 25 },
+    text: "b",
+  });
+  assert.equal("subject" in added, false);
+  // Equal opaque keys across documents: the ALTER's uses carry the very keys the context
+  // document's declarations build.
+  const contextAnalysis = analyze("CREATE TABLE t (a INT);");
+  assert.deepEqual(
+    contextAnalysis.declarations.map((declaration) => declaration.key),
+    ['[null,null,"t"]', '[null,null,"t","a"]'],
+  );
+  assert.equal(analysis.occurrences![0]!.key, contextAnalysis.declarations[0]!.key);
+  assert.equal(analysis.occurrences![1]!.key, contextAnalysis.declarations[1]!.key);
+
+  // Two ALTERs on the context relation group through the shared placeholder.
+  const twoSource = "ALTER TABLE t ADD COLUMN b INT; ALTER TABLE t ADD INDEX ix (b);";
+  const two = analyze(twoSource, context);
+  assert.deepEqual(two.diagnostics, []);
+  assert.equal(two.declarations.length, 1);
+  assert.deepEqual(occ(twoSource, two.occurrences), [
+    [12, 13, "t", '[null,null,"t"]'],
+    [44, 45, "t", '[null,null,"t"]'],
+    [60, 61, "b", two.declarations[0]!.key],
+  ]);
+
+  // A rename of the placeholder is refused, atomically: no phantom managed destination subject.
+  const renameSource = "ALTER TABLE t ADD COLUMN b INT; RENAME TABLE t TO u;";
+  const renamed = analyze(renameSource, context);
+  assert.deepEqual(renamed.diagnostics, []);
+  assert.equal(renamed.declarations.length, 1);
+  assert.equal("subject" in renamed.declarations[0]!, false);
+  assert.equal(
+    renamed.declarations.some((declaration) => declaration.key.includes('"u"')),
+    false,
+  );
+  assert.deepEqual(occ(renameSource, renamed.occurrences), [[12, 13, "t", '[null,null,"t"]']]);
+
+  // Dropping the context relation ends the placeholder's declarations with the ended suffix.
+  const dropSource = "ALTER TABLE t ADD COLUMN b INT; DROP TABLE t;";
+  const dropped = analyze(dropSource, context);
+  assert.deepEqual(dropped.diagnostics, []);
+  const ended = dropped.declarations[0]!;
+  assert.ok(ended.key.startsWith('[null,null,"t","b"]#'));
+  assert.equal("kind" in ended, false);
+  assert.equal("subject" in ended, false);
+});
+
+test("nowhere-declared targets read plain-key uses only; the selected mode gate decides", () => {
+  const source = "ALTER TABLE t ADD COLUMN b INT AFTER a;";
+  // No context: the local diagnostics suppress the absence (another document may declare t), so
+  // the statement reads plain-key uses — no placeholder, no declaration, no mutation.
+  const local = analyze(source);
+  assert.deepEqual(local.diagnostics, []);
+  assert.deepEqual(occ(source, local.occurrences), [
+    [12, 13, "t", '[null,null,"t"]'],
+    [37, 38, "a", '[null,null,"t","a"]'],
+  ]);
+  assert.deepEqual(local.declarations, []);
+  assert.deepEqual(local.references, []);
+
+  // Explicit documents: [] runs the raw combined replay: the absence is a visible diagnostic and
+  // gates the statement — no use at all.
+  const raw = analyze(source, { documents: [] });
+  assert.equal(raw.diagnostics.length, 1);
+  assert.match(raw.diagnostics[0]!.message, /not declared by an earlier statement/);
+  assert.equal(raw.occurrences, undefined);
+  assert.deepEqual(raw.declarations, []);
+
+  // A forward reference is a visible local failure: nothing from the ALTER, and the later CREATE
+  // still converts because the graph is open.
+  const forwardSource = "ALTER TABLE t ADD COLUMN b INT; CREATE TABLE t (a INT);";
+  const forward = analyze(forwardSource);
+  assert.equal(forward.diagnostics.length, 1);
+  assert.equal(forward.occurrences, undefined);
+  assert.deepEqual(
+    forward.declarations.map((declaration) => text(forwardSource, declaration.selection)),
+    ["t", "a"],
+  );
+});
+
+test("external, seeded, case and ambiguity targets are refused", () => {
+  // An explicit DECLARE EXTERNAL TABLE target binds nothing.
+  const externalSource = "DECLARE EXTERNAL TABLE db.t (id INT); ALTER TABLE db.t ADD COLUMN b INT;";
+  const external = analyze(externalSource);
+  assert.equal(external.occurrences, undefined);
+  assert.deepEqual(external.declarations, []);
+  assert.deepEqual(external.references, []);
+
+  // Seeded externals are refused outright, before any walk.
+  const seededTable = {
+    columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
+    constraints: [],
+    identity: { name: "t" },
+    name: "t",
+    options: {},
+  } satisfies DatabaseTable;
+  const seeded = analyze("ALTER TABLE t ADD COLUMN b INT;", {
+    documents: [],
+    externals: { tables: [seededTable] },
+  });
+  assert.equal(seeded.diagnostics.length, 1);
+  assert.match(seeded.diagnostics[0]!.message, /Seeded externals/);
+  assert.equal(seeded.occurrences, undefined);
+  assert.deepEqual(seeded.declarations, []);
+
+  // A live case variant fails visibly and gates the statement.
+  const caseSource = "CREATE TABLE T (a INT); ALTER TABLE t ADD COLUMN b INT;";
+  const caseVariant = analyze(caseSource);
+  assert.equal(caseVariant.diagnostics.length, 1);
+  assert.match(caseVariant.diagnostics[0]!.message, /spellings differ only by case/);
+  assert.equal(caseVariant.occurrences, undefined);
+
+  // A dropped case variant suppresses the absence diagnostic, yet the folded-name ambiguity
+  // check still refuses the target: no use, no declaration, no phantom subject.
+  const droppedCaseSource = "CREATE TABLE T (a INT); DROP TABLE T; ALTER TABLE t ADD COLUMN b INT;";
+  const droppedCase = analyze(droppedCaseSource);
+  assert.deepEqual(droppedCase.diagnostics, []);
+  assert.deepEqual(
+    occ(droppedCaseSource, droppedCase.occurrences).map(([, , span]) => span),
+    ["T"], // only the DROP target occurrence survives
+  );
+  assert.equal(
+    droppedCase.declarations.some(
+      (declaration) => text(droppedCaseSource, declaration.selection) === "b",
+    ),
+    false,
+  );
+
+  // A target the document itself declares later reads as a local name (ADR 0036 Decision 6), not
+  // another document's relation: refused even when the combined replay applied the statement.
+  const laterSource = "ALTER TABLE t ADD COLUMN b INT; DROP TABLE t; CREATE TABLE t (a INT);";
+  const later = analyze(laterSource, { documents: ["CREATE TABLE t (a INT);"] });
+  assert.equal(
+    later.occurrences?.some((o) => o.start < laterSource.indexOf("DROP")),
+    false,
+  );
+  assert.equal(
+    later.declarations.some((declaration) => text(laterSource, declaration.selection) === "b"),
+    false,
+  );
+});
+
+test("fail-closed metadata and view targets are preserved", () => {
+  // A parser-accepted 65-code-point column keeps only its base key and selection.
+  const long65 = "b".repeat(65);
+  const source = `CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN ${long65} INT;`;
+  const analysis = analyze(source);
+  assert.deepEqual(analysis.diagnostics, []);
+  const added = analysis.declarations[2]!;
+  assert.deepEqual(Object.keys(added).sort(), ["key", "selection"]);
+  assert.equal(added.key, JSON.stringify([null, null, "t", long65]));
+  assert.deepEqual(occ(source, analysis.occurrences), [[36, 37, "t", '[null,null,"t"]']]);
+
+  // A view target is refused by the replay visibly: nothing from the ALTER.
+  const viewSource = "CREATE VIEW v AS SELECT 1 AS a; ALTER TABLE v ADD COLUMN b INT;";
+  const view = analyze(viewSource);
+  assert.equal(view.diagnostics.length, 1);
+  assert.match(view.diagnostics[0]!.message, /v is a view/);
+  assert.equal(view.occurrences, undefined);
+  assert.deepEqual(
+    view.declarations.map((declaration) => Object.keys(declaration).sort()),
+    [["key", "selection"]],
+  );
+});
+
+test("placeholder origin is preserved: every placeholder declaration stays subject-free", () => {
+  const context = { documents: ["CREATE TABLE t (a INT);"] };
+  // Consecutive ADD COLUMN: the second ALTER resolves the first's placeholder and must not gain
+  // a managed subject (origin loss regression).
+  const consecutiveSource = "ALTER TABLE t ADD COLUMN b INT; ALTER TABLE t ADD COLUMN c INT;";
+  const consecutive = analyze(consecutiveSource, context);
+  assert.deepEqual(consecutive.diagnostics, []);
+  assert.deepEqual(
+    consecutive.declarations.map((declaration) => declaration.key),
+    ['[null,null,"t","b"]', '[null,null,"t","c"]'],
+  );
+  for (const declaration of consecutive.declarations) {
+    assert.equal(declaration.kind, "column", declaration.key);
+    assert.equal("subject" in declaration, false, declaration.key);
+  }
+
+  // ADD INDEX then ADD COLUMN: the index action creates the placeholder, and the column action
+  // resolving it must not gain a subject either.
+  const indexFirstSource = "ALTER TABLE t ADD INDEX ix (a); ALTER TABLE t ADD COLUMN b INT;";
+  const indexFirst = analyze(indexFirstSource, context);
+  assert.deepEqual(indexFirst.diagnostics, []);
+  assert.equal(indexFirst.declarations.length, 1);
+  assert.equal(indexFirst.declarations[0]!.key, '[null,null,"t","b"]');
+  assert.equal(indexFirst.declarations[0]!.kind, "column");
+  assert.equal("subject" in indexFirst.declarations[0]!, false);
+
+  // Control: a managed target still declares with its subject.
+  const managed = analyze(
+    "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT; ALTER TABLE t ADD COLUMN c INT;",
+  );
+  assert.deepEqual(
+    managed.declarations.map((declaration) => "subject" in declaration),
+    [true, true, true, true],
+  );
+});
+
+test("placeholder creation is refused unless the combined replay proves target uniqueness", () => {
+  const source = "ALTER TABLE t ADD COLUMN b INT;";
+  // Duplicate exact: two context documents declare t. The RelationNameCollision lands in a
+  // PRECEDING document, so it gates no current statement — yet no placeholder may be minted.
+  const duplicate = analyze(source, {
+    documents: ["CREATE TABLE t (a INT);", "CREATE TABLE t (x INT);"],
+  });
+  assert.equal(duplicate.diagnostics.length, 1);
+  assert.match(duplicate.diagnostics[0]!.message, /declared twice/);
+  assert.equal(duplicate.occurrences, undefined);
+  assert.deepEqual(duplicate.declarations, []);
+  assert.deepEqual(duplicate.references, []);
+
+  // Case-variant context: the documents declare t and T; the CaseCollision also lands in a
+  // preceding document and disproves uniqueness just the same.
+  const caseVariant = analyze(source, {
+    documents: ["CREATE TABLE t (a INT);", "CREATE TABLE T (x INT);"],
+  });
+  assert.equal(caseVariant.diagnostics.length, 1);
+  assert.match(caseVariant.diagnostics[0]!.message, /differ only by case/);
+  assert.equal(caseVariant.occurrences, undefined);
+  assert.deepEqual(caseVariant.declarations, []);
+
+  // Qualified duplicate: the collision names db.t in a preceding document.
+  const qualified = analyze("ALTER TABLE db.t ADD COLUMN b INT;", {
+    documents: ["CREATE DATABASE db; CREATE TABLE db.t (a INT);", "CREATE TABLE db.t (x INT);"],
+  });
+  assert.equal(qualified.diagnostics.length, 1);
+  assert.match(qualified.diagnostics[0]!.message, /db\.t is declared twice/);
+  assert.equal(qualified.occurrences, undefined);
+  assert.deepEqual(qualified.declarations, []);
+
+  // Control: one context document proves uniqueness, and the placeholder is still minted.
+  const control = analyze(source, { documents: ["CREATE TABLE t (a INT);"] });
+  assert.deepEqual(control.diagnostics, []);
+  assert.equal(control.declarations.length, 1);
+  assert.equal(control.declarations[0]!.key, '[null,null,"t","b"]');
+  assert.equal("subject" in control.declarations[0]!, false);
+  assert.deepEqual(occ(source, control.occurrences), [[12, 13, "t", '[null,null,"t"]']]);
+});
+
+test("an applied DROP DATABASE ends placeholders with ended suffixes and no live candidate", () => {
+  const context = { documents: ["CREATE DATABASE db; CREATE TABLE db.t (a INT);"] };
+  const columnSite = {
+    expected: "column",
+    scope: '[null,"db","t"]',
+    span: { end: 0, start: 0 },
+  } satisfies SchemaCompletion;
+
+  // Before the drop the placeholder column is a live completion candidate.
+  const live = analyze("ALTER TABLE db.t ADD COLUMN b INT;", context);
+  assert.deepEqual(
+    completionCandidates(columnSite, [live]).map((candidate) => candidate.text),
+    ["b"],
+  );
+
+  // The applied DROP DATABASE ends the placeholder like DROP TABLE does: suffixed key and scope,
+  // no kind, no subject, and core's selector no longer offers the column.
+  const source = "ALTER TABLE db.t ADD COLUMN b INT; DROP DATABASE db;";
+  const analysis = analyze(source, context);
+  assert.deepEqual(analysis.diagnostics, []);
+  const added = analysis.declarations[0]!;
+  assert.ok(added.key.startsWith('[null,"db","t","b"]#'), added.key);
+  assert.ok((added.scope ?? "").startsWith('[null,"db","t"]#'), added.scope);
+  assert.equal("kind" in added, false);
+  assert.equal("subject" in added, false);
+  assert.deepEqual(completionCandidates(columnSite, [analysis]), []);
+
+  // Control: DROP TABLE ends the placeholder the same way.
+  const dropTable = analyze("ALTER TABLE db.t ADD COLUMN b INT; DROP TABLE db.t;", context);
+  const dropTableAdded = dropTable.declarations[0]!;
+  assert.ok(dropTableAdded.key.startsWith('[null,"db","t","b"]#'));
+  assert.equal("kind" in dropTableAdded, false);
+  assert.deepEqual(completionCandidates(columnSite, [dropTable]), []);
+
+  // Control: a managed DROP DATABASE is unchanged — every managed declaration ends with suffixes.
+  const managedSource =
+    "CREATE DATABASE db; CREATE TABLE db.t (a INT); ALTER TABLE db.t ADD COLUMN b INT; DROP DATABASE db;";
+  const managed = analyze(managedSource);
+  assert.deepEqual(managed.diagnostics, []);
+  assert.equal(managed.declarations.length, 3);
+  for (const declaration of managed.declarations) {
+    assert.ok(declaration.key.includes("#"), declaration.key);
+    assert.equal("kind" in declaration, false);
+    assert.equal("subject" in declaration, false);
+  }
+
+  // Control: a document without placeholders is unchanged by the DROP DATABASE placeholder loop.
+  const plain = analyze("CREATE DATABASE db; CREATE TABLE db.t (a INT); DROP DATABASE db;");
+  assert.deepEqual(plain.diagnostics, []);
+  assert.deepEqual(
+    plain.declarations.map((declaration) => [declaration.key.includes("#"), "kind" in declaration]),
+    [
+      [true, false],
+      [true, false],
+    ],
+  );
+});
+
+test("database case diagnostics classify into ambiguousDatabases and refuse qualified targets", () => {
+  // Database CaseCollision: the ambiguity is the DATABASE db/DB, not a relation — diagnostic.table
+  // names {name:"DB"} and must not be read as a relation. The qualified target db.t is refused.
+  const collisionSource = "ALTER TABLE db.t ADD COLUMN b INT;";
+  const collision = analyze(collisionSource, {
+    documents: ["CREATE DATABASE db; CREATE TABLE db.t (a INT);", "CREATE DATABASE DB;"],
+  });
+  assert.equal(collision.diagnostics.length, 1);
+  assert.match(collision.diagnostics[0]!.message, /Databases db and DB differ only by case/);
+  assert.equal(collision.occurrences, undefined);
+  assert.deepEqual(collision.declarations, []);
+
+  // Control: the database ambiguity is narrow — a connection-database target is unaffected.
+  const connectionSource = "ALTER TABLE u ADD COLUMN b INT;";
+  const connection = analyze(connectionSource, {
+    documents: [
+      "CREATE DATABASE db; CREATE TABLE db.t (a INT); CREATE TABLE u (y INT);",
+      "CREATE DATABASE DB;",
+    ],
+  });
+  assert.equal(connection.diagnostics.length, 1);
+  assert.deepEqual(occ(connectionSource, connection.occurrences), [
+    [12, 13, "u", '[null,null,"u"]'],
+  ]);
+  assert.equal(connection.declarations.length, 1);
+  assert.equal(connection.declarations[0]!.key, '[null,null,"u","b"]');
+  assert.equal("subject" in connection.declarations[0]!, false);
+
+  // Database CaseMismatch on a qualified CREATE TABLE: diagnostic.table names the relation DB.u,
+  // but the ambiguous name is the database qualifier DB — the db.t placeholder is still refused.
+  const mismatchSource = "ALTER TABLE db.t ADD COLUMN b INT;";
+  const mismatch = analyze(mismatchSource, {
+    documents: ["CREATE DATABASE db; CREATE TABLE db.t (a INT);", "CREATE TABLE DB.u (x INT);"],
+  });
+  assert.equal(mismatch.diagnostics.length, 1);
+  assert.match(mismatch.diagnostics[0]!.message, /refers to database DB, declared as db/);
+  assert.equal(mismatch.occurrences, undefined);
+  assert.deepEqual(mismatch.declarations, []);
+
+  // DuplicateNamespace remains refused.
+  const namespace = analyze(mismatchSource, {
+    documents: [
+      "CREATE DATABASE db; CREATE TABLE db.t (a INT);",
+      "CREATE DATABASE db; CREATE TABLE db.t (x INT);",
+    ],
+  });
+  assert.equal(namespace.diagnostics.length, 2);
+  assert.match(namespace.diagnostics[0]!.message, /Database db is created twice/);
+  assert.equal(namespace.occurrences, undefined);
+  assert.deepEqual(namespace.declarations, []);
+});
+
+test("owner-based case diagnostics read the statement, never diagnostic.table", () => {
+  // The preceding view's body reads T, a case variant of the declared t. The CaseMismatch is owned
+  // by the view (diagnostic.table = v), but the ambiguous relation is T from the body — extracted
+  // statement-aware via the query, so the subsequent ALTER on t is refused, not minted.
+  const source = "ALTER TABLE t ADD COLUMN b INT;";
+  const owner = analyze(source, {
+    documents: ["CREATE TABLE t (a INT); CREATE VIEW v AS SELECT T.a FROM T;"],
+  });
+  assert.equal(owner.diagnostics.length, 1);
+  assert.match(owner.diagnostics[0]!.message, /View v reads T, declared as t/);
+  assert.equal(owner.occurrences, undefined);
+  assert.deepEqual(owner.declarations, []);
+
+  // Control: a view body reading the exact name produces no ambiguity, and the placeholder is
+  // minted — proving the refusal above comes from the T ambiguity, not the view's existence.
+  const exact = analyze(source, {
+    documents: ["CREATE TABLE t (a INT); CREATE VIEW v AS SELECT t.a FROM t;"],
+  });
+  assert.deepEqual(exact.diagnostics, []);
+  assert.deepEqual(occ(source, exact.occurrences), [[12, 13, "t", '[null,null,"t"]']]);
+  assert.equal(exact.declarations.length, 1);
+  assert.equal(exact.declarations[0]!.key, '[null,null,"t","b"]');
+  assert.equal("subject" in exact.declarations[0]!, false);
+});
+
+test("unmapped ambiguities refuse placeholder creation document-wide; mapped ones stay narrow", () => {
+  // Mapped ambiguity stays per-name narrow: the collision names t only, so the unique target u
+  // still mints its placeholder.
+  const narrowSource = "ALTER TABLE u ADD COLUMN b INT;";
+  const narrow = analyze(narrowSource, {
+    documents: ["CREATE TABLE t (a INT);", "CREATE TABLE t (x INT);", "CREATE TABLE u (y INT);"],
+  });
+  assert.equal(narrow.diagnostics.length, 1);
+  assert.match(narrow.diagnostics[0]!.message, /Table t is declared twice/);
+  assert.deepEqual(occ(narrowSource, narrow.occurrences), [[12, 13, "u", '[null,null,"u"]']]);
+  assert.equal(narrow.declarations.length, 1);
+  assert.equal(narrow.declarations[0]!.key, '[null,null,"u","b"]');
+  assert.equal("subject" in narrow.declarations[0]!, false);
+
+  // Unmapped fallback: a CaseMismatch located at a preceding ALTER TABLE (a statement shape the
+  // extractor does not map) refuses placeholder creation document-wide — even for the unique
+  // target u — rather than guessing from diagnostic.table or the message.
+  const fallbackSource = "ALTER TABLE u ADD COLUMN b INT;";
+  const fallback = analyze(fallbackSource, {
+    documents: [
+      "CREATE TABLE T (a INT);",
+      "ALTER TABLE t ADD COLUMN c INT;",
+      "CREATE TABLE u (y INT);",
+    ],
+  });
+  assert.equal(fallback.diagnostics.length, 1);
+  assert.match(fallback.diagnostics[0]!.message, /table t is declared as T/);
+  assert.equal(fallback.occurrences, undefined);
+  assert.deepEqual(fallback.declarations, []);
+});

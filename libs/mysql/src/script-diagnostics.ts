@@ -12,6 +12,7 @@ import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
 import { relationKey } from "./script-lifetimes.ts";
+import type { WrittenName } from "./script-lifetimes.ts";
 
 /** The result of `scriptDiagnostics`: what the language service shows for one document. */
 export interface ScriptDiagnostics {
@@ -35,6 +36,8 @@ interface Declared {
   readonly columns: ReadonlyMap<string, ReadonlySet<string>>;
   /** Database names, compared exactly, as `relationIdentity` and `tableKey` keep them. */
   readonly databases: ReadonlySet<string>;
+  /** The written names of those relations, for the analyzer's target-ambiguity refusal. */
+  readonly relationNames: WrittenName[];
   /** Tables and views (one namespace in MySQL), by `tableKey` of their exact identity. */
   readonly relations: ReadonlySet<string>;
 }
@@ -50,6 +53,7 @@ interface Declared {
 const declaredNames = (statements: readonly Statement[]): Declared => {
   const databases = new Set<string>();
   const relations = new Set<string>();
+  const relationNames: WrittenName[] = [];
   const columns = new Map<string, Set<string>>();
   const addColumn = (key: string, column: string): void => {
     const found = columns.get(key) ?? new Set<string>();
@@ -65,6 +69,7 @@ const declaredNames = (statements: readonly Statement[]): Declared => {
       case "CreateTable": {
         const key = relationKey(statement.database, statement.name);
         relations.add(key);
+        relationNames.push({ database: statement.database, name: statement.name });
         for (const element of statement.elements) {
           if (element._tag === "ColumnDefinition") {
             addColumn(key, element.name);
@@ -74,11 +79,13 @@ const declaredNames = (statements: readonly Statement[]): Declared => {
       }
       case "CreateView": {
         relations.add(relationKey(statement.database, statement.name));
+        relationNames.push({ database: statement.database, name: statement.name });
         break;
       }
       case "DeclareExternalTable": {
         const key = relationKey(statement.database, statement.name);
         relations.add(key);
+        relationNames.push({ database: statement.database, name: statement.name });
         for (const element of statement.elements) {
           if (element._tag === "Column") {
             addColumn(key, element.name);
@@ -90,6 +97,7 @@ const declaredNames = (statements: readonly Statement[]): Declared => {
         // The `to` side declares a name; the `from` side references an existing relation.
         for (const pair of statement.renames) {
           relations.add(relationKey(pair.to.database, pair.to.name));
+          relationNames.push({ database: pair.to.database, name: pair.to.name });
         }
         break;
       }
@@ -121,8 +129,17 @@ const declaredNames = (statements: readonly Statement[]): Declared => {
       }
     }
   }
-  return { columns, databases, relations };
+  return { columns, databases, relationNames, relations };
 };
+
+/**
+ * The written names of the relations a document declares, wherever they fall. The analyzer reads
+ * them to refuse an ALTER target the document declares — exactly, or only as an ASCII case
+ * variant — rather than guessing a relation another document may hold; drops and renames never
+ * remove a name, as `declaredNames` reads them.
+ */
+export const declaredRelationNames = (statements: readonly Statement[]): readonly WrittenName[] =>
+  declaredNames(statements).relationNames;
 
 /** The single distinct entry of `items`, or `undefined` when there are zero or several. */
 const singleKey = (items: readonly string[]): string | undefined => {

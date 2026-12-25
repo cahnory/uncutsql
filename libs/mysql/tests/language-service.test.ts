@@ -725,8 +725,9 @@ test("subjects survive only for managed objects that reach the end of the docume
   );
 });
 
-test("any ALTER TABLE closes the graph but retains AST, diagnostics and Outline symbols", () => {
-  const source = "CREATE TABLE t (a INT); ALTER TABLE t ADD COLUMN b INT; CREATE INDEX i ON t (a);";
+test("an ALTER action outside the minimal whitelist closes the graph but retains AST, diagnostics and Outline symbols", () => {
+  const source =
+    "CREATE TABLE t (a INT); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX i ON t (a);";
   const analysis = analyze(source);
   assert.deepEqual(analysis.declarations, []);
   assert.deepEqual(analysis.references, []);
@@ -743,13 +744,13 @@ test("any ALTER TABLE closes the graph but retains AST, diagnostics and Outline 
   );
   assert.deepEqual(analysis.diagnostics, []);
   assert.deepEqual(analysis.ast, Effect.runSync(dialect.parse(source)));
-  // A refused ALTER still shows its replay diagnostic, with the graph closed.
-  const refused = analyze("ALTER TABLE t ADD COLUMN b INT; CREATE TABLE t (a INT);");
+  // A refused ALTER still shows its replay diagnostic, with the graph closed. Whitelisted
+  // ALTER statements are pinned in language-service-alter.test.ts.
+  const refusedSource = "ALTER TABLE t MODIFY COLUMN b INT; CREATE TABLE t (a INT);";
+  const refused = analyze(refusedSource);
   assert.deepEqual(
-    refused.diagnostics.map((diagnostic) =>
-      text("ALTER TABLE t ADD COLUMN b INT; CREATE TABLE t (a INT);", diagnostic),
-    ),
-    ["ALTER TABLE t ADD COLUMN b INT;"],
+    refused.diagnostics.map((diagnostic) => text(refusedSource, diagnostic)),
+    ["ALTER TABLE t MODIFY COLUMN b INT;"],
   );
   assert.deepEqual(refused.declarations, []);
   assert.deepEqual(refused.references, []);

@@ -1,13 +1,14 @@
-// Characterization of the bounded MYF-02 NON-ALTER occurrences slice (ADR 0018 Decision 2,
-// ADR 0036): local PRIMARY KEY/UNIQUE/FOREIGN KEY columns and bare index key columns in
-// CREATE TABLE, CREATE INDEX targets and bare terms, DROP TABLE/DROP VIEW targets and
-// RENAME TABLE sources are occurrences — one exact identifier token each, never a
+// Characterization of the bounded MYF-02 CREATE/DROP/RENAME occurrences slice (ADR 0018
+// Decision 2, ADR 0036): local PRIMARY KEY/UNIQUE/FOREIGN KEY columns and bare index key
+// columns in CREATE TABLE, CREATE INDEX targets and bare terms, DROP TABLE/DROP VIEW targets
+// and RENAME TABLE sources are occurrences — one exact identifier token each, never a
 // qualifier, prefix, order, functional expression or alias — keyed exactly as declarations
 // build theirs, so core rename grouping (renameSiteAt/renameSpans) can find them while
 // reference readers (referenceAt/referencesTo/definitions) keep reading references only.
 // Additive only: declarations, references, symbols, diagnostics, AST and bytes are
-// unchanged. No unresolvedNames, expression/view/trigger-body coverage, ALTER sites,
-// complete, name() wiring or package exports.
+// unchanged. No unresolvedNames, expression/view/trigger-body coverage, complete, name()
+// wiring or package exports. Whitelisted ALTER occurrences are pinned in
+// language-service-alter.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -215,9 +216,11 @@ test("RENAME TABLE sources are occurrences and destinations declarations, atomic
 });
 
 test("occurrences stay out of closed, refused and external statements", () => {
-  // The accepted document-wide ALTER closure suppresses occurrences too.
+  // An ALTER action outside the minimal whitelist keeps the accepted document-wide closure,
+  // which suppresses occurrences too; whitelisted ALTER occurrences are pinned in
+  // language-service-alter.test.ts.
   const closed = analyze(
-    "CREATE TABLE t (a INT, PRIMARY KEY (a)); ALTER TABLE t ADD COLUMN b INT; CREATE INDEX ci ON t (a); DROP TABLE t;",
+    "CREATE TABLE t (a INT, PRIMARY KEY (a)); ALTER TABLE t MODIFY COLUMN a BIGINT; CREATE INDEX ci ON t (a); DROP TABLE t;",
   );
   assert.equal(closed.occurrences, undefined);
 

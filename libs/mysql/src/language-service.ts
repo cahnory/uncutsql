@@ -1,7 +1,8 @@
 // The bounded FIRST MySQL language-service slice (ADR 0036 Decision 6, MYF-02b): `analyze` only —
 // parse and replay diagnostics, Outline symbols, declarations, the foreign-key and view FROM
-// references and the proven non-ALTER occurrences (ADR 0018 Decision 2), built on the core
-// LanguageService frames and the script lifetimes and diagnostics adapters. Managed table and
+// references, the proven occurrences (ADR 0018 Decision 2) and the minimal whitelisted ALTER
+// actions (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey), built on the core LanguageService
+// frames and the script lifetimes and diagnostics adapters. Managed table and
 // column declarations layer `kind`, `scope`, conditional-backtick `text`, a self-describing
 // family `nameKey` (`preserve` for relations, `foldAscii` for columns)
 // and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
@@ -11,15 +12,16 @@
 // declaration time on each declaration's own parts, and at assembly time for live declarations
 // against their FINAL owning relation and database, so a column traveling to an invalid final
 // owner keeps only its base key and selection. No completion, name reading, unresolved names or
-// occurrence sites beyond the proven non-ALTER list above. FAIL CLOSED for unsupported graph
-// shapes: any ALTER TABLE closes the whole
-// graph, a DECLARE EXTERNAL TABLE binds nothing, and seeded context externals are refused
-// outright. Deliberately not exported from the package root.
+// occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph shapes: any
+// ALTER action outside the minimal whitelist closes the whole graph, a DECLARE EXTERNAL TABLE
+// binds nothing, and seeded context externals are refused outright. Deliberately not exported
+// from the package root.
 import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
 import type {
+  DiffDiagnostic,
   LanguageService,
   SchemaAnalysis,
   SchemaContext,
@@ -32,6 +34,7 @@ import type {
 } from "@uncutsql/core";
 import { followingDiagnostics, SchemaDiffError } from "@uncutsql/core";
 
+import type { AlterTableAction } from "./codecs/alter-table.ts";
 import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { identifier } from "./codecs/lexical.ts";
@@ -43,7 +46,7 @@ import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-servi
 import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
-import { scriptDiagnostics } from "./script-diagnostics.ts";
+import { declaredRelationNames, scriptDiagnostics } from "./script-diagnostics.ts";
 import { databaseScope, lifetimes, relationKey } from "./script-lifetimes.ts";
 import type { Key, Relation, RelationName, WrittenName } from "./script-lifetimes.ts";
 import { trivia } from "./tokens.ts";
@@ -179,19 +182,41 @@ const validRelationName = (database: string | undefined, name: string): boolean 
 const validColumnName = (database: string | undefined, relation: string, column: string): boolean =>
   validRelationName(database, relation) && isValidName(column);
 
+/**
+ * The ALTER TABLE actions this bounded slice analyzes — the parent-settled minimal whitelist.
+ * Every other action (Modify/Change/Rename/DropColumn, Set/DropDefault, AddCheck, charset
+ * actions, DropPrimaryKey/DropIndex/DropCheck/DropForeignKey/DropConstraint/RenameIndex) keeps
+ * the document-wide fail-closed graph boundary, so the whitelist is never expanded silently.
+ */
+const alterActionWhitelisted = (action: AlterTableAction): boolean =>
+  action._tag === "AddColumn" ||
+  action._tag === "AddPrimaryKey" ||
+  action._tag === "AddIndex" ||
+  action._tag === "AddForeignKey";
+
+/**
+ * The ASCII-folded key of a written relation name, for target-ambiguity refusal: a target that
+ * is only a case variant of a name the document declares is ambiguous, never another document's
+ * relation to guess at. Columns fold ASCII only, as MySQL compares them; relations compare
+ * exactly, so the folded key is used only to refuse, never to bind.
+ */
+const foldedRelationKey = (database: string | undefined, name: string): string =>
+  JSON.stringify([null, database === undefined ? null : foldKey(database), foldKey(name)]);
+
 /** A reference before its key is known. */
 type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
 
 /**
  * The analysis of one document. The graph — declarations, references, subjects — is built on the
- * script lifetimes, so keys are read after the whole document is walked. FAIL CLOSED: any ALTER
- * TABLE closes the graph (the AST, replay diagnostics and independent managed Outline symbols are
- * retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
+ * script lifetimes, so keys are read after the whole document is walked. FAIL CLOSED: an ALTER
+ * TABLE statement with any action outside the minimal whitelist closes the whole graph (the AST,
+ * replay diagnostics and independent managed Outline symbols are retained), and a name a DECLARE
+ * EXTERNAL TABLE declares never binds a reference.
  */
 const walk = (
   source: string,
   parsed: ReturnType<typeof parse>,
-  combinedFailed: ReadonlySet<number> | undefined,
+  combined: CombinedReplay | undefined,
 ): SchemaAnalysis<readonly Statement[]> => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
@@ -212,16 +237,21 @@ const walk = (
   // converts even when the local replay refuses it, and one it refuses converts nothing even when
   // the local replay applies it. The local failures gate only in no-context or parse-fallback
   // mode, where the local shown diagnostics are the ones kept.
-  const failed: ReadonlySet<number> = combinedFailed ?? localFailed;
+  const failed: ReadonlySet<number> = combined?.failed ?? localFailed;
   for (const [index, found] of shown) {
     const node = sourceMap[index]!;
     diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
   }
 
-  // FAIL CLOSED for unsupported graph shapes. ALTER TABLE graph analysis is deferred to a later
-  // slice, so any ALTER TABLE closes the whole graph: an accepted boundary of this FIRST slice,
-  // not a per-relation analysis.
-  const graphClosed = statements.some((statement) => statement._tag === "AlterTable");
+  // FAIL CLOSED for unsupported graph shapes. Only an ALTER TABLE statement whose EVERY action
+  // is in the minimal whitelist (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey) is analyzed;
+  // any other ALTER action — in any statement of the document — keeps the existing document-wide
+  // fail-closed graph boundary: an accepted boundary of this bounded slice, not a per-relation
+  // analysis.
+  const graphClosed = statements.some(
+    (statement) =>
+      statement._tag === "AlterTable" && !statement.actions.every(alterActionWhitelisted),
+  );
   /** The exact written relation keys a DECLARE EXTERNAL TABLE declares. */
   const externalKeys = new Set(
     statements.flatMap((statement) =>
@@ -229,6 +259,16 @@ const walk = (
         ? [relationKey(statement.database, statement.name)]
         : [],
     ),
+  );
+  // The relation names this document declares anywhere, exactly and ASCII-folded, for ALTER
+  // target-ambiguity refusal: a target the document declares — even only as a case variant, even
+  // dropped or renamed away — is a local name, never another document's relation to guess at.
+  const declaredRelations = declaredRelationNames(statements);
+  const declaredExact = new Set(
+    declaredRelations.map((written) => relationKey(written.database, written.name)),
+  );
+  const declaredFolded = new Set(
+    declaredRelations.map((written) => foldedRelationKey(written.database, written.name)),
   );
   const names = lifetimes(source);
   /**
@@ -238,6 +278,14 @@ const walk = (
    * them; the tracking keeps the analyzer from guessing if that ever changes.
    */
   const views = new Set<Relation>();
+  /**
+   * The external placeholders this document's whitelisted ALTERs created for relations other
+   * documents declare. `names.dropDatabase` skips external lifetimes by design — another
+   * document's relations stay live — but a placeholder is THIS document's own change to such a
+   * relation, so an applied DROP DATABASE ends it too (the DropDatabase case reads this set),
+   * leaving no live kind, subject or completion candidate behind.
+   */
+  const placeholders = new Set<RelationName>();
 
   const result = (): SchemaAnalysis<readonly Statement[]> => ({
     declarations: declared.map((item): SchemaDeclaration => {
@@ -298,6 +346,70 @@ const walk = (
       external: found === undefined && externalKeys.has(written),
       found,
       key: names.relationKeyOf(found, database, name),
+    };
+  };
+
+  /**
+   * The relation an ALTER TABLE target changes, or `undefined` when the target is refused.
+   * A managed lifetime of this document wins and keeps its managed key; a resolved lifetime keeps
+   * its ORIGIN — an external placeholder an earlier whitelisted ALTER created stays external, so
+   * no later declaration on it gains a managed subject. Otherwise the target is refused when the
+   * document declares the name — exactly (`externalKeys`, `declaredExact`: a DECLARE EXTERNAL
+   * TABLE, or a name dropped, renamed away or declared later) or only as an ASCII case variant
+   * (`declaredFolded`) — because it is a local name, never another document's relation to guess
+   * at; seeded externals are refused before the walk. When a combined replay ran and applied the
+   * statement, exactly one context document must declare the target, proven unique: any document's
+   * collision or case diagnostic naming it (`combined.ambiguousRelations`,
+   * `combined.ambiguousDatabases`) refuses the placeholder, because a collision in a preceding
+   * document gates no current statement yet disproves uniqueness. The established external
+   * placeholder then keeps plain written keys and never a managed subject. In no-context mode an
+   * unmanaged target is nowhere declared (the absence the local diagnostics suppress); it reads
+   * plain-key uses only — no placeholder, no declaration, no mutation, so no phantom managed
+   * subject is ever created.
+   */
+  const alterTarget = (database: string | undefined, name: string, statement: number) => {
+    const written = relationKey(database, name);
+    const found = names.relations.at(written, statement);
+    if (found !== undefined) {
+      // Origin is preserved when resolving an existing lifetime: a placeholder an earlier
+      // whitelisted ALTER created is external, so later declarations on it never gain a managed
+      // subject.
+      return { found, key: names.relationKeyOf(found, database, name), managed: !found.external };
+    }
+    if (
+      externalKeys.has(written) ||
+      declaredExact.has(written) ||
+      declaredFolded.has(foldedRelationKey(database, name))
+    ) {
+      return undefined;
+    }
+    if (combined === undefined) {
+      return {
+        found: undefined,
+        key: names.relationKeyOf(undefined, database, name),
+        managed: false,
+      };
+    }
+    // The combined replay applied the statement, so some context document declares the target —
+    // but only when uniqueness is proven: no document's collision or case diagnostic names it
+    // (extracted statement-aware, never from diagnostic.table), and no ambiguity diagnostic was
+    // left unmapped — an unmapped ambiguity refuses placeholder creation document-wide rather
+    // than guessing. A collision in a PRECEDING document gates no current statement, yet it
+    // disproves the target's uniqueness.
+    if (
+      combined.unmappedAmbiguity ||
+      combined.ambiguousRelations.has(written) ||
+      combined.ambiguousRelations.has(foldedRelationKey(database, name)) ||
+      (database !== undefined && combined.ambiguousDatabases.has(foldKey(database)))
+    ) {
+      return undefined;
+    }
+    const placeholder = names.external(database, name);
+    placeholders.add(placeholder);
+    return {
+      found: placeholder,
+      key: names.relationKeyOf(placeholder, database, name),
+      managed: false,
     };
   };
 
@@ -643,6 +755,17 @@ const walk = (
         if (graphClosed || failed.has(index)) {
           break;
         }
+        // An external placeholder — a relation another document declares that a whitelisted ALTER
+        // changed here — is never a rename source: renaming it would manufacture a managed
+        // destination subject for a relation this document does not own. Fail closed, atomically.
+        // No placeholder exists without a whitelisted ALTER, so earlier behavior is unchanged.
+        const externalSource = statement.renames.some((pair) => {
+          const source = names.relations.live(relationKey(pair.from.database, pair.from.name));
+          return source !== undefined && source.external;
+        });
+        if (externalSource) {
+          break;
+        }
         // Pairs apply left to right and atomically; a refused or invalid rename changes nothing.
         const applied = names.renameTable(statement.renames, index);
         if (applied === undefined) {
@@ -750,11 +873,154 @@ const walk = (
         }
         // Ends the relations of the database, tables and views alike.
         names.dropDatabase(statement.name, index);
+        // `names.dropDatabase` skips external lifetimes by design, but a placeholder is this
+        // document's own change to another document's relation: an applied DROP DATABASE ends it
+        // too, with ended key and scope suffixes and no live kind, subject or completion candidate.
+        for (const placeholder of placeholders) {
+          if (
+            placeholder.endedAt === undefined &&
+            placeholder.relation.database === statement.name
+          ) {
+            names.drop(placeholder, index);
+          }
+        }
+        break;
+      }
+      case "AlterTable": {
+        // Only a statement whose every action is in the minimal whitelist reaches here with an
+        // open graph: graphClosed already closed the document for any other action, and the
+        // failed gate refuses a statement the selected replay mode did not apply — atomically,
+        // all actions or none. ALTER outlines nothing in this slice.
+        if (graphClosed || failed.has(index)) {
+          break;
+        }
+        const target = node.children.find((child) => child.kind === "QualifiedName");
+        const actionNodes = node.children.filter((child) => child.kind === "AlterTableAction");
+        // Node-to-AST pairing is by order; a mismatch reads nothing (fail closed).
+        if (target === undefined || actionNodes.length !== statement.actions.length) {
+          break;
+        }
+        const resolution = alterTarget(statement.table.database, statement.table.name, index);
+        if (resolution === undefined) {
+          // Refused target: external-declared, case-ambiguous, or locally declared but not live.
+          break;
+        }
+        const { found, key, managed } = resolution;
+        const database = statement.table.database;
+        const name = statement.table.name;
+        // The target is one exact name token, never the qualifier — an occurrence of the relation
+        // the statement changes, keyed exactly as the declarations build theirs.
+        occur(finalToken(target), key);
+        for (const [order, action] of statement.actions.entries()) {
+          const actionNode = actionNodes[order]!;
+          switch (action._tag) {
+            case "AddColumn": {
+              const definition = actionNode.children.find(
+                (child) => child.kind === "ColumnDefinition",
+              );
+              if (definition === undefined) {
+                break;
+              }
+              const nameNode = identifiers(definition)[0]!;
+              // The added column declares into the target relation: managed, with its subject;
+              // the external placeholder of a context-declared relation, with plain keys and no
+              // managed subject; nowhere declared, no declaration at all. A column already live is
+              // not declared twice — the replay refuses the duplicate, and this guard never guesses.
+              if (found !== undefined && !found.relation.columns.live(action.column.name)) {
+                const lifetime = names.declare(
+                  found.relation.columns,
+                  action.column.name,
+                  action.column.name,
+                  index,
+                );
+                const selection = span(nameNode);
+                const base = {
+                  endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
+                  key: names.columnKeyOf(found.relation, lifetime),
+                  owner: () => ({
+                    database: found.relation.database,
+                    name: found.relation.name,
+                  }),
+                };
+                // The same validity rules as a CREATE TABLE column: an invalid part suppresses
+                // this declaration's metadata, not unrelated declarations'.
+                declared.push(
+                  validColumnName(database, name, action.column.name)
+                    ? {
+                        ...base,
+                        fields: columnFields(action.column.name, selection),
+                        scope: names.columnScopeOf(found.relation, lifetime),
+                        ...(managed
+                          ? {
+                              subject: () => ({
+                                column: {
+                                  key: foldKey(lifetime.name),
+                                  table: relationIdentity(
+                                    found.relation.database,
+                                    found.relation.name,
+                                  ),
+                                },
+                              }),
+                            }
+                          : {}),
+                      }
+                    : { ...base, fields: { selection } },
+                );
+              }
+              // AFTER names one existing column — an occurrence of it in the target relation;
+              // FIRST and no position name none. A node-to-AST mismatch reads nothing.
+              const after = identifiers(actionNode);
+              if (
+                action.position !== undefined &&
+                "after" in action.position &&
+                after.length === 1
+              ) {
+                columnOccurrence(after[0]!, found, database, name, index);
+              }
+              break;
+            }
+            case "AddPrimaryKey":
+            case "AddIndex": {
+              // Bare key-part columns are occurrences in the target relation (IndexColumn role);
+              // prefix lengths, orders, functional parts and the index name are never part of the
+              // span. AddIndex outlines no completion site in this slice.
+              const element = actionNode.children.find((child) => child.kind === "TableElement");
+              if (element === undefined) {
+                break;
+              }
+              for (const part of descendants(element, "IndexColumn")) {
+                columnOccurrence(identifiers(part)[0]!, found, database, name, index);
+              }
+              break;
+            }
+            case "AddForeignKey": {
+              const element = actionNode.children.find((child) => child.kind === "TableElement");
+              if (element === undefined) {
+                break;
+              }
+              // The parent and its referenced columns are references, read exactly as CREATE TABLE
+              // reads them; the local columns are occurrences in the target relation
+              // (ConstraintColumns role), never references.
+              foreignKey(action.element, element, database, index);
+              const local = [...descendants(element, "ConstraintColumns")][0];
+              if (local !== undefined) {
+                for (const column of identifiers(local)) {
+                  columnOccurrence(column, found, database, name, index);
+                }
+              }
+              break;
+            }
+            default: {
+              // Unreachable: graphClosed covers every action outside the whitelist.
+              break;
+            }
+          }
+        }
         break;
       }
       default: {
-        // ALTER DATABASE, ALTER TABLE and DECLARE EXTERNAL TABLE declare, reference and outline
-        // nothing in this slice.
+        // ALTER DATABASE and DECLARE EXTERNAL TABLE declare, reference and outline nothing in
+        // this slice.
         break;
       }
     }
@@ -816,20 +1082,123 @@ const externalsAreEmpty = (externals: unknown): boolean => {
 };
 
 /**
- * The current-document statement indexes the combined replay refuses when a context is present,
- * or `undefined` when no combined replay is available — no context, or a parse fallback, as
- * `followingDiagnostics` returns undefined — so the walk gates on the local failures alone in
- * those modes. A statement that only fails after the context documents must not declare or
- * mutate, and one the combined replay applies must convert even when the local replay refuses
- * it. Diagnostics located in a context document gate nothing here. With `documents: []` the
- * combined AST is a single document, so a diagnostic's absent `document` defaults to
- * 0 === `documents.length` and the raw replay gates the current statements. Duplicate replay
- * with `followingDiagnostics` is accepted in this first slice; core is unchanged.
+ * The outcome of the combined replay over the context documents and the current one, or
+ * `undefined` when no combined replay is available — no context, or a parse fallback, as
+ * `followingDiagnostics` returns undefined.
+ */
+interface CombinedReplay {
+  /** ASCII-folded database names any document's diagnostic reports as created twice or case-ambiguous. */
+  readonly ambiguousDatabases: ReadonlySet<string>;
+  /**
+   * Relation keys — exact and ASCII-folded — that ANY document's diagnostic reports as declared
+   * twice or case-ambiguous. A collision in a preceding document gates no current statement, yet
+   * it disproves the uniqueness of a target name, so the ALTER placeholder guard reads it.
+   */
+  readonly ambiguousRelations: ReadonlySet<string>;
+  /**
+   * The current-document statement indexes the combined replay refuses — the established gate. A
+   * statement that only fails after the context documents must not declare or mutate, and one the
+   * combined replay applies must convert even when the local replay refuses it. Diagnostics
+   * located in a context document gate nothing here. With `documents: []` the combined AST is a
+   * single document, so a diagnostic's absent `document` defaults to 0 === `documents.length` and
+   * the raw replay gates the current statements.
+   */
+  readonly failed: ReadonlySet<number>;
+  /**
+   * Whether an ambiguity diagnostic's target could not be mapped statement-aware. Placeholder
+   * creation is then refused document-wide for that conversion rather than guessed.
+   */
+  readonly unmappedAmbiguity: boolean;
+}
+
+/** The diagnostic codes that disprove a name's uniqueness across the combined documents. */
+const ambiguityCodes: readonly string[] = [
+  "CaseCollision",
+  "CaseMismatch",
+  "DuplicateNamespace",
+  "RelationNameCollision",
+];
+
+/**
+ * The relation and database names an ambiguity diagnostic disproves the uniqueness of, extracted
+ * statement-aware from the AST statement the diagnostic located. `diagnostic.table` is never
+ * trusted: it can name an owner (a view whose body case-mismatches) or a database rather than the
+ * ambiguous relation. Relation-name collisions and duplicate namespaces map narrowly to the
+ * declared relation or database; case diagnostics can ambiguous either the relation or its
+ * database qualifier, so both are read. Returns `undefined` when the target cannot be mapped
+ * reliably — the caller then refuses placeholder creation document-wide rather than parsing
+ * messages or guessing.
+ */
+const ambiguityNames = (
+  all: readonly (readonly Statement[])[],
+  diagnostic: DiffDiagnostic,
+): { databases: readonly string[]; relations: readonly WrittenName[] } | undefined => {
+  const statement = diagnostic.statement;
+  if (statement === undefined) {
+    return undefined;
+  }
+  const found = all[diagnostic.document ?? 0]?.[statement];
+  if (found === undefined) {
+    return undefined;
+  }
+  const caseAmbiguity = diagnostic.code === "CaseCollision" || diagnostic.code === "CaseMismatch";
+  const relation = (database: string | undefined, name: string): WrittenName => ({
+    database,
+    name,
+  });
+  const qualifier = (database: string | undefined): readonly string[] =>
+    caseAmbiguity && database !== undefined ? [database] : [];
+  switch (found._tag) {
+    case "CreateDatabase":
+      return { databases: [found.name], relations: [] };
+    case "CreateTable":
+    case "DeclareExternalTable":
+      return {
+        databases: qualifier(found.database),
+        relations: [relation(found.database, found.name)],
+      };
+    case "CreateIndex":
+      return {
+        databases: qualifier(found.database),
+        relations: [relation(found.database, found.table)],
+      };
+    case "CreateView": {
+      let identities: readonly { readonly name: string; readonly schema?: string | undefined }[];
+      try {
+        identities = queryRelations(found.query);
+      } catch {
+        return undefined;
+      }
+      return {
+        databases: [
+          ...qualifier(found.database),
+          ...(caseAmbiguity
+            ? identities.flatMap((identity) =>
+                identity.schema === undefined ? [] : [identity.schema],
+              )
+            : []),
+        ],
+        relations: [
+          relation(found.database, found.name),
+          ...(caseAmbiguity
+            ? identities.map((identity) => relation(identity.schema, identity.name))
+            : []),
+        ],
+      };
+    }
+    default:
+      return undefined;
+  }
+};
+
+/**
+ * The combined replay's outcome when a context is present. Duplicate replay with
+ * `followingDiagnostics` is accepted in this first slice; core is unchanged.
  */
 const combinedContextFailed = (
   context: SchemaContext | undefined,
   current: readonly Statement[],
-): ReadonlySet<number> | undefined => {
+): CombinedReplay | undefined => {
   if (context === undefined) {
     return undefined;
   }
@@ -838,13 +1207,13 @@ const combinedContextFailed = (
     return undefined;
   }
   const failed = new Set<number>();
-  const result = Effect.runSync(
-    Effect.result(
-      toDatabaseSchema(combineDocuments([...parts.map((part) => part!.value), current])),
-    ),
-  );
+  const ambiguousRelations = new Set<string>();
+  const ambiguousDatabases = new Set<string>();
+  let unmappedAmbiguity = false;
+  const all = [...parts.map((part) => part!.value), current];
+  const result = Effect.runSync(Effect.result(toDatabaseSchema(combineDocuments(all))));
   if (result._tag === "Success" || !(result.failure instanceof SchemaDiffError)) {
-    return failed;
+    return { ambiguousDatabases, ambiguousRelations, failed, unmappedAmbiguity };
   }
   for (const diagnostic of result.failure.diagnostics) {
     if (
@@ -853,8 +1222,25 @@ const combinedContextFailed = (
     ) {
       failed.add(diagnostic.statement);
     }
+    if (ambiguityCodes.includes(diagnostic.code)) {
+      // Statement-aware extraction: diagnostic.table can name an owner or a database rather than
+      // the ambiguous name, so the AST statement the diagnostic located is read instead. An
+      // unmappable target refuses placeholder creation document-wide rather than guessing.
+      const names = ambiguityNames(all, diagnostic);
+      if (names === undefined) {
+        unmappedAmbiguity = true;
+      } else {
+        for (const relation of names.relations) {
+          ambiguousRelations.add(relationKey(relation.database, relation.name));
+          ambiguousRelations.add(foldedRelationKey(relation.database, relation.name));
+        }
+        for (const database of names.databases) {
+          ambiguousDatabases.add(foldKey(database));
+        }
+      }
+    }
   }
-  return failed;
+  return { ambiguousDatabases, ambiguousRelations, failed, unmappedAmbiguity };
 };
 
 /**
@@ -879,13 +1265,13 @@ export const languageService: LanguageService<readonly Statement[]> = {
         };
       }
       const parsed = parse(source);
-      let combinedFailed: ReadonlySet<number> | undefined;
+      let combined: CombinedReplay | undefined;
       if (parsed._tag === "Success") {
         ast = parsed.success.value;
         // Computed BEFORE the walk, so the combined replay's outcome selects the gating mode.
-        combinedFailed = combinedContextFailed(context, parsed.success.value);
+        combined = combinedContextFailed(context, parsed.success.value);
       }
-      const analysis = walk(source, parsed, combinedFailed);
+      const analysis = walk(source, parsed, combined);
       const following =
         context &&
         followingDiagnostics(source, context.documents, parsedOf, combineDocuments, (statements) =>
