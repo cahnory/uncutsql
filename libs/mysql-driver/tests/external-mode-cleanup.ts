@@ -229,10 +229,16 @@ const FK_REJECTED_ERRNOS: readonly number[] = [...NON_OUTCOME_ERRNOS, 1050];
  * - fkVariantFolded (settings 1/2) — outcome « success »; rejected non-outcomes + 1050. Evidence:
  *   probe definition (server/checker agreement assert under the proven ASCII fold) + prior serial
  *   log (accepted at setting 1).
- * - fkVariantSetting0 — outcome « any » (record-only); observed EMPTY — the prior serial log shows
- *   only acceptances (setting 0 never started on the proof host), so no refusal errno is
- *   evidence; rejected non-outcomes + 1050. Every strict error rethrows as-is for parent manual
- *   classification; success is still recorded; refusal is NOT mandatory.
+ * - fkVariantSetting0 — outcome « any » (record-only: refusal is NOT mandatory, success still
+ *   returns accepted:true without the classifier); observed [ER_FK_CANNOT_OPEN_PARENT=1824] —
+ *   DIRECT observation LIMITED to setting-0 run 4 on the pinned MySQL 8.4.13.1 linux-x64/ext4 host
+ *   (lower_case_table_names=0): stored IDM_Auth.P; the exact variant idm_auth.p had already been
+ *   reported missing by the checker; original packet errno 1824, SQLSTATE HY000, code
+ *   ER_FK_CANNOT_OPEN_PARENT (mysql2@3.24.6 constants), message "Failed to open the referenced
+ *   table 'p'", captured FK SQL referencing idm_auth.p. Both the schema AND the table spellings
+ *   differ, so this does NOT prove table-only case isolation, other variants/settings, or
+ *   mandatory refusal; rejected non-outcomes + 1050. Every other strict packet rethrows
+ *   identically.
  * - fkMissing — outcome « refusal » (deterministic); allowed [ER_FK_CANNOT_OPEN_PARENT=1824];
  *   observed EMPTY; pending EMPTY (no native probe uses the generic pending branch). DIRECT
  *   evidence — discovery run 2, settings 1 and 2: errno 1824, SQLSTATE HY000, code
@@ -240,9 +246,10 @@ const FK_REJECTED_ERRNOS: readonly number[] = [...NON_OUTCOME_ERRNOS, 1050];
  *   message "Failed to open the referenced table 'no_such_table'", captured SQL referencing the
  *   intentionally nonexistent parent (`idm_auth` at setting 1, retained `IDM_Auth` at
  *   setting 2); probe semantics at externals-identity.native.test.ts (the fkMissing call and
- *   its asserts). Setting 0 remains UNOBSERVED (skipped MY-010158) — a different setting-0
- *   packet still stops as-is. 1146 is NOT added to any set: it follows the default
- *   identity-preserving rethrow. The repo non-InnoDB/view 1824 proofs
+ *   its asserts). Setting-0 run 5 subsequently recorded errno 1824 / SQLSTATE HY000 and the
+ *   no_such_table message on pinned MySQL 8.4.13.1 linux-x64/ext4; allowedErrnos remains [1824].
+ *   Other errnos, including 1146 (NOT added to any
+ *   set), follow the default identity-preserving rethrow; classification is errno-based. The repo non-InnoDB/view 1824 proofs
  *   (libs/mysql/tests/native/externals.ts) are supporting only, not a substitute for the run-2
  *   direct evidence. Rejected non-outcomes + 1050 (child fixture collision) + 1049 (the
  *   referenced database exists by fixture construction).
@@ -253,13 +260,56 @@ const FK_REJECTED_ERRNOS: readonly number[] = [...NON_OUTCOME_ERRNOS, 1050];
  *   open the referenced table 'ος'", captured SQL fk_idm_sigma_v2 (setting 1) / fk_idm_sigma_v1
  *   (setting 2) referencing idm_sigma.ος — the variant ς differs from the stored οσ (setting 1)
  *   and the retained ΟΣ (setting 2) per UNICODE_PAIRS/the variant loop. Explicitly NOT claimed:
- *   setting 0 (skipped MY-010158), the İ pair, or other variants. Rejected non-outcomes + 1050
- *   (child fixture collision). Unknown errnos default to identical-object rethrow.
+ *   the İ pair or other variants. At setting 0, unicodeVariantProbeExpectation routes exact
+ *   created/stored ΟΣ in idm_sigma with variant ος to fkUnicodeVariantSetting0SigmaFinal,
+ *   variant οσ to fkUnicodeVariantSetting0SigmaNormal and exact created/stored İ in idm_dotted
+ *   with variant i+U+0307 to fkUnicodeVariantSetting0Dotted below; every other setting-0 identity
+ *   uses the empty generic fkUnicodeVariantSetting0 fallback. Rejected non-outcomes + 1050 (child
+ *   fixture collision). Unknown errnos default to identical-object rethrow.
+ * - fkUnicodeVariantSetting0 — outcome « any » (record-only); allowed/observed/pending ALL EMPTY;
+ *   same FK rejected set as fkUnicodeVariant. The GENERIC setting-0 fallback for every Unicode
+ *   variant identity EXCEPT the three specifically routed identities below (routed by
+ *   unicodeVariantProbeExpectation): every strict packet rethrows as-is for parent manual
+ *   classification — setting-0 evidence is never inherited across identities. Success is still
+ *   recorded; refusal is NOT mandatory.
+ * - fkUnicodeVariantSetting0SigmaFinal — outcome « any » (record-only); observed
+ *   [ER_FK_CANNOT_OPEN_PARENT=1824]; allowed/pending EMPTY; same FK rejected set. DIRECT
+ *   observation LIMITED to setting-0 run 5's exact identity — pair created/stored ΟΣ
+ *   (U+039F U+03A3) in database idm_sigma, variant final sigma ος (U+03BF U+03C2): original
+ *   packet errno 1824, SQLSTATE HY000, code ER_FK_CANNOT_OPEN_PARENT (mysql2@3.24.6 constants),
+ *   message "Failed to open the referenced table 'ος'", captured SQL fk_idm_sigma_v1 referencing
+ *   idm_sigma.ος. Explicitly NOT claimed: other settings/variants, general Unicode folding, or
+ *   mandatory refusal (success still returns accepted:true without the classifier); normal sigma
+ *   οσ and the dotted İ pair have their OWN run-6/run-7 expectations below. Every other strict
+ *   packet rethrows identically; every setting-0 identity not routed above uses the generic EMPTY
+ *   fallback.
+ * - fkUnicodeVariantSetting0SigmaNormal — outcome « any » (record-only); observed
+ *   [ER_FK_CANNOT_OPEN_PARENT=1824]; allowed/pending EMPTY; same FK rejected set. DIRECT
+ *   observation LIMITED to setting-0 run 6's exact identity — pair created/stored ΟΣ
+ *   (U+039F U+03A3) in database idm_sigma, variant normal sigma οσ (U+03BF U+03C3): original
+ *   packet errno 1824, SQLSTATE HY000, code ER_FK_CANNOT_OPEN_PARENT (mysql2@3.24.6 constants),
+ *   message "Failed to open the referenced table 'οσ'", captured SQL fk_idm_sigma_v2 referencing
+ *   idm_sigma.οσ (serial log /tmp/mysql-identity-setting0-6.log). Explicitly NOT claimed: other
+ *   settings/variants, general Unicode folding, or mandatory refusal (success still returns
+ *   accepted:true without the classifier); the dotted İ pair has its OWN run-7 expectation below.
+ *   Every other strict packet rethrows identically; every setting-0 identity not routed above
+ *   uses the generic EMPTY fallback.
+ * - fkUnicodeVariantSetting0Dotted — outcome « any » (record-only); observed
+ *   [ER_FK_CANNOT_OPEN_PARENT=1824]; allowed/pending EMPTY; same FK rejected set. DIRECT
+ *   observation LIMITED to setting-0 run 7's exact identity — pair created/stored İ (U+0130) in
+ *   database idm_dotted, variant i + COMBINING DOT ABOVE (U+0069 U+0307): original packet errno
+ *   1824, SQLSTATE HY000, code ER_FK_CANNOT_OPEN_PARENT (mysql2@3.24.6 constants), message
+ *   "Failed to open the referenced table 'i̇'", captured SQL fk_idm_dotted_v1 referencing
+ *   idm_dotted.i̇ (serial log /tmp/mysql-identity-setting0-7.log). Explicitly NOT claimed: other
+ *   identities/settings/variants, general Unicode folding or normalization, or mandatory refusal
+ *   (success still returns accepted:true without the classifier). Every other strict packet
+ *   rethrows identically; every setting-0 identity not routed above uses the generic EMPTY
+ *   fallback.
  * - mixVariantFolded (settings 1/2) — outcome « refusal »; allowed [1050]; rejected non-outcomes.
  *   Evidence: probe definition pins ER_TABLE_EXISTS_ERROR 1050 / SQLSTATE 42S01 + prior serial
  *   log (setting 1 refused 1050) + mysql2 constants/messages_to_clients.txt.
- * - unicodeSetting0Name — outcome « any » (record-only); observed EMPTY (no refusal errno
- *   evidence — setting 0 never started on the proof host); rejected non-outcomes + 1007 + 1050
+ * - unicodeSetting0Name — outcome « any » (record-only); observed EMPTY (setting-0 run 4 Unicode
+ *   creation succeeded — no refusal errno evidence); rejected non-outcomes + 1007 + 1050
  *   (1007/1050 mean the fixture database/table already exists — a collision the preflight
  *   refuses — not an unsupported-name answer). Strict errors rethrow as-is for parent manual
  *   classification; refusal is NOT mandatory.
@@ -305,6 +355,38 @@ export const PROBE_EXPECTATIONS = {
     probe: "fkUnicodeVariant",
     rejectedErrnos: FK_REJECTED_ERRNOS,
   },
+  fkUnicodeVariantSetting0: {
+    allowedErrnos: [],
+    observedErrnos: [],
+    outcome: "any",
+    pendingErrnos: [],
+    probe: "fkUnicodeVariantSetting0",
+    rejectedErrnos: FK_REJECTED_ERRNOS,
+  },
+  fkUnicodeVariantSetting0Dotted: {
+    allowedErrnos: [],
+    observedErrnos: [ER_FK_CANNOT_OPEN_PARENT],
+    outcome: "any",
+    pendingErrnos: [],
+    probe: "fkUnicodeVariantSetting0Dotted",
+    rejectedErrnos: FK_REJECTED_ERRNOS,
+  },
+  fkUnicodeVariantSetting0SigmaFinal: {
+    allowedErrnos: [],
+    observedErrnos: [ER_FK_CANNOT_OPEN_PARENT],
+    outcome: "any",
+    pendingErrnos: [],
+    probe: "fkUnicodeVariantSetting0SigmaFinal",
+    rejectedErrnos: FK_REJECTED_ERRNOS,
+  },
+  fkUnicodeVariantSetting0SigmaNormal: {
+    allowedErrnos: [],
+    observedErrnos: [ER_FK_CANNOT_OPEN_PARENT],
+    outcome: "any",
+    pendingErrnos: [],
+    probe: "fkUnicodeVariantSetting0SigmaNormal",
+    rejectedErrnos: FK_REJECTED_ERRNOS,
+  },
   fkVariantFolded: {
     allowedErrnos: [],
     observedErrnos: [],
@@ -315,7 +397,7 @@ export const PROBE_EXPECTATIONS = {
   },
   fkVariantSetting0: {
     allowedErrnos: [],
-    observedErrnos: [],
+    observedErrnos: [ER_FK_CANNOT_OPEN_PARENT],
     outcome: "any",
     pendingErrnos: [],
     probe: "fkVariantSetting0",
@@ -362,6 +444,62 @@ export const PROBE_EXPECTATIONS = {
     rejectedErrnos: NON_OUTCOME_ERRNOS,
   },
 } satisfies Record<string, ProbeExpectation>;
+
+/**
+ * Identity for the Unicode variant FK probe expectation routing (review turn 38). All five parts
+ * are matched by exact codepoint equality — routing is IDENTITY-BASED, never loop-index-based,
+ * so an unobserved variant can never inherit another variant's evidence.
+ */
+export interface UnicodeVariantProbeIdentity {
+  readonly created: string;
+  readonly database: string;
+  readonly setting: number;
+  readonly storedName: string;
+  readonly variantName: string;
+}
+
+/**
+ * Review turns 38/42/44 per-variant routing for the Unicode variant FK probe. Settings 1/2 keep
+ * the existing fkUnicodeVariant expectation (its 1824 evidence is limited to the discovery run 3
+ * sigma/ος cases there). Setting 0 routes ONLY the exact identities directly proven by serial
+ * runs 5, 6 and 7 — created/stored ΟΣ (U+039F U+03A3), database idm_sigma, with variant final
+ * sigma ος (U+03BF U+03C2, run 5) to fkUnicodeVariantSetting0SigmaFinal, variant normal sigma οσ
+ * (U+03BF U+03C3, run 6) to fkUnicodeVariantSetting0SigmaNormal, and created/stored İ (U+0130),
+ * database idm_dotted, with variant i + COMBINING DOT ABOVE (U+0069 U+0307, run 7) to
+ * fkUnicodeVariantSetting0Dotted; EVERY other setting-0 identity (wrong stored/database/created
+ * spellings, lookalikes, unknown variants) gets the generic EMPTY fkUnicodeVariantSetting0
+ * fallback, so its strict packets still stop as-is for parent manual classification. No Unicode
+ * normalization, folding or compatibility matching is invented here — every comparison is exact
+ * codepoint equality.
+ */
+export const unicodeVariantProbeExpectation = (
+  identity: UnicodeVariantProbeIdentity,
+): ProbeExpectation => {
+  if (identity.setting !== 0) {
+    return PROBE_EXPECTATIONS.fkUnicodeVariant;
+  }
+  if (
+    identity.created === "\u039F\u03A3" &&
+    identity.storedName === "\u039F\u03A3" &&
+    identity.database === "idm_sigma"
+  ) {
+    if (identity.variantName === "\u03BF\u03C2") {
+      return PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal;
+    }
+    if (identity.variantName === "\u03BF\u03C3") {
+      return PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal;
+    }
+  }
+  if (
+    identity.created === "\u0130" &&
+    identity.storedName === "\u0130" &&
+    identity.database === "idm_dotted" &&
+    identity.variantName === "\u0069\u0307"
+  ) {
+    return PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted;
+  }
+  return PROBE_EXPECTATIONS.fkUnicodeVariantSetting0;
+};
 
 /**
  * The native d1 oracle's classification of a variant-target connection failure (review turn 19

@@ -20,6 +20,7 @@ import {
   probeRefusal,
   requireDedicatedExternalServer,
   SCHEMATA_READ,
+  unicodeVariantProbeExpectation,
   unknownDatabaseRefusal,
   verifyCleanupComplete,
 } from "./external-mode-cleanup.ts";
@@ -976,7 +977,7 @@ test("PD-09 amendment: established probes record exactly their allowedErrnos —
   }
 });
 
-test("PD-09 amendment (turns 27/30 triage): 1824 returns evidence for fkMissing and fkUnicodeVariant only; no native probe uses pendingErrnos", () => {
+test("PD-09 amendment (turns 27/30/36/38/42/44 triage): 1824 returns evidence for exactly six probes — fkMissing, fkUnicodeVariant, fkVariantSetting0, fkUnicodeVariantSetting0SigmaFinal, fkUnicodeVariantSetting0SigmaNormal, fkUnicodeVariantSetting0Dotted; no native probe uses pendingErrnos", () => {
   const fkMissing = PROBE_EXPECTATIONS.fkMissing;
   assert.equal(fkMissing.outcome, "refusal", "fkMissing is refusal-deterministic");
   assert.deepEqual(
@@ -1017,16 +1018,142 @@ test("PD-09 amendment (turns 27/30 triage): 1824 returns evidence for fkMissing 
     message: "Failed to open the referenced table 'ος'",
     sqlState: "HY000",
   });
-  // 1824 rethrows the IDENTICAL object at every other probe — evidence passes only for fkMissing
-  // and fkUnicodeVariant.
+  // fkVariantSetting0 observes the same errno as record-only evidence — setting-0 run 4 (pinned
+  // MySQL 8.4.13.1 linux-x64/ext4, lower_case_table_names=0): stored IDM_Auth.P, the exact variant
+  // idm_auth.p already reported missing by the checker, message "Failed to open the referenced
+  // table 'p'", captured FK SQL referencing idm_auth.p; both schema and table spellings differ,
+  // so no table-only case isolation, other-variant/settings coverage, or mandatory refusal is
+  // claimed (success returns accepted:true without the classifier).
+  const variant1824 = serverRefusal(
+    "Failed to open the referenced table 'p'",
+    ER_FK_CANNOT_OPEN_PARENT,
+    "HY000",
+  );
+  assert.deepEqual(probeRefusal(variant1824, PROBE_EXPECTATIONS.fkVariantSetting0), {
+    errno: ER_FK_CANNOT_OPEN_PARENT,
+    message: "Failed to open the referenced table 'p'",
+    sqlState: "HY000",
+  });
+  // fkUnicodeVariantSetting0SigmaFinal observes the same errno as record-only evidence —
+  // setting-0 run 5, LIMITED to the exact identity pair created/stored ΟΣ (U+039F U+03A3) in
+  // database idm_sigma with variant final sigma ος (U+03BF U+03C2): message "Failed to open the
+  // referenced table 'ος'", captured SQL fk_idm_sigma_v1 referencing idm_sigma.ος. Other
+  // settings/variants, general Unicode folding and mandatory refusal are explicitly NOT claimed
+  // (success returns accepted:true without the classifier); normal sigma οσ and the dotted İ pair
+  // have their OWN run-6/run-7 expectations below.
+  const run5SigmaFinal1824 = serverRefusal(
+    "Failed to open the referenced table 'ος'",
+    ER_FK_CANNOT_OPEN_PARENT,
+    "HY000",
+  );
+  assert.deepEqual(
+    probeRefusal(run5SigmaFinal1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal),
+    {
+      errno: ER_FK_CANNOT_OPEN_PARENT,
+      message: "Failed to open the referenced table 'ος'",
+      sqlState: "HY000",
+    },
+  );
+  // The SAME run-5 packet rethrows the IDENTICAL object through the generic EMPTY fallback — a
+  // setting-0 identity never inherits another identity's evidence (turn 38 routing).
+  assert.throws(
+    () => probeRefusal(run5SigmaFinal1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0),
+    (thrown: unknown) => thrown === run5SigmaFinal1824,
+    "the generic fkUnicodeVariantSetting0 fallback rethrows the run-5 1824 packet identically",
+  );
+  // fkUnicodeVariantSetting0SigmaNormal observes the same errno as record-only evidence —
+  // setting-0 run 6, LIMITED to the exact identity pair created/stored ΟΣ (U+039F U+03A3) in
+  // database idm_sigma with variant normal sigma οσ (U+03BF U+03C3): message "Failed to open the
+  // referenced table 'οσ'", captured SQL fk_idm_sigma_v2 referencing idm_sigma.οσ. Other
+  // settings/variants, general Unicode folding and mandatory refusal are explicitly NOT claimed
+  // (success returns accepted:true without the classifier); the dotted İ pair has its OWN run-7
+  // expectation below.
+  const run6SigmaNormal1824 = serverRefusal(
+    "Failed to open the referenced table 'οσ'",
+    ER_FK_CANNOT_OPEN_PARENT,
+    "HY000",
+  );
+  assert.deepEqual(
+    probeRefusal(run6SigmaNormal1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal),
+    {
+      errno: ER_FK_CANNOT_OPEN_PARENT,
+      message: "Failed to open the referenced table 'οσ'",
+      sqlState: "HY000",
+    },
+  );
+  // The SAME run-6 packet rethrows the IDENTICAL object through the generic EMPTY fallback.
+  assert.throws(
+    () => probeRefusal(run6SigmaNormal1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0),
+    (thrown: unknown) => thrown === run6SigmaNormal1824,
+    "the generic fkUnicodeVariantSetting0 fallback rethrows the run-6 1824 packet identically",
+  );
+  // fkUnicodeVariantSetting0Dotted observes the same errno as record-only evidence — setting-0
+  // run 7, LIMITED to the exact identity pair created/stored İ (U+0130) in database idm_dotted
+  // with variant i + COMBINING DOT ABOVE (U+0069 U+0307): message "Failed to open the referenced
+  // table 'i̇'", captured SQL fk_idm_dotted_v1 referencing idm_dotted.i̇ (serial log
+  // /tmp/mysql-identity-setting0-7.log). Other identities/settings/variants, general Unicode
+  // folding or normalization, and mandatory refusal are explicitly NOT claimed (success returns
+  // accepted:true without the classifier).
+  const run7Dotted1824 = serverRefusal(
+    "Failed to open the referenced table 'i̇'",
+    ER_FK_CANNOT_OPEN_PARENT,
+    "HY000",
+  );
+  assert.deepEqual(
+    probeRefusal(run7Dotted1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted),
+    {
+      errno: ER_FK_CANNOT_OPEN_PARENT,
+      message: "Failed to open the referenced table 'i̇'",
+      sqlState: "HY000",
+    },
+  );
+  // The SAME run-7 packet rethrows the IDENTICAL object through the generic EMPTY fallback.
+  assert.throws(
+    () => probeRefusal(run7Dotted1824, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0),
+    (thrown: unknown) => thrown === run7Dotted1824,
+    "the generic fkUnicodeVariantSetting0 fallback rethrows the run-7 1824 packet identically",
+  );
+  // 1824 rethrows the IDENTICAL object at every other probe — evidence passes only for fkMissing,
+  // fkUnicodeVariant (settings 1/2), fkVariantSetting0, fkUnicodeVariantSetting0SigmaFinal (run-5
+  // identity), fkUnicodeVariantSetting0SigmaNormal (run-6 identity) and
+  // fkUnicodeVariantSetting0Dotted (run-7 identity); the generic fkUnicodeVariantSetting0 fallback
+  // still rethrows identically. NOTE: probeRefusal is errno-only, so no classifier test
+  // cross-asserts Dotted against the sigma probes' packets or vice versa — identity scope is
+  // proven by the selector tests below.
   for (const expectation of Object.values(PROBE_EXPECTATIONS)) {
-    if (expectation.probe === "fkMissing" || expectation.probe === "fkUnicodeVariant") {
+    if (
+      expectation.probe === "fkMissing" ||
+      expectation.probe === "fkUnicodeVariant" ||
+      expectation.probe === "fkUnicodeVariantSetting0Dotted" ||
+      expectation.probe === "fkUnicodeVariantSetting0SigmaFinal" ||
+      expectation.probe === "fkUnicodeVariantSetting0SigmaNormal" ||
+      expectation.probe === "fkVariantSetting0"
+    ) {
       continue;
     }
     assert.throws(
       () => probeRefusal(cannotOpen1824, expectation),
       (thrown: unknown) => thrown === cannotOpen1824,
       `${expectation.probe} rethrows 1824 cross-probe (identical object)`,
+    );
+  }
+  // The run-7 dotted packet likewise rethrows the IDENTICAL object through every probe outside
+  // the six evidence keys (generic fallback included).
+  for (const expectation of Object.values(PROBE_EXPECTATIONS)) {
+    if (
+      expectation.probe === "fkMissing" ||
+      expectation.probe === "fkUnicodeVariant" ||
+      expectation.probe === "fkUnicodeVariantSetting0Dotted" ||
+      expectation.probe === "fkUnicodeVariantSetting0SigmaFinal" ||
+      expectation.probe === "fkUnicodeVariantSetting0SigmaNormal" ||
+      expectation.probe === "fkVariantSetting0"
+    ) {
+      continue;
+    }
+    assert.throws(
+      () => probeRefusal(run7Dotted1824, expectation),
+      (thrown: unknown) => thrown === run7Dotted1824,
+      `${expectation.probe} rethrows the run-7 dotted 1824 packet cross-probe (identical object)`,
     );
   }
   // 1146 (NOT added to any set — default identity-preserving rethrow), unknown 9999,
@@ -1111,12 +1238,18 @@ test("PD-09 amendment (turns 27/30 triage): 1824 returns evidence for fkMissing 
   );
 });
 
-test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkUnicodeVariant observes 1824, the others stay empty with default rethrow", () => {
+test("PD-09 amendment (turns 30/36/38/42/44): record-only observed sets are per-probe — fkUnicodeVariant, fkVariantSetting0, fkUnicodeVariantSetting0SigmaFinal, fkUnicodeVariantSetting0SigmaNormal and fkUnicodeVariantSetting0Dotted observe 1824, the generic fkUnicodeVariantSetting0 fallback and unicodeSetting0Name stay empty with default rethrow", () => {
   // Outcome modeling: the record-only probes allow success (recorded by the caller) AND refusal —
-  // no mandatory refusal. fkVariantSetting0 and unicodeSetting0Name keep EMPTY observedErrnos
-  // (every strict error rethrows as-is for parent manual classification); fkUnicodeVariant
-  // observes 1824 from discovery run 3 (sigma/ος, settings 1/2) and rethrows everything else.
-  for (const probe of ["fkVariantSetting0", "unicodeSetting0Name"] as const) {
+  // no mandatory refusal. The generic fkUnicodeVariantSetting0 fallback (every setting-0 Unicode
+  // variant identity except the three specifically routed ones) and unicodeSetting0Name keep EMPTY
+  // observedErrnos (every strict error rethrows as-is for parent manual classification);
+  // fkUnicodeVariant observes 1824 from discovery run 3 (sigma/ος, settings 1/2), fkVariantSetting0
+  // observes 1824 from setting-0 run 4 (stored IDM_Auth.P, variant idm_auth.p),
+  // fkUnicodeVariantSetting0SigmaFinal observes 1824 from setting-0 run 5 (exact ΟΣ→ος idm_sigma
+  // identity), fkUnicodeVariantSetting0SigmaNormal observes 1824 from setting-0 run 6 (exact
+  // ΟΣ→οσ idm_sigma identity) and fkUnicodeVariantSetting0Dotted observes 1824 from setting-0
+  // run 7 (exact İ→i+U+0307 idm_dotted identity) — all rethrow everything else.
+  for (const probe of ["fkUnicodeVariantSetting0", "unicodeSetting0Name"] as const) {
     assert.equal(PROBE_EXPECTATIONS[probe].outcome, "any", `${probe} is record-only`);
     assert.deepEqual(
       PROBE_EXPECTATIONS[probe].observedErrnos,
@@ -1144,6 +1277,81 @@ test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkU
     [],
     "fkUnicodeVariant has no pending candidates",
   );
+  assert.equal(
+    PROBE_EXPECTATIONS.fkVariantSetting0.outcome,
+    "any",
+    "fkVariantSetting0 is record-only",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkVariantSetting0.observedErrnos,
+    [ER_FK_CANNOT_OPEN_PARENT],
+    "fkVariantSetting0 observes 1824 (setting-0 run 4: stored IDM_Auth.P, variant idm_auth.p) — refusal NOT mandatory",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkVariantSetting0.pendingErrnos,
+    [],
+    "fkVariantSetting0 has no pending candidates",
+  );
+  assert.equal(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.outcome,
+    "any",
+    "fkUnicodeVariantSetting0SigmaFinal is record-only",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.observedErrnos,
+    [ER_FK_CANNOT_OPEN_PARENT],
+    "fkUnicodeVariantSetting0SigmaFinal observes 1824 (setting-0 run 5, exact ΟΣ→ος idm_sigma identity only) — refusal NOT mandatory",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.allowedErrnos,
+    [],
+    "fkUnicodeVariantSetting0SigmaFinal has no allowed errnos",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.pendingErrnos,
+    [],
+    "fkUnicodeVariantSetting0SigmaFinal has no pending candidates",
+  );
+  assert.equal(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.outcome,
+    "any",
+    "fkUnicodeVariantSetting0SigmaNormal is record-only",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.observedErrnos,
+    [ER_FK_CANNOT_OPEN_PARENT],
+    "fkUnicodeVariantSetting0SigmaNormal observes 1824 (setting-0 run 6, exact ΟΣ→οσ idm_sigma identity) — refusal NOT mandatory",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.allowedErrnos,
+    [],
+    "fkUnicodeVariantSetting0SigmaNormal has no allowed errnos",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.pendingErrnos,
+    [],
+    "fkUnicodeVariantSetting0SigmaNormal has no pending candidates",
+  );
+  assert.equal(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.outcome,
+    "any",
+    "fkUnicodeVariantSetting0Dotted is record-only",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.observedErrnos,
+    [ER_FK_CANNOT_OPEN_PARENT],
+    "fkUnicodeVariantSetting0Dotted observes 1824 (setting-0 run 7, exact İ→i+U+0307 idm_dotted identity) — refusal NOT mandatory",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.allowedErrnos,
+    [],
+    "fkUnicodeVariantSetting0Dotted has no allowed errnos",
+  );
+  assert.deepEqual(
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.pendingErrnos,
+    [],
+    "fkUnicodeVariantSetting0Dotted has no pending candidates",
+  );
   assert.equal(PROBE_EXPECTATIONS.fkMissing.outcome, "refusal");
   assert.deepEqual(
     Object.values(PROBE_EXPECTATIONS)
@@ -1155,12 +1363,13 @@ test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkU
     [],
     "pendingParentTriage is empty — no native probe uses the generic pending branch (turn 27 triage: fkMissing's 1824 moved to allowedErrnos)",
   );
-  // fkVariantSetting0 and unicodeSetting0Name keep EMPTY observed sets: every strict packet —
-  // established, unlisted, and other cross-probe errnos (1824, 1146, 9999, 1300), documented
-  // non-outcomes (1227), fixture collisions (1050) — rethrows the identical object (default
-  // rethrow for parent manual classification).
+  // fkUnicodeVariantSetting0 and unicodeSetting0Name keep EMPTY observed sets: every strict
+  // packet — established, unlisted, and other cross-probe errnos (1824, 1146, 9999, 1300),
+  // documented non-outcomes (1045/1064/1227), fixture collisions (1050) — rethrows the identical
+  // object (default rethrow for parent manual classification). fkUnicodeVariantSetting0 must NOT
+  // inherit the settings-1/2 fkUnicodeVariant 1824 evidence.
   for (const expectation of [
-    PROBE_EXPECTATIONS.fkVariantSetting0,
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0,
     PROBE_EXPECTATIONS.unicodeSetting0Name,
   ]) {
     for (const packet of [
@@ -1168,6 +1377,8 @@ test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkU
       serverRefusal("Failed to open the referenced table 'IDM_AUTH.P'", 1824, "HY000"),
       serverRefusal("Invalid utf8mb4 character string (plausible but unlisted)", 1300, "HY000"),
       serverRefusal("Unknown error 9999 (synthetic unknown strict packet)", 9999, "HY000"),
+      serverRefusal("Access denied for user 'x'@'%'", 1045, "28000"),
+      serverRefusal("You have an error in your SQL syntax; check the manual", 1064, "42000"),
       serverRefusal(
         "Access denied; you need (at least one of) the CREATE privilege(s) for this operation",
         1227,
@@ -1213,6 +1424,99 @@ test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkU
       `fkUnicodeVariant rethrows errno ${(packet as { errno: number }).errno} identically (only 1824 is observed)`,
     );
   }
+  // fkVariantSetting0 returns observed evidence for 1824 (pinned in the triage test above) but
+  // rethrows 1146, 9999, 1300, auth/parse and fixture packets identically — the run-4 evidence is
+  // LIMITED to that probe's own setting-0 packet.
+  for (const packet of [
+    serverRefusal("Table 'IDM_AUTH.P' doesn't exist", 1146, "42S02"),
+    serverRefusal("Unknown error 9999 (synthetic unknown strict packet)", 9999, "HY000"),
+    serverRefusal("Invalid utf8mb4 character string (plausible but unlisted)", 1300, "HY000"),
+    serverRefusal("Access denied for user 'x'@'%'", 1045, "28000"),
+    serverRefusal("You have an error in your SQL syntax; check the manual", 1064, "42000"),
+    serverRefusal(
+      "Access denied; you need (at least one of) the CREATE privilege(s) for this operation",
+      1227,
+      "42000",
+    ),
+    serverRefusal("Table 'idm_fk.fk_variant' already exists", 1050, "42S01"),
+  ]) {
+    assert.throws(
+      () => probeRefusal(packet, PROBE_EXPECTATIONS.fkVariantSetting0),
+      (thrown: unknown) => thrown === packet,
+      `fkVariantSetting0 rethrows errno ${(packet as { errno: number }).errno} identically (only 1824 is observed)`,
+    );
+  }
+  // fkUnicodeVariantSetting0SigmaFinal returns observed evidence for 1824 (pinned in the triage
+  // test above) but rethrows 1146, 9999, 1300, auth/parse and fixture packets identically — the
+  // run-5 evidence is LIMITED to that probe's exact ΟΣ→ος idm_sigma identity.
+  for (const packet of [
+    serverRefusal("Table 'IDM_AUTH.P' doesn't exist", 1146, "42S02"),
+    serverRefusal("Unknown error 9999 (synthetic unknown strict packet)", 9999, "HY000"),
+    serverRefusal("Invalid utf8mb4 character string (plausible but unlisted)", 1300, "HY000"),
+    serverRefusal("Access denied for user 'x'@'%'", 1045, "28000"),
+    serverRefusal("You have an error in your SQL syntax; check the manual", 1064, "42000"),
+    serverRefusal(
+      "Access denied; you need (at least one of) the CREATE privilege(s) for this operation",
+      1227,
+      "42000",
+    ),
+    serverRefusal("Table 'idm_fk.fk_variant' already exists", 1050, "42S01"),
+  ]) {
+    assert.throws(
+      () => probeRefusal(packet, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal),
+      (thrown: unknown) => thrown === packet,
+      `fkUnicodeVariantSetting0SigmaFinal rethrows errno ${(packet as { errno: number }).errno} identically (only 1824 is observed)`,
+    );
+  }
+  // fkUnicodeVariantSetting0SigmaNormal returns observed evidence for 1824 (pinned in the triage
+  // test above) but rethrows 1146, 9999, 1300, auth/parse and fixture packets identically — the
+  // run-6 evidence is LIMITED to that probe's exact ΟΣ→οσ idm_sigma identity.
+  for (const packet of [
+    serverRefusal("Table 'IDM_AUTH.P' doesn't exist", 1146, "42S02"),
+    serverRefusal("Unknown error 9999 (synthetic unknown strict packet)", 9999, "HY000"),
+    serverRefusal("Invalid utf8mb4 character string (plausible but unlisted)", 1300, "HY000"),
+    serverRefusal("Access denied for user 'x'@'%'", 1045, "28000"),
+    serverRefusal("You have an error in your SQL syntax; check the manual", 1064, "42000"),
+    serverRefusal(
+      "Access denied; you need (at least one of) the CREATE privilege(s) for this operation",
+      1227,
+      "42000",
+    ),
+    serverRefusal("Table 'idm_fk.fk_variant' already exists", 1050, "42S01"),
+  ]) {
+    assert.throws(
+      () => probeRefusal(packet, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal),
+      (thrown: unknown) => thrown === packet,
+      `fkUnicodeVariantSetting0SigmaNormal rethrows errno ${(packet as { errno: number }).errno} identically (only 1824 is observed)`,
+    );
+  }
+  // fkUnicodeVariantSetting0Dotted returns observed evidence for 1824 (pinned in the triage test
+  // above) but rethrows every other strict packet identically: 1146/9999/1300, documented
+  // non-outcomes (1044/1045/1142/1227/1064), the fixture collision 1050, and default-unlisted
+  // 1049/1007 — the run-7 evidence is LIMITED to that probe's exact İ→i+U+0307 idm_dotted identity.
+  for (const packet of [
+    serverRefusal("Table 'IDM_AUTH.P' doesn't exist", 1146, "42S02"),
+    serverRefusal("Unknown error 9999 (synthetic unknown strict packet)", 9999, "HY000"),
+    serverRefusal("Invalid utf8mb4 character string (plausible but unlisted)", 1300, "HY000"),
+    serverRefusal("Access denied for user 'x'@'%' to database 'idm_auth'", 1044, "42000"),
+    serverRefusal("Access denied for user 'x'@'%'", 1045, "28000"),
+    serverRefusal("REFERENCES command denied to user 'x'@'%' for table 'idm_auth'", 1142, "42000"),
+    serverRefusal(
+      "Access denied; you need (at least one of) the CREATE privilege(s) for this operation",
+      1227,
+      "42000",
+    ),
+    serverRefusal("You have an error in your SQL syntax; check the manual", 1064, "42000"),
+    serverRefusal("Table 'idm_fk.fk_variant' already exists", 1050, "42S01"),
+    serverRefusal("Unknown database 'idm_dotted'", 1049, "42000"),
+    serverRefusal("Can't create database 'idm_dotted'; database exists", 1007, "HY000"),
+  ]) {
+    assert.throws(
+      () => probeRefusal(packet, PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted),
+      (thrown: unknown) => thrown === packet,
+      `fkUnicodeVariantSetting0Dotted rethrows errno ${(packet as { errno: number }).errno} identically (only 1824 is observed)`,
+    );
+  }
   // The observedErrnos MECHANISM is a per-probe whitelist: a synthetic expectation whose
   // observedErrnos lists 1146 returns evidence for 1146 only and rethrows 1824 — positive
   // controls pass only for their own probe's set.
@@ -1240,6 +1544,150 @@ test("PD-09 amendment (turn 30): record-only observed sets are per-probe — fkU
     (thrown: unknown) => thrown === cannotOpen1824,
     "an errno outside the synthetic observedErrnos rethrows as-is",
   );
+});
+
+test("turns 38/42/44: unicodeVariantProbeExpectation routes by exact identity, never loop indices", () => {
+  // Settings 1/2 keep the existing fkUnicodeVariant expectation for EVERY identity (its 1824
+  // evidence is the discovery run 3 sigma/ος cases there) — including the dotted İ/i+U+0307
+  // identity, which routes to fkUnicodeVariant (not Dotted) at settings 1/2.
+  for (const setting of [1, 2]) {
+    assert.equal(
+      unicodeVariantProbeExpectation({
+        created: "ΟΣ",
+        database: "idm_sigma",
+        setting,
+        storedName: "ΟΣ",
+        variantName: "ος",
+      }),
+      PROBE_EXPECTATIONS.fkUnicodeVariant,
+      `setting ${setting} keeps fkUnicodeVariant for the ΟΣ→ος identity`,
+    );
+    assert.equal(
+      unicodeVariantProbeExpectation({
+        created: "İ",
+        database: "idm_dotted",
+        setting,
+        storedName: "İ",
+        variantName: "i\u0307",
+      }),
+      PROBE_EXPECTATIONS.fkUnicodeVariant,
+      `setting ${setting} keeps fkUnicodeVariant for the İ/i-dot identity`,
+    );
+  }
+  // Setting 0: the three run-proven identities route to their own expectations — run 5 (created/
+  // stored ΟΣ U+039F U+03A3, database idm_sigma, variant final sigma ος U+03BF U+03C2) to
+  // SigmaFinal, run 6 (same created/stored/database, variant normal sigma οσ U+03BF U+03C3) to
+  // SigmaNormal, run 7 (created/stored İ U+0130, database idm_dotted, variant i + COMBINING DOT
+  // ABOVE U+0069 U+0307) to Dotted.
+  assert.equal(
+    unicodeVariantProbeExpectation({
+      created: "ΟΣ",
+      database: "idm_sigma",
+      setting: 0,
+      storedName: "ΟΣ",
+      variantName: "ος",
+    }),
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal,
+    "setting 0 routes the exact run-5 ΟΣ→ος idm_sigma identity to SigmaFinal",
+  );
+  assert.equal(
+    unicodeVariantProbeExpectation({
+      created: "ΟΣ",
+      database: "idm_sigma",
+      setting: 0,
+      storedName: "ΟΣ",
+      variantName: "οσ",
+    }),
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal,
+    "setting 0 routes the exact run-6 ΟΣ→οσ idm_sigma identity to SigmaNormal",
+  );
+  assert.equal(
+    unicodeVariantProbeExpectation({
+      created: "İ",
+      database: "idm_dotted",
+      setting: 0,
+      storedName: "İ",
+      variantName: "i\u0307",
+    }),
+    PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted,
+    "setting 0 routes the exact run-7 İ→i+U+0307 idm_dotted identity to Dotted",
+  );
+  // Every other setting-0 identity gets the generic EMPTY fallback: wrong created/stored/database
+  // spellings (mirrored for the sigma and dotted identities), i without U+0307, precomposed
+  // lookalikes, i+U+0337, extra codepoints/control bytes, cross-database variants and unknown
+  // identities.
+  const fallbackIdentities = [
+    { created: "ΟΣ", database: "idm_sigma", setting: 0, storedName: "οσ", variantName: "ος" },
+    { created: "ΟΣ", database: "idm_other", setting: 0, storedName: "ΟΣ", variantName: "ος" },
+    { created: "οσ", database: "idm_sigma", setting: 0, storedName: "ΟΣ", variantName: "ος" },
+    { created: "ΟΣ", database: "idm_sigma", setting: 0, storedName: "ος", variantName: "οσ" },
+    { created: "ΟΣ", database: "idm_other", setting: 0, storedName: "ΟΣ", variantName: "οσ" },
+    { created: "οσ", database: "idm_sigma", setting: 0, storedName: "ΟΣ", variantName: "οσ" },
+    {
+      created: "i\u0307",
+      database: "idm_dotted",
+      setting: 0,
+      storedName: "İ",
+      variantName: "i\u0307",
+    },
+    {
+      created: "İ",
+      database: "idm_dotted",
+      setting: 0,
+      storedName: "i\u0307",
+      variantName: "i\u0307",
+    },
+    { created: "İ", database: "idm_other", setting: 0, storedName: "İ", variantName: "i\u0307" },
+    { created: "İ", database: "idm_dotted", setting: 0, storedName: "İ", variantName: "i" },
+    { created: "İ", database: "idm_dotted", setting: 0, storedName: "İ", variantName: "İ" },
+    { created: "İ", database: "idm_dotted", setting: 0, storedName: "İ", variantName: "ï" },
+    { created: "İ", database: "idm_dotted", setting: 0, storedName: "İ", variantName: "i\u0337" },
+    {
+      created: "İ",
+      database: "idm_dotted",
+      setting: 0,
+      storedName: "İ",
+      variantName: "i\u0307\u0301",
+    },
+    {
+      created: "İ",
+      database: "idm_dotted",
+      setting: 0,
+      storedName: "İ",
+      variantName: "i\u0307\u0001",
+    },
+    { created: "İ", database: "idm_sigma", setting: 0, storedName: "İ", variantName: "i\u0307" },
+    { created: "ΟΣ", database: "idm_dotted", setting: 0, storedName: "ΟΣ", variantName: "ος" },
+    { created: "ΟΣ", database: "idm_dotted", setting: 0, storedName: "ΟΣ", variantName: "οσ" },
+    { created: "ΟΣ", database: "idm_sigma", setting: 0, storedName: "ΟΣ", variantName: "Ω" },
+  ];
+  for (const identity of fallbackIdentities) {
+    assert.equal(
+      unicodeVariantProbeExpectation(identity),
+      PROBE_EXPECTATIONS.fkUnicodeVariantSetting0,
+      `setting 0 identity ${JSON.stringify(identity)} uses the generic EMPTY fallback`,
+    );
+  }
+  // The generic fallback stays completely empty; all three routed expectations observe only 1824
+  // with empty allowed/pending sets.
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0.allowedErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0.observedErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0.pendingErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.allowedErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.observedErrnos, [
+    ER_FK_CANNOT_OPEN_PARENT,
+  ]);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaFinal.pendingErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.allowedErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.observedErrnos, [
+    ER_FK_CANNOT_OPEN_PARENT,
+  ]);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0SigmaNormal.pendingErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.allowedErrnos, []);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.observedErrnos, [
+    ER_FK_CANNOT_OPEN_PARENT,
+  ]);
+  assert.deepEqual(PROBE_EXPECTATIONS.fkUnicodeVariantSetting0Dotted.pendingErrnos, []);
 });
 
 test("turn 30: errorSnapshot is non-throwing, JSON-safe and bounded; attachErrorSnapshot preserves phase markers", () => {

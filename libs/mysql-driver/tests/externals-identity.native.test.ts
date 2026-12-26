@@ -86,9 +86,15 @@
 // expected evidence; record-only « any » probes return evidence ONLY for their evidence-based
 // observedErrnos — fkUnicodeVariant observes 1824 (discovery run 3 sigma/ος cases, settings 1/2:
 // errno 1824 ER_FK_CANNOT_OPEN_PARENT, SQLSTATE HY000, message "Failed to open the referenced
-// table 'ος'"), while fkVariantSetting0 and unicodeSetting0Name remain EMPTY, so their strict
-// errors rethrow as-is for parent manual classification; success is still recorded without the
-// classifier (no mandatory refusal);
+// table 'ος'"), fkVariantSetting0 observes 1824 (setting-0 run 4: stored IDM_Auth.P, variant
+// idm_auth.p, message "Failed to open the referenced table 'p'"), fkUnicodeVariantSetting0SigmaFinal
+// observes 1824 (setting-0 run 5, exact ΟΣ→ος idm_sigma identity),
+// fkUnicodeVariantSetting0SigmaNormal observes 1824 (setting-0 run 6, exact ΟΣ→οσ idm_sigma
+// identity) and fkUnicodeVariantSetting0Dotted observes 1824 (setting-0 run 7, exact İ→i+U+0307
+// idm_dotted identity) — all routed by unicodeVariantProbeExpectation — while the generic
+// fkUnicodeVariantSetting0 fallback (every other setting-0 Unicode variant identity) and
+// unicodeSetting0Name remain EMPTY, so their strict errors rethrow as-is for parent manual
+// classification; success is still recorded without the classifier (no mandatory refusal);
 // fkMissing is refusal-deterministic with its expected refusal now ESTABLISHED by discovery run
 // 2 (settings 1/2: errno 1824 ER_FK_CANNOT_OPEN_PARENT, SQLSTATE HY000 — allowedErrnos [1824]);
 // NO native probe uses the generic pendingErrnos branch, so diagnostic.pendingParentTriage is
@@ -152,6 +158,7 @@ import {
   probeRefusal,
   requireDedicatedExternalServer,
   SCHEMATA_READ,
+  unicodeVariantProbeExpectation,
   unknownDatabaseRefusal,
   verifyCleanupComplete,
 } from "./external-mode-cleanup.ts";
@@ -407,8 +414,13 @@ interface FkResult {
  * strict packet proves shape, not outcome — documented non-outcomes (the probe's rejected set)
  * and network/client/malformed packets rethrow AS-IS; allowedErrnos record established evidence;
  * record-only probes return evidence only for their evidence-based observedErrnos (fkUnicodeVariant
- * observes 1824 from discovery run 3 sigma/ος cases; fkVariantSetting0 and unicodeSetting0Name
- * remain empty, so their strict errors rethrow as-is for parent manual classification); the
+ * observes 1824 from discovery run 3 sigma/ος cases at settings 1/2; fkVariantSetting0 observes
+ * 1824 from setting-0 run 4; fkUnicodeVariantSetting0SigmaFinal observes 1824 from setting-0 run 5
+ * (exact ΟΣ→ος idm_sigma identity), fkUnicodeVariantSetting0SigmaNormal observes 1824 from
+ * setting-0 run 6 (exact ΟΣ→οσ idm_sigma identity) and fkUnicodeVariantSetting0Dotted observes
+ * 1824 from setting-0 run 7 (exact İ→i+U+0307 idm_dotted identity); the generic
+ * fkUnicodeVariantSetting0 fallback and unicodeSetting0Name remain empty, so their strict errors
+ * rethrow as-is for parent manual classification); the
  * generic pendingErrnos branch is retained but NO native probe uses it (fkMissing's expected
  * refusal is established in allowedErrnos [1824] by discovery run 2); every unknown strict packet
  * rethrows as-is by default. Never an accepted:false with an unlisted errno.
@@ -603,8 +615,8 @@ const probeSetting = async (
             throw error;
           }
           // PD-09 amendment (review turn 23): this probe is RECORD-ONLY (« any ») with an EMPTY
-          // observedErrnos (no refusal errno is evidence — setting 0 never started on the proof
-          // host), so every strict error rethrows AS-IS for parent manual classification rather
+          // observedErrnos (setting-0 run 4 Unicode creation succeeded — no refusal errno
+          // evidence), so every strict error rethrows AS-IS for parent manual classification rather
           // than being recorded or wrapped; success is still recorded below. Known non-outcomes
           // (authorization 1044/1045/1142/1227, parse 1064, network/client/malformed, fixture
           // collisions 1007/1050) rethrow as-is first. Once parent classifies a real refusal
@@ -1201,8 +1213,10 @@ const probeSetting = async (
         if (setting === 0) {
           // Positive proof with the two DIFFERENT-TYPE case-variant tables: both must exist, both
           // declarations resolve their own row (no duplicate rejection, no type mix), and BOTH
-          // follow-up identities are exercised. The catalog prefilter must actually return both
-          // variants, otherwise the no-mixing proof would be vacuous on this server.
+          // follow-up identities are exercised. Candidate non-vacuity is proven from the BROAD
+          // TABLES read (no WHERE predicate), which must contain BOTH idm_mix candidates — never
+          // inferred from an exact-WHERE follow-up, which on a case-sensitive catalog correctly
+          // returns only the exact spelling's rows (setting-0 run 3 on ext4 proved this).
           const mixTables = await rowsOf(
             client,
             "SELECT TABLE_NAME AS name FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'idm_mix'",
@@ -1213,6 +1227,7 @@ const probeSetting = async (
             `both case-variant tables must exist before the mixing proof (got ${[...mixNames].join(", ")})`,
           );
           const distinctBefore = context.recorded.statements.length;
+          const broadBefore = context.recorded.broadRows.length;
           const distinct = await mismatchesOf(context, {
             tables: [declaration("idm_mix", "P", "BIGINT"), declaration("idm_mix", "p", "INT")],
           });
@@ -1225,6 +1240,9 @@ const probeSetting = async (
             [],
             "setting 0 distinct case-variant declarations resolve independently, each with its own type",
           );
+          // Assigned immediately after distinct=[] so a later manual-query failure cannot erase
+          // the evidence.
+          diagnostic["checkerDuplicates"] = distinct;
           for (const spelling of ["P", "p"] as const) {
             assert.ok(
               context.recorded.statements.includes(
@@ -1243,16 +1261,111 @@ const probeSetting = async (
             context.recorded.statements.length > distinctBefore,
             "the distinct declarations actually read the catalog",
           );
-          const manual = await rowsOf(client, mysqlExternalCatalogQueries.columns("idm_mix", "p"));
-          const identities = new Set(
-            manual.map((row) => `${String(row["db"])}.${String(row["tbl"])}`),
+          // Candidate non-vacuity from the broad read itself: exactly one broad row set was added
+          // by the distinct check, and its rows must contain BOTH idm_mix candidates.
+          const addedBroad = context.recorded.broadRows.slice(broadBefore);
+          diagnostic["mixBroadCandidateCount"] = addedBroad.length;
+          assert.equal(
+            addedBroad.length,
+            1,
+            "the distinct check issues exactly one broad TABLES read",
           );
+          const addedRows = addedBroad.flat();
+          const mixCandidates = addedRows
+            .filter(
+              (row) =>
+                String(row["db"]) === "idm_mix" &&
+                (String(row["name"]) === "P" || String(row["name"]) === "p"),
+            )
+            .map((row) => ({
+              db: String(row["db"]),
+              engine: String(row["engine"]),
+              name: String(row["name"]),
+              type: String(row["type"]),
+            }));
+          diagnostic["mixBroadCandidates"] = mixCandidates;
           assert.ok(
-            identities.has("idm_mix.P") && identities.has("idm_mix.p"),
-            `the catalog prefilter must return BOTH case variants for the no-mixing proof to be non-vacuous (got ${[...identities].join(", ")}); a case-sensitive catalog collation on this server is marked explicitly for parent`,
+            addedRows.some(
+              (row) => String(row["db"]) === "idm_mix" && String(row["name"]) === "P",
+            ) &&
+              addedRows.some(
+                (row) => String(row["db"]) === "idm_mix" && String(row["name"]) === "p",
+              ),
+            `the broad TABLES read must contain BOTH idm_mix candidates P and p (got ${mixCandidates.map((row) => `${row.db}.${row.name}`).join(", ") || "none"})`,
           );
-          diagnostic["mixFollowUpRows"] = manual.map((row) => [row["db"], row["tbl"]]);
-          diagnostic["checkerDuplicates"] = distinct;
+          // Manual exact-WHERE follow-ups per spelling: on a case-sensitive catalog these
+          // correctly return ONLY the exact spelling's rows — own-row presence and no variant
+          // leakage are asserted per spelling, for COLUMNS and STATISTICS (key isolation requires
+          // STATISTICS, not COLUMNS alone).
+          const mixFollowUpRows: Record<string, unknown> = {};
+          diagnostic["mixFollowUpRows"] = mixFollowUpRows;
+          for (const spelling of ["P", "p"] as const) {
+            const manualColumns = await rowsOf(
+              client,
+              mysqlExternalCatalogQueries.columns("idm_mix", spelling),
+            );
+            const manualStatistics = await rowsOf(
+              client,
+              mysqlExternalCatalogQueries.statistics("idm_mix", spelling),
+            );
+            mixFollowUpRows[spelling] = {
+              columns: manualColumns.map((row) => ({
+                db: String(row["db"]),
+                name: String(row["name"]),
+                nullable: String(row["nullable"]),
+                tbl: String(row["tbl"]),
+                type: String(row["type"]),
+              })),
+              statistics: manualStatistics.map((row) => ({
+                col: row["col"] === null ? null : String(row["col"]),
+                db: String(row["db"]),
+                expression: row["expression"] === null ? null : String(row["expression"]),
+                name: String(row["name"]),
+                nonUnique: Number(row["nonUnique"]),
+                position: Number(row["position"]),
+                subPart: row["subPart"] === null ? null : Number(row["subPart"]),
+                tbl: String(row["tbl"]),
+              })),
+            };
+            assert.ok(
+              manualColumns.length > 0,
+              `manual COLUMNS for idm_mix.${spelling} must be nonempty (own-row presence)`,
+            );
+            assert.ok(
+              manualStatistics.length > 0,
+              `manual STATISTICS for idm_mix.${spelling} must be nonempty (key isolation)`,
+            );
+            for (const row of manualColumns) {
+              assert.equal(String(row["db"]), "idm_mix", `COLUMNS db for idm_mix.${spelling}`);
+              assert.equal(
+                String(row["tbl"]),
+                spelling,
+                `COLUMNS must not leak the variant spelling into idm_mix.${spelling}`,
+              );
+            }
+            for (const row of manualStatistics) {
+              assert.equal(String(row["db"]), "idm_mix", `STATISTICS db for idm_mix.${spelling}`);
+              assert.equal(
+                String(row["tbl"]),
+                spelling,
+                `STATISTICS must not leak the variant spelling into idm_mix.${spelling}`,
+              );
+            }
+            const columnA = manualColumns.find((row) => String(row["name"]) === "a");
+            assert.ok(columnA !== undefined, `COLUMNS row a must exist for idm_mix.${spelling}`);
+            assert.equal(
+              String(columnA["type"]).toLowerCase(),
+              spelling === "P" ? "bigint" : "int",
+              `COLUMNS type for idm_mix.${spelling}.a must be ${spelling === "P" ? "bigint" : "int"} (no type mix)`,
+            );
+            const keyA = manualStatistics.find((row) => String(row["col"]) === "a");
+            assert.ok(keyA !== undefined, `STATISTICS col a must exist for idm_mix.${spelling}`);
+            assert.equal(
+              Number(keyA["nonUnique"]),
+              0,
+              `STATISTICS col a must be a unique key part (PRIMARY) for idm_mix.${spelling}`,
+            );
+          }
           notes.push(
             "ambiguous folded candidates are unreachable through DDL at setting 0 (exact fold); the fail-closed path is pure-tested in externals.test.ts",
           );
@@ -1365,10 +1478,12 @@ const probeSetting = async (
       // "Failed to open the referenced table 'no_such_table'", with captured SQL referencing the
       // intentionally nonexistent parent (`idm_auth` at setting 1, retained `IDM_Auth` at
       // setting 2) — recorded in allowedErrnos [1824] via PROBE_EXPECTATIONS.fkMissing. 1146 is
-      // NOT added to any set: it follows the default identity-preserving rethrow. Setting 0
-      // remains UNOBSERVED (skipped MY-010158) — a different setting-0 packet still stops
-      // as-is. The repo non-InnoDB/view 1824 proofs are supporting only, not a substitute for
-      // the run-2 direct evidence. No native probe uses the generic pendingErrnos branch
+      // NOT added to any set: it follows the default identity-preserving rethrow. Setting-0 run 5
+      // subsequently recorded errno 1824 / SQLSTATE HY000 and the no_such_table message on pinned
+      // MySQL 8.4.13.1 linux-x64/ext4; allowedErrnos remains [1824]. Other errnos follow the
+      // default identity-preserving rethrow;
+      // classification is errno-based. The repo non-InnoDB/view 1824 proofs are supporting only,
+      // not a substitute for the run-2 direct evidence. No native probe uses the generic pendingErrnos branch
       // (pendingParentTriage expected empty).
       const fkMissing = await tryForeignKey(
         client,
@@ -1407,16 +1522,32 @@ const probeSetting = async (
       // at every setting; genuine non-ASCII variant declarations get the DEDICATED fail-closed
       // refusal at settings 1/2 (ordinary missing at setting 0). Server FK answers for variants
       // are recorded only for evidence-based observedErrnos — fkUnicodeVariant observes 1824
-      // (discovery run 3 sigma/ος cases, settings 1/2) — while other strict errors rethrow as-is
-      // for parent manual classification; the driver intentionally refuses aliases the server may
-      // accept, and refusal is NOT mandatory (success returns accepted:true without the
+      // (discovery run 3 sigma/ος cases, settings 1/2); the setting-0 call routes by EXACT
+      // identity (unicodeVariantProbeExpectation, never loop indices): the run-5-proven ΟΣ→ος
+      // idm_sigma identity observes 1824 (fkUnicodeVariantSetting0SigmaFinal), the run-6-proven
+      // ΟΣ→οσ idm_sigma identity observes 1824 (fkUnicodeVariantSetting0SigmaNormal) and the
+      // run-7-proven İ→i+U+0307 idm_dotted identity observes 1824
+      // (fkUnicodeVariantSetting0Dotted); every other identity gets the generic EMPTY
+      // fkUnicodeVariantSetting0 fallback so its strict packets stop as-is for parent manual
+      // classification and never inherit another identity's evidence. Other strict errors rethrow as-is; the driver intentionally refuses aliases the
+      // server may accept, and refusal is NOT mandatory (success returns accepted:true without the
       // classifier). Review turn 30 diagnostic capture: each pair's MUTABLE result entry is
       // assigned BEFORE any exact/variant awaited work with a phase marker updated as steps
       // complete, and each current variant is created and appended BEFORE its withCheckContext —
       // discovery run 3 emitted unicodeResults {} because the old end-of-iteration assignment
       // lost the failing iteration. A catch around the complete exact/variant body attaches a
       // NON-THROWING, JSON-safe snapshot (attachErrorSnapshot) to the current pair/variant and
-      // then rethrows the IDENTICAL original object.
+      // then rethrows the IDENTICAL original object. Review turns 38/42/44: setting-0 runs 5, 6
+      // and 7 natively exercised THIS capture path for the three routed stops only — run 5 stopped
+      // at pair phase variant-1-fk / current variant phase fk (ΟΣ→ος); run 6 kept the completed
+      // final-sigma entry at phase done with its recorded 1824 while normal sigma stopped at pair
+      // phase variant-2-fk / current phase fk (ΟΣ→οσ); run 7 kept BOTH sigma entries at phase done
+      // with their recorded 1824 evidence and the exact-İ positive checker+FK control accepted,
+      // while the dotted variant stopped at pair phase variant-1-fk / current phase fk
+      // (İ→i+U+0307, totalBroadReads 12) — checker messages plus JSON-safe
+      // message/errno/sqlState/sqlMessage/code/sql snapshots, diagnostic JSON emitted, the
+      // identical original mysql2 error rethrown, and seven databases cleaned with
+      // postCleanupVerified=true. No claim for other error shapes or unknown identities.
       const unicodeResults: Record<string, unknown> = {};
       diagnostic["unicodeResults"] = unicodeResults;
       for (const pair of UNICODE_PAIRS) {
@@ -1496,13 +1627,27 @@ const probeSetting = async (
             variantResult.messages = messages;
             variantResult.phase = "fk";
             pairResult.phase = `variant-${index}-fk`;
+            // Review turns 38/42/44: IDENTITY-BASED routing (never loop indices) via
+            // unicodeVariantProbeExpectation on the exact pair/stored/variant identity. Settings
+            // 1/2 keep fkUnicodeVariant; setting 0 routes the run-5-proven ΟΣ→ος idm_sigma
+            // identity to fkUnicodeVariantSetting0SigmaFinal, the run-6-proven ΟΣ→οσ idm_sigma
+            // identity to fkUnicodeVariantSetting0SigmaNormal, the run-7-proven İ→i+U+0307
+            // idm_dotted identity to fkUnicodeVariantSetting0Dotted, and every other identity to
+            // the generic EMPTY fkUnicodeVariantSetting0 fallback (strict packets stop as-is for
+            // parent manual classification).
             const fk = await tryForeignKey(
               client,
               "idm_fk",
               `fk_${pair.db}_v${index}`,
               pair.db,
               variantName,
-              PROBE_EXPECTATIONS.fkUnicodeVariant,
+              unicodeVariantProbeExpectation({
+                created: pair.created,
+                database: pair.db,
+                setting,
+                storedName,
+                variantName,
+              }),
             );
             variantResult.fk = fk;
             const refused = messages.some((message) => message.includes(ALIAS));
@@ -1787,10 +1932,15 @@ for (const setting of [0, 1, 2] as const) {
     // SQLSTATE HY000) and moved to allowedErrnos — so this list is expected EMPTY unless a future
     // explicitly approved probe is added; the generic emission is retained so any future pending
     // set stays visible in every run's diagnostics, pass or fail. Record-only « any » probes:
-    // fkVariantSetting0 and unicodeSetting0Name retain EMPTY observed sets and default
-    // identity-preserving rethrow for their strict errors (parent manual classification), while
-    // fkUnicodeVariant observes errno 1824 from discovery run 3 sigma/ος at settings 1/2 and
-    // rethrows every other strict error as-is.
+    // fkVariantSetting0 observes errno 1824 from setting-0 run 4 (stored IDM_Auth.P, variant
+    // idm_auth.p), fkUnicodeVariant observes errno 1824 from discovery run 3 sigma/ος at settings
+    // 1/2, fkUnicodeVariantSetting0SigmaFinal observes errno 1824 from setting-0 run 5 (exact
+    // ΟΣ→ος idm_sigma identity), fkUnicodeVariantSetting0SigmaNormal observes errno 1824 from
+    // setting-0 run 6 (exact ΟΣ→οσ idm_sigma identity) and fkUnicodeVariantSetting0Dotted observes
+    // errno 1824 from setting-0 run 7 (exact İ→i+U+0307 idm_dotted identity) — all rethrow every
+    // other strict error as-is — while the generic fkUnicodeVariantSetting0 fallback (every other
+    // setting-0 Unicode variant identity) and unicodeSetting0Name retain EMPTY observed sets and
+    // default identity-preserving rethrow for their strict errors (parent manual classification).
     diagnostic["pendingParentTriage"] = Object.values(PROBE_EXPECTATIONS)
       .filter((expectation) => expectation.pendingErrnos.length > 0)
       .map((expectation) => ({
