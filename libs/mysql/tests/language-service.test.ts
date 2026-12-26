@@ -5,8 +5,9 @@
 // and encoded bytes unchanged, Outline symbols, managed declaration metadata (kind, scope, text,
 // nameKey, qualifiedText) with base-only views and ended lifetimes that keep their nameKey but
 // lose kind and subject, foreign-key and view FROM references, surviving managed subjects, and
-// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and seeded-externals guards. No completion,
-// name reading, occurrences or unresolved names.
+// the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and seeded-externals guards. This file
+// characterizes `analyze`; the direct `complete` is characterized in
+// language-service-completion.test.ts. No name reading or unresolved names.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -60,9 +61,9 @@ const nodesOf = (source: string): readonly SourceNode[] => {
   return all;
 };
 
-test("the module is unexported from the package root and exposes analyze only", () => {
+test("the module is unexported from the package root and exposes analyze and complete only", () => {
   assert.equal("languageService" in packageRoot, false);
-  assert.deepEqual(Object.keys(languageService), ["analyze"]);
+  assert.deepEqual(Object.keys(languageService), ["analyze", "complete"]);
   const analysis = analyze("CREATE TABLE t (a INT);");
   assert.deepEqual(Object.keys(analysis).sort(), [
     "ast",
@@ -73,7 +74,6 @@ test("the module is unexported from the package root and exposes analyze only", 
   ]);
   assert.equal("occurrences" in analysis, false);
   assert.equal("unresolvedNames" in analysis, false);
-  assert.equal("complete" in languageService, false);
   assert.equal("name" in languageService, false);
 });
 

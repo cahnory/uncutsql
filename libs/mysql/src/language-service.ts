@@ -1,8 +1,9 @@
-// The bounded FIRST MySQL language-service slice (ADR 0036 Decision 6, MYF-02b): `analyze` only —
-// parse and replay diagnostics, Outline symbols, declarations, the foreign-key and view FROM
-// references, the proven occurrences (ADR 0018 Decision 2) and the minimal whitelisted ALTER
-// actions (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey), built on the core LanguageService
-// frames and the script lifetimes and diagnostics adapters. Managed table and
+// The bounded MYF-02 MySQL language-service slice (ADR 0036 Decision 6): `analyze` — parse and
+// replay diagnostics, Outline symbols, declarations, the foreign-key and view FROM references,
+// the proven occurrences (ADR 0018 Decision 2) and the minimal whitelisted ALTER actions
+// (AddColumn, AddPrimaryKey, AddIndex, AddForeignKey) — and the direct `complete` of ADR 0025,
+// built on the core LanguageService frames and the script lifetimes and diagnostics adapters.
+// Managed table and
 // column declarations layer `kind`, `scope`, conditional-backtick `text`, a self-describing
 // family `nameKey` (`preserve` for relations, `foldAscii` for columns)
 // and — only when a named database can qualify it — `qualifiedText`, beside `key`, `selection`
@@ -11,12 +12,17 @@
 // base-only. Semantic-name validity (the language-service-name rules) is enforced twice: at
 // declaration time on each declaration's own parts, and at assembly time for live declarations
 // against their FINAL owning relation and database, so a column traveling to an invalid final
-// owner keeps only its base key and selection. No completion, name reading, unresolved names or
-// occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph shapes: any
-// ALTER action outside the minimal whitelist closes the whole graph, a DECLARE EXTERNAL TABLE
-// binds nothing, and seeded context externals are refused outright. Deliberately not exported
-// from the package root.
-import { Effect } from "effect";
+// owner keeps only its base key and selection. `complete` offers candidates only at the proven
+// direct sites — the CREATE TABLE local PRIMARY KEY/UNIQUE/FOREIGN KEY column lists, the FOREIGN
+// KEY parent and referenced-column lists, the CREATE INDEX target and bare terms, and the ALTER
+// TABLE ADD PRIMARY KEY / ADD FOREIGN KEY local columns and foreign-key sites — by repairing the
+// typed statement with a placeholder name and re-walking it in probe mode, which ignores the
+// failure of the statement being completed without hiding any other. No name reading, unresolved
+// names or occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph
+// shapes: any ALTER action outside the minimal whitelist closes the whole graph, a DECLARE
+// EXTERNAL TABLE binds nothing, and seeded context externals are refused outright. Deliberately
+// not exported from the package root.
+import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { SourceNode } from "@uncutsql/codec";
@@ -24,6 +30,8 @@ import type {
   DiffDiagnostic,
   LanguageService,
   SchemaAnalysis,
+  SchemaCompletion,
+  SchemaCompletionKind,
   SchemaContext,
   SchemaDeclaration,
   SchemaDiagnostic,
@@ -32,7 +40,7 @@ import type {
   SemanticSubject,
   SourceSpan,
 } from "@uncutsql/core";
-import { followingDiagnostics, SchemaDiffError } from "@uncutsql/core";
+import { followingDiagnostics, followingScript, SchemaDiffError } from "@uncutsql/core";
 
 import type { AlterTableAction } from "./codecs/alter-table.ts";
 import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
@@ -43,6 +51,8 @@ import { toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
 import { foldAsciiNameKey, isValidName, preserveNameKey } from "./language-service-name.ts";
+import { identifierCharacter } from "./lexer/characters.ts";
+import { skipMysqlTrivia } from "./lexer/trivia.ts";
 import { relationIdentity } from "./model/identity.ts";
 import { foldKey } from "./model/names.ts";
 import { queryRelations } from "./model/views.ts";
@@ -96,6 +106,8 @@ const finalToken = (node: SourceNode): SourceNode => identifiers(node).at(-1)!;
  * (`selection` alone). Ended lifetimes are stripped of `kind` when the walk is over.
  */
 interface Declared {
+  /** The statement that declared the name; completion reads it to see what is visible at a site. */
+  readonly born: number;
   /** The statement that ended the lifetime; read once the walk is over. */
   readonly endedAt: () => number | undefined;
   /** Everything but `key`, `scope` and `subject`: `kind`, `nameKey`, `qualifiedText`, `selection`, `text`. */
@@ -183,6 +195,37 @@ const validColumnName = (database: string | undefined, relation: string, column:
   validRelationName(database, relation) && isValidName(column);
 
 /**
+ * Whether `item`'s FINAL owning relation or database is not a valid semantic name, whenever it
+ * has an owner — the read-time half of the semantic-name fail-closed rule. The analysis assembly
+ * applies it only to LIVE declarations (ended historical declarations keep their inert metadata);
+ * the completion applies it to every declaration visible at the site, including one ended after
+ * that site, because the completion keeps the kind of a declaration that was live there.
+ */
+const invalidFinalOwner = (item: Declared): boolean => {
+  if (item.owner === undefined) {
+    return false;
+  }
+  const owner = item.owner();
+  return !validRelationName(owner.database, owner.name);
+};
+
+/**
+ * The declaration a completion returns for `item`: the fields it was pushed with, its post-walk
+ * key and scope, and the final-owner revalidation applied to EVERY declaration the visibility
+ * filter admits — including one ended after the site, which was live there and keeps its kind —
+ * so an invalid traveling owner never mints a candidate. This revalidation is completion-specific:
+ * the analysis assembly's ended-historical stripping is unchanged.
+ */
+const completionDeclaration = (item: Declared): SchemaDeclaration =>
+  invalidFinalOwner(item)
+    ? { key: item.key(), selection: item.fields.selection }
+    : {
+        ...item.fields,
+        key: item.key(),
+        ...(item.scope === undefined ? {} : { scope: item.scope() }),
+      };
+
+/**
  * The ALTER TABLE actions this bounded slice analyzes — the parent-settled minimal whitelist.
  * Every other action (Modify/Change/Rename/DropColumn, Set/DropDefault, AddCheck, charset
  * actions, DropPrimaryKey/DropIndex/DropCheck/DropForeignKey/DropConstraint/RenameIndex) keeps
@@ -193,6 +236,17 @@ const alterActionWhitelisted = (action: AlterTableAction): boolean =>
   action._tag === "AddPrimaryKey" ||
   action._tag === "AddIndex" ||
   action._tag === "AddForeignKey";
+
+/**
+ * Whether the statements close the graph: some ALTER TABLE statement carries an action outside the
+ * minimal whitelist. Shared by the walk and by `complete`'s independent closure check of the
+ * original documents, so both read the same boundary.
+ */
+const statementsGraphClosed = (statements: readonly Statement[]): boolean =>
+  statements.some(
+    (statement) =>
+      statement._tag === "AlterTable" && !statement.actions.every(alterActionWhitelisted),
+  );
 
 /**
  * The ASCII-folded key of a written relation name, for target-ambiguity refusal: a target that
@@ -206,28 +260,64 @@ const foldedRelationKey = (database: string | undefined, name: string): string =
 /** A reference before its key is known. */
 type Use = Omit<SchemaReference, "key"> & { readonly key: Key };
 
+/** A position where this slice offers completion, read at the placeholder of a probe (ADR 0025). */
+interface Site {
+  readonly end: number;
+  readonly expected: SchemaCompletionKind;
+  /** A table written without a qualifier: tables of other databases are candidates too. */
+  readonly qualify: boolean;
+  readonly scope: Key;
+  readonly start: number;
+  readonly statement: number;
+}
+
+/** What the walk gives `analyze` and, beside the analysis, what `complete` reads. */
+interface Walked {
+  readonly analysis: SchemaAnalysis<readonly Statement[]>;
+  readonly declared: readonly Declared[];
+  /**
+   * Whether the walked statements close the graph (an ALTER action outside the minimal
+   * whitelist). A graph-closed probe refuses completion outright — it is not an ordinary parse or
+   * no-site outcome that may fall back to the repaired statement alone.
+   */
+  readonly graphClosed: boolean;
+  /** The parse failure offset, when the walked text did not parse. */
+  readonly parseFailure: number | undefined;
+  readonly sites: readonly Site[];
+}
+
 /**
- * The analysis of one document. The graph — declarations, references, subjects — is built on the
- * script lifetimes, so keys are read after the whole document is walked. FAIL CLOSED: an ALTER
- * TABLE statement with any action outside the minimal whitelist closes the whole graph (the AST,
- * replay diagnostics and independent managed Outline symbols are retained), and a name a DECLARE
- * EXTERNAL TABLE declares never binds a reference.
+ * The analysis of one document, and what `complete` reads beside it. The graph — declarations,
+ * references, subjects — is built on the script lifetimes, so keys are read after the whole
+ * document is walked. FAIL CLOSED: an ALTER TABLE statement with any action outside the minimal
+ * whitelist closes the whole graph (the AST, replay diagnostics and independent managed Outline
+ * symbols are retained), and a name a DECLARE EXTERNAL TABLE declares never binds a reference.
+ * `probe` is an offset in the statement being completed, which applies even though its placeholder
+ * denotes nothing; the completion sites are collected at the proven direct positions only.
  */
 const walk = (
   source: string,
   parsed: ReturnType<typeof parse>,
   combined: CombinedReplay | undefined,
-): SchemaAnalysis<readonly Statement[]> => {
+  probe?: number,
+): Walked => {
   const declared: Declared[] = [];
   const diagnostics: SchemaDiagnostic[] = [];
   const occurrences: Use[] = [];
   const references: Use[] = [];
   const symbols: SchemaSymbol[] = [];
+  const sites: Site[] = [];
 
   if (parsed._tag === "Failure") {
     const { message, offset } = parsed.failure;
     diagnostics.push({ end: Math.min(source.length, offset + 1), message, start: offset });
-    return { declarations: [], diagnostics, references: [], symbols: [] };
+    return {
+      analysis: { declarations: [], diagnostics, references: [], symbols: [] },
+      declared,
+      graphClosed: false,
+      parseFailure: offset,
+      sites,
+    };
   }
   const statements = parsed.success.value;
   const sourceMap = parsed.success.sourceMap;
@@ -237,7 +327,14 @@ const walk = (
   // converts even when the local replay refuses it, and one it refuses converts nothing even when
   // the local replay applies it. The local failures gate only in no-context or parse-fallback
   // mode, where the local shown diagnostics are the ones kept.
-  const failed: ReadonlySet<number> = combined?.failed ?? localFailed;
+  const failed = new Set<number>(combined?.failed ?? localFailed);
+  if (probe !== undefined) {
+    // Probe mode: the statement being completed applies even though its placeholder denotes
+    // nothing, so its own failure is ignored — and no other statement's failure is hidden.
+    failed.delete(
+      parsed.success.sourceMap.findIndex((node) => node.start <= probe && probe < node.end),
+    );
+  }
   for (const [index, found] of shown) {
     const node = sourceMap[index]!;
     diagnostics.push(...found.map(({ message }) => ({ ...span(node), message })));
@@ -248,10 +345,7 @@ const walk = (
   // any other ALTER action — in any statement of the document — keeps the existing document-wide
   // fail-closed graph boundary: an accepted boundary of this bounded slice, not a per-relation
   // analysis.
-  const graphClosed = statements.some(
-    (statement) =>
-      statement._tag === "AlterTable" && !statement.actions.every(alterActionWhitelisted),
-  );
+  const graphClosed = statementsGraphClosed(statements);
   /** The exact written relation keys a DECLARE EXTERNAL TABLE declares. */
   const externalKeys = new Set(
     statements.flatMap((statement) =>
@@ -287,47 +381,50 @@ const walk = (
    */
   const placeholders = new Set<RelationName>();
 
-  const result = (): SchemaAnalysis<readonly Statement[]> => ({
-    declarations: declared.map((item): SchemaDeclaration => {
-      const ended = item.endedAt() !== undefined;
-      // A live declaration travels with its relation across renames, so it is revalidated against
-      // its FINAL owning relation and database before any metadata is assembled — not only against
-      // the owner at declaration time. When either final part is not a valid semantic name, only
-      // the base key and selection remain, so completion and rename selection refuse it. Ended
-      // historical declarations are never revalidated: their inert ended-lifetime metadata may
-      // remain.
-      if (!ended && item.owner !== undefined) {
-        const owner = item.owner();
-        if (!validRelationName(owner.database, owner.name)) {
+  const result = (): Walked => ({
+    analysis: {
+      declarations: declared.map((item): SchemaDeclaration => {
+        const ended = item.endedAt() !== undefined;
+        // A live declaration travels with its relation across renames, so it is revalidated against
+        // its FINAL owning relation and database before any metadata is assembled — not only against
+        // the owner at declaration time. When either final part is not a valid semantic name, only
+        // the base key and selection remain, so completion and rename selection refuse it. Ended
+        // historical declarations are never revalidated: their inert ended-lifetime metadata may
+        // remain.
+        if (!ended && invalidFinalOwner(item)) {
           return { key: item.key(), selection: item.fields.selection };
         }
-      }
-      const found: SchemaDeclaration = {
-        ...item.fields,
-        key: item.key(),
-        ...(item.scope === undefined ? {} : { scope: item.scope() }),
-      };
-      // An ended lifetime — dropped or renamed away — keeps its tagged nameKey for future rename
-      // context but loses kind and subject: it is never a completion candidate or a mapper
-      // subject. Refused statements declare nothing at all (the failed-statement gate at each
-      // mutation site), so no declaration of theirs exists here.
-      if (ended) {
-        const { kind: _, ...rest } = found;
-        return rest;
-      }
-      // A subject marks a managed table or column whose lifetime reaches the end of the document
-      // under its final identity.
-      const subject = item.subject?.();
-      return subject === undefined ? found : { ...found, subject };
-    }),
-    diagnostics,
-    // Occurrences are additive and omitted when a document has no site, keeping the shape documents
-    // had before the field existed (ADR 0018 Decision 2; PostgreSQL and SQLite omit it the same way).
-    ...(occurrences.length === 0
-      ? {}
-      : { occurrences: occurrences.map((use) => ({ ...use, key: use.key() })) }),
-    references: references.map((use) => ({ ...use, key: use.key() })),
-    symbols,
+        const found: SchemaDeclaration = {
+          ...item.fields,
+          key: item.key(),
+          ...(item.scope === undefined ? {} : { scope: item.scope() }),
+        };
+        // An ended lifetime — dropped or renamed away — keeps its tagged nameKey for future rename
+        // context but loses kind and subject: it is never a completion candidate or a mapper
+        // subject. Refused statements declare nothing at all (the failed-statement gate at each
+        // mutation site), so no declaration of theirs exists here.
+        if (ended) {
+          const { kind: _, ...rest } = found;
+          return rest;
+        }
+        // A subject marks a managed table or column whose lifetime reaches the end of the document
+        // under its final identity.
+        const subject = item.subject?.();
+        return subject === undefined ? found : { ...found, subject };
+      }),
+      diagnostics,
+      // Occurrences are additive and omitted when a document has no site, keeping the shape documents
+      // had before the field existed (ADR 0018 Decision 2; PostgreSQL and SQLite omit it the same way).
+      ...(occurrences.length === 0
+        ? {}
+        : { occurrences: occurrences.map((use) => ({ ...use, key: use.key() })) }),
+      references: references.map((use) => ({ ...use, key: use.key() })),
+      symbols,
+    },
+    declared,
+    graphClosed,
+    parseFailure: undefined,
+    sites,
   });
 
   /**
@@ -436,6 +533,11 @@ const walk = (
    * inherits the child table's database, as MySQL resolves it. Column references are single tokens
    * and fold ASCII only, through the parent's declared column lifetimes, and stay grouped with
    * their parent: when the parent reference is dropped as external, its column uses go with it.
+   * Both calling statements — CREATE TABLE and ALTER TABLE ADD FOREIGN KEY — are proven completion
+   * sites, so the parent token and each referenced column also record a site: the parent as a table
+   * of the database an unqualified name resolves in (qualifying when written without one), the
+   * referenced columns in the parent relation's scope, plain when this document does not declare
+   * the parent so another document's declarations still match through equal opaque keys.
    */
   const foreignKey = (
     element: ForeignKeyElement,
@@ -449,7 +551,13 @@ const walk = (
       return;
     }
     const target = descendant(node, "QualifiedName");
-    references.push({ ...span(target), key, selection: span(finalToken(target)) });
+    const token = finalToken(target);
+    references.push({ ...span(target), key, selection: span(token) });
+    site(token, statement, "table", () => databaseScope(database), target.start === token.start);
+    const referencedScope: Key =
+      found === undefined
+        ? () => relationKey(database, element.referencedTable)
+        : names.relationScope(found.relation);
     for (const [order, column] of identifiers(descendant(node, "ReferencedColumns")).entries()) {
       references.push({
         ...span(column),
@@ -461,6 +569,7 @@ const walk = (
           statement,
         ),
       });
+      site(column, statement, "column", referencedScope);
     }
   };
 
@@ -505,6 +614,22 @@ const walk = (
    */
   const occur = (node: SourceNode, key: Key): void => {
     occurrences.push({ end: node.end, key, start: node.start });
+  };
+
+  /**
+   * A completion site at one exact identifier token (ADR 0025): the position a probe's placeholder
+   * must land on, with what it expects and the scope its candidates are read in. Sites are recorded
+   * only at the proven direct positions, under the same gates as the occurrences and references
+   * beside them — never at qualifiers, prefixes, orders, functional expressions or aliases.
+   */
+  const site = (
+    node: SourceSpan,
+    statement: number,
+    expected: SchemaCompletionKind,
+    scope: Key,
+    qualify = false,
+  ): void => {
+    sites.push({ end: node.end, expected, qualify, scope, start: node.start, statement });
   };
 
   /**
@@ -566,18 +691,30 @@ const walk = (
             const { external, found, key } = resolve(statement.database, statement.table, index);
             if (!external) {
               // The target is one exact name token; the qualifier is never part of the span.
-              occur(finalToken(target), key);
+              const token = finalToken(target);
+              occur(token, key);
+              // The target is a proven completion site: a table of the database an unqualified
+              // name resolves in, qualifying when it is written without one.
+              site(
+                token,
+                index,
+                "table",
+                () => databaseScope(statement.database),
+                target.start === token.start,
+              );
               // Bare terms only: a functional term names no column (it would be an unresolved
-              // name, which this slice does not report).
+              // name, which this slice does not report). A bare term is also a proven completion
+              // site in the target relation's scope — plain when this document does not declare
+              // the target, so another document's columns still match through equal opaque keys.
+              const termScope: Key =
+                found === undefined
+                  ? () => relationKey(statement.database, statement.table)
+                  : names.relationScope(found.relation);
               for (const term of descendants(node, "IndexTerm")) {
                 for (const part of descendants(term, "IndexColumn")) {
-                  columnOccurrence(
-                    identifiers(part)[0]!,
-                    found,
-                    statement.database,
-                    statement.table,
-                    index,
-                  );
+                  const column = identifiers(part)[0]!;
+                  columnOccurrence(column, found, statement.database, statement.table, index);
+                  site(column, index, "column", termScope);
                 }
               }
             }
@@ -619,6 +756,7 @@ const walk = (
         const found = names.create(statement.database, statement.name, index);
         views.add(found.relation);
         declared.push({
+          born: index,
           endedAt: () => found.endedAt,
           // Base-only: a view keeps its Outline and declaration information and is never a table
           // completion candidate or a mapper subject.
@@ -648,6 +786,7 @@ const walk = (
         if (found !== undefined) {
           const selection = span(finalToken(target));
           const base = {
+            born: index,
             endedAt: () => found.endedAt,
             key: names.relationKeyOf(found, statement.database, statement.name),
             owner: () => ({
@@ -695,6 +834,7 @@ const walk = (
               );
               const selection = span(nameNode);
               const base = {
+                born: index,
                 endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
                 key: names.columnKeyOf(found.relation, lifetime),
                 owner: () => ({
@@ -723,11 +863,13 @@ const walk = (
           } else if (element._tag === "ForeignKey" && found !== undefined) {
             foreignKey(element, elementNode, statement.database, index);
             // The local columns are occurrences in the declaring table (ConstraintColumns role);
-            // the referenced columns stay references, grouped with their parent.
+            // the referenced columns stay references, grouped with their parent. The local list is
+            // also a proven completion site in the declaring table's scope.
             const local = [...descendants(elementNode, "ConstraintColumns")][0];
             if (local !== undefined) {
               for (const column of identifiers(local)) {
                 columnOccurrence(column, found, statement.database, statement.name, index);
+                site(column, index, "column", names.relationScope(found.relation));
               }
             }
           } else if (
@@ -737,15 +879,15 @@ const walk = (
             found !== undefined
           ) {
             // Bare key-part columns are occurrences in the declaring table (IndexColumn role);
-            // prefix lengths, orders and functional parts are never part of the span.
+            // prefix lengths, orders and functional parts are never part of the span. The PRIMARY
+            // KEY and UNIQUE lists are proven completion sites in the declaring table's scope; a
+            // plain INDEX element keeps occurrences only, as ALTER ADD INDEX does.
             for (const part of descendants(elementNode, "IndexColumn")) {
-              columnOccurrence(
-                identifiers(part)[0]!,
-                found,
-                statement.database,
-                statement.name,
-                index,
-              );
+              const column = identifiers(part)[0]!;
+              columnOccurrence(column, found, statement.database, statement.name, index);
+              if (element._tag !== "Index") {
+                site(column, index, "column", names.relationScope(found.relation));
+              }
             }
           }
         }
@@ -780,6 +922,7 @@ const walk = (
           const { from, to } = statement.renames[order]!;
           const selection = span(finalToken(targets[order * 2 + 1]!));
           const base = {
+            born: index,
             endedAt: () => pair.created.endedAt,
             key: names.relationKeyOf(pair.created, to.database, to.name),
             owner: () => ({
@@ -909,8 +1052,16 @@ const walk = (
         const database = statement.table.database;
         const name = statement.table.name;
         // The target is one exact name token, never the qualifier — an occurrence of the relation
-        // the statement changes, keyed exactly as the declarations build theirs.
+        // the statement changes, keyed exactly as the declarations build theirs. The target itself
+        // is not a completion site in this slice.
         occur(finalToken(target), key);
+        // The scope the target relation's columns are read in at the proven completion sites: the
+        // relation's own lifetime-aware scope when this document resolves it, plain otherwise, so
+        // another document's columns still match through equal opaque keys.
+        const targetColumnScope: Key =
+          found === undefined
+            ? () => relationKey(database, name)
+            : names.relationScope(found.relation);
         for (const [order, action] of statement.actions.entries()) {
           const actionNode = actionNodes[order]!;
           switch (action._tag) {
@@ -935,6 +1086,7 @@ const walk = (
                 );
                 const selection = span(nameNode);
                 const base = {
+                  born: index,
                   endedAt: () => lifetime.endedAt ?? found.relation.droppedAt,
                   key: names.columnKeyOf(found.relation, lifetime),
                   owner: () => ({
@@ -983,13 +1135,18 @@ const walk = (
             case "AddIndex": {
               // Bare key-part columns are occurrences in the target relation (IndexColumn role);
               // prefix lengths, orders, functional parts and the index name are never part of the
-              // span. AddIndex outlines no completion site in this slice.
+              // span. ADD PRIMARY KEY local columns are a proven completion site in the target's
+              // scope; ADD INDEX keeps occurrences only — no completion site in this slice.
               const element = actionNode.children.find((child) => child.kind === "TableElement");
               if (element === undefined) {
                 break;
               }
               for (const part of descendants(element, "IndexColumn")) {
-                columnOccurrence(identifiers(part)[0]!, found, database, name, index);
+                const column = identifiers(part)[0]!;
+                columnOccurrence(column, found, database, name, index);
+                if (action._tag === "AddPrimaryKey") {
+                  site(column, index, "column", targetColumnScope);
+                }
               }
               break;
             }
@@ -998,14 +1155,16 @@ const walk = (
               if (element === undefined) {
                 break;
               }
-              // The parent and its referenced columns are references, read exactly as CREATE TABLE
-              // reads them; the local columns are occurrences in the target relation
-              // (ConstraintColumns role), never references.
+              // The parent and its referenced columns are references and proven completion sites,
+              // read exactly as CREATE TABLE reads them; the local columns are occurrences in the
+              // target relation (ConstraintColumns role), never references, and a proven completion
+              // site in the target's scope.
               foreignKey(action.element, element, database, index);
               const local = [...descendants(element, "ConstraintColumns")][0];
               if (local !== undefined) {
                 for (const column of identifiers(local)) {
                   columnOccurrence(column, found, database, name, index);
+                  site(column, index, "column", targetColumnScope);
                 }
               }
               break;
@@ -1026,6 +1185,397 @@ const walk = (
     }
   }
   return result();
+};
+
+const placeholder = "uncutsql_completion";
+const closers = [")", "));", ");", ";"];
+
+/**
+ * Tried after `(` or `,`: the local key, index-term and referenced-column lists close with the
+ * plain closers, and a FOREIGN KEY local list also needs the REFERENCES clause the grammar
+ * requires — with its own referenced-column list, which the grammar also requires — in both the
+ * CREATE TABLE and the ALTER TABLE shape; the shape that does not fit fails to parse and is
+ * skipped. A tail without the referenced columns is rejected by the grammar, never guessed.
+ */
+const listTails = [
+  ...closers,
+  ") REFERENCES uncutsql_target (uncutsql_column));",
+  ") REFERENCES uncutsql_target (uncutsql_column);",
+];
+
+/**
+ * Tried after a word or `.`: the REFERENCES parent and the CREATE INDEX target, which the grammar
+ * requires to be followed by a column list — again in both statement shapes.
+ */
+const wordTails = [...closers, " (uncutsql_column));", " (uncutsql_column);"];
+
+/** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
+const maxBoundaries = 4;
+const maxScan = 64 * 1024;
+
+/** The typed prefix: identifier characters ending at `offset`, with one opening backtick before them. */
+const prefixStart = (source: string, offset: number) => {
+  let start = offset;
+  while (start > 0 && identifierCharacter.test(source[start - 1]!)) {
+    start -= 1;
+  }
+  return source[start - 1] === "`" ? start - 1 : start;
+};
+
+/** Statement starts before `end`, nearest first: after a `;`, or the document start. */
+const boundaries = (source: string, end: number) => {
+  const found: number[] = [];
+  for (let at = end; at >= Math.max(0, end - maxScan) && found.length < maxBoundaries; at -= 1) {
+    if (at === 0 || source[at - 1] === ";") {
+      found.push(at);
+    }
+  }
+  return found;
+};
+
+/** The context documents and the analyzed document read as one script, as core's frame gives them. */
+const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
+
+/** The completed statement in its document: `source` offsets of `text` are `original(offset)`. */
+interface Probe {
+  /** Where the probed statement starts in `text`. */
+  readonly boundary: number;
+  /** The `source` offsets of a span of `text` that is in `source`, or in a context document. */
+  readonly original: (span: SourceSpan) => (SourceSpan & { document?: number }) | undefined;
+}
+
+/** The completion that the site at the placeholder of `probe` gives. */
+const completionAt = (
+  walked: Walked,
+  probe: Probe,
+  head: number,
+): Omit<SchemaCompletion, "span"> | undefined => {
+  const start = probe.boundary + head;
+  const found = walked.sites.find(
+    (item) => item.start === start && item.end === start + placeholder.length,
+  );
+  if (found === undefined) {
+    return undefined;
+  }
+  // A declaration is visible where the site is: born at or before its statement and not ended
+  // before it. Declarations the placeholder or a repair tail covers map to no source offset and
+  // are left out, so no analysis holds them yet.
+  const visible = walked.declared.filter((item) => {
+    const end = item.endedAt();
+    return item.born <= found.statement && (end === undefined || end > found.statement);
+  });
+  return {
+    declarations: visible.flatMap((item) => {
+      const original = probe.original(item.fields.selection);
+      if (original === undefined) {
+        return [];
+      }
+      const { document, ...selection } = original;
+      return [
+        {
+          ...completionDeclaration(item),
+          ...(document === undefined ? {} : { document }),
+          selection,
+        },
+      ];
+    }),
+    expected: found.expected,
+    // A table written without a qualifier may name a table of any database.
+    ...(found.qualify ? { qualify: true } : {}),
+    scope: found.scope(),
+  };
+};
+
+/**
+ * The offset just past the string literal opening at `offset`, mirroring the escape rules of the
+ * lexer's `stringLiteral` codec: a backslash escape and a doubled `''` are skipped, a lone `'`
+ * closes. An unterminated string runs to the end of the input.
+ */
+const stringLiteralEnd = (source: string, offset: number): number => {
+  let position = offset + 1;
+  while (position < source.length) {
+    const char = source[position]!;
+    if (char === "\\" && position + 1 < source.length) {
+      position += 2;
+      continue;
+    }
+    if (char === "'") {
+      if (source[position + 1] === "'") {
+        position += 2;
+        continue;
+      }
+      return position + 1;
+    }
+    position += 1;
+  }
+  return source.length;
+};
+
+/**
+ * The offset just past the quoted identifier opening at `offset`, mirroring the escape rule of the
+ * lexer's `quotedIdentifier` codec: a doubled backtick is skipped, a lone backtick closes. An
+ * unterminated name runs to the end of the input.
+ */
+const quotedIdentifierEnd = (source: string, offset: number): number => {
+  let position = offset + 1;
+  while (position < source.length) {
+    if (source[position] === "`") {
+      if (source[position + 1] === "`") {
+        position += 2;
+        continue;
+      }
+      return position + 1;
+    }
+    position += 1;
+  }
+  return source.length;
+};
+
+/**
+ * The offset just past the `;` that ends the statement at `offset`, or `source.length` when none
+ * follows. The scan is SQL-aware rather than a raw `indexOf`: trivia — whitespace and the line and
+ * block comments — is skipped with the lexer's own `skipMysqlTrivia`, and string literals and
+ * quoted identifiers are skipped with `stringLiteralEnd` and `quotedIdentifierEnd`, so a `;` inside
+ * any of them does not end the statement. When the trivia skipper stops at a block-comment opening
+ * (unterminated or rejected), no reliable boundary follows and the rest of the input is read as
+ * comment.
+ */
+const statementEnd = (source: string, offset: number): number => {
+  let position = offset;
+  while (position < source.length) {
+    position = skipMysqlTrivia(source, position);
+    const char = source[position];
+    if (char === undefined) {
+      return source.length;
+    }
+    if (char === ";") {
+      return position + 1;
+    }
+    if (source.startsWith("/*", position)) {
+      return source.length;
+    }
+    if (char === "'") {
+      position = stringLiteralEnd(source, position);
+    } else if (char === "`") {
+      position = quotedIdentifierEnd(source, position);
+    } else {
+      position += 1;
+    }
+  }
+  return source.length;
+};
+
+/**
+ * Whether the source contains a statement that can change relation lifetimes or final names around
+ * the probed one — an ALTER, DROP or RENAME statement — which makes the full-document probe
+ * relevant instead of the repaired statement alone. Read syntax-aware rather than with a raw
+ * keyword regex: statements are delimited with the SQL-aware `statementEnd`, and trivia, string
+ * literals and quoted identifiers are skipped with the lexer's own utilities, so keywords inside
+ * strings and comments never select the full-document path (a raw regex falsely did, packaging
+ * earlier statements' declarations into `completion.declarations`). Every ALTER, DROP or RENAME
+ * statement begins with its keyword, so reading each statement's leading word is equivalent to an
+ * AST check while also working on mid-typing sources that do not parse. Cost: one O(n) character
+ * pass over the source — the same order as the regex it replaces — and no parse.
+ */
+const hasScopeChangingStatement = (source: string): boolean => {
+  let position = 0;
+  while (position < source.length) {
+    position = skipMysqlTrivia(source, position);
+    let end = position;
+    while (end < source.length && identifierCharacter.test(source[end]!)) {
+      end += 1;
+    }
+    const word = source.slice(position, end).toUpperCase();
+    if (word === "ALTER" || word === "DROP" || word === "RENAME") {
+      return true;
+    }
+    const next = statementEnd(source, position);
+    position = next > position ? next : position + 1;
+  }
+  return false;
+};
+
+/**
+ * The outcome of the full-document probe: the completion it gives, or the graph closure that
+ * refuses it. Graph closure is distinguished from an ordinary parse or no-site outcome, either of
+ * which may still fall back to the repaired statement alone — a graph-closed document never may.
+ */
+interface DocumentProbe {
+  readonly completion: Omit<SchemaCompletion, "span"> | undefined;
+  readonly graphClosed: boolean;
+}
+
+/**
+ * The completion with the statements around the probed one, which ALTER, DROP and RENAME make
+ * relevant; `undefined` when no variant parses. The probed statement ends at the SQL-aware
+ * `statementEnd`, so a `;` inside a string, a quoted identifier or a comment after the cursor does
+ * not truncate the repaired document. With a context, the context documents and the repaired
+ * document walk as ONE script — the merged local replay is the combined one — so the declarations
+ * of the context documents are visible with their document indexes, as core's completion contract
+ * reads them; the per-document `combined` replay of `analyze` is not consulted here. The first
+ * parseable variant answers, carrying the walk's graph closure so `complete` can refuse it.
+ */
+const inDocument = (
+  source: string,
+  offset: number,
+  boundary: number,
+  head: string,
+  tail: string,
+  preceding?: ReturnType<typeof precedingOf>,
+): DocumentProbe | undefined => {
+  const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
+  const rest = statementEnd(source, offset);
+  for (const after of [source.slice(rest), ""]) {
+    const text = source.slice(0, boundary) + repaired + after;
+    const base = preceding?.base ?? 0;
+    const script = preceding?.script(text);
+    if (preceding && !script) {
+      continue;
+    }
+    const walked = walk(
+      script?.text ?? text,
+      script ? (Result.succeed(script.parsed) as ReturnType<typeof parse>) : parse(text),
+      undefined,
+      base + boundary + head.length,
+    );
+    if (walked.parseFailure !== undefined) {
+      continue;
+    }
+    const resumed = boundary + repaired.length;
+    return {
+      completion: completionAt(
+        walked,
+        {
+          boundary: base + boundary,
+          original: (found) => {
+            if (preceding && found.start < base) {
+              return preceding.locate(found);
+            }
+            const start = found.start - base;
+            const end = found.end - base;
+            return end <= boundary + head.length
+              ? { end, start }
+              : start >= resumed
+                ? { end: end - resumed + rest, start: start - resumed + rest }
+                : undefined;
+          },
+        },
+        head.length,
+      ),
+      graphClosed: walked.graphClosed,
+    };
+  }
+  return undefined;
+};
+
+/**
+ * Whether an ORIGINAL document closes the graph: it parses, and some ALTER TABLE statement carries
+ * an action outside the minimal whitelist. `complete` reads this from the original sources BEFORE
+ * any probe repair, because the replacement probe deletes the probed statement's suffix syntax —
+ * a non-whitelisted action after the cursor would otherwise be deleted before the walked graph
+ * closure is checked. Syntax-aware by construction: the check reads AST statements, so keywords
+ * inside strings and comments never count as actions. Documents that do not parse (mid-typing) are
+ * skipped — the probe walks' own graph-closure signals still apply to the repaired text.
+ */
+const originalGraphClosed = (source: string, context?: SchemaContext): boolean =>
+  [...(context?.documents ?? []), source].some((document) => {
+    const parsed = parse(document);
+    return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
+  });
+
+/**
+ * Whether inserting the completion placeholder at the cursor — replacing the typed prefix and
+ * preserving the whole original suffix — yields a parseable, graph-closed document. This is a
+ * CLOSURE-ONLY probe: it returns no declarations and alters no spans. It catches the case where
+ * the original parse failure is caused precisely by the missing completion identifier, so the
+ * replacement probe's suffix deletion would otherwise hide a non-whitelisted action written after
+ * the cursor. Syntax-aware (AST statements), so keywords inside strings or comments never count;
+ * when the insert does not parse, the failure is not repairable by the identifier and no refusal
+ * follows — ordinary mid-typing completion and unrelated parse-failure fallback remain available.
+ */
+const insertedGraphClosed = (source: string, start: number, offset: number): boolean => {
+  const parsed = parse(source.slice(0, start) + placeholder + source.slice(offset));
+  return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
+};
+
+/** Completes the statement with a placeholder name and reads the site the walk reports for it. */
+const complete = (
+  source: string,
+  offset: number,
+  context?: SchemaContext,
+): SchemaCompletion | undefined => {
+  if (!Number.isInteger(offset) || offset < 0 || offset > source.length) {
+    return undefined;
+  }
+  // Seeded externals are refused in this slice, as in `analyze`: no partial external completion.
+  // Semantically empty externals (absent, {}, all-empty collections) are omitted per core.
+  if (!externalsAreEmpty(context?.externals)) {
+    return undefined;
+  }
+  // A graph-closed original document refuses completion outright, before any probe repair can
+  // delete suffix syntax: a non-whitelisted ALTER action after the cursor still refuses, and the
+  // repaired statement alone never revives a site the original document's graph boundary closes.
+  if (originalGraphClosed(source, context)) {
+    return undefined;
+  }
+  const start = prefixStart(source, offset);
+  // Closure-only insert probe: when the original parse failure is caused by the missing
+  // completion identifier, the original check above skips the document — and the replacement
+  // probe would delete the suffix hiding a non-whitelisted action. Inserting the placeholder at
+  // the cursor, suffix preserved, reveals it. No refusal when the insert does not parse.
+  if (insertedGraphClosed(source, start, offset)) {
+    return undefined;
+  }
+  const preceding = context && precedingOf(context);
+  let previous = start - 1;
+  while (previous >= 0 && /\s/.test(source[previous]!)) {
+    previous -= 1;
+  }
+  const tails = source[previous] === "(" || source[previous] === "," ? listTails : wordTails;
+  for (const boundary of boundaries(source, start)) {
+    const head = source.slice(boundary, start);
+    let failedBefore = false;
+    for (const tail of tails) {
+      // No tail repairs a failure before the placeholder.
+      if (failedBefore) {
+        break;
+      }
+      const text = head + placeholder + tail;
+      const walked = walk(text, parse(text), undefined, head.length);
+      if (walked.parseFailure !== undefined) {
+        failedBefore ||= walked.parseFailure < head.length;
+        continue;
+      }
+      const alone = completionAt(
+        walked,
+        {
+          boundary: 0,
+          original: ({ end, start: from }) =>
+            end <= head.length ? { end: end + boundary, start: from + boundary } : undefined,
+        },
+        head.length,
+      );
+      if (alone === undefined) {
+        continue;
+      }
+      // Without a context, and without a statement that can change lifetimes or final names around
+      // the probed one, the repaired statement alone holds all that resolves here; text after the
+      // cursor is not read. The decision is syntax-aware (hasScopeChangingStatement), not a raw
+      // keyword regex, so keywords in strings and comments do not select the full-document probe.
+      if (!preceding && !hasScopeChangingStatement(source)) {
+        return { ...alone, span: { end: offset, start } };
+      }
+      const probed = inDocument(source, offset, boundary, head, tail, preceding);
+      // A graph-closed full-document probe refuses the completion outright: the repaired statement
+      // alone must never revive a site that the document's graph boundary closes. An ordinary
+      // parse or no-site outcome still falls back to the statement alone.
+      if (probed?.graphClosed) {
+        return undefined;
+      }
+      return { ...(probed?.completion ?? alone), span: { end: offset, start } };
+    }
+  }
+  return undefined;
 };
 
 /** The diagnostic of a total-catch refusal, at the document's start. */
@@ -1244,8 +1794,9 @@ const combinedContextFailed = (
 };
 
 /**
- * The bounded FIRST MySQL language service: `analyze` only. Synchronous and total: it never
- * throws. Seeded context externals are refused with an explicit diagnostic, never ignored.
+ * The bounded MYF-02 MySQL language service: `analyze` and the direct `complete`. Synchronous and
+ * total: neither throws. Seeded context externals are refused — with an explicit diagnostic in
+ * `analyze`, by no completion in `complete` — never ignored.
  */
 export const languageService: LanguageService<readonly Statement[]> = {
   analyze: (source, context) => {
@@ -1271,7 +1822,7 @@ export const languageService: LanguageService<readonly Statement[]> = {
         // Computed BEFORE the walk, so the combined replay's outcome selects the gating mode.
         combined = combinedContextFailed(context, parsed.success.value);
       }
-      const analysis = walk(source, parsed, combined);
+      const { analysis } = walk(source, parsed, combined);
       const following =
         context &&
         followingDiagnostics(source, context.documents, parsedOf, combineDocuments, (statements) =>
@@ -1292,6 +1843,14 @@ export const languageService: LanguageService<readonly Statement[]> = {
         references: [],
         symbols: [],
       };
+    }
+  },
+  complete: (source, offset, context) => {
+    try {
+      return complete(source, offset, context);
+    } catch {
+      // The contract is total: an unexpected defect gives no completion, never a throw.
+      return undefined;
     }
   },
 };
