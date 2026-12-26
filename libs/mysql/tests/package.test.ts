@@ -75,6 +75,7 @@ test("the root entry point exports the grammar and the dialect record", async ()
     "fromDatabaseSchema",
     "grammar",
     "historicIncompatibleTypes",
+    "languageService",
     "longDerivedNames",
     "lowerMigration",
     "maxNameLength",
@@ -132,6 +133,21 @@ test("the root entry point exports the grammar and the dialect record", async ()
   assert.deepEqual(dialect.combineSchemas!([[1], [2, 3]] as never), [1, 2, 3]);
 });
 
+test("the language-service entry point imports through its subpath and the root with analyze and complete only", async () => {
+  const subpath = await import("@uncutsql/mysql/language-service");
+  const root = await import("@uncutsql/mysql");
+  assert.equal(root.languageService, subpath.languageService);
+  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete"]);
+  assert.equal(typeof subpath.languageService.analyze, "function");
+  assert.equal(typeof subpath.languageService.complete, "function");
+  // PD-10 Slice A: `name` is deliberately absent, so the export activates no rename.
+  assert.equal("name" in subpath.languageService, false);
+  assert.equal(
+    subpath.languageService.analyze("CREATE TABLE t (a INT);").symbols[0]?.kind,
+    "table",
+  );
+});
+
 test("the tokens entry point imports through its subpath", async () => {
   const tokens = await import("@uncutsql/mysql/tokens");
   assert.equal(typeof tokens.trivia, "object");
@@ -142,14 +158,27 @@ test("the native harness and the corpus are exported from the workspace only, no
   assert.deepEqual(Object.keys(manifest.exports).sort(), [
     ".",
     "./conformance",
+    "./language-service",
     "./native-testing",
     "./package.json",
     "./tokens",
   ]);
+  assert.equal(manifest.exports["./language-service"], "./src/language-service.ts");
   assert.equal(manifest.exports["./native-testing"], "./tests/native/server.ts");
+  assert.equal(manifest.exports["./conformance"], "./tests/conformance/corpus.ts");
   assert.deepEqual(Object.keys(manifest.publishConfig.exports).sort(), [
     ".",
+    "./language-service",
     "./package.json",
     "./tokens",
   ]);
+  assert.deepEqual(manifest.publishConfig.exports["./language-service"], {
+    import: "./dist/language-service.js",
+    require: "./dist/language-service.cjs",
+  });
+  // The test-only entries exist in the development exports alone.
+  for (const entry of ["./conformance", "./native-testing"]) {
+    assert.ok(manifest.exports[entry], `${entry} is exported from the workspace`);
+    assert.equal(manifest.publishConfig.exports[entry], undefined, `${entry} is not published`);
+  }
 });

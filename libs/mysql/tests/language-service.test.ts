@@ -7,7 +7,10 @@
 // lose kind and subject, foreign-key and view FROM references, surviving managed subjects, and
 // the fail-closed ALTER TABLE, DECLARE EXTERNAL TABLE and seeded-externals guards. This file
 // characterizes `analyze`; the direct `complete` is characterized in
-// language-service-completion.test.ts. No name reading or unresolved names.
+// language-service-completion.test.ts. The service is exported at the package root and the
+// ./language-service subpath with exactly `analyze` and `complete` (PD-10 Slice A); `name` and
+// unresolved-name collection are deliberately absent, so the export activates no rename. No name
+// reading or unresolved names.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -61,9 +64,10 @@ const nodesOf = (source: string): readonly SourceNode[] => {
   return all;
 };
 
-test("the module is unexported from the package root and exposes analyze and complete only", () => {
-  assert.equal("languageService" in packageRoot, false);
+test("the package root re-exports the direct service with analyze and complete only", () => {
+  assert.equal(packageRoot.languageService, languageService);
   assert.deepEqual(Object.keys(languageService), ["analyze", "complete"]);
+  assert.equal("name" in languageService, false);
   const analysis = analyze("CREATE TABLE t (a INT);");
   assert.deepEqual(Object.keys(analysis).sort(), [
     "ast",
@@ -74,7 +78,6 @@ test("the module is unexported from the package root and exposes analyze and com
   ]);
   assert.equal("occurrences" in analysis, false);
   assert.equal("unresolvedNames" in analysis, false);
-  assert.equal("name" in languageService, false);
 });
 
 test("a parse failure gives one diagnostic at the failure offset and no AST or graph", () => {

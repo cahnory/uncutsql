@@ -32,6 +32,7 @@ export type {
 } from "./model/profile.ts";
 export type { CharsetTable } from "./model/charsets.ts";
 export { dialect } from "./dialect.ts";
+export { languageService } from "./language-service.ts";
 export { lowerMigration } from "./migration/lower.ts";
 export { encodeMigration } from "./migration/encode.ts";
 export { resolveSemanticSchema } from "./semantic/schema.ts";

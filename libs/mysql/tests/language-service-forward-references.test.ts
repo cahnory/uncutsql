@@ -342,7 +342,7 @@ test("completion at a forward referenced-column site reads the parent's final sc
   assert.equal(renamedCompletion.scope, '[null,null,"p2"]');
   assert.deepEqual(candidates(renamed), ["id"]);
 
-  // The backward control reads the same final scope through the walk-time lookup.
+  // The backward control reads the same final scope through the same deferred post-walk lookup.
   const backward =
     "CREATE TABLE parent (id INT PRIMARY KEY); CREATE TABLE child (pid INT, FOREIGN KEY (pid) REFERENCES parent (▮)); RENAME TABLE parent TO p2;";
   const backwardCompletion = completeAt(backward);

@@ -20,8 +20,9 @@
 // failure of the statement being completed without hiding any other. No name reading, unresolved
 // names or occurrence sites beyond the proven lists above. FAIL CLOSED for unsupported graph
 // shapes: any ALTER action outside the minimal whitelist closes the whole graph, a DECLARE
-// EXTERNAL TABLE binds nothing, and seeded context externals are refused outright. Deliberately
-// not exported from the package root.
+// EXTERNAL TABLE binds nothing, and seeded context externals are refused outright. Exported at
+// the package root and the ./language-service subpath with exactly `analyze` and `complete`;
+// `name` is deliberately absent, so exporting the service activates no rename (PD-10).
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -664,8 +665,10 @@ const walk = (
    * the same CREATE TABLE, and a later RENAME or DROP finalizes the relation name and ended
    * suffix the declaration keys carry. Read at assembly, the lookup finds the declared lifetime
    * and builds the very key the declaration builds, so core rename grouping sees the token; a
-   * column the relation never declares keeps the plain written key, as references do. References
-   * keep their statement-time lookup, byte-identical.
+   * column the relation never declares keeps the plain written key, as references do. The
+   * reference keys and the foreign-key scopes defer through `read` to the same post-walk
+   * assembly; the CREATE INDEX target and the statement-time ALTER, DROP and RENAME lookups
+   * remain eager.
    */
   const columnOccurrence = (
     node: SourceNode,
