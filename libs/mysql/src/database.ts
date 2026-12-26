@@ -47,11 +47,14 @@ import {
   checkExternalReference,
   checkExternalShape,
   comparableExternalTables,
+  externalDeclarationKey,
   externalKey,
-  externalReferenceCaseKey,
+  externalReferencePartKey,
   externalStatements,
   externalTableModel,
   forwardExternalDeclaration,
+  nonAsciiAliasCandidate,
+  nonAsciiAliasReason,
   orderExternalTables,
   seedTablesOf,
 } from "./model/externals.ts";
@@ -59,7 +62,13 @@ import type { DeclarationEvent, VisibleExternals } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
-import { caseKey, foldKey, isSystemDatabase, systemDatabases } from "./model/names.ts";
+import {
+  caseKey,
+  compareNameParts,
+  foldKey,
+  isSystemDatabase,
+  systemDatabases,
+} from "./model/names.ts";
 import { checkNamespaceShape, namespaceStatement } from "./model/namespaces.ts";
 import { normalForm } from "./model/normal-form.ts";
 import { modelRules, mysqlModelProfile } from "./model/profile.ts";
@@ -90,6 +99,43 @@ const absences: ReadonlySet<string> = new Set([
 /** The comparison key of a relation under the case rules: its database and folded name. */
 const relationCaseKey = (identity: TableIdentity): string =>
   JSON.stringify([identity.schema ?? null, caseKey(identity.name)]);
+
+/**
+ * The declared identity that may alias `identity` under the full-identity rule (review turn 21
+ * blocker 1, shared by the walk's declaration scans and canonical's pre-omission scan, review
+ * turn 22 item 2): BOTH parts are compared with `compareNameParts` — never an exact schema
+ * spelling only — and the pair is a possible alias whenever neither part is proven distinct and
+ * at least one part is unproven. An unqualified identity (the connection database) is proven
+ * distinct from any qualified one. Exact duplicates are not flagged here (no part is unproven) —
+ * they are the registries' own checks — and proven ASCII case variants are found by the key
+ * registries and reported as case collisions, so this scan finds only the unproven pairs those
+ * keys intentionally miss: a declaration never asserts an unproven case relationship and never
+ * stays silent about a possible alias. Ill-typed identities are skipped, never compared.
+ */
+const unprovenDeclaration = (
+  identity: TableIdentity,
+  others: readonly TableIdentity[],
+): TableIdentity | undefined =>
+  others.find((item) => {
+    if (typeof item?.name !== "string") {
+      return false;
+    }
+    if (item.schema !== undefined && typeof item.schema !== "string") {
+      return false;
+    }
+    const schemaRelation =
+      identity.schema === undefined || item.schema === undefined
+        ? identity.schema === item.schema
+          ? "exact"
+          : "distinct"
+        : compareNameParts(item.schema, identity.schema);
+    const nameRelation = compareNameParts(item.name, identity.name);
+    return (
+      schemaRelation !== "distinct" &&
+      nameRelation !== "distinct" &&
+      (schemaRelation === "unproven" || nameRelation === "unproven")
+    );
+  });
 
 /** The MySQL wording of the scope diagnostic of an external table in a managed database. */
 const externalScopeMessage = (identity: TableIdentity): string =>
@@ -294,9 +340,12 @@ const walkSchema = (
     /**
      * The case registry of the external tables, separate from `relationCase` but checked against
      * it at every declaration and rename destination, so a managed relation and an external table
-     * that differ only by case collide in either declaration order. Every distinct spelling is
-     * recorded whatever the collision outcome, and no managed statement ever removes an entry, so
-     * managed removal cannot erase external case membership.
+     * that differ only by case collide in either declaration order. It is keyed by the fail-closed
+     * declaration key — the database spelling exact, the name by the proven part key — so only
+     * proven ASCII case variants share a key; a non-ASCII pair no fold can compare is refused by
+     * the `unprovenDeclaration` scan instead (review turn 20, blocker 1). Every distinct spelling
+     * is recorded whatever the collision outcome, and no managed statement ever removes an entry,
+     * so managed removal cannot erase external case membership.
      */
     const externalCase = new Map<string, Set<string>>();
     // The exact tableKeys of the external declarations already made: an exact duplicate adds only
@@ -323,20 +372,58 @@ const walkSchema = (
     const seedShadowed = new Set<string>();
     /**
      * The seeds visible now: qualified, their database not managed by a live `CREATE DATABASE`
-     * under the walk's folded namespace comparison — the same rule as `namespaceCase` and the
-     * authored external scope, so a seed is hidden in either spelling direction while the
-     * database is managed and visible again once it is dropped — and not replaced by an authored
-     * declaration. Seeds never cause a diagnostic by existing.
+     * under the fail-closed name relation — an exact or proven-ASCII case-variant spelling hides
+     * the seed in either direction while the database is managed, and the seed is visible again
+     * once it is dropped — and not replaced by an authored declaration. A non-ASCII pair no fold
+     * can compare does NOT hide the seed: hiding it would silently suppress the references that
+     * the dedicated alias diagnostic must refuse (review turn 20, blocker 1). Seeds never cause
+     * a diagnostic by existing.
      */
     const visibleSeeds = (): readonly DatabaseTable[] =>
       seedTables.filter((table) => {
         const schema = table.identity.schema;
         return (
           typeof schema === "string" &&
-          !namespaceCase.has(caseKey(schema)) &&
+          ![...namespaces.keys()].some((name) => {
+            const relation = compareNameParts(name, schema);
+            return relation === "exact" || relation === "case-variant";
+          }) &&
           !seedShadowed.has(tableKey(table.identity))
         );
       });
+    /** The live managed namespace whose spelling no fold can compare with `schema`, if any. */
+    const unprovenNamespace = (schema: string): string | undefined =>
+      [...namespaces.keys()].find((name) => compareNameParts(name, schema) === "unproven");
+    /**
+     * The live managed namespace a VISIBLE seed's database may alias, if one exists (review turn
+     * 21 blocker 2). An unproven seed-schema/managed-namespace pair deliberately leaves the seed
+     * visible, so an otherwise exact reference to that seed is AMBIGUOUS — it may name the
+     * managed database's object — and every reference path refuses it with the dedicated
+     * diagnostic before any validation attribution or use recording. The seed is not hidden
+     * (hiding would recreate a suppressible absence), and the ambiguity clears when the
+     * namespace is dropped. Authored declarations are scope-checked at their own statement, so
+     * only seeds carry this ambiguity.
+     */
+    const ambiguousSeedNamespace = (table: DatabaseTable): string | undefined => {
+      const schema = table.identity.schema;
+      return typeof schema === "string" && visibleSeeds().includes(table)
+        ? unprovenNamespace(schema)
+        : undefined;
+    };
+    /** The exact-keyed visible seeds ambiguous with a live managed namespace, for `checkReference`. */
+    const ambiguousSeedMap = (): ReadonlyMap<string, string> => {
+      const map = new Map<string, string>();
+      for (const seed of visibleSeeds()) {
+        const schema = seed.identity.schema;
+        if (typeof schema === "string") {
+          const namespace = unprovenNamespace(schema);
+          if (namespace !== undefined) {
+            map.set(tableKey(seed.identity), namespace);
+          }
+        }
+      }
+      return map;
+    };
     /**
      * The externals a reference resolves against (MYF-03 S4): the reached authored declarations
      * and the currently visible seeds, the authored winning on a shared key or case key — an
@@ -350,7 +437,7 @@ const walkSchema = (
       }
       return {
         byCaseKey: new Map([
-          ...seeds.map((table) => [externalReferenceCaseKey(table.identity), table] as const),
+          ...seeds.map((table) => [externalReferencePartKey(table.identity), table] as const),
           ...visibleExternals.byCaseKey,
         ]),
         byKey: new Map([
@@ -457,9 +544,12 @@ const walkSchema = (
         }
       },
     );
-    // The live managed relations and views, case-folded by database and name, recomputed at each
-    // statement: references within a statement see the state before it, and a live managed
-    // relation or view case-matching a target takes precedence over any external lookup.
+    // The live managed relations and views, keyed by the fail-closed reference part key,
+    // recomputed at each statement: references within a statement see the state before it, and a
+    // live managed relation or view matching a target on an exact or proven-ASCII key takes
+    // precedence over any external lookup. A non-ASCII alias does not take precedence — the
+    // dedicated alias check below refuses it instead of the suppressible base path (review turn
+    // 20, blocker 4). Purely managed diagnostics keep the managed `relationCase` registry.
     let managedCaseKeys: ReadonlySet<string> = new Set();
     // The database spellings already reported as case-mismatched by an external declaration:
     // as with managed relations, the mismatch is reported once per written name.
@@ -690,11 +780,23 @@ const walkSchema = (
           target.schema !== undefined &&
           !relations.has(key) &&
           !views.has(key) &&
-          !managedCaseKeys.has(externalReferenceCaseKey(target))
+          !managedCaseKeys.has(externalReferencePartKey(target))
         ) {
           const resolution = resolutionExternals();
           const external = resolution.byKey.get(key);
           if (external !== undefined) {
+            // Review turn 21 blocker 2: an exact match against a seed whose database may alias a
+            // live managed namespace is ambiguous — refused before any validation attribution or
+            // use recording, as in every reference path. The seed stays visible and the
+            // ambiguity clears when the namespace is dropped.
+            const ambiguous = ambiguousSeedNamespace(external);
+            if (ambiguous !== undefined) {
+              local(
+                "UnprovenCaseAlias",
+                `A foreign key of ${label} refers to table ${relationLabel(target)}, whose database ${target.schema} may alias the managed database ${ambiguous}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+              );
+              continue;
+            }
             checkExternalReference(item, external, (code, message, column, missing) =>
               report(identity, code, `A foreign key of ${label}: ${message}`, column, missing),
             );
@@ -730,6 +832,25 @@ const walkSchema = (
             } else {
               caseMismatch(forward.event.identity);
             }
+            continue;
+          }
+          // Fail-closed non-ASCII (decision 2026-12-25 item 11): a qualified reference that
+          // resolves to no declaration exactly and may alias a non-ASCII spelling is refused
+          // with a dedicated diagnostic — never an ordinary absence, which the script-diagnostics
+          // adapter could suppress as a missing external — instead of falling through to the
+          // managed path. The managed-precedence guard above uses the same fail-closed part key,
+          // so a managed relation keeps precedence only on an exact or proven-ASCII match, and
+          // purely managed documents involve no externals, so managed behavior is untouched. The
+          // candidacy is deliberately broad (see `nonAsciiAliasCandidate`): an all-ASCII reference
+          // in a database that declares a non-ASCII external name is refused too — the price of
+          // inventing no Unicode mapping — and the message names the side that carries the
+          // non-ASCII spelling.
+          const alias = nonAsciiAliasCandidate(resolution, declarationEvents, target);
+          if (alias !== undefined) {
+            local(
+              "UnprovenCaseAlias",
+              `A foreign key of ${label} refers to table ${relationLabel(target)} ${nonAsciiAliasReason(alias, target)}`,
+            );
             continue;
           }
         }
@@ -780,20 +901,39 @@ const walkSchema = (
       } else if (existing === undefined) {
         // The external case registry is read here too: a table and an external table that differ
         // only by case collide in either declaration order. An equal spelling is an exact name
-        // collision, not a case one, and is left to the registries' own checks.
+        // collision, not a case one, and is left to the registries' own checks. The managed
+        // registry keeps its own fold for purely managed diagnostics; the external registry is
+        // read by the fail-closed declaration key, so only proven ASCII case variants collide
+        // through it (review turn 20, blocker 1).
         const caseKeyOf = relationCaseKey(identity);
+        const declarationKey = externalDeclarationKey(identity);
         const managed = relationCase.get(caseKeyOf);
         const other =
           managed !== undefined && managed !== statement.name
             ? managed
-            : externalCaseCollision(caseKeyOf, statement.name);
+            : externalCaseCollision(declarationKey, statement.name);
         if (other !== undefined) {
           local(
             "CaseCollision",
             `Tables ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
           );
-        } else if (managed === undefined && !externalCase.has(caseKeyOf)) {
+        } else if (managed === undefined && !externalCase.has(declarationKey)) {
           relationCase.set(caseKeyOf, statement.name);
+        }
+        if (other === undefined) {
+          // An external declaration whose spelling no Unicode fold can compare with this table is
+          // refused with the dedicated diagnostic, never asserted as a case collision and never
+          // left silent (review turn 20, blocker 1).
+          const alias = unprovenDeclaration(
+            identity,
+            externalDeclarations.map((item) => item.table.identity),
+          );
+          if (alias !== undefined) {
+            local(
+              "UnprovenCaseAlias",
+              `Tables ${relationLabel(alias)} and ${label} of one database may differ only by case: no Unicode fold is proven for non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
+            );
+          }
         }
         relations.set(key, table);
         failed.delete(key);
@@ -846,16 +986,30 @@ const walkSchema = (
         report(identity, "ExternalInManagedNamespace", externalScopeMessage(identity));
         scopeReported = true;
       } else {
-        // The scope diagnostic applies to the exact spelling only; a case variant is reported once
-        // per written name, as the managed qualifier reports it.
-        const declared = namespaceCase.get(caseKey(statement.database));
-        if (declared !== undefined && !externalCaseMismatch.has(statement.database)) {
-          externalCaseMismatch.add(statement.database);
-          report(
-            identity,
-            "CaseMismatch",
-            `External table ${label} refers to database ${statement.database}, declared as ${declared}: the spellings differ only by case`,
-          );
+        // The scope diagnostic applies to the exact spelling only; a proven ASCII case variant is
+        // reported once per written name, as the managed qualifier reports it. A non-ASCII pair
+        // no Unicode fold can compare is refused with the dedicated diagnostic instead of
+        // asserting an unproven case relationship (review turn 20, blocker 1). The managed
+        // qualifier keeps its own fold for purely managed references.
+        const written = statement.database;
+        const declared = [...namespaces.keys()].find(
+          (name) => compareNameParts(name, written) !== "distinct",
+        );
+        if (declared !== undefined && !externalCaseMismatch.has(written)) {
+          externalCaseMismatch.add(written);
+          if (compareNameParts(declared, written) === "unproven") {
+            report(
+              identity,
+              "UnprovenCaseAlias",
+              `External table ${label} refers to database ${written}, declared as ${declared}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+            );
+          } else {
+            report(
+              identity,
+              "CaseMismatch",
+              `External table ${label} refers to database ${written}, declared as ${declared}: the spellings differ only by case`,
+            );
+          }
         }
       }
       const table = externalTableModel(
@@ -867,28 +1021,49 @@ const walkSchema = (
       // destinations, so a relation and an external table that differ only by case collide in
       // either declaration order. The spelling is recorded whatever the outcome; an exact
       // duplicate of an earlier external declaration adds only its DuplicateExternal, which
-      // `validateDatabase` reports, not another case collision.
+      // `validateDatabase` reports, not another case collision. The external registry keys by the
+      // fail-closed declaration key, so only proven ASCII case variants collide through it; a
+      // pair no Unicode fold can compare is refused by the scan below (review turn 20, blocker 1).
       const id = tableKey(identity);
       const exactDuplicate = externalKeys.has(id);
       externalKeys.add(id);
-      const caseKeyOf = relationCaseKey(identity);
-      let spellings = externalCase.get(caseKeyOf);
+      const declarationKey = externalDeclarationKey(identity);
+      let spellings = externalCase.get(declarationKey);
       if (spellings === undefined) {
         spellings = new Set();
-        externalCase.set(caseKeyOf, spellings);
+        externalCase.set(declarationKey, spellings);
       }
       spellings.add(statement.name);
       if (!exactDuplicate) {
-        const managed = relationCase.get(caseKeyOf);
-        const other =
-          externalCaseCollision(caseKeyOf, statement.name) ??
-          (managed !== undefined && managed !== statement.name ? managed : undefined);
-        if (other !== undefined) {
+        const managed = relationCase.get(relationCaseKey(identity));
+        const proven =
+          externalCaseCollision(declarationKey, statement.name) ??
+          (managed !== undefined &&
+          managed !== statement.name &&
+          compareNameParts(managed, statement.name) === "case-variant"
+            ? managed
+            : undefined);
+        if (proven !== undefined) {
           report(
             identity,
             "CaseCollision",
-            `Relations ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+            `Relations ${proven} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
           );
+        } else {
+          // No proven case pair: a declared spelling no Unicode fold can compare with this one —
+          // external or managed — is refused with the dedicated diagnostic, never asserted as a
+          // case collision and never left silent.
+          const alias = unprovenDeclaration(identity, [
+            ...externalDeclarations.map((item) => item.table.identity),
+            ...[...relations.values(), ...views.values()].map((item) => item.identity),
+          ]);
+          if (alias !== undefined) {
+            report(
+              identity,
+              "UnprovenCaseAlias",
+              `Relations ${relationLabel(alias)} and ${label} of one database may differ only by case: no Unicode fold is proven for non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
+            );
+          }
         }
       }
       externalDeclarations.push({ position, scopeReported, table });
@@ -904,7 +1079,7 @@ const walkSchema = (
         seedShadowed.add(key);
         if (!visibleExternals.byKey.has(key)) {
           visibleExternals.byKey.set(key, table);
-          const folded = externalReferenceCaseKey(identity);
+          const folded = externalReferencePartKey(identity);
           if (!visibleExternals.byCaseKey.has(folded)) {
             visibleExternals.byCaseKey.set(folded, table);
           }
@@ -971,11 +1146,22 @@ const walkSchema = (
           target.schema !== undefined &&
           !relations.has(key) &&
           !views.has(key) &&
-          !managedCaseKeys.has(externalReferenceCaseKey(target))
+          !managedCaseKeys.has(externalReferencePartKey(target))
         ) {
           const resolution = resolutionExternals();
           const read = resolution.byKey.get(key);
           if (read !== undefined) {
+            // Review turn 21 blocker 2: as in the foreign-key path, an exact match against a
+            // seed whose database may alias a live managed namespace is ambiguous and refused
+            // before the use is recorded.
+            const ambiguous = ambiguousSeedNamespace(read);
+            if (ambiguous !== undefined) {
+              local(
+                "UnprovenCaseAlias",
+                `View ${label} reads ${relationLabel(target)}, whose database ${target.schema} may alias the managed database ${ambiguous}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+              );
+              continue;
+            }
             // A view use names the table only (MYF-03 S4).
             recordUse(position, read, [], false);
             continue;
@@ -996,6 +1182,23 @@ const walkSchema = (
           if (forward !== undefined && !forward.exact) {
             caseMismatch(forward.event.identity);
             continue;
+          }
+          // Fail-closed non-ASCII (decision 2026-12-25 item 11): as in the foreign-key path, an
+          // unresolved reference that may alias a non-ASCII spelling is refused with the dedicated
+          // diagnostic, never an ordinary absence the script-diagnostics adapter could suppress.
+          // It runs only when no later declaration case-matches at all: an exact forward
+          // declaration keeps the established base path below (source order), which reports it as
+          // undeclared. Managed case-matches never reach this block (the guard above), and purely
+          // managed documents involve no externals.
+          if (forward === undefined) {
+            const alias = nonAsciiAliasCandidate(resolution, declarationEvents, target);
+            if (alias !== undefined) {
+              local(
+                "UnprovenCaseAlias",
+                `View ${label} reads ${relationLabel(target)} ${nonAsciiAliasReason(alias, target)}`,
+              );
+              continue;
+            }
           }
         }
         if (
@@ -1023,20 +1226,36 @@ const walkSchema = (
         );
         return;
       }
-      // As in `createTable`, the external case registry is read too, in either declaration order.
+      // As in `createTable`, the external case registry is read too, in either declaration
+      // order: the managed registry keeps its own fold key, the external registry is read by the
+      // fail-closed declaration key, and the shared full-identity scan refuses a pair no Unicode
+      // fold can compare before the view is registered (review turn 22, item 1).
       const caseKeyOf = relationCaseKey(identity);
+      const declarationKey = externalDeclarationKey(identity);
       const managed = relationCase.get(caseKeyOf);
       const other =
         managed !== undefined && managed !== statement.name
           ? managed
-          : externalCaseCollision(caseKeyOf, statement.name);
+          : externalCaseCollision(declarationKey, statement.name);
       if (other !== undefined) {
         local(
           "CaseCollision",
           `Relations ${other} and ${statement.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
         );
-      } else if (managed === undefined && !externalCase.has(caseKeyOf)) {
+      } else if (managed === undefined && !externalCase.has(declarationKey)) {
         relationCase.set(caseKeyOf, statement.name);
+      }
+      if (other === undefined) {
+        const alias = unprovenDeclaration(
+          identity,
+          externalDeclarations.map((item) => item.table.identity),
+        );
+        if (alias !== undefined) {
+          local(
+            "UnprovenCaseAlias",
+            `Relations ${relationLabel(alias)} and ${label} of one database may differ only by case: no Unicode fold is proven for non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
+          );
+        }
       }
       views.set(key, viewModel(statement, identity));
       failed.delete(key);
@@ -1192,6 +1411,7 @@ const walkSchema = (
         statement.actions,
         [...relations.values()],
         {
+          ambiguousSeeds: ambiguousSeedMap(),
           events: declarationEvents,
           externals: resolutionExternals(),
           managedCaseKeys,
@@ -1278,15 +1498,30 @@ const walkSchema = (
       const managed = relationCase.get(keyTo);
       // A table may change the case of its own name; an external table holding the case-key is
       // always a distinct identity, which that exception must not hide. The registry is only
-      // read: a rename never mutates an external declaration.
+      // read: a rename never mutates an external declaration. The external registry is read by
+      // the fail-closed declaration key, so only proven ASCII case variants collide through it
+      // (review turn 20, blocker 1).
       const other =
         managed !== undefined && keyTo !== relationCaseKey(from)
           ? managed
-          : externalCaseCollision(keyTo, to.name);
+          : externalCaseCollision(externalDeclarationKey(to), to.name);
       if (other !== undefined) {
         return local(
           "CaseCollision",
           `relations ${other} and ${to.name} of one database differ only by case: their meaning depends on lower_case_table_names`,
+        );
+      }
+      // A rename destination whose spelling no Unicode fold can compare with an external
+      // declaration is refused with the dedicated diagnostic, never asserted as a case collision
+      // and never left silent (review turn 20, blocker 1).
+      const alias = unprovenDeclaration(
+        to,
+        externalDeclarations.map((item) => item.table.identity),
+      );
+      if (alias !== undefined) {
+        return local(
+          "UnprovenCaseAlias",
+          `relations ${relationLabel(alias)} and ${relationLabel(to)} of one database may differ only by case: no Unicode fold is proven for non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
         );
       }
       const table = relations.get(source)!;
@@ -1360,7 +1595,7 @@ const walkSchema = (
       position = index;
       managedCaseKeys = new Set(
         [...relations.values(), ...views.values()].map((item) =>
-          externalReferenceCaseKey(item.identity),
+          externalReferencePartKey(item.identity),
         ),
       );
       switch (statement._tag) {
@@ -1449,30 +1684,30 @@ const walkSchema = (
         ),
       );
       // A database declared after the declaration — later in this document or in another document
-      // of a combined schema — is caught here: the final namespaces are checked case-aware, and a
-      // case variant is reported as a case mismatch at the declaration, once per written name,
-      // unless the walk already reported it. An exact spelling is left to the core check below.
-      const finalCase = new Map<string, string>();
-      for (const namespace of managed.namespaces ?? []) {
-        if (namespace.identity.catalog === undefined) {
-          const key = caseKey(namespace.identity.name);
-          if (!finalCase.has(key)) {
-            finalCase.set(key, namespace.identity.name);
-          }
-        }
-      }
+      // of a combined schema — is caught here: the final namespaces are checked with the
+      // fail-closed name relation, and a proven ASCII case variant is reported as a case mismatch
+      // at the declaration, once per written name, unless the walk already reported it; a
+      // non-ASCII pair no Unicode fold can compare is refused with the dedicated diagnostic
+      // instead of asserting an unproven case relationship (review turn 20, blocker 1). An exact
+      // spelling is left to the core check below.
+      const finalNames = (managed.namespaces ?? []).flatMap((namespace) =>
+        namespace.identity.catalog === undefined ? [namespace.identity.name] : [],
+      );
       for (const occurrence of externalDeclarations) {
         const identity = occurrence.table.identity;
         const schema = identity.schema;
         if (schema === undefined || declared.has(schema) || externalCaseMismatch.has(schema)) {
           continue;
         }
-        const spelled = finalCase.get(caseKey(schema));
+        const spelled = finalNames.find((name) => compareNameParts(name, schema) !== "distinct");
         if (spelled !== undefined) {
           externalCaseMismatch.add(schema);
+          const unproven = compareNameParts(spelled, schema) === "unproven";
           diagnostics.push({
-            code: "CaseMismatch",
-            message: `External table ${relationLabel(identity)} refers to database ${schema}, declared as ${spelled}: the spellings differ only by case`,
+            code: unproven ? "UnprovenCaseAlias" : "CaseMismatch",
+            message: unproven
+              ? `External table ${relationLabel(identity)} refers to database ${schema}, declared as ${spelled}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`
+              : `External table ${relationLabel(identity)} refers to database ${schema}, declared as ${spelled}: the spellings differ only by case`,
             side,
             table: identity,
             ...statementLocation(statements, occurrence.position),
@@ -1615,12 +1850,15 @@ const schemaDocument = document(familyGrammar.schema, trivia);
 
 /**
  * The case-aware scope diagnostics of a model's external tables against its managed namespaces
- * (MYF-03 S3 review turns 9-10): an external table whose database no namespace declares exactly,
- * but one declares with a different case spelling, is a `CaseMismatch` — the diagnostic the S2a
- * walk reports at the written declaration, once per written database spelling, in written order.
+ * (MYF-03 S3 review turns 9-10, turn 20 blocker 1): an external table whose database no namespace
+ * declares exactly, but one declares with a different spelling, is a `CaseMismatch` when the pair
+ * is a proven ASCII case variant — the diagnostic the S2a walk reports at the written declaration,
+ * once per written database spelling, in written order — and the dedicated `UnprovenCaseAlias`
+ * when a non-ASCII pair no Unicode fold can compare, instead of asserting an unproven case
+ * relationship.
  *
  * Only the external/namespace interaction is read. Catalogued namespaces take no part (an external
- * identity never carries a catalog), the first spelling of a case key wins as in the walk, and
+ * identity never carries a catalog), the first matching spelling wins as in the walk, and
  * duplicate or case-colliding managed namespaces are neither reported nor refused here — they
  * remain the managed checks' concern, so canonical's managed leniency is unchanged. An external
  * database no namespace declares at all remains allowed, and exact matches are the shared
@@ -1629,12 +1867,12 @@ const schemaDocument = document(familyGrammar.schema, trivia);
  *
  * Canonical runs this check before omitting a model's externals, which once dropped such tables
  * silently. fromSchema does not: its full encode/reparse walk already reports the same
- * `CaseMismatch` with all managed diagnostics, in its own channel and precedence, so the shared
+ * diagnostics with all managed diagnostics, in its own channel and precedence, so the shared
  * gateway must not return these diagnostics early (review turn 10).
  */
 const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
   const exact = new Set<string>();
-  const byCaseKey = new Map<string, string>();
+  const names: string[] = [];
   for (const namespace of model.namespaces ?? []) {
     const identity: unknown = namespace.identity;
     if (
@@ -1645,10 +1883,7 @@ const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
       continue;
     }
     exact.add(identity["name"]);
-    const key = caseKey(identity["name"]);
-    if (!byCaseKey.has(key)) {
-      byCaseKey.set(key, identity["name"]);
-    }
+    names.push(identity["name"]);
   }
   const reported = new Set<string>();
   const diagnostics: DiffDiagnostic[] = [];
@@ -1658,14 +1893,20 @@ const externalNamespaceCaseDiagnostics = (model: DatabaseSchema): readonly DiffD
     if (schema === undefined || exact.has(schema) || reported.has(schema)) {
       continue;
     }
-    const declared = byCaseKey.get(caseKey(schema));
+    // The fail-closed name relation (review turn 20, blocker 1): a proven ASCII case variant is
+    // a CaseMismatch, as the walk reports it; a non-ASCII pair no Unicode fold can compare is
+    // refused with the dedicated diagnostic instead of asserting an unproven case relationship.
+    const declared = names.find((name) => compareNameParts(name, schema) !== "distinct");
     if (declared === undefined) {
       continue;
     }
     reported.add(schema);
+    const unproven = compareNameParts(declared, schema) === "unproven";
     diagnostics.push({
-      code: "CaseMismatch",
-      message: `External table ${relationLabel(table.identity)} refers to database ${schema}, declared as ${declared}: the spellings differ only by case`,
+      code: unproven ? "UnprovenCaseAlias" : "CaseMismatch",
+      message: unproven
+        ? `External table ${relationLabel(table.identity)} refers to database ${schema}, declared as ${declared}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`
+        : `External table ${relationLabel(table.identity)} refers to database ${schema}, declared as ${declared}: the spellings differ only by case`,
       side: "after",
       table: table.identity,
     });
@@ -1685,6 +1926,237 @@ export const checkExternalNamespaceCases = (
 ): Effect.Effect<void, SchemaDiffError> =>
   Effect.flatMap(
     Effect.sync(() => externalNamespaceCaseDiagnostics(model)),
+    (diagnostics) =>
+      diagnostics.length === 0 ? Effect.void : Effect.fail(new SchemaDiffError({ diagnostics })),
+  );
+
+/**
+ * The external-reference diagnostics of a whole model (review turn 20, blocker 6): every managed
+ * foreign key and view read resolved against the model's external tables with the SAME relation
+ * the replay walk uses — an exact key resolves; a proven ASCII case variant is a `CaseMismatch`;
+ * a pair no Unicode fold can compare is the dedicated `UnprovenCaseAlias`. Managed precedence is
+ * the walk's guard: a reference that matches a managed relation or view exactly or on the
+ * fail-closed part key stays on the managed path and is not read here, so canonical's
+ * intentionally reduced purely managed checks are untouched. A reference that touches no external
+ * at all produces no diagnostic — canonical's managed leniency is not tightened.
+ *
+ * Canonical runs this gate before omitting a model's externals, which once kept an aliased
+ * reference silently; fromSchema does not — its full encode/reparse walk already reports these
+ * diagnostics with all managed ones, in its own channel and precedence. Ill-typed identities are
+ * skipped, never folded: the shape gates refuse them before any reader runs.
+ */
+const externalReferenceCaseDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
+  const byKey = new Map<string, DatabaseTable>();
+  const byCaseKey = new Map<string, DatabaseTable>();
+  const events: DeclarationEvent[] = [];
+  for (const table of model.externals?.tables ?? []) {
+    const identity: unknown = table.identity;
+    if (!isRecord(identity) || typeof identity["name"] !== "string") {
+      continue;
+    }
+    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
+      continue;
+    }
+    const typed = identity as unknown as TableIdentity;
+    const key = tableKey(typed);
+    if (!byKey.has(key)) {
+      byKey.set(key, table);
+    }
+    const folded = externalReferencePartKey(typed);
+    if (!byCaseKey.has(folded)) {
+      byCaseKey.set(folded, table);
+    }
+    events.push({ external: true, identity: typed, position: 0 });
+  }
+  const externals: VisibleExternals = { byCaseKey, byKey };
+  const managedKeys = new Set<string>();
+  const managedCaseKeys = new Set<string>();
+  for (const relation of [...model.tables, ...(model.views ?? [])]) {
+    const identity: unknown = relation.identity;
+    if (!isRecord(identity) || typeof identity["name"] !== "string") {
+      continue;
+    }
+    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
+      continue;
+    }
+    const typed = identity as unknown as TableIdentity;
+    managedKeys.add(tableKey(typed));
+    managedCaseKeys.add(externalReferencePartKey(typed));
+  }
+  const diagnostics: DiffDiagnostic[] = [];
+  /** The diagnostic of one reference, or `undefined` when it touches no external. */
+  const referenceDiagnostic = (
+    owner: TableIdentity,
+    target: TableIdentity,
+    wording: (declared: TableIdentity) => string,
+    label: string,
+  ): DiffDiagnostic | undefined => {
+    if (target.schema === undefined) {
+      return undefined; // unqualified references stay in the connection database, as in the walk
+    }
+    const key = tableKey(target);
+    if (managedKeys.has(key) || managedCaseKeys.has(externalReferencePartKey(target))) {
+      return undefined; // managed precedence, as the walk's guard gives it
+    }
+    if (byKey.has(key)) {
+      return undefined; // an exact external reference resolves, as in the walk
+    }
+    const variant = caseVariantExternal(externals, target);
+    if (variant !== undefined) {
+      return {
+        code: "CaseMismatch",
+        message: wording(variant.identity),
+        side: "after",
+        table: owner,
+      };
+    }
+    const alias = nonAsciiAliasCandidate(externals, events, target);
+    if (alias !== undefined) {
+      return {
+        code: "UnprovenCaseAlias",
+        message: `${label} ${nonAsciiAliasReason(alias, target)}`,
+        side: "after",
+        table: owner,
+      };
+    }
+    return undefined;
+  };
+  for (const table of model.tables) {
+    const label = relationLabel(table.identity);
+    for (const constraint of table.constraints) {
+      if (constraint.kind !== "ForeignKey") {
+        continue;
+      }
+      const database: unknown = constraint.properties["database"];
+      const name: unknown = constraint.properties["table"];
+      if (typeof name !== "string" || (database !== undefined && typeof database !== "string")) {
+        continue; // ill-typed: the writer refuses it with its own typed error
+      }
+      const target = relationIdentity(database as string | undefined, name);
+      const diagnostic = referenceDiagnostic(
+        table.identity,
+        target,
+        (declared) =>
+          declared.schema !== target.schema
+            ? `A foreign key of ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
+            : `A foreign key of ${label} refers to table ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
+        `A foreign key of ${label} refers to table ${relationLabel(target)}`,
+      );
+      if (diagnostic !== undefined) {
+        diagnostics.push(diagnostic);
+      }
+    }
+  }
+  for (const view of model.views ?? []) {
+    const label = relationLabel(view.identity);
+    let reads: readonly TableIdentity[];
+    try {
+      reads = queryRelations(view.query as never);
+    } catch {
+      continue; // a malformed query reads nothing and is refused by its encoder
+    }
+    for (const target of reads) {
+      if (typeof target?.name !== "string") {
+        continue;
+      }
+      if (target.schema !== undefined && typeof target.schema !== "string") {
+        continue;
+      }
+      const diagnostic = referenceDiagnostic(
+        view.identity,
+        target,
+        (declared) =>
+          declared.schema !== target.schema
+            ? `A FROM table of view ${label} refers to database ${target.schema}, declared as ${declared.schema}: the spellings differ only by case`
+            : `View ${label} reads ${relationLabel(target)}, declared as ${declared.name}: the spellings differ only by case`,
+        `View ${label} reads ${relationLabel(target)}`,
+      );
+      if (diagnostic !== undefined) {
+        diagnostics.push(diagnostic);
+      }
+    }
+  }
+  return diagnostics;
+};
+
+/**
+ * The whole-model external-reference gate as an Effect (review turn 20, blocker 6): the
+ * diagnostics of `externalReferenceCaseDiagnostics`, failed as a `SchemaDiffError`. Canonical
+ * runs this before omitting a model's externals; fromSchema does not — its full encode/reparse
+ * walk reports the same diagnostics with all managed diagnostics, in its own channel and
+ * precedence.
+ */
+export const checkExternalReferenceCases = (
+  model: DatabaseSchema,
+): Effect.Effect<void, SchemaDiffError> =>
+  Effect.flatMap(
+    Effect.sync(() => externalReferenceCaseDiagnostics(model)),
+    (diagnostics) =>
+      diagnostics.length === 0 ? Effect.void : Effect.fail(new SchemaDiffError({ diagnostics })),
+  );
+
+/**
+ * The declaration-alias diagnostics of a model's external tables against its managed tables and
+ * views (review turn 22, item 2): EVERY external identity is compared with every managed table
+ * and view identity by the shared full-identity rule (`unprovenDeclaration`) — a possible alias
+ * (neither part proven distinct, at least one unproven) is refused with the dedicated diagnostic
+ * instead of being silently omitted. Exact duplicates and proven ASCII pairs are not flagged
+ * here — they are the registries' own checks — so canonical's managed leniency and its
+ * pure-ASCII behavior are unchanged. Ill-typed identities are skipped, never compared; the shape
+ * gates refuse them before any reader runs.
+ *
+ * Canonical runs this scan before omitting a model's externals: the shared gateway proves the
+ * declarations in an external-only model, which cannot see the managed relations, and the
+ * whole-model reference gate checks references, not declaration identities — so a hand-restored
+ * managed/external declaration alias once dropped the external silently. fromSchema does not run
+ * it — its full encode/reparse walk reports the same pairs at the declarations, in its own
+ * channel and precedence.
+ */
+const externalDeclarationAliasDiagnostics = (model: DatabaseSchema): readonly DiffDiagnostic[] => {
+  const managed = [...model.tables, ...(model.views ?? [])].flatMap((relation) => {
+    const identity: unknown = relation.identity;
+    if (!isRecord(identity) || typeof identity["name"] !== "string") {
+      return [];
+    }
+    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
+      return [];
+    }
+    return [identity as unknown as TableIdentity];
+  });
+  const diagnostics: DiffDiagnostic[] = [];
+  for (const table of orderExternalTables(model.externals?.tables ?? [])) {
+    const identity: unknown = table.identity;
+    if (!isRecord(identity) || typeof identity["name"] !== "string") {
+      continue;
+    }
+    if (identity["schema"] !== undefined && typeof identity["schema"] !== "string") {
+      continue;
+    }
+    const typed = identity as unknown as TableIdentity;
+    const alias = unprovenDeclaration(typed, managed);
+    if (alias !== undefined) {
+      diagnostics.push({
+        code: "UnprovenCaseAlias",
+        message: `External table ${relationLabel(typed)} may alias the managed relation ${relationLabel(alias)}: no Unicode fold is proven for their non-ASCII spellings, so the possible alias is refused; write the exact stored spelling`,
+        side: "after",
+        table: typed,
+      });
+    }
+  }
+  return diagnostics;
+};
+
+/**
+ * The declaration-alias scan as an Effect (review turn 22, item 2): the diagnostics of
+ * `externalDeclarationAliasDiagnostics`, failed as a `SchemaDiffError`. Canonical runs this
+ * before omitting a model's externals; fromSchema does not — its full encode/reparse walk
+ * reports the same pairs at the declarations, in its own channel and precedence.
+ */
+export const checkExternalDeclarationAliases = (
+  model: DatabaseSchema,
+): Effect.Effect<void, SchemaDiffError> =>
+  Effect.flatMap(
+    Effect.sync(() => externalDeclarationAliasDiagnostics(model)),
     (diagnostics) =>
       diagnostics.length === 0 ? Effect.void : Effect.fail(new SchemaDiffError({ diagnostics })),
   );

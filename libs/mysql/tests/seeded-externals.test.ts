@@ -431,3 +431,223 @@ test("a seed the proof refuses never wins first-key-wins (S4 review)", () => {
     assert.deepEqual(entries[0], valid);
   }
 });
+
+// MYF-03 fail-closed non-ASCII (decision 2026-12-25 item 11): the seed replay keys use the
+// fail-closed part relation — exact non-ASCII spellings resolve and attribute to their exact
+// declaration; unproven non-ASCII aliases are refused with the dedicated UnprovenCaseAlias
+// diagnostic instead of an ordinary absence.
+
+test("non-ASCII seeds resolve by exact spelling and refuse unproven aliases", () => {
+  const OS_CAPS = "ΟΣ";
+  const osRegular = "οσ";
+  const I_DOT = "İ";
+  // An exact non-ASCII reference resolves against the seed and attributes the use to the exact
+  // stored spelling.
+  const greekSeed: DatabaseExternals = modelOf(
+    `DECLARE EXTERNAL TABLE ext.${osRegular} (id INT PRIMARY KEY);`,
+  ).externals!;
+  const uses: ExternalUse[] = [];
+  const exact = replay(
+    `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));`,
+    {
+      externals: greekSeed,
+      onExternalUse: (use) => uses.push(use),
+    },
+  );
+  assert.deepEqual(names(exact), [`ext.${osRegular}`]);
+  assert.deepEqual(
+    uses.map((use) => use.externals.tables?.[0]?.identity),
+    [{ name: osRegular, schema: "ext" }],
+  );
+  // The native-evidence alias (declared ΟΣ, referenced οσ) is refused with the dedicated code.
+  const capsSeed: DatabaseExternals = modelOf(
+    `DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);`,
+  ).externals!;
+  assert.deepEqual(
+    failuresOf(`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));`, {
+      externals: capsSeed,
+    }),
+    [["UnprovenCaseAlias", 0]],
+  );
+  // The reverse direction (declared İ, ASCII reference i) is refused too.
+  const dotSeed: DatabaseExternals = modelOf(
+    `DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);`,
+  ).externals!;
+  assert.deepEqual(
+    failuresOf(`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.i (id));`, {
+      externals: dotSeed,
+    }),
+    [["UnprovenCaseAlias", 0]],
+  );
+  // ASCII seeds keep their proven behavior: an exact reference resolves, a case variant is a
+  // CaseMismatch, never the dedicated code.
+  assert.deepEqual(
+    failuresOf(`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES auth.USERS (id));`, {
+      externals: seed,
+    }),
+    [["CaseMismatch", 0]],
+  );
+});
+
+// Review turn 20, blocker 1: seed hiding reads the same fail-closed name relation as the
+// declaration and reference paths. A managed database hides a seed only on an exact or proven
+// ASCII case-variant spelling, in either direction; a non-ASCII pair no Unicode fold can compare
+// does NOT hide the seed — hiding it would silently suppress the references that the dedicated
+// alias diagnostic must refuse. An exact reference to a visible seed whose database may alias a
+// live managed namespace is ambiguous and refused before attribution or use recording (review
+// turn 21 blocker 2); the ambiguity clears when the namespace is dropped. Unproven alias
+// spellings are refused, never resolved through an invented mapping.
+
+test("a non-ASCII seed schema is not hidden by a managed database it may alias, and an exact match against it is refused as ambiguous (review turn 21, blocker 2)", () => {
+  const UMLAUT_CAPS = "Ä";
+  const umlaut = "ä";
+  for (const [seedSchema, managedDb] of [
+    [`${umlaut}pp`, `${UMLAUT_CAPS}pp`],
+    [`${UMLAUT_CAPS}pp`, `${umlaut}pp`],
+  ] as const) {
+    const seedSchemaExternals: DatabaseExternals = modelOf(
+      `DECLARE EXTERNAL TABLE ${seedSchema}.t (id INT PRIMARY KEY);`,
+    ).externals!;
+    const aliasSchema = seedSchema === `${umlaut}pp` ? `${UMLAUT_CAPS}pp` : `${umlaut}pp`;
+    // The seed is NOT hidden by the may-alias managed database — but an otherwise exact reference
+    // to it is AMBIGUOUS (it may name the managed database's object) and is refused with the
+    // dedicated diagnostic before any validation attribution or use recording, in the CREATE
+    // foreign-key path.
+    assert.deepEqual(
+      failuresOf(
+        `CREATE DATABASE ${managedDb}; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${seedSchema}.t (id));`,
+        { externals: seedSchemaExternals },
+      ),
+      [["UnprovenCaseAlias", 1]],
+      `${seedSchema} vs ${managedDb}, exact reference`,
+    );
+    // The same ambiguity refusal in the view FROM path and the ALTER ADD FOREIGN KEY path.
+    assert.deepEqual(
+      failuresOf(`CREATE DATABASE ${managedDb}; CREATE VIEW v AS SELECT id FROM ${seedSchema}.t;`, {
+        externals: seedSchemaExternals,
+      }),
+      [["UnprovenCaseAlias", 1]],
+      `${seedSchema} vs ${managedDb}, view`,
+    );
+    assert.deepEqual(
+      failuresOf(
+        `CREATE DATABASE ${managedDb}; CREATE TABLE c (x INT); ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ${seedSchema}.t (id);`,
+        { externals: seedSchemaExternals },
+      ),
+      [["UnprovenCaseAlias", 2]],
+      `${seedSchema} vs ${managedDb}, ALTER`,
+    );
+    // The may-alias spelling is refused too — neither hidden nor resolved through an unproven
+    // alias — with and without the managed database.
+    assert.deepEqual(
+      failuresOf(
+        `CREATE DATABASE ${managedDb}; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${aliasSchema}.t (id));`,
+        { externals: seedSchemaExternals },
+      ),
+      [["UnprovenCaseAlias", 1]],
+      `${seedSchema} vs ${managedDb}, alias ${aliasSchema}`,
+    );
+    assert.deepEqual(
+      failuresOf(`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${aliasSchema}.t (id));`, {
+        externals: seedSchemaExternals,
+      }),
+      [["UnprovenCaseAlias", 0]],
+    );
+    // Without any managed database there is no ambiguity: the exact seed spelling resolves.
+    const free = read(`CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${seedSchema}.t (id));`, {
+      externals: seedSchemaExternals,
+    });
+    assert.ok(
+      Result.isSuccess(free),
+      `${seedSchema} free: ${Result.isFailure(free) ? free.failure.message : ""}`,
+    );
+    // The ambiguity clears when the managed namespace is dropped: the exact reference resolves
+    // and the seed reappears in the result.
+    const dropped = read(
+      `CREATE DATABASE ${managedDb}; DROP DATABASE ${managedDb}; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${seedSchema}.t (id));`,
+      { externals: seedSchemaExternals },
+    );
+    assert.ok(
+      Result.isSuccess(dropped),
+      `${seedSchema} vs ${managedDb} dropped: ${Result.isFailure(dropped) ? dropped.failure.message : ""}`,
+    );
+    assert.deepEqual(
+      dropped.success.externals?.tables?.map((table) => table.identity),
+      [{ name: "t", schema: seedSchema }],
+    );
+  }
+});
+
+test("seed hiding and drop reappearance keep their proven ASCII behavior (review turn 20, blocker 1)", () => {
+  const appSeed: DatabaseExternals = modelOf(
+    "DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY);",
+  ).externals!;
+  // A proven ASCII case-variant managed database hides the seed in either direction, and the
+  // reference keeps the managed path's CaseMismatch.
+  for (const managedDb of ["App", "APP"]) {
+    assert.deepEqual(
+      failuresOf(
+        `CREATE DATABASE ${managedDb}; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES app.t (id));`,
+        {
+          externals: appSeed,
+        },
+      ),
+      [["CaseMismatch", 1]],
+      managedDb,
+    );
+  }
+  // An exact managed database hides the seed too: the reference stays on the managed path, where
+  // an exactly declared database makes it a deferred managed reference — accepted, with the seed
+  // hidden from the result, as before the fail-closed relation existed.
+  const exactManaged = read(
+    "CREATE DATABASE app; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES app.t (id));",
+    { externals: appSeed },
+  );
+  assert.ok(
+    Result.isSuccess(exactManaged),
+    Result.isFailure(exactManaged) ? exactManaged.failure.message : "",
+  );
+  assert.deepEqual(exactManaged.success.externals, undefined);
+  // Once the managed database is dropped the seed is visible again and the exact reference
+  // resolves, as before the fail-closed relation existed.
+  const reappeared = read(
+    "CREATE DATABASE App; DROP DATABASE App; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES app.t (id));",
+    { externals: appSeed },
+  );
+  assert.ok(
+    Result.isSuccess(reappeared),
+    Result.isFailure(reappeared) ? reappeared.failure.message : "",
+  );
+  assert.deepEqual(
+    reappeared.success.externals?.tables?.map((table) => table.identity),
+    [{ name: "t", schema: "app" }],
+  );
+});
+
+test("an ambiguous exact seed match records no use, and the use appears once the namespace is dropped (review turn 21, blocker 2)", () => {
+  const UMLAUT_CAPS = "Ä";
+  const umlaut = "ä";
+  const seedExternals: DatabaseExternals = modelOf(
+    `DECLARE EXTERNAL TABLE ${umlaut}pp.t (id INT PRIMARY KEY);`,
+  ).externals!;
+  // The exact reference to the visible seed is ambiguous while the may-alias managed database
+  // exists: refused before any validation attribution or use recording — the callback is never
+  // told, because a failing replay never reports.
+  const uses: ExternalUse[] = [];
+  const ambiguous = read(
+    `CREATE DATABASE ${UMLAUT_CAPS}pp; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${umlaut}pp.t (id));`,
+    { externals: seedExternals, onExternalUse: (use) => uses.push(use) },
+  );
+  assert.ok(Result.isFailure(ambiguous), "the ambiguous reference replayed");
+  assert.deepEqual(uses, []);
+  // Control: once the namespace is dropped the ambiguity clears, the exact reference resolves
+  // and exactly one use is recorded at the reference statement.
+  const usesAfter: ExternalUse[] = [];
+  const cleared = read(
+    `CREATE DATABASE ${UMLAUT_CAPS}pp; DROP DATABASE ${UMLAUT_CAPS}pp; CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${umlaut}pp.t (id));`,
+    { externals: seedExternals, onExternalUse: (use) => usesAfter.push(use) },
+  );
+  assert.ok(Result.isSuccess(cleared), Result.isFailure(cleared) ? cleared.failure.message : "");
+  assert.equal(usesAfter.length, 1);
+  assert.equal(usesAfter[0]!.statement, 2);
+});

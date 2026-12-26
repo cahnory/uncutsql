@@ -11,12 +11,27 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
+import type { DatabaseSchema, ExternalUse, SchemaDiffError } from "@uncutsql/core";
 
-import { dialect, MigrationPlanError, mysqlModel, resolveSemanticSchema } from "../src/index.ts";
+import {
+  canonicalDatabaseSchema,
+  dialect,
+  fromDatabaseSchema,
+  MigrationPlanError,
+  mysqlModel,
+  resolveSemanticSchema,
+} from "../src/index.ts";
+import { caseKey, isAsciiName, referencePartKey } from "../src/model/names.ts";
+import { scriptDiagnostics } from "../src/script-diagnostics.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const parse = (text: string) => run(dialect.parse(text));
+
+/** The charset defaults of the canonical form, as in canonical.test.ts. */
+const canonicalDefaults = {
+  connection: { charset: "latin1", collation: "latin1_swedish_ci" },
+  server: { charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci" },
+};
 
 const modelOf = (text: string): DatabaseSchema => run(dialect.toDatabaseSchema(parse(text)));
 
@@ -1227,4 +1242,783 @@ test("the numeric-vs-string boundary refuses managed and external targets with p
       `${parent} / ${child}: parity`,
     );
   }
+});
+
+// MYF-03 fail-closed non-ASCII (decision 2026-12-25 item 11): exact non-ASCII spellings resolve
+// and are preserved; proven ASCII folding is unchanged; unproven non-ASCII aliases are refused
+// with the dedicated UnprovenCaseAlias diagnostic instead of an ordinary absence that the
+// script-diagnostics adapter could suppress as a missing external. No Unicode mapping is
+// invented, and managed name folding is untouched. The native evidence: under
+// lower_case_table_names 1 MySQL stored ΟΣ as οσ where the JavaScript fold produces ος (final
+// sigma), and stored İ as i where the JavaScript fold produces i+U+0307.
+
+const OS_CAPS = "ΟΣ"; // ΟΣ
+const osRegular = "οσ"; // οσ — what MySQL stored
+const osFinal = "ος"; // ος — what the JavaScript fold produces (final sigma)
+const I_DOT = "İ"; // İ
+const iDot = "i̇"; // i+U+0307 — what the JavaScript fold produces
+const UMLAUT_CAPS = "Ä";
+const umlaut = "ä";
+
+test("the reference part key folds ASCII provenly and keeps non-ASCII parts exact", () => {
+  // ASCII parts fold with the proven ASCII fold, exactly as the managed fold does for ASCII.
+  assert.equal(referencePartKey("App"), "app");
+  assert.equal(referencePartKey("IDM_App"), "idm_app");
+  assert.equal(isAsciiName("App"), true);
+  // A part carrying any non-ASCII character keeps its exact spelling, whole — no partial fold.
+  assert.equal(referencePartKey(OS_CAPS), OS_CAPS);
+  assert.equal(referencePartKey(osRegular), osRegular);
+  assert.equal(referencePartKey(I_DOT), I_DOT);
+  assert.equal(referencePartKey(UMLAUT_CAPS), UMLAUT_CAPS);
+  assert.equal(referencePartKey("AppÖ"), "AppÖ");
+  assert.equal(isAsciiName(OS_CAPS), false);
+  assert.equal(isAsciiName("AppÖ"), false);
+  // The managed fold is untouched: caseKey still folds full Unicode (final sigma included).
+  assert.equal(caseKey(OS_CAPS), osFinal);
+  assert.notEqual(caseKey(OS_CAPS), osRegular);
+  assert.equal(caseKey(I_DOT), iDot);
+  assert.equal(caseKey("App"), "app");
+});
+
+test("exact non-ASCII spellings resolve and are preserved (fail-closed non-ASCII)", () => {
+  const model = modelOf(`
+    DECLARE EXTERNAL TABLE ext.${osRegular} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));
+    CREATE VIEW v AS SELECT id FROM ext.${osRegular};
+  `);
+  assert.deepEqual(
+    model.externals?.tables?.map((table) => table.identity),
+    [{ name: osRegular, schema: "ext" }],
+  );
+  assert.deepEqual(foreignKeyOf(model, "c").properties, {
+    columns: ["x"],
+    database: "ext",
+    referencedColumns: ["id"],
+    table: osRegular,
+  });
+});
+
+test("unproven non-ASCII aliases are refused with the dedicated diagnostic, not an ordinary absence", () => {
+  // The native evidence pair: the declaration ΟΣ, the reference οσ — the spellings MySQL itself
+  // equates under setting 1, which no proven fold can compare.
+  const fk = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));
+  `);
+  assert.deepEqual(
+    fk.map(({ code, statement }) => [code, statement]),
+    [["UnprovenCaseAlias", 1]],
+  );
+  assert.equal(
+    fk[0]!.message,
+    `A foreign key of c refers to table ext.${osRegular} whose spelling carries non-ASCII characters and matches no declaration exactly: no Unicode fold is proven, so a possible case alias is refused; write the exact stored spelling`,
+  );
+  // The reverse direction: the declaration İ, the ASCII reference i — MySQL stored İ as i. The
+  // message names the declaration side that carries the non-ASCII spelling.
+  const reverse = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.i (id));
+  `);
+  assert.deepEqual(
+    reverse.map(({ code, statement }) => [code, statement]),
+    [["UnprovenCaseAlias", 1]],
+  );
+  assert.equal(
+    reverse[0]!.message,
+    `A foreign key of c refers to table ext.i which matches no declaration exactly; database ext declares the non-ASCII spelling ext.${I_DOT}, which no proven fold can compare, so a possible case alias is refused; write the exact stored spelling`,
+  );
+  // A pair the invented JavaScript fold used to match (Ä/ä) is refused the same way, without
+  // claiming a proven case relationship.
+  const umlautPair = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${umlaut} (id));
+  `);
+  assert.deepEqual(
+    umlautPair.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // The view FROM path and the ALTER TABLE path refuse the same alias with the dedicated code.
+  const view = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.${osRegular};
+  `);
+  assert.deepEqual(
+    view.map(({ code, statement }) => [code, statement]),
+    [["UnprovenCaseAlias", 1]],
+  );
+  assert.equal(
+    view[0]!.message,
+    `View v reads ext.${osRegular} whose spelling carries non-ASCII characters and matches no declaration exactly: no Unicode fold is proven, so a possible case alias is refused; write the exact stored spelling`,
+  );
+  const altered = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);
+    ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.${osRegular} (id);
+  `);
+  assert.deepEqual(
+    altered.map(({ code, statement }) => [code, statement]),
+    [["UnprovenCaseAlias", 2]],
+  );
+  // The dedicated diagnostic carries no structured missing object: it is not an absence.
+  assert.equal(fk[0]!.missing, undefined);
+  assert.equal(altered[0]!.missing, undefined);
+});
+
+test("ASCII case variants keep their proven CaseMismatch (ASCII behavior preserved)", () => {
+  const reached = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+  `);
+  assert.deepEqual(
+    reached.map(({ code, statement }) => [code, statement]),
+    [["CaseMismatch", 1]],
+  );
+  assert.equal(
+    reached[0]!.message,
+    "A foreign key of c refers to table ext.p, declared as P: the spellings differ only by case",
+  );
+  const forward = diagnosticsOf(`
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.P (id));
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    forward.map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+  // An ASCII reference that is genuinely missing keeps its ordinary absence, even in a document
+  // whose external declarations are all ASCII.
+  const missing = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.nosuch (id));
+  `);
+  assert.deepEqual(
+    missing.map(({ code }) => code),
+    ["UndeclaredNamespace"],
+  );
+});
+
+test("managed name behavior is unchanged by the fail-closed external relation", () => {
+  // A managed non-ASCII case variant keeps the managed path and its CaseMismatch.
+  const managed = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${umlaut} (id));
+  `);
+  assert.deepEqual(
+    managed.map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+  assert.equal(
+    managed[0]!.message,
+    `A foreign key of c refers to table ext.${umlaut}, declared as ${UMLAUT_CAPS}: the spellings differ only by case`,
+  );
+  // A purely managed document never reports the dedicated code, even for non-ASCII names: the
+  // view's missing non-ASCII target keeps its ordinary managed absence.
+  const pure = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${umlaut} (id));
+    CREATE VIEW v AS SELECT id FROM ext.ö;
+  `);
+  assert.deepEqual(
+    pure.map(({ code }) => code),
+    ["CaseMismatch", "UnknownTable"],
+  );
+});
+
+test("the script-diagnostics adapter shows the dedicated refusal instead of suppressing an absence", () => {
+  // Before the dedicated diagnostic, the alias document's only walk diagnostic was an
+  // UndeclaredNamespace absence, which this adapter suppresses as a missing external — the
+  // document passed silently with the alias reference in its model. The dedicated code is not an
+  // absence, so it is shown and fails the statement.
+  const alias = scriptDiagnostics(
+    parse(`
+      DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));
+    `),
+  );
+  assert.deepEqual([...alias.failed], [1]);
+  assert.deepEqual(
+    alias.shown.get(1)?.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // The exact non-ASCII document stays clean, and the ASCII variant still shows CaseMismatch.
+  const exact = scriptDiagnostics(
+    parse(`
+      DECLARE EXTERNAL TABLE ext.${osRegular} (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));
+    `),
+  );
+  assert.deepEqual([...exact.failed], []);
+  const ascii = scriptDiagnostics(
+    parse(`
+      DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    `),
+  );
+  assert.deepEqual([...ascii.failed], [1]);
+  assert.deepEqual(
+    ascii.shown.get(1)?.map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+});
+
+// Review turn 20: the declaration, namespace, seed, lowering and canonical paths read the same
+// fail-closed relation as the reference paths. A pair no Unicode fold can compare is refused with
+// the dedicated UnprovenCaseAlias diagnostic — never asserted as a proven case collision or
+// mismatch, never silently hidden, and never resolved through an invented mapping. Proven ASCII
+// case pairs keep their established CaseCollision/CaseMismatch, and purely managed documents keep
+// the managed fold untouched.
+
+test("external declarations that may alias are refused with the dedicated diagnostic, not a case collision (review turn 20, blocker 1)", () => {
+  // Both declaration orders of the unproven pair: the old JavaScript fold equated Ä with ä and
+  // reported a CaseCollision, asserting an unproven case relationship.
+  for (const [first, second] of [
+    [UMLAUT_CAPS, umlaut],
+    [umlaut, UMLAUT_CAPS],
+  ] as const) {
+    const diagnostics = diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.${first} (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.${second} (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      diagnostics.map(({ code, statement }) => [code, statement]),
+      [["UnprovenCaseAlias", 1]],
+      `${first} then ${second}`,
+    );
+    assert.match(diagnostics[0]!.message, /may differ only by case: no Unicode fold is proven/);
+  }
+  // The proven ASCII pair keeps its established CaseCollision, byte-identical.
+  const ascii = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    ascii.map(({ code }) => code),
+    ["CaseCollision"],
+  );
+  assert.equal(
+    ascii[0]!.message,
+    "Relations P and p of one database differ only by case: their meaning depends on lower_case_table_names",
+  );
+  // The cross direction, in either declaration order: a managed table and an external declaration
+  // that may alias are refused with the dedicated diagnostic, not a case collision. The managed
+  // table's own UndeclaredNamespace (its database is undeclared here) is its own pre-existing
+  // diagnostic, not the pair's.
+  for (const [managed, external] of [
+    [UMLAUT_CAPS, umlaut],
+    [umlaut, UMLAUT_CAPS],
+  ] as const) {
+    const cross = diagnosticsOf(`
+      CREATE TABLE ext.${managed} (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ext.${external} (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      cross.map(({ code }) => code),
+      ["UndeclaredNamespace", "UnprovenCaseAlias"],
+      `managed ${managed}, external ${external}`,
+    );
+    const reversed = diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.${external} (id INT PRIMARY KEY);
+      CREATE TABLE ext.${managed} (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      reversed.map(({ code }) => code),
+      ["UndeclaredNamespace", "UnprovenCaseAlias"],
+      `external ${external}, managed ${managed}`,
+    );
+  }
+  // The proven ASCII cross pair keeps its CaseCollision in either order.
+  for (const document of [
+    `CREATE TABLE ext.P (id INT PRIMARY KEY); DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);`,
+    `DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY); CREATE TABLE ext.P (id INT PRIMARY KEY);`,
+  ]) {
+    assert.deepEqual(
+      diagnosticsOf(document).map(({ code }) => code),
+      ["UndeclaredNamespace", "CaseCollision"],
+      document,
+    );
+  }
+});
+
+test("an external declaration whose database may alias a managed one is refused with the dedicated diagnostic (review turn 20, blocker 1)", () => {
+  // Both spelling directions: the old namespaceCase fold equated Ä with ä and reported a
+  // CaseMismatch, asserting an unproven case relationship.
+  for (const [declared, written] of [
+    [UMLAUT_CAPS, umlaut],
+    [umlaut, UMLAUT_CAPS],
+  ] as const) {
+    const diagnostics = diagnosticsOf(`
+      CREATE DATABASE ${declared};
+      DECLARE EXTERNAL TABLE ${written}.t (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      diagnostics.map(({ code, statement }) => [code, statement]),
+      [["UnprovenCaseAlias", 1]],
+      `declared ${declared}, written ${written}`,
+    );
+    assert.equal(
+      diagnostics[0]!.message,
+      `External table ${written}.t refers to database ${written}, declared as ${declared}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+    );
+  }
+  // The proven ASCII variant keeps its established CaseMismatch, byte-identical.
+  const ascii = diagnosticsOf(`
+    CREATE DATABASE EXT;
+    DECLARE EXTERNAL TABLE ext.t (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    ascii.map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+  assert.equal(
+    ascii[0]!.message,
+    "External table ext.t refers to database ext, declared as EXT: the spellings differ only by case",
+  );
+  // An exact managed database keeps its established scope refusal.
+  const exact = diagnosticsOf(`
+    CREATE DATABASE ext;
+    DECLARE EXTERNAL TABLE ext.t (id INT PRIMARY KEY);
+  `);
+  assert.deepEqual(
+    exact.map(({ code }) => code),
+    ["ExternalInManagedNamespace"],
+  );
+});
+
+test("the alias candidacy matrix is explicit: exact, proven variant, unproven pair, true missing (review turn 20, blocker 2)", () => {
+  // The static relation is the fail-closed per-part relation — the driver's settings-1/2
+  // relation — and resolution is exact-only at every setting, so nothing fails open at setting 0:
+  // a proven ASCII case variant is refused as a CaseMismatch, as the managed paths have always
+  // refused it, and an unproven pair is refused with the dedicated diagnostic.
+  // 1. Exact non-ASCII spelling: resolves.
+  const exact = modelOf(`
+    DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${OS_CAPS} (id));
+  `);
+  assert.equal(foreignKeyOf(exact, "c").properties["table"], OS_CAPS);
+  // 2. Proven ASCII case variant: CaseMismatch, never a resolution.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+    `).map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+  // 3. Unproven non-ASCII pair, target side: the dedicated diagnostic.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));
+    `).map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // 4. Unproven pair, declaration side (the native-proven İ/i direction): the dedicated
+  //    diagnostic, naming the declaration that carries the non-ASCII spelling.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.i (id));
+    `).map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // 5. True missing, all-ASCII document: the ordinary absence, byte-identical to before the
+  //    fail-closed relation existed.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.nosuch (id));
+    `).map(({ code }) => code),
+    ["UndeclaredNamespace"],
+  );
+  // 6. Documented fail-closed over-refusal (review turn 21 blocker 3 — accepted as the price of
+  //    claiming no universal fold property): an all-ASCII true-missing reference near a
+  //    non-ASCII declaration is refused with the dedicated diagnostic even when the names have
+  //    different code-point lengths — no length premise is claimed, so the pair is unproven, not
+  //    proven distinct. The message names the declaration side, so it stays truthful about which
+  //    spelling carries the non-ASCII characters.
+  const overRefused = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.nosuch (id));
+  `);
+  assert.deepEqual(
+    overRefused.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.equal(
+    overRefused[0]!.message,
+    `A foreign key of c refers to table ext.nosuch which matches no declaration exactly; database ext declares the non-ASCII spelling ext.${UMLAUT_CAPS}, which no proven fold can compare, so a possible case alias is refused; write the exact stored spelling`,
+  );
+  // 7. The same over-refusal for a same-length name (the turn-20 residual, explicitly accepted).
+  const sameLength = diagnosticsOf(`
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.x (id));
+  `);
+  assert.deepEqual(
+    sameLength.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // 8. A reference whose DATABASE is proven distinct from every declaration's — an all-ASCII
+  //    schema whose proven fold differs — keeps its ordinary absence: the candidacy compares
+  //    both identity parts.
+  assert.deepEqual(
+    diagnosticsOf(`
+      DECLARE EXTERNAL TABLE other.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.x (id));
+    `).map(({ code }) => code),
+    ["UndeclaredNamespace"],
+  );
+});
+
+test("the managed-precedence guard uses the fail-closed part key, so a managed decoy cannot suppress the dedicated refusal (review turn 20, blocker 4)", () => {
+  // The reviewer's document: a managed table whose old-fold key matched the alias target kept
+  // the reference on the managed path, where the only diagnostics were suppressible absences —
+  // the script-diagnostics adapter showed nothing and the document passed silently.
+  const text = `
+    CREATE TABLE EXT.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${umlaut} (id));
+  `;
+  const diagnostics = diagnosticsOf(text);
+  assert.deepEqual(
+    diagnostics.map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 0],
+      ["UnprovenCaseAlias", 2],
+    ],
+  );
+  // The flow now fails at the reference statement with the dedicated diagnostic shown.
+  const flow = scriptDiagnostics(parse(text));
+  assert.deepEqual([...flow.failed], [2]);
+  assert.deepEqual(
+    flow.shown.get(2)?.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.equal(flow.hasLocalFailure, true);
+  // The view and ALTER paths refuse the same alias through the same guard.
+  const view = diagnosticsOf(`
+    CREATE TABLE EXT.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.${umlaut};
+  `);
+  assert.deepEqual(
+    view.map(({ code }) => code),
+    ["UndeclaredNamespace", "UnprovenCaseAlias"],
+  );
+  const altered = diagnosticsOf(`
+    CREATE TABLE EXT.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);
+    ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.${umlaut} (id);
+  `);
+  assert.deepEqual(
+    altered.map(({ code }) => code),
+    ["UndeclaredNamespace", "UnprovenCaseAlias"],
+  );
+  // A proven ASCII managed decoy still takes precedence, as before: the reference stays on the
+  // managed path and keeps the managed CaseMismatch, and the dedicated code never fires for a
+  // proven pair.
+  const ascii = diagnosticsOf(`
+    CREATE DATABASE EXT;
+    CREATE TABLE EXT.P (id INT PRIMARY KEY);
+    DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.p (id));
+  `);
+  assert.deepEqual(
+    ascii.map(({ code }) => code),
+    ["CaseMismatch", "CaseMismatch"],
+  );
+  assert.ok(ascii.every((item) => item.code !== "UnprovenCaseAlias"));
+  // A purely managed document never reports the dedicated code: the managed fold is untouched.
+  const pure = diagnosticsOf(`
+    CREATE DATABASE ext;
+    CREATE TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${umlaut} (id));
+  `);
+  assert.deepEqual(
+    pure.map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+});
+
+test("an exact forward declaration keeps its established path in every reference path (review turn 20, blocker 5)", () => {
+  // A later exact declaration is a source-order absence, not an alias: the dedicated check runs
+  // only when no later declaration case-matches at all.
+  // CREATE TABLE foreign key: UndeclaredTable, as before.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${OS_CAPS} (id));
+      DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [["UndeclaredTable", 0]],
+  );
+  // View FROM: the established base path — UndeclaredNamespace while the database is undeclared.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE VIEW v AS SELECT id FROM ext.${OS_CAPS};
+      DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [["UndeclaredNamespace", 0]],
+  );
+  // ALTER TABLE: UndeclaredTable, as before.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE TABLE c (x INT);
+      ALTER TABLE c ADD FOREIGN KEY (x) REFERENCES ext.${OS_CAPS} (id);
+      DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    `).map(({ code, statement }) => [code, statement]),
+    [["UndeclaredTable", 1]],
+  );
+  // A forward proven ASCII variant keeps its CaseMismatch in every path.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE VIEW v AS SELECT id FROM ext.P;
+      DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);
+    `).map(({ code }) => code),
+    ["CaseMismatch"],
+  );
+  // Documented over-refusal (blocker 2): an ASCII forward reference whose later declarations
+  // include an unrelated non-ASCII name in the same database is refused with the dedicated
+  // diagnostic — structurally indistinguishable from the native-proven İ/i direction.
+  assert.deepEqual(
+    diagnosticsOf(`
+      CREATE VIEW v AS SELECT id FROM ext.p;
+      DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    `).map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // Combined documents: the same decisions hold across a combined schema, where the declaration
+  // lives in another document.
+  const combined = diagnosticsOf(
+    `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${osRegular} (id));`,
+    `DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);`,
+  );
+  assert.deepEqual(
+    combined.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  const combinedExact = modelOf(`
+    DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+  `);
+  assert.equal(combinedExact.externals?.tables?.length, 1);
+});
+
+// Review turn 21, blocker 1: declaration alias detection compares BOTH identity parts with
+// compareNameParts — never an exact schema spelling only. A full-identity possible alias —
+// neither part proven distinct, at least one part unproven — is refused with the dedicated
+// diagnostic in either declaration order, for external/external and managed/external pairs, and
+// the writer, the canonical form and the use callback all refuse it too. Exact duplicates and
+// pure-ASCII behavior are preserved.
+
+test("declarations whose databases may alias are refused in either order, external and managed (review turn 21, blocker 1)", () => {
+  // The reviewer's reproduction: the schemas İ and i are an unproven pair while the table names
+  // are exact — the old scan required an exact schema spelling and stayed silent.
+  for (const [first, second] of [
+    [I_DOT, "i"],
+    ["i", I_DOT],
+  ] as const) {
+    const diagnostics = diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ${first}.t (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ${second}.t (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      diagnostics.map(({ code, statement }) => [code, statement]),
+      [["UnprovenCaseAlias", 1]],
+      `${first}.t then ${second}.t`,
+    );
+  }
+  // The managed/external direction, in either declaration order. The managed table's own
+  // UndeclaredNamespace (its database is undeclared here) is its own pre-existing diagnostic.
+  for (const [managed, external] of [
+    [I_DOT, "i"],
+    ["i", I_DOT],
+  ] as const) {
+    const forward = diagnosticsOf(`
+      CREATE TABLE ${managed}.t (id INT PRIMARY KEY);
+      DECLARE EXTERNAL TABLE ${external}.t (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      forward.map(({ code, statement }) => [code, statement]),
+      [
+        ["UndeclaredNamespace", 0],
+        ["UnprovenCaseAlias", 1],
+      ],
+      `managed ${managed}.t then external ${external}.t`,
+    );
+    const reversed = diagnosticsOf(`
+      DECLARE EXTERNAL TABLE ${external}.t (id INT PRIMARY KEY);
+      CREATE TABLE ${managed}.t (id INT PRIMARY KEY);
+    `);
+    assert.deepEqual(
+      reversed.map(({ code, statement }) => [code, statement]),
+      [
+        ["UndeclaredNamespace", 1],
+        ["UnprovenCaseAlias", 1],
+      ],
+      `external ${external}.t then managed ${managed}.t`,
+    );
+  }
+  // Pure-ASCII behavior is preserved: a proven case variant keeps its CaseCollision, an exact
+  // duplicate keeps its DuplicateExternal, and a schema case variant alone is not a collision —
+  // accepted, as the declaration registries have always kept the database spelling exact.
+  assert.deepEqual(
+    diagnosticsOf(
+      `DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY); DECLARE EXTERNAL TABLE ext.p (id INT PRIMARY KEY);`,
+    ).map(({ code }) => code),
+    ["CaseCollision"],
+  );
+  assert.deepEqual(
+    diagnosticsOf(
+      `DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY); DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);`,
+    ).map(({ code }) => code),
+    ["DuplicateExternal"],
+  );
+  const schemaVariant = modelOf(
+    `DECLARE EXTERNAL TABLE Ext.t (id INT PRIMARY KEY); DECLARE EXTERNAL TABLE ext.t (id INT PRIMARY KEY);`,
+  );
+  assert.equal(schemaVariant.externals?.tables?.length, 2);
+});
+
+test("the writer, the canonical form and the use callback all refuse a full-identity declaration alias (review turn 21, blocker 1)", () => {
+  // Hand-restored: the walk refuses the pair, so the model is built from an accepted
+  // single-declaration model with the alias declaration added by spread.
+  const base = modelOf(`DECLARE EXTERNAL TABLE ${I_DOT}.t (id INT PRIMARY KEY);`);
+  const first = (base.externals?.tables ?? [])[0]!;
+  const aliased: DatabaseSchema = {
+    ...base,
+    externals: {
+      tables: [first, { ...first, identity: { name: "t", schema: "i" }, name: "t" }],
+    },
+  };
+  // The writer refuses the model instead of writing both declarations.
+  const written = run(Effect.result(fromDatabaseSchema(aliased)));
+  assert.ok(Result.isFailure(written), "the writer accepted the alias pair");
+  assert.match(written.failure.message, /no Unicode fold is proven/);
+  // Canonical refuses before omitting the externals.
+  const canonical = run(Effect.result(canonicalDatabaseSchema(aliased, canonicalDefaults)));
+  assert.ok(Result.isFailure(canonical), "canonical accepted the alias pair");
+  assert.match(canonical.failure.message, /no Unicode fold is proven/);
+  // The failing replay never reports a use: an FK to the exact first declaration records nothing.
+  const uses: ExternalUse[] = [];
+  const replayed = run(
+    Effect.result(
+      dialect.toDatabaseSchema(
+        parse(`
+          DECLARE EXTERNAL TABLE ${I_DOT}.t (id INT PRIMARY KEY);
+          DECLARE EXTERNAL TABLE i.t (id INT PRIMARY KEY);
+          CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ${I_DOT}.t (id));
+        `),
+        "after",
+        { onExternalUse: (use) => uses.push(use) },
+      ),
+    ),
+  );
+  assert.ok(Result.isFailure(replayed), "the alias document replayed");
+  assert.deepEqual(uses, []);
+});
+
+// Review turn 21, blocker 3: no code-point length premise is claimed. İ is one code point and
+// i+U+0307 is two — the pair is unproven, not proven distinct, so the combining-mark alias is
+// refused with the dedicated diagnostic through replay and the script-diagnostics adapter
+// instead of falling to a suppressible ordinary absence.
+
+test("a combining-mark alias of a non-ASCII declaration is unproven, not proven distinct (review turn 21, blocker 3)", () => {
+  const combining = "i\u0307";
+  const document = `
+    DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${combining} (id));
+  `;
+  const diagnostics = diagnosticsOf(document);
+  assert.deepEqual(
+    diagnostics.map(({ code, statement }) => [code, statement]),
+    [["UnprovenCaseAlias", 1]],
+  );
+  assert.match(diagnostics[0]!.message, /no Unicode fold is proven/);
+  // The script-diagnostics adapter shows the refusal and fails the statement — where the length
+  // shortcut once produced a suppressible absence and a silently clean flow.
+  const flow = scriptDiagnostics(parse(document));
+  assert.deepEqual([...flow.failed], [1]);
+  assert.deepEqual(
+    flow.shown.get(1)?.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.equal(flow.hasLocalFailure, true);
+  // The exact non-ASCII control still resolves.
+  const exact = modelOf(`
+    DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${I_DOT} (id));
+  `);
+  assert.equal(foreignKeyOf(exact, "c").properties["table"], I_DOT);
+});
+
+// Review turn 22, item 1: createView read the external case registry by the managed fold key and
+// never ran the shared full-identity scan, so a view declared AFTER a may-alias external table
+// produced only a suppressible UndeclaredNamespace — the script-diagnostics adapter showed
+// nothing. It now mirrors createTable: the managed registry keeps relationCaseKey, the external
+// registry is read by externalDeclarationKey, and the shared scan refuses the pair before the
+// view is registered.
+
+test("a view declaration that may alias an external table is refused in either order (review turn 22, item 1)", () => {
+  // The reviewer's reproduction: view after declaration.
+  const forward = `
+    CREATE TABLE base (id INT);
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+    CREATE VIEW ext.${umlaut} AS SELECT id FROM base;
+  `;
+  assert.deepEqual(
+    diagnosticsOf(forward).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 2],
+      ["UnprovenCaseAlias", 2],
+    ],
+  );
+  // The flow now fails at the view statement with the dedicated diagnostic shown, where it was
+  // silently clean before.
+  const flow = scriptDiagnostics(parse(forward));
+  assert.deepEqual([...flow.failed], [2]);
+  assert.deepEqual(
+    flow.shown.get(2)?.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.equal(flow.hasLocalFailure, true);
+  // Reverse order: the declaration's own scan sees the managed view, as before.
+  const reversed = `
+    CREATE TABLE base (id INT);
+    CREATE VIEW ext.${umlaut} AS SELECT id FROM base;
+    DECLARE EXTERNAL TABLE ext.${UMLAUT_CAPS} (id INT PRIMARY KEY);
+  `;
+  assert.deepEqual(
+    diagnosticsOf(reversed).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 1],
+      ["UnprovenCaseAlias", 2],
+    ],
+  );
+  // Cross-schema: the view's database may alias the external table's database while the names
+  // are exact — the full-identity rule compares both parts.
+  const cross = `
+    CREATE TABLE base (id INT);
+    DECLARE EXTERNAL TABLE i.t (id INT PRIMARY KEY);
+    CREATE VIEW ${I_DOT}.t AS SELECT id FROM base;
+  `;
+  assert.deepEqual(
+    diagnosticsOf(cross).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 2],
+      ["UnprovenCaseAlias", 2],
+    ],
+  );
+  // ASCII control: a proven variant keeps its CaseCollision through the declaration key.
+  const ascii = `
+    CREATE TABLE base (id INT);
+    DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE VIEW ext.p AS SELECT id FROM base;
+  `;
+  assert.deepEqual(
+    diagnosticsOf(ascii).map(({ code, statement }) => [code, statement]),
+    [
+      ["UndeclaredNamespace", 2],
+      ["CaseCollision", 2],
+    ],
+  );
 });

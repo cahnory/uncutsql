@@ -17,7 +17,12 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { charsetTypes } from "../codecs/type-name.ts";
 import type { TypeNameKey } from "../codecs/type-name.ts";
-import { checkExternalNamespaceCases, externalDeclarations } from "../database.ts";
+import {
+  checkExternalDeclarationAliases,
+  checkExternalNamespaceCases,
+  checkExternalReferenceCases,
+  externalDeclarations,
+} from "../database.ts";
 import { inheritCharset } from "../model/charsets.ts";
 import type { CharsetPair, CharsetRules } from "../model/charsets.ts";
 import { constraintNames } from "../model/constraint-names.ts";
@@ -371,6 +376,22 @@ export const canonicalSchemaOf = (
     // return them early; canonical, which omits the externals, runs the limited check here,
     // after the closed-profile refusal so a closed profile keeps its capability message.
     yield* checkExternalNamespaceCases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
+    );
+    // Review turn 20, blocker 6: the whole-model external-reference gate, canonical-only for the
+    // same reason — a managed foreign key or view read that may alias an external declaration is
+    // refused before the externals are omitted, which once kept the aliased reference silently.
+    // Purely managed references are not read, so canonical's managed leniency is unchanged.
+    yield* checkExternalReferenceCases(model).pipe(
+      Effect.mapError((error) => new EncodeError({ message: error.message })),
+    );
+    // Review turn 22, item 2: the declaration-alias scan, canonical-only for the same reason —
+    // every external identity is compared with the managed tables and views by the shared
+    // full-identity rule before the externals are omitted, which once dropped such pairs
+    // silently (the gateway proves declarations in an external-only model that cannot see the
+    // managed relations). Exact duplicates and proven ASCII pairs are not flagged, so
+    // canonical's managed leniency and pure-ASCII behavior are unchanged.
+    yield* checkExternalDeclarationAliases(model).pipe(
       Effect.mapError((error) => new EncodeError({ message: error.message })),
     );
     const pairOf = (options: unknown) => pairUnder(rules.model.charsets, options);

@@ -80,6 +80,7 @@ const allCodes: readonly MigrationDiagnosticCode[] = [
   "IncompatibleForeignKey",
   "ReservedName",
   "RetainedForeignKey",
+  "UnprovenCaseAlias",
   "UnresolvedCharset",
   "UnsupportedExtension",
   "UnsupportedExternal",
@@ -1550,5 +1551,293 @@ test("procedure endpoints resolve in the model where their phase operates (MYF-0
     { dropGuards: [{ table: { name: "users", schema: "auth" } }], procedures: [] },
     managedBoth,
     externalAfter,
+  );
+});
+
+// Review turn 20, blocker 3: the lowering registries and guards read the same fail-closed
+// relation as the replay walk. A procedure target, drop guard, foreign-key target or view read
+// that matches no registry key but may alias an external declaration — the part key intentionally
+// keeps non-ASCII spellings exact, so the registries alone cannot see the alias — is refused with
+// the dedicated UnprovenCaseAlias plan diagnostic: no SQL naming a possible alias is ever emitted,
+// and no requested operation returns an empty success. Exact external targets keep their
+// UnsupportedExternal refusal, proven ASCII variants keep theirs, managed precedence is
+// unchanged, and a genuinely missing target stays allowed, as before.
+
+const OS_CAPS = "ΟΣ";
+const osRegular = "οσ";
+const UMLAUT_CAPS = "Ä";
+
+test("a procedure target or drop guard that may alias an external declaration is refused (review turn 20, blocker 3)", () => {
+  const model = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const external = (model.externals?.tables ?? [])[0]!;
+  const alias: DatabaseTable = {
+    ...external,
+    identity: { name: osRegular, schema: "ext" },
+    name: osRegular,
+  };
+  // The reviewer's fail-open: a DropTable targeting the alias used to lower successfully and
+  // encode DROP TABLE for it.
+  const cases: readonly [string, DatabaseMigration, readonly string[]][] = [
+    ["DropTable", { procedures: [{ _tag: "DropTable", table: alias }] }, ["UnprovenCaseAlias"]],
+    ["CreateTable", { procedures: [{ _tag: "CreateTable", table: alias }] }, ["UnprovenCaseAlias"]],
+    [
+      "AlterTable",
+      { procedures: [{ _tag: "AlterTable", after: alias, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias"],
+    ],
+    [
+      "RenameTable both endpoints alias",
+      { procedures: [{ _tag: "RenameTable", after: alias, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias"],
+    ],
+    [
+      "RenameTable before alias, after exact",
+      { procedures: [{ _tag: "RenameTable", after: external, before: alias, changes: [] }] },
+      ["UnprovenCaseAlias", "UnsupportedExternal"],
+    ],
+    [
+      "dropGuard",
+      { dropGuards: [{ table: { name: osRegular, schema: "ext" } }], procedures: [] },
+      ["UnprovenCaseAlias"],
+    ],
+  ];
+  for (const [what, migration, codes] of cases) {
+    const result = lower(migration, model, model);
+    assert.ok(Result.isFailure(result), `${what} lowers`);
+    assert.ok(
+      result.failure instanceof MigrationPlanError,
+      `${what}: ${result.failure.constructor.name}`,
+    );
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      codes,
+      what,
+    );
+    assert.match(result.failure.diagnostics[0]!.message, /no Unicode fold is proven/, what);
+  }
+  // Controls: the exact external target keeps its UnsupportedExternal refusal, and a proven ASCII
+  // variant of it too (the part key folds ASCII provenly).
+  for (const [what, table] of [
+    ["exact", external],
+    ["ASCII variant", { ...external, identity: { name: "p", schema: "ext" }, name: "p" }],
+  ] as const) {
+    const asciiModel = modelOf(`DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+      CREATE TABLE c (x INT);`);
+    const target = what === "exact" ? (asciiModel.externals?.tables ?? [])[0]! : table;
+    const result = lower(
+      { procedures: [{ _tag: "DropTable", table: target }] },
+      asciiModel,
+      asciiModel,
+    );
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, what);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedExternal"],
+      what,
+    );
+  }
+  // A managed procedure is unchanged, and a genuinely missing target stays allowed when every
+  // declaration is all-ASCII and proven distinct from it (the proven ASCII fold decides), as
+  // before the fail-closed relation existed. Near a non-ASCII declaration a missing target is
+  // over-refused instead — the documented fail-closed price (review turn 21 blocker 3).
+  const managed = lower(
+    { procedures: [{ _tag: "DropTable", table: model.tables[0]! }] },
+    model,
+    model,
+  );
+  assert.ok(Result.isSuccess(managed), Result.isFailure(managed) ? managed.failure.message : "");
+  const asciiModel = modelOf(`DECLARE EXTERNAL TABLE ext.P (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const missing = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropTable",
+          table: {
+            ...asciiModel.externals!.tables![0]!,
+            identity: { name: "nosuch", schema: "ext" },
+            name: "nosuch",
+          },
+        },
+      ],
+    },
+    asciiModel,
+    asciiModel,
+  );
+  assert.ok(Result.isSuccess(missing), Result.isFailure(missing) ? missing.failure.message : "");
+});
+
+test("a namespace procedure target that may alias an external database is refused (review turn 20, blocker 3)", () => {
+  // The external database is ext; the may-alias target Äxt has the same length and
+  // fold-consistent ASCII positions, so no registry key matches it and the dedicated diagnostic
+  // fires instead of emitting DROP DATABASE for a possible alias.
+  const model = modelOf(`DECLARE EXTERNAL TABLE ext.t (id INT PRIMARY KEY);`);
+  for (const name of [`${UMLAUT_CAPS}xt`]) {
+    const result = lower(
+      {
+        procedures: [
+          { _tag: "DropNamespace", namespace: { identity: { name }, name, options: {} } },
+        ],
+      },
+      model,
+      model,
+    );
+    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, name);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnprovenCaseAlias"],
+      name,
+    );
+  }
+  // The reverse direction: the external database carries the non-ASCII spelling.
+  const reverse = modelOf(`DECLARE EXTERNAL TABLE ${UMLAUT_CAPS}xt.t (id INT PRIMARY KEY);`);
+  const result = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "ext" }, name: "ext", options: {} },
+        },
+      ],
+    },
+    reverse,
+    reverse,
+  );
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // Controls: the exact external database keeps UnsupportedExternal, a managed database is
+  // untouched, and an unrelated missing name stays allowed.
+  const exact = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "ext" }, name: "ext", options: {} },
+        },
+      ],
+    },
+    model,
+    model,
+  );
+  assert.ok(Result.isFailure(exact) && exact.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    exact.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
+  );
+  const unrelated = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropNamespace",
+          namespace: { identity: { name: "other" }, name: "other", options: {} },
+        },
+      ],
+    },
+    model,
+    model,
+  );
+  assert.ok(
+    Result.isSuccess(unrelated),
+    Result.isFailure(unrelated) ? unrelated.failure.message : "",
+  );
+});
+
+test("a foreign key or view read that may alias an external declaration is refused at generate (review turn 20, blocker 3)", () => {
+  const withForeignKeyTable = (model: DatabaseSchema, table: string): DatabaseSchema => ({
+    ...model,
+    tables: model.tables.map((item) => ({
+      ...item,
+      constraints: item.constraints.map((constraint) =>
+        constraint.kind === "ForeignKey"
+          ? { ...constraint, properties: { ...constraint.properties, table } }
+          : constraint,
+      ),
+    })),
+  });
+  // Hand-restored: the walk refuses the alias, so the model is built from the accepted exact
+  // document with the reference spelling swapped.
+  const exact = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES ext.${OS_CAPS} (id));`);
+  const aliased = withForeignKeyTable(exact, osRegular);
+  const fkResult = lower({ procedures: [] }, aliased, aliased);
+  assert.ok(Result.isFailure(fkResult) && fkResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    fkResult.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.match(fkResult.failure.diagnostics[0]!.message, /no Unicode fold is proven/);
+  // The exact control lowers, as before.
+  const exactResult = lower({ procedures: [] }, exact, exact);
+  assert.ok(
+    Result.isSuccess(exactResult),
+    Result.isFailure(exactResult) ? exactResult.failure.message : "",
+  );
+  // A view read that may alias an external declaration is refused before the missing-relation
+  // diagnostic.
+  const viewExact = modelOf(`DECLARE EXTERNAL TABLE ext.${OS_CAPS} (id INT PRIMARY KEY);
+    CREATE VIEW v AS SELECT id FROM ext.${OS_CAPS};`);
+  const viewQuery = viewExact.views![0]!.query as unknown as { body: { from: { table: string } } };
+  const viewAliased: DatabaseSchema = {
+    ...viewExact,
+    views: viewExact.views!.map((view) => ({
+      ...view,
+      query: {
+        ...viewQuery,
+        body: { ...viewQuery.body, from: { ...viewQuery.body.from, table: osRegular } },
+      },
+    })),
+  };
+  const viewResult = lower({ procedures: [] }, viewAliased, viewAliased);
+  assert.ok(Result.isFailure(viewResult) && viewResult.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    viewResult.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  // The exact view control lowers, as before.
+  const viewExactResult = lower({ procedures: [] }, viewExact, viewExact);
+  assert.ok(
+    Result.isSuccess(viewExactResult),
+    Result.isFailure(viewExactResult) ? viewExactResult.failure.message : "",
+  );
+});
+
+test("a combining-mark procedure target against a non-ASCII declaration is refused (review turn 21, blocker 3)", () => {
+  // İ is one code point and i+U+0307 is two: no length premise is claimed, so the hand-restored
+  // target is an unproven alias of the declaration and is refused — where the length shortcut
+  // once called the pair proven distinct and the DropTable lowered successfully.
+  const I_DOT = "İ";
+  const combining = "i\u0307";
+  const model = modelOf(`DECLARE EXTERNAL TABLE ext.${I_DOT} (id INT PRIMARY KEY);
+    CREATE TABLE c (x INT);`);
+  const external = (model.externals?.tables ?? [])[0]!;
+  const result = lower(
+    {
+      procedures: [
+        {
+          _tag: "DropTable",
+          table: { ...external, identity: { name: combining, schema: "ext" }, name: combining },
+        },
+      ],
+    },
+    model,
+    model,
+  );
+  assert.ok(Result.isFailure(result), "the combining-mark DropTable lowered");
+  assert.ok(result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnprovenCaseAlias"],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /no Unicode fold is proven/);
+  // The exact control keeps its UnsupportedExternal refusal.
+  const exact = lower({ procedures: [{ _tag: "DropTable", table: external }] }, model, model);
+  assert.ok(Result.isFailure(exact) && exact.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    exact.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedExternal"],
   );
 });

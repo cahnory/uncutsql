@@ -16,8 +16,10 @@ import { keyPartColumns } from "./constraints.ts";
 import {
   caseVariantExternal,
   checkExternalReference,
-  externalReferenceCaseKey,
+  externalReferencePartKey,
   forwardExternalDeclaration,
+  nonAsciiAliasCandidate,
+  nonAsciiAliasReason,
 } from "./externals.ts";
 import type { ReferenceContext } from "./externals.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
@@ -516,9 +518,22 @@ export const checkReference = (
       : tables.find((item) => tableKey(item.identity) === key);
   const label = relationLabel(target);
   if (parent === undefined) {
-    if (!context.managedCaseKeys.has(externalReferenceCaseKey(target))) {
+    if (!context.managedCaseKeys.has(externalReferencePartKey(target))) {
       const external = context.externals.byKey.get(key);
       if (external !== undefined) {
+        // Review turn 21 blocker 2: an exact match against a seed whose database may alias a
+        // live managed namespace is ambiguous — refused before any validation attribution or
+        // use recording, as in the CREATE TABLE and view paths. The seed stays visible and the
+        // ambiguity clears when the namespace is dropped.
+        const ambiguous =
+          target.schema === undefined ? undefined : context.ambiguousSeeds?.get(key);
+        if (ambiguous !== undefined) {
+          report(
+            "UnprovenCaseAlias",
+            `table ${label} whose database ${target.schema} may alias the managed database ${ambiguous}: no Unicode fold is proven for their non-ASCII spellings, so the possible case alias is refused; write the exact stored spelling`,
+          );
+          return;
+        }
         checkExternalReference(constraint, external, report);
         // The use is recorded at the reference statement, whether or not the reference itself
         // is clean: a failing replay never reports (MYF-03 S4, ADR 0038 Decision 1).
@@ -540,6 +555,20 @@ export const checkReference = (
           `table ${label} is declared as ${relationLabel(forward.event.identity)}: the spellings differ only by case`,
         );
         return;
+      }
+      // Fail-closed non-ASCII (decision 2026-12-25 item 11): as in the CREATE TABLE and view
+      // paths, an unresolved reference that may alias a non-ASCII spelling is refused with the
+      // dedicated diagnostic — never an ordinary absence (UndeclaredTable below) that the
+      // script-diagnostics adapter could suppress as a missing external. It runs only when no
+      // later declaration case-matches at all: an exact forward declaration keeps the established
+      // UndeclaredTable below (source order). The managed-precedence guard above uses the same
+      // fail-closed part key, and purely managed contexts involve no externals.
+      if (forward === undefined) {
+        const alias = nonAsciiAliasCandidate(context.externals, context.events, target);
+        if (alias !== undefined) {
+          report("UnprovenCaseAlias", `table ${label} ${nonAsciiAliasReason(alias, target)}`);
+          return;
+        }
       }
     }
     report("UndeclaredTable", `table ${label} is not declared by an earlier statement`, undefined, {

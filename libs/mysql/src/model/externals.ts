@@ -15,7 +15,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import type { DeclareExternalTable, ExternalTableElement } from "../codecs/declare-external.ts";
 import { fromDataType, toDataType } from "./data-type.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
-import { caseKey, foldKey } from "./names.ts";
+import { compareNameParts, foldKey, isAsciiName, referencePartKey } from "./names.ts";
 import type { ModelRules } from "./profile.ts";
 import type { Report } from "./tables.ts";
 
@@ -418,6 +418,14 @@ export interface DeclarationEvent {
  * forward-reference decisions.
  */
 export interface ReferenceContext {
+  /**
+   * The exact-keyed visible seeds whose database may alias a live managed namespace, mapped to
+   * that namespace's spelling (review turn 21 blocker 2). An exact reference to such a seed is
+   * ambiguous — it may name the managed database's object — and is refused with the dedicated
+   * diagnostic before any validation attribution or use recording. Absent when no seed is
+   * ambiguous; the ambiguity clears when the namespace is dropped.
+   */
+  readonly ambiguousSeeds?: ReadonlyMap<string, string>;
   readonly events: readonly DeclarationEvent[];
   readonly externals: VisibleExternals;
   readonly managedCaseKeys: ReadonlySet<string>;
@@ -430,20 +438,133 @@ export interface ReferenceContext {
 }
 
 /**
- * The reference-resolution case key of an identity: database and name, both case-folded. Unlike
- * the declaration registries' case key, which keeps the database spelling exact, a reference is
- * case-aware in both parts, as the managed qualifier and relation checks are.
+ * The fail-closed reference key of an identity (decision 2026-12-25 item 11): each part folds
+ * with the proven ASCII fold when it is pure ASCII and keeps its exact spelling when it carries
+ * any non-ASCII character, because no non-ASCII fold is proven (MySQL stored ΟΣ as οσ where
+ * JavaScript folds to ος, and İ as i where JavaScript produces i+U+0307). Exact non-ASCII
+ * spellings match; unproven non-ASCII aliases do not, and no Unicode mapping is invented. For
+ * ASCII identities the key is byte-identical to the old `caseKey` fold, which the managed
+ * registries keep for purely managed diagnostics.
  */
-export const externalReferenceCaseKey = (identity: TableIdentity): string =>
+export const externalReferencePartKey = (identity: TableIdentity): string =>
   JSON.stringify([
-    identity.schema === undefined ? null : caseKey(identity.schema),
-    caseKey(identity.name),
+    identity.schema === undefined ? null : referencePartKey(identity.schema),
+    referencePartKey(identity.name),
   ]);
+
+/**
+ * The fail-closed declaration-registry key of an identity (decision 2026-12-25 item 11): the
+ * database spelling exact, as the managed `relationCaseKey` keeps it, and the name compared by
+ * the fail-closed part key. For ASCII names it is byte-identical to `relationCaseKey`, so every
+ * ASCII declaration registry behaves exactly as before; a non-ASCII name keys exactly instead of
+ * through the unproven JavaScript fold, so two spellings that may alias no longer collide as a
+ * proven case pair — the caller refuses them with the dedicated diagnostic instead.
+ */
+export const externalDeclarationKey = (identity: TableIdentity): string =>
+  JSON.stringify([identity.schema ?? null, referencePartKey(identity.name)]);
+
+/** Whether an identity carries a non-ASCII part — the parts no proven fold may change. */
+const hasNonAsciiPart = (identity: TableIdentity): boolean =>
+  (identity.schema !== undefined && !isAsciiName(identity.schema)) || !isAsciiName(identity.name);
+
+/** The direction of a possible non-ASCII alias (fail-closed non-ASCII, decision 2026-12-25 item 11). */
+export type NonAsciiAliasCandidate =
+  | { readonly candidate: TableIdentity; readonly kind: "declaration" }
+  | { readonly kind: "target" };
+
+/**
+ * Whether an unresolved qualified reference may alias a non-ASCII declaration, and in which
+ * direction (fail-closed non-ASCII, decision 2026-12-25 item 11, review turn 20 blocker 2). The
+ * candidacy compares BOTH identity parts with `compareNameParts` — it never labels a target
+ * blindly and never requires an exact schema spelling (review turn 21 blocker 1):
+ * - a declaration is a candidate whenever NEITHER part is proven distinct and AT LEAST ONE part
+ *   is unproven — the full-identity possible-alias rule; exact pairs resolved and proven ASCII
+ *   variants were reported before this check runs, so a candidate here is an unproven pair;
+ * - the verdict names the side that carries the non-ASCII spelling: `target` when the reference
+ *   itself does, `declaration` with the candidate otherwise, so every message stays truthful.
+ *
+ * A reference whose parts are proven distinct from every declaration — an all-ASCII name whose
+ * proven fold differs, an all-ASCII database whose proven fold differs — is genuinely missing
+ * and keeps its ordinary absence. Purely managed documents involve no externals and keep their
+ * managed behavior untouched, and managed declarations never trigger this — only external ones
+ * do. The function is total: an ill-typed identity (a JSON-restored model the shape gates have
+ * not refused yet) yields no verdict rather than a defect, and the writer refuses it with its
+ * own typed error.
+ *
+ * The candidacy is deliberately fail-closed wherever a non-ASCII character is involved (review
+ * turn 21 blocker 3): no code-point length or position premise is claimed, so an unresolved
+ * reference near a non-ASCII declaration — including a different-length true-missing name — is
+ * refused too. That over-refusal is the documented price of inventing no Unicode mapping; the
+ * native-proven İ/i and ΟΣ/οσ directions stay refused either way.
+ */
+export const nonAsciiAliasCandidate = (
+  externals: VisibleExternals,
+  events: readonly DeclarationEvent[],
+  identity: TableIdentity,
+): NonAsciiAliasCandidate | undefined => {
+  if (typeof identity?.name !== "string") {
+    return undefined;
+  }
+  if (identity.schema !== undefined && typeof identity.schema !== "string") {
+    return undefined;
+  }
+  const externalEvents = events.filter((event) => event.external);
+  if (externals.byKey.size === 0 && externalEvents.length === 0) {
+    return undefined; // purely managed document: managed behavior untouched
+  }
+  if (identity.schema === undefined) {
+    return undefined; // unqualified references stay in the connection database
+  }
+  const schema = identity.schema;
+  const key = tableKey(identity);
+  const folded = externalReferencePartKey(identity);
+  const declared = [
+    ...[...externals.byKey.values()].map((table) => table.identity),
+    ...externalEvents.map((event) => event.identity),
+  ];
+  const candidate = declared.find((item) => {
+    if (
+      typeof item?.name !== "string" ||
+      item.schema === undefined ||
+      typeof item.schema !== "string" ||
+      tableKey(item) === key ||
+      externalReferencePartKey(item) === folded
+    ) {
+      return false; // exact pairs resolved and proven variants reported before this check runs
+    }
+    const schemaRelation = compareNameParts(schema, item.schema);
+    const nameRelation = compareNameParts(identity.name, item.name);
+    return (
+      schemaRelation !== "distinct" &&
+      nameRelation !== "distinct" &&
+      (schemaRelation === "unproven" || nameRelation === "unproven")
+    );
+  });
+  if (candidate === undefined) {
+    return undefined;
+  }
+  return hasNonAsciiPart(identity) ? { kind: "target" } : { candidate, kind: "declaration" };
+};
+
+/**
+ * The truthful reason tail of the dedicated diagnostic, naming the side that carries the
+ * non-ASCII spelling (fail-closed non-ASCII, decision 2026-12-25 item 11). Appended to a clause
+ * that names the reference, as in `refers to table ext.οσ ${reason}`.
+ */
+export const nonAsciiAliasReason = (
+  alias: NonAsciiAliasCandidate,
+  identity: TableIdentity,
+): string =>
+  alias.kind === "target"
+    ? "whose spelling carries non-ASCII characters and matches no declaration exactly: no Unicode fold is proven, so a possible case alias is refused; write the exact stored spelling"
+    : `which matches no declaration exactly; database ${identity.schema} declares the non-ASCII spelling ${relationLabel(alias.candidate)}, which no proven fold can compare, so a possible case alias is refused; write the exact stored spelling`;
 
 /**
  * The reached external declaration whose database and name spellings differ only by case from
  * `identity`, if one exists. An exact-key match is a resolution, not a variant, and is left to
- * the caller, which looks it up first.
+ * the caller, which looks it up first. Detection uses the fail-closed part key: an ASCII part
+ * folds provenly, a non-ASCII part must match exactly, so an unproven non-ASCII alias is not
+ * reported as a case variant — the caller refuses it with the dedicated diagnostic instead.
  */
 export const caseVariantExternal = (
   externals: VisibleExternals,
@@ -451,23 +572,25 @@ export const caseVariantExternal = (
 ): DatabaseTable | undefined =>
   externals.byKey.has(tableKey(identity))
     ? undefined
-    : externals.byCaseKey.get(externalReferenceCaseKey(identity));
+    : externals.byCaseKey.get(externalReferencePartKey(identity));
 
 /**
  * The forward-reference decision for a target at `position` (MYF-03 S2b): the earliest later
  * external declaration whose database and name case-match the target, with whether any later
  * external declaration matches its exact key. `undefined` when no later external declaration
  * case-matches, or when a later managed declaration case-matches — a managed declaration, reached
- * or not, keeps the base managed behavior and its forward leniency.
+ * or not, keeps the base managed behavior and its forward leniency. Matching uses the fail-closed
+ * part key, so a non-ASCII alias of a later declaration is not a forward case variant — the
+ * caller refuses it with the dedicated diagnostic instead.
  */
 export const forwardExternalDeclaration = (
   events: readonly DeclarationEvent[],
   position: number,
   identity: TableIdentity,
 ): { readonly event: DeclarationEvent; readonly exact: boolean } | undefined => {
-  const folded = externalReferenceCaseKey(identity);
+  const folded = externalReferencePartKey(identity);
   const later = events.filter(
-    (event) => event.position > position && externalReferenceCaseKey(event.identity) === folded,
+    (event) => event.position > position && externalReferencePartKey(event.identity) === folded,
   );
   if (later.some((event) => !event.external)) {
     return undefined;
