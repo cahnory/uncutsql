@@ -259,17 +259,19 @@ export const statementRule = (
 
 /**
  * Builds a schema document: statements separated by `;`, with an optional final `;` and empty
- * statements. Each statement is written followed by `;`, one per line.
+ * statements. Each statement is written followed by `;`, one per line. Generic over the tagged
+ * statement type, so an internal wider statement codec reuses the document loop; the runtime body
+ * is unchanged.
  */
-export const schemaRule = (
-  statement: Codec<Statement>,
+export const schemaRule = <A extends { readonly _tag: string }>(
+  statement: Codec<A>,
   trivia: Codec<void>,
-): Codec<readonly Statement[]> =>
-  make<readonly Statement[]>({
+): Codec<readonly A[]> =>
+  make<readonly A[]>({
     decode: (cursor) =>
       Effect.gen(function* () {
         let next = (yield* trivia.decode(cursor)).next;
-        const statements: Statement[] = [];
+        const statements: A[] = [];
         const nodes: SourceNode[] = [];
         while (next.offset < next.source.length) {
           if (next.source[next.offset] === ";") {
@@ -297,7 +299,7 @@ export const schemaRule = (
           return yield* Effect.fail(new EncodeError({ message: "A schema is a statement list" }));
         }
         const parts: string[] = [];
-        for (const value of statements as readonly Statement[]) {
+        for (const value of statements as readonly A[]) {
           parts.push(`${yield* statement.encode(value)};`);
         }
         return parts.join("\n");

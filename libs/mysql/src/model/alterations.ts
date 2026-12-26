@@ -162,7 +162,11 @@ const needsPrefix = (column: DatabaseColumn): boolean => {
 const columnsOf = (item: Constraint, key: "columns" | "referencedColumns"): readonly string[] =>
   item.properties[key] as readonly string[];
 
-const referencesTable = (item: Constraint, table: DatabaseTable): boolean =>
+/**
+ * Whether a constraint references `table`. Exported module-internally for the internal data
+ * resolution (`model/data-resolution.ts`); not re-exported by the package index.
+ */
+export const referencesTable = (item: Constraint, table: DatabaseTable): boolean =>
   item.kind === "ForeignKey" &&
   tableKey(
     relationIdentity(
