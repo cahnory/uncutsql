@@ -1,10 +1,20 @@
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
-import type { Constraint, DatabaseSchema, DatabaseTable, TableIdentity } from "@uncutsql/core";
+import type {
+  Constraint,
+  DatabaseSchema,
+  DatabaseTable,
+  SchemaValue,
+  TableIdentity,
+} from "@uncutsql/core";
 import { tableKey } from "@uncutsql/core";
 
-import type { CheckElement, GeneratedAttribute } from "./codecs/create-table/types.ts";
+import type {
+  CheckElement,
+  DefaultAttribute,
+  GeneratedAttribute,
+} from "./codecs/create-table/types.ts";
 import { grammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { constraintNames } from "./model/constraint-names.ts";
@@ -12,33 +22,42 @@ import { checkModel, columnAttributeModel } from "./model/constraints.ts";
 import { relationLabel } from "./model/identity.ts";
 
 /*
- * MYF-11 internal slice: restore `Check` and generated-column expressions into a model from raw
- * catalog definition text (INFORMATION_SCHEMA.CHECK_CLAUSE and GENERATION_EXPRESSION). The
- * envelope is the raw expression text plus an explicit catalog kind in dedicated `checks` and
- * `generated` collections; full `CHECK (…)` element text is a different interface and is
- * refused, never heuristically accepted. Internal relative-path module only: no package export,
- * no capability claim, no MYF-11/MYF-03 closure, no live-catalog compatibility claim.
+ * MYF-11 internal slice: restore `Check`, generated-column and column-`Default` expressions into
+ * a model from raw catalog definition text (INFORMATION_SCHEMA.CHECK_CLAUSE, GENERATION_EXPRESSION
+ * and COLUMN_DEFAULT). The envelope is the raw operand text plus an explicit catalog kind in
+ * dedicated `checks`, `generated` and `defaults` collections; full `CHECK (…)`/`DEFAULT …`
+ * element text is a different interface and is refused, never heuristically accepted. Internal
+ * relative-path module only: no package export, no capability claim, no MYF-11/MYF-03 closure,
+ * no live-catalog compatibility claim.
  *
  * Identity is exact (`tableKey`, no folding): a definition restores the model check whose live
- * name and table identity match it exactly, or the generated column whose exact name and owning
- * table identity match, and unknown records are ignored, even malformed ones. The two
- * collections are indexed and matched in separate passes, so check and column names cannot
- * collide. Any missing, duplicate, wrong-kind, null-text or unparseable definition refuses the
- * WHOLE table (omitted from the result), while other tables continue and every refusal is
- * collected in model order: `constraintNames` order for checks, then column order for generated
- * expressions. The input model is never mutated, and restoring an already-restored model from
- * the same definitions is idempotent.
+ * name and table identity match it exactly, the generated column or default column whose exact
+ * name and owning table identity match, and unknown records are ignored, even malformed ones.
+ * The three collections are indexed and matched in separate passes, so check, generated and
+ * default names cannot collide. Any missing, duplicate, wrong-kind, null-text, malformed-modeled
+ * or unparseable definition refuses the WHOLE table (omitted from the result), while other
+ * tables continue and every refusal is collected in model order: `constraintNames` order for
+ * checks, then column order for generated expressions, then column order for defaults. The
+ * default pass is activated exactly when `defaults` is supplied (any value but `undefined`);
+ * when absent, every legacy CHECK/generated result is preserved. The input model is never
+ * mutated, and restoring an already-restored model from the same definitions is idempotent.
  */
 
 /** One raw catalog definition, as read from the catalog. */
 export interface DefinitionSource {
-  /** The catalog kind: `"check"` restores a `Check`, `"generated"` a generated column. */
+  /**
+   * The catalog kind: `"check"` restores a `Check`, `"generated"` a generated column,
+   * `"default-expression"`/`"default-now"`/`"default-literal"` a column default.
+   */
   readonly kind: string;
-  /** The constraint's live name, or the owning column's exact name for a generated record. */
+  /**
+   * The constraint's live name, or the owning column's exact name for a generated or default
+   * record.
+   */
   readonly name: string;
   /** The owning table's exact identity. */
   readonly table: TableIdentity;
-  /** The raw expression text; `null` when the catalog read no text. */
+  /** The raw operand text; `null` when the catalog read no text (SQL NULL). */
   readonly text: string | null;
   /** The catalog unit the definition was read from, copied to any refusal. */
   readonly unit?: string;
@@ -47,14 +66,23 @@ export interface DefinitionSource {
 /** The definitions read from the catalog, by collection. */
 export interface ExtractDefinitions {
   readonly checks?: readonly DefinitionSource[];
+  /**
+   * Column defaults. Activated exactly when supplied: `undefined` alone skips the default pass
+   * and preserves every legacy result; any other value, including `null` or a non-array,
+   * activates it with an empty index.
+   */
+  readonly defaults?: readonly DefinitionSource[] | undefined;
   readonly generated?: readonly DefinitionSource[];
 }
 
-/** A definition that could not restore its model check or generated column. */
+/** A definition that could not restore its model check, generated column or column default. */
 export interface DefinitionRefusal {
   readonly category: "unsupported";
   readonly detail: string;
-  /** `"check constraint"` for a check, `"generated column expression"` for a generated column. */
+  /**
+   * `"check constraint"` for a check, `"generated column expression"` for a generated column,
+   * `"column default"` for a column default.
+   */
   readonly kind: string;
   /** `relationLabel(table)` + `"."` + the constraint's live name or the column's exact name. */
   readonly name: string;
@@ -71,6 +99,32 @@ export interface RestoredDefinitions {
 /** One complete raw expression, with trivia; anything else (empty, trailing, `CHECK (…)`,
  * introducers, malformed text) fails the decode. */
 const expressionDocument = document(grammar.expression, trivia);
+
+/**
+ * One complete column attribute, with trivia. NOW sources are decoded through the synthetic
+ * `DEFAULT ${text}` envelope: full `DEFAULT …` wrappers become a double DEFAULT and fail, and
+ * trailing text (ON UPDATE, SHOW CREATE) fails the complete-input check.
+ */
+const columnAttributeDocument = document(grammar.columnAttribute, trivia);
+
+/** The modeled default forms, as own keys of a `Default` constraint's properties. */
+const defaultForms = ["expression", "now", "literal"] as const;
+
+type DefaultForm = (typeof defaultForms)[number];
+
+/**
+ * The modeled default's form: OWN-KEY presence of exactly one of `expression`, `now` or
+ * `literal`, independent of the value, so reduced `{expression:null}`/`{literal:null}` stay
+ * recognizable. Unrelated properties and sentinels are allowed and do not count as forms;
+ * no-key, unknown-only and multiple-key forms are malformed (undefined here), never resolved by
+ * priority or guesswork.
+ */
+const modeledDefaultForm = (
+  properties: Readonly<Record<string, SchemaValue>>,
+): DefaultForm | undefined => {
+  const present = defaultForms.filter((form) => Object.hasOwn(properties, form));
+  return present.length === 1 ? present[0] : undefined;
+};
 
 /** The exact identity key of one definition source or model check. */
 const sourceKey = (table: TableIdentity, name: string): string =>
@@ -107,11 +161,12 @@ interface TableRestoration {
   readonly table: DatabaseTable;
 }
 
-/** Restores one table's checks and generated columns; any refusal omits the whole table. */
+/** Restores one table's checks, generated columns and defaults; any refusal omits the whole table. */
 const restoreTable = (
   table: DatabaseTable,
   checkIndex: ReadonlyMap<string, readonly DefinitionSource[]>,
   generatedIndex: ReadonlyMap<string, readonly DefinitionSource[]>,
+  defaultIndex: ReadonlyMap<string, readonly DefinitionSource[]> | undefined,
 ): Effect.Effect<TableRestoration> =>
   Effect.gen(function* () {
     const refusals: DefinitionRefusal[] = [];
@@ -229,6 +284,120 @@ const restoreTable = (
         });
       }
     }
+    // The default pass, in column order over its own index so check, generated and default
+    // names cannot collide; its refusals append after the generated refusals. Activated exactly
+    // when the defaults collection was supplied (defaultIndex defined); absent, every legacy
+    // CHECK/generated result is preserved untouched.
+    if (defaultIndex !== undefined) {
+      for (const column of table.columns) {
+        for (const original of column.constraints) {
+          if (original.kind !== "Default") {
+            continue;
+          }
+          const refuse = (detail: string, source?: DefinitionSource): void => {
+            refusals.push({
+              category: "unsupported",
+              detail,
+              kind: "column default",
+              name: `${label}.${column.name}`,
+              ...(source?.unit === undefined ? {} : { unit: source.unit }),
+            });
+          };
+          // Common validation order: missing, duplicate, malformed modeled form, wrong kind,
+          // null text, then form-specific parsing. SQL NULL text is never a NullLiteral or a
+          // silent default removal.
+          const matches = defaultIndex.get(sourceKey(table.identity, column.name)) ?? [];
+          if (matches.length === 0) {
+            refuse("no definition was read");
+            continue;
+          }
+          if (matches.length > 1) {
+            refuse("multiple definitions were read", matches[0]);
+            continue;
+          }
+          const source = matches[0]!;
+          const form = modeledDefaultForm(original.properties);
+          if (form === undefined) {
+            refuse("modeled default must have exactly one of expression, now or literal", source);
+            continue;
+          }
+          const required = `default-${form}`;
+          if (source.kind !== required) {
+            refuse(`expected ${required} definition, found ${source.kind}`, source);
+            continue;
+          }
+          if (typeof source.text !== "string") {
+            refuse("no text was read", source);
+            continue;
+          }
+          if (form === "literal") {
+            // Recognized for envelope stability but always refused in this slice; literal text
+            // is never parsed or approximated.
+            refuse("literal default restoration is outside this slice", source);
+            continue;
+          }
+          if (form === "expression") {
+            const parsed = yield* Effect.result(expressionDocument.decode(source.text));
+            if (Result.isFailure(parsed)) {
+              refuse(
+                `definition text is not one complete expression: ${parsed.failure.message}`,
+                source,
+              );
+              continue;
+            }
+            // AST-based, so case and parenthesized variants cannot bypass it; a quoted string
+            // 'NULL' is a StringLiteral and is not SQL NULL. Reconsidered only after raw MySQL
+            // catalog evidence.
+            if (parsed.success._tag === "NullLiteral") {
+              refuse(
+                "null default expression restoration is outside this slice pending raw MySQL evidence",
+                source,
+              );
+              continue;
+            }
+            // Only the modeled expression merges; every other original field is preserved.
+            const attribute: DefaultAttribute = { _tag: "Default", expression: parsed.success };
+            const modeled = columnAttributeModel(attribute)!;
+            replacements.set(original, {
+              ...original,
+              properties: { ...original.properties, expression: modeled.properties["expression"]! },
+            });
+            continue;
+          }
+          // form === "now": the synthetic DEFAULT-plus-text envelope must parse as a NOW
+          // default whose precision exactly equals the modeled one; never silently changed.
+          const parsed = yield* Effect.result(
+            columnAttributeDocument.decode(`DEFAULT ${source.text}`),
+          );
+          if (Result.isFailure(parsed)) {
+            refuse(
+              `definition text is not one complete DEFAULT operand: ${parsed.failure.message}`,
+              source,
+            );
+            continue;
+          }
+          const attribute = parsed.success;
+          if (attribute._tag !== "Default" || !("now" in attribute)) {
+            refuse("default text is not a NOW default", source);
+            continue;
+          }
+          const modeledNow = original.properties["now"];
+          if (attribute.now !== modeledNow) {
+            refuse(
+              `default precision ${attribute.now} does not match modeled precision ${String(modeledNow)}`,
+              source,
+            );
+            continue;
+          }
+          // Only the modeled now merges; OnUpdate, storage and every other field are preserved.
+          const modeled = columnAttributeModel(attribute)!;
+          replacements.set(original, {
+            ...original,
+            properties: { ...original.properties, now: modeled.properties["now"]! },
+          });
+        }
+      }
+    }
     if (refusals.length > 0 || replacements.size === 0) {
       return { refusals, table };
     }
@@ -242,12 +411,16 @@ const restoreTable = (
   });
 
 /**
- * Restores the modeled `Check` and generated-column expressions from raw catalog definitions.
- * Every model check needs exactly one `"check"` source and every generated column exactly one
- * `"generated"` source, each with parseable expression text; any failure refuses the whole
- * table, other tables continue, and unknown records are ignored. Neither the input model nor
- * the definitions are mutated; namespaces, views, foreign keys and unrelated fields are
- * preserved, and no dependent is calculated, normalized or written.
+ * Restores the modeled `Check`, generated-column and column-`Default` expressions from raw
+ * catalog definitions. Every model check needs exactly one `"check"` source, every generated
+ * column exactly one `"generated"` source, and — only when the `defaults` collection is
+ * supplied — every modeled default exactly one `"default-expression"`, `"default-now"` or
+ * `"default-literal"` source. Expression and NOW operand text is parsed as one complete
+ * operand; literal sources are recognized for envelope stability but always reach the
+ * slice-boundary refusal after common validation, their text never parsed. Any failure
+ * refuses the whole table, other tables continue, and unknown records are ignored. Neither
+ * the input model nor the definitions are mutated; namespaces, views, foreign keys and
+ * unrelated fields are preserved, and no dependent is calculated, normalized or written.
  */
 export const restoreDefinitions = (
   model: DatabaseSchema,
@@ -258,10 +431,16 @@ export const restoreDefinitions = (
     const generatedIndex = indexSources(
       Array.isArray(definitions.generated) ? definitions.generated : [],
     );
+    // Activation is exactly `defaults !== undefined`: absent preserves every legacy result;
+    // any other supplied value, including null or a non-array, activates an empty index.
+    const defaultIndex =
+      definitions.defaults === undefined
+        ? undefined
+        : indexSources(Array.isArray(definitions.defaults) ? definitions.defaults : []);
     const refusals: DefinitionRefusal[] = [];
     const kept: DatabaseTable[] = [];
     for (const table of model.tables) {
-      const restoration = yield* restoreTable(table, checkIndex, generatedIndex);
+      const restoration = yield* restoreTable(table, checkIndex, generatedIndex, defaultIndex);
       refusals.push(...restoration.refusals);
       if (restoration.refusals.length === 0) {
         kept.push(restoration.table);
