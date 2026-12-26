@@ -47,7 +47,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
 | MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                   |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
-| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | ⬜ Todo                     |
+| MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | 🟨 Active                   |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                     |
 | MYF-07 | MySQL                     | MYF-05                         | Type-change questions and guards                           | High            | ⬜ Todo                     |
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
@@ -74,12 +74,19 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F10 done
-    class F2,F3,F4 active
+    class F2,F3,F4,F5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It relies on `toDataFlow`, `onDataStatement` reporting, `fitGuard`, the groups and the capability gate (MYF-05, MYF-06, MYF-08).
+
+**Review disposition (2026-12-26): the user's 2026-12-21 review.** All eight items are recorded here so none is silently dropped; this records dispositions only and decides nothing new:
+
+- Items 2, 6, 7 and 8 landed: item 2 in `54ed3a56` (forward references resolve after the walk, MYF-02), item 6 in `d6a41ac1` (managed-schema diagnostics, MYF-03), item 7 in `6970d54e` (FROM names anchored at token start, MYF-02) and item 8 in `b1cfb1bf` (retargets matched to missing-object identity, MYF-04).
+- Items 1 and 4 are superseded by the later approved managed-design/coordinated-release architecture: `configValidationCapability` stays and the default `resolveConfig` is not reverted.
+- Item 3 (the SQLite product/history change) is deferred for a separate user decision; published history is not rewritten.
+- Item 5 (the `managedSchemaRules` default) remains open and needs a reviewed compatibility/release design.
 
 ### MYF-01 — ADR 0065 accepted, native facts, speed budget, form counts
 
@@ -104,7 +111,7 @@ The queries roadmap starts when this roadmap closes (ADR 0064 Decision 7.2). It 
 - [x] Move PostgreSQL's `Lifetime`, `Space` and `space` from `libs/postgresql/src/script-lifetimes.ts` to core, with the key fold as a parameter; adapt SQLite's distinct lifetime walk (which has no `Space` or `space`) to it with `uppercaseAscii`, keeping both dialects' keys and output unchanged (ADR 0065 Decision 2.1).
 - [x] Define the script diagnostics frame in core with explicit adapters for PostgreSQL's precondition/outcome filters and `hasLocalFailure`, and SQLite's `undeclared`/`atEnd` handling and result shape; each dialect gives its codes and `declaredNames`, with diagnostics unchanged (Decision 2.2).
 - [ ] `libs/mysql/src/script-lifetimes.ts`, `script-diagnostics.ts` and `language-service.ts`: `analyze` with diagnostics, declarations, references, rename lifetimes, symbols, the parse result and declaration subjects (ADR 0043 Decisions 2 and 3a); `complete` and `name` (ADR 0025), names quoted with backticks.
-- [ ] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
+- [x] Export `languageService` from the entry point and from `./language-service` in `libs/mysql/package.json`, as `@uncutsql/postgresql` does.
 - [ ] VS Code: a MySQL project gets diagnostics, completion, rename, hovers and mapper types, with no "provides no UncutSQL language service" warning (`apps/vscode/src/extension.ts:88`). A test per feature.
 
 **Progress (2026-12-19): shared frames done, MySQL service active.** Core now owns the lifetime/space and script-diagnostics frames, with PostgreSQL and SQLite adapters and characterization tests. The MySQL service, exports and VS Code integration remain open. Parent-run pure selections, not package-wide suites:
@@ -136,6 +143,15 @@ The five packages' typechecks and the touched files' lint/format are green. No p
 **Progress (2026-12-24): proven non-ALTER occurrences are done; unresolved names, ALTER graph and completion remain closed.** The analyzer now reports exact single-token occurrences for local PK/UNIQUE/FK columns, bare table-element and CREATE INDEX key columns, CREATE INDEX targets, DROP TABLE/VIEW targets and RENAME TABLE sources, while referenced columns remain references and destinations remain declarations. Bare non-unique table INDEX columns are occurrence/navigation coverage only, not a new completion site; functional terms, qualifiers, prefixes, orders and aliases are excluded, and the optional field is omitted when empty. Column-key lookup is deferred to final assembly, so key-first PK/UNIQUE/INDEX/FK tokens join the correct traveled or ended declaration through core `renameSpans()` after RENAME/DROP without changing reference behavior. Occurrence gating follows the selected `combinedFailed ?? localFailed` diagnostic mode, with no-context, raw `documents: []` and real-context controls plus visible-failure suppression. The final independent review is APPROVE after the walk-order fix. Parent proof: 625/625 explicit MySQL/core/PostgreSQL/SQLite tests and root TypeScript, format, lint, boundary, test-group and publishability checks pass. No native test or timing benchmark ran. This adds no unresolved-name policy, ALTER sites, `languageService.name` wiring, `complete`, package export or VS Code behavior.
 
 **Progress (2026-12-24): the minimal proven ALTER graph is done; all other actions remain fail-closed.** Only AddColumn, AddPrimaryKey, AddIndex (unique or non-unique, occurrences only) and AddForeignKey open relation-scoped analysis, with atomic left-to-right declarations, target/local/AFTER occurrences and required parent/referenced-column references. Every other action retains document-wide closure. Context placeholders preserve their external origin across consecutive ALTERs, never gain managed subjects, and are created only for a target proven unique by combined replay. Ambiguity classification now reads the located AST statement rather than `diagnostic.table` or messages: database case diagnostics map to databases, owner/view diagnostics map through query relations, and missing/unknown/unparseable targets conservatively refuse placeholders document-wide without changing the literal `combined?.failed ?? localFailed` gate. Applied DROP DATABASE ends live placeholders with key/scope suffixes and no live kind/subject/candidate, while managed and placeholder-free behavior is unchanged. The final independent review is APPROVE after origin, uniqueness, lifetime and classification revisions. Parent proof: 642/642 explicit MySQL/core/PostgreSQL/SQLite tests and root TypeScript, format, lint, boundary, test-group and publishability checks pass. No native test or timing benchmark ran. This adds no unresolved-name policy, further ALTER actions, `languageService.name` wiring, `complete`, package export or VS Code behavior.
+
+**Progress (2026-12-26): direct `complete`, post-walk forward references and the FROM source-map anchor land as slices; MYF-02 remains open.**
+
+- `6970d54e` anchors the FROM `[db.]table` `QualifiedName` source-map wrap at the name's first token, captured with `tokenStart` before the identifier read rather than taken from a node the read pushed, so a custom name codec that emits no source node still wraps correctly; values and encoded bytes are unchanged (2026-12-21 review item 7).
+- `ff333f94` adds the internal, deliberately unexported `complete` (ADR 0025): the typed statement is repaired with the `uncutsql_completion` placeholder and re-walked in probe mode, which ignores only the probed statement's own failure. Candidates are offered only at the proven direct sites — the CREATE TABLE local PRIMARY KEY/UNIQUE/FOREIGN KEY column lists, the FOREIGN KEY parent (`qualify` only when written without a qualifier) and referenced-column lists, the CREATE INDEX target and bare terms, and the ALTER TABLE ADD PRIMARY KEY / ADD FOREIGN KEY local-column and foreign-key sites. A graph-closed original document refuses completion outright (syntax-aware AST checks, plus a closure-only insert probe for a suffix action the missing identifier hides), seeded context externals are refused as in `analyze`, and every declaration visible at the site is revalidated against its final owner. No benchmark rows, package export or VS Code wiring.
+- `54ed3a56` resolves forward references after the walk: reference keys and their derived scopes defer to post-walk assembly, so a reference binds a relation a later statement declares (the model accepts a forward foreign-key parent), ended suffixes and final relation names included; backward references stay byte-identical and CREATE INDEX occurrences keep their statement-time keys (2026-12-21 review item 2).
+- `61e49ed2` exports the service: the package root and the `./language-service` subpath export the same `languageService` with exactly `analyze` and `complete`; `name` and unresolved-name collection remain deliberately absent (PD-10), so the export activates no rename. The development and publish mappings are covered by package tests, and tsdown's `customExports` preserves `./conformance` and `./native-testing` as development-only across idempotent builds. Parent proof: the focused MySQL pure-file battery 177/177 and the explicit core/PostgreSQL/SQLite/MariaDB/VS Code pure-file battery 182/182, root types/format/lint green; the fresh independent review is APPROVE.
+
+Completion and forward references are slices, not full MYF-02: the exports have now landed, but the combined `analyze`/`complete`/`name` checkbox, the rename safety policy, the VS Code integration with its real extension-host proof, and the latency benchmarks remain open.
 
 **Acceptance:** the extension serves a MySQL project as it serves a PostgreSQL one; PostgreSQL and SQLite language-service tests pass unchanged; `complete` stays within ADR 0025 Decision 6's latency budget at every approved MySQL site; `analyze` stays within the separate named-fixture median/p95 baseline and 1.25× median regression budget amended into MYF-01 before its benchmark row is used.
 **Depends on:** MYF-01
@@ -216,6 +232,15 @@ The native broad-read diagnostics are informational, with no row/latency thresho
 
 Identity-setting matrices, external rebase coverage and the final unwrapped rerun remain open before public `supportsExternals` can be enabled; the production flag is still unset.
 
+**Progress (2026-12-26): managed-schema diagnostics corrected and external identity aliases fail closed; public enablement remains open.**
+
+- `d6a41ac1` splits the CLI's `managedSchemas` shape error ("must be a list of nonempty schema names") from the emptiness error ("cannot be empty: it must include …", naming the dialect's predefined names), with the README error table and the CLI/VS Code tests updated (2026-12-21 review item 6).
+- `0a0b0332` makes the MySQL external declaration, reference and seed paths compare name parts fail-closed: ASCII parts fold with the proven ASCII fold, non-ASCII parts keep their exact spelling, and an unproven non-ASCII alias is refused with a dedicated diagnostic instead of being resolved or reported as ordinarily missing (native evidence: MySQL stored ΟΣ as οσ where JavaScript folds to final sigma, and İ as i where JavaScript produces i+U+0307). Managed name comparison is unchanged, and a visible seed whose database may alias a live managed namespace is refused as ambiguous.
+- `81b4a05c` applies the same per-part relation in the driver check under each `lower_case_table_names` setting (0 exact; 1 and 2 fold proven ASCII parts only), reads the catalog identity (`INFORMATION_SCHEMA.SCHEMATA` spellings plus the server-flagged connection database) separately and only when externals require it, and fails closed on ambiguous matches, unproven aliases and unproven connection-database ownership; the broad TABLES read keeps no SQL-side case prefilter.
+- `b4dd025b` adds the four-file test-only native identity-matrix harness (`libs/mysql-driver/tests/externals-identity.native.test.ts`, the `external-mode-cleanup.ts` state machine with its pure tests, and the test-only `initializeArgs` hook in `libs/mysql/tests/native/server.ts`, which supplies `--lower_case_table_names` to datadir initialization and startup alike). Parent pure driver proof: 129/129; the independent review is APPROVE. The commit is infrastructure only: it closes no identity-setting or public capability gate, and every native setting pass claim is deferred to a later docs slice citing the final exact tested revision.
+
+Native setting-0 evidence, real external cleanup acceptance and native exceptional error-snapshot coverage remain open; exceptional snapshot behavior is pure-tested only, no native identity-setting pass is claimed in this slice, and the public `supportsExternals` gates stay open with the production flag unset. The external DDL rebase coverage named as open on 2026-12-24 landed test-only in `07b22799` (see MYF-04). No public capability, version or publication claim changes.
+
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decision 10; ADRs 0024, 0038, 0062. Reuses PGA-02 and SLO-02.
@@ -233,6 +258,13 @@ Identity-setting matrices, external rebase coverage and the final unwrapped reru
 
 **Progress (2026-12-20): static DDL rebase proven, MYF-04 acceptance open.** `libs/cli/tests/rebase-mysql.test.ts` now proves real CLI skip and retarget on a renamed table, including the exact decision and SQL/stdout/down bytes, a negative retarget that writes nothing, lock and target preservation, `verify`, and a no-change `generate`; its independent review is APPROVE. The parent passes 134/134 tests across the five named rebase files that consume the shared fixture, with CLI typecheck and scoped lint/format green; existing PostgreSQL/SQLite config bytes are unchanged. **The final checkbox and milestone remain open:** the PostgreSQL skip/retarget scenarios in `libs/cli/tests/rebase.test.ts` use the `renamedColumn` fixture with an authored `INSERT`, which MySQL cannot parse before MYF-05, and authored data carry/regenerate belongs to MYF-09. The new DDL tests are not full PostgreSQL fixture parity or MYF-04 closure; closing MYF-04 at this static boundary would be a scope rescope requiring the user's decision.
 
+**Progress (2026-12-26): external-aware DDL rebase coverage and identity-matched retargets land; MYF-04 acceptance remains open.**
+
+- `07b22799` (test-only) extends `libs/cli/tests/rebase-mysql.test.ts` with external-aware rebase coverage: skip and retarget on renamed tables and columns with external references, ambiguous-retarget refusal writing nothing, regenerate, compacted-target rebase, up/down external-reliance derivation from the lock, confirmation flows for changed external shapes, and malformed declaration/lock refusal before any write. The runs use the test-only `{ ...mysqlDialect, supportsExternals: true }` wrapper; the production dialect is unchanged.
+- `b1cfb1bf` carries the missing object's identity in core's `MissingObject` (folded index name, folded constraint name and `check`/`foreignKey` kind); MySQL's retarget rewriters compare that identity against the action's own name and kind and refuse on any absence or mismatch, so a missing foreign key never retargets a `DROP CHECK` of the same folded name, and the inverse (2026-12-21 review item 8).
+
+Rebase remains DDL-only: no data statement is carried or regenerated, authored-DML acceptance stays open (MYF-09), the final end-to-end `rebase` checkbox is unchecked, and the test-only capability wrapper remains in place.
+
 **Acceptance:** the rebase tests that PostgreSQL runs for skip and retarget pass on MySQL fixtures; PostgreSQL and SQLite outputs unchanged.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decision 2.3; ADR 0037 Decision 3; ADR 0050 Decision 1.
@@ -245,6 +277,13 @@ Identity-setting matrices, external rebase coverage and the final unwrapped reru
 - [ ] `toDataFlow` with structure steps for every structural statement the dialect models (Decision 3.3), defaults and `AUTO_INCREMENT` content (3.4), foreign-key side writes through `firedSideWrites` (3.6), the `externals` option (3.7).
 - [ ] Core: composition, the overwrite check and the domains read `ValueExpression.Column.version`; the MySQL single-table `UPDATE` sets it for reads of columns assigned earlier in the statement (Decision 3.5). Native test: `SET a = b, b = a`.
 - [ ] Data-flow tests against the engine for each form, as ADR 0048 Decision 9.
+
+**Progress (2026-12-26): the first shared data-flow helper and core's bounded versioned reads land; no MySQL data statement is parsed yet.**
+
+- `1aace289` moves the textually identical `opaque` helper from PostgreSQL and SQLite into `@uncutsql/core` (ADR 0065 Decision 2.5), with core pins and per-dialect serialization tests keeping the flows byte-identical. `columnRefs`, `tables`, `same` and guard recognition still differ in keying, normalization and implementation and stay dialect-local, so the extraction checkbox remains open.
+- `461de99d` makes core read `ValueExpression.Column.version` (Decision 3.5): `VersionedColumnRef` and `versionClass`; composition resolves a positive version only against the bounded statement-local history of the group's single eligible update (`backedUpdateOf`, `latestPriorOrdinal`) and lowers malformed or unbacked versions to the canonical unknown `Opaque`, never to the input; the overwrite check and the domain lookup are version-aware; flows whose reads are absent or explicitly 0 only are pinned byte-identical to the pre-version implementation.
+
+These are core halves only: the milestone table marks MYF-05 Active on these landed core slices with every checkbox still unchecked, no dialect producer sets `version` yet, the MySQL single-table `UPDATE` producer and the native `SET a = b, b = a` test remain open, and MYF-05's parse, reporting and flow checkboxes are untouched.
 
 **Acceptance:** the report shows the subset's probes of `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` parsed and modelled; the composed flows of the native tests match the rows MySQL stores; PostgreSQL and SQLite flows unchanged.
 **Depends on:** MYF-03
