@@ -2,7 +2,9 @@
 // Run with `pnpm bench:dialects [--runs N] [--warmup N] [--tables N]`.
 // Results are recorded in docs/dialects-baseline.md; keep the method stable so numbers stay comparable.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { arch, cpus, platform, release } from "node:os";
 import { relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -10,11 +12,10 @@ import { parseArgs } from "node:util";
 
 import { Effect, Result } from "effect";
 
-import { orderSchemaDocuments } from "../../libs/core/src/index.ts";
+import { completionCandidates, orderSchemaDocuments } from "../../libs/core/src/index.ts";
 import type { LanguageService } from "../../libs/core/src/language-service.ts";
 import { dialect as mysql } from "../../libs/mysql/src/index.ts";
 import type { Statement as MysqlStatement } from "../../libs/mysql/src/index.ts";
-import { languageService as mysqlService } from "../../libs/mysql/src/language-service.ts";
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
 import type { Statement as PostgresqlStatement } from "../../libs/postgresql/src/index.ts";
@@ -59,6 +60,40 @@ const mysqlTableCount = integer("mysql-tables", 2);
 const postgresqlTableCount = integer("postgresql-tables", 2);
 
 const root = resolve(import.meta.dirname, "../..");
+
+// MySQL language-service preflight (MYF-02, PD-10 Slice A): the service is consumed through the
+// package exports, not an internal relative path. This script sits outside the workspace packages,
+// so the bare `@uncutsql/mysql` specifiers do not resolve from here — the root node_modules links
+// no workspace packages. Resolution is anchored at the package itself, where Node's self-reference
+// reads the very exports map a consumer uses. Both entry points must resolve through it, name the
+// same service instance, and expose exactly `analyze` and `complete`; `name` stays absent, so
+// measuring the service activates no rename. Any resolution or contract failure throws here,
+// before any measurement runs.
+const mysqlPackageRequire = createRequire(resolve(root, "libs/mysql/package.json"));
+const mysqlRootModule = mysqlPackageRequire(
+  "@uncutsql/mysql",
+) as typeof import("../../libs/mysql/src/index.ts");
+const mysqlSubpathModule = mysqlPackageRequire(
+  "@uncutsql/mysql/language-service",
+) as typeof import("../../libs/mysql/src/language-service.ts");
+if (mysqlRootModule.languageService !== mysqlSubpathModule.languageService) {
+  throw new Error(
+    "@uncutsql/mysql and @uncutsql/mysql/language-service must name the same languageService",
+  );
+}
+const mysqlService = mysqlSubpathModule.languageService;
+const mysqlServiceMethods = Object.keys(mysqlService).sort().join(", ");
+if (mysqlServiceMethods !== "analyze, complete") {
+  throw new Error(
+    `the MySQL languageService must expose exactly analyze and complete, found: ${mysqlServiceMethods}`,
+  );
+}
+if (typeof mysqlService.analyze !== "function" || typeof mysqlService.complete !== "function") {
+  throw new Error("the MySQL languageService must expose analyze and complete functions");
+}
+if ("name" in mysqlService) {
+  throw new Error("the MySQL languageService must not expose name in this slice");
+}
 
 // Deterministic synthetic schema: every choice derives from the table index, never from randomness.
 const columnTypes = [
@@ -291,6 +326,9 @@ const lower = (statements: readonly Statement[]) =>
 
 const quantile = (sorted: readonly number[], q: number) =>
   sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;
+
+/** The content hash recorded with every benchmark input, so later evaluation can pin it. */
+const sha256 = (source: string) => createHash("sha256").update(source).digest("hex");
 
 interface Row {
   bytes: number;
@@ -848,16 +886,19 @@ for (const { documents, ordering, parseSum, tables } of orderingCases) {
 }
 
 // MySQL analyze rows (MYF-01 amendment, MYF-02): `languageService.analyze` from the pushed bounded
-// analyzer, imported directly from src/language-service.ts (no package export). This entire block —
-// inputs, execution and output — runs and prints only after every legacy measurement, so no analyze
-// preflight, warm-up or sample runs before the historical completion and ordering measurements and
-// their JIT/GC/thermal context is untouched. The named fixtures are explicit — no recursive glob —
+// analyzer, imported through the package exports — `@uncutsql/mysql/language-service`, preflighted
+// above as identical to the root `@uncutsql/mysql` `languageService` with methods exactly
+// `analyze` and `complete`. That preflight only loads the modules and asserts the contract; it
+// calls neither method. Every `analyze` call, the row execution and this output run only after
+// every legacy measurement — no `analyze` or `complete` call occurs before the historical
+// completion and ordering measurements. The named fixtures are explicit — no recursive glob —
 // and each row pins the input's bytes, statement count and expected parse/replay diagnostic
 // behavior, so a later analyzer or fixture change fails loudly instead of silently measuring a
 // different method. Every row uses the command's iteration controls (documented default: five
 // warm-ups plus 30 samples) and records median and p95. The deterministic synthetic input is
-// synthesizeMysql(25) at the documented default --mysql-tables. No completion rows yet; the parent
-// records the baseline numbers on a quiescent machine, so this slice makes no performance claim.
+// synthesizeMysql(--mysql-tables), which is synthesizeMysql(25) at the documented default. The
+// parent records the baseline numbers on a quiescent machine, so this script makes no performance
+// claim.
 interface MysqlAnalyzeInput {
   /** Expected input size in bytes, pinning the fixture content. */
   readonly bytes: number;
@@ -1001,8 +1042,8 @@ for (const input of mysqlAnalyzeInputs) {
   mysqlAnalyzeRows.push(benchmarkMysqlAnalyze(input));
 }
 
-// The deterministic synthetic analyze row: same input as the MySQL parse/toDatabaseSchema rows,
-// which is synthesizeMysql(25) at the documented default --mysql-tables.
+// The deterministic synthetic analyze row: same input as the MySQL parse/toDatabaseSchema rows —
+// synthesizeMysql(--mysql-tables), which is synthesizeMysql(25) at the documented default.
 const checkMysqlAnalyzeSynthetic = () => {
   const analysis = mysqlService.analyze(mysqlSynthetic);
   if (analysis.diagnostics.length !== 0 || analysis.ast === undefined) {
@@ -1011,6 +1052,17 @@ const checkMysqlAnalyzeSynthetic = () => {
 };
 if (mysqlParse(mysqlSynthetic).length !== mysqlSyntheticStatements) {
   throw new Error(`${mysqlLabel}: statement count does not match the generator`);
+}
+// The documented default input is pinned — synthesizeMysql(25) is exactly 13,239 bytes and 60
+// statements — so any generator drift fails loudly instead of silently measuring a different
+// method. Other --mysql-tables counts are not pinned.
+if (mysqlTableCount === 25) {
+  const bytes = Buffer.byteLength(mysqlSynthetic);
+  if (bytes !== 13239 || mysqlSyntheticStatements !== 60) {
+    throw new Error(
+      `${mysqlLabel}: the documented default synthesizeMysql(25) must be 13,239 bytes and 60 statements, found ${bytes} bytes and ${mysqlSyntheticStatements} statements`,
+    );
+  }
 }
 checkMysqlAnalyzeSynthetic();
 mysqlAnalyzeRows.push(
@@ -1027,10 +1079,15 @@ mysqlAnalyzeRows.push(
 // The separate analyze output section, printed only after the legacy Ordering section.
 console.log(
   `\n## MySQL analyze (MYF-01 amendment, MYF-02)\n\n` +
-    `\`languageService.analyze\` imported from libs/mysql/src/language-service.ts (internal, no ` +
-    `package export); ${mysqlAnalyzeInputs.length} explicit named fixtures (no recursive glob) plus ` +
-    `the deterministic synthetic schema (synthesizeMysql(${mysqlTableCount}) at the documented ` +
-    `default --mysql-tables); ${demoIterations.warmup} warm-up + ${demoIterations.runs} samples per ` +
+    `\`languageService.analyze\` imported through the package exports ` +
+    `\`@uncutsql/mysql/language-service\` (preflighted identical to the root \`@uncutsql/mysql\` ` +
+    `\`languageService\`; methods exactly \`analyze\` and \`complete\`); ` +
+    `${mysqlAnalyzeInputs.length} explicit named fixtures (no recursive glob) plus ` +
+    `the deterministic synthetic schema (synthesizeMysql(${mysqlTableCount}) at --mysql-tables ` +
+    `${mysqlTableCount}; current input ${Buffer.byteLength(mysqlSynthetic)} bytes, ` +
+    `${mysqlSyntheticStatements} statements, sha256 ${sha256(mysqlSynthetic)} — the documented ` +
+    `default 25 is pinned separately at 13,239 bytes and 60 statements); ` +
+    `${demoIterations.warmup} warm-up + ${demoIterations.runs} samples per ` +
     `row, median and p95; baseline d912d9a7 is recorded in docs/dialects-baseline.md and ` +
     `libs/mysql/DEVELOPMENT.md.\n`,
 );
@@ -1046,3 +1103,499 @@ for (const row of mysqlAnalyzeRows) {
       `${(row.bytes / seconds / 1000).toFixed(1)} | ${(row.statements / seconds).toFixed(0)} |`,
   );
 }
+
+// MySQL completion rows (MYF-02 benchmark): executed and printed only after the MySQL analyze
+// block above — no `analyze` or `complete` call and no completion-input generation occurs before
+// the historical SQLite, PostgreSQL, ordering and analyze measurements. The
+// completion input is a SEPARATE deterministic schema, synthesizeMysqlCompletion, never the
+// analyze synthetic: its last table carries clean table-level PRIMARY KEY, UNIQUE and FOREIGN KEY
+// lists — two foreign keys, one with an unqualified parent and one with a written `app.`
+// qualifier, each with two local and two referenced columns — that every CREATE TABLE site
+// partial is cut from. CREATE INDEX and ALTER sites are one-line statements (ADR 0025 Decision 6).
+// Every document uses the command's iteration controls (documented default: five warm-ups plus 30
+// samples) through benchmarkCompletion, and every call checks the expected kind and qualify.
+// Excluded positions — expression and CHECK bodies, view FROM, functional index terms, new
+// declaration names, the ALTER target, ADD INDEX, AFTER columns, renames, external tables — are
+// negative correctness controls below, never timing rows.
+
+/** The statements of table `t` of the completion-only schema, as `synthesizeMysqlCompletion` writes them. */
+const mysqlCompletionTableParts = (t: number, tables: number): string[] => {
+  const columns = [
+    "  id INT NOT NULL",
+    "  code VARCHAR(255) NOT NULL",
+    "  status VARCHAR(32) NOT NULL",
+    "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+  ];
+  for (let c = 0; c < 2 + (t % 3); c++) {
+    columns.push(`  attr_${c} ${mysqlColumnTypes[(t + c) % mysqlColumnTypes.length]}`);
+  }
+  columns.push("  parent_id INT", "  other_id INT");
+  if (t < tables - 1) {
+    return [
+      `-- Table ${t}\nCREATE TABLE ${mysqlTable(t)} (\n${columns.join(",\n")}\n);`,
+      `CREATE INDEX idx_${t}_code ON ${mysqlTable(t)} (code);`,
+    ];
+  }
+  // The last table carries the clean lists: a two-column PRIMARY KEY and UNIQUE, and two foreign
+  // keys — an unqualified parent and a written `app.` qualifier — each with two local and two
+  // referenced columns, so first and post-comma partials cut cleanly at every list.
+  const constraints = [
+    "  PRIMARY KEY (id, code)",
+    `  UNIQUE KEY uq_${t} (code, status)`,
+    `  CONSTRAINT fk_${t}_parent FOREIGN KEY (parent_id, other_id) REFERENCES table_${t - 1} (id, code)`,
+    `  CONSTRAINT fk_${t}_other FOREIGN KEY (other_id, parent_id) REFERENCES app.table_${t - 2} (id, code)`,
+  ];
+  return [
+    `-- Table ${t}\nCREATE TABLE ${mysqlTable(t)} (\n${[...columns, ...constraints].join(",\n")}\n);`,
+  ];
+};
+
+/** Statements emitted by `synthesizeMysqlCompletion`: CREATE DATABASE, then a table and an index each, the last table alone. */
+const synthesizedMysqlCompletionStatements = (tables: number) => {
+  let count = 1;
+  for (let t = 0; t < tables; t++) {
+    count += t === tables - 1 ? 1 : 2;
+  }
+  return count;
+};
+
+const synthesizeMysqlCompletion = (tables: number) => {
+  const parts = ["CREATE DATABASE app;"];
+  for (let t = 0; t < tables; t++) {
+    parts.push(...mysqlCompletionTableParts(t, tables));
+  }
+  return parts.join("\n\n") + "\n";
+};
+
+/**
+ * The MySQL completion sites (MYF-02): CREATE TABLE partials cut from the last completion-only
+ * table, and one-line CREATE INDEX and ALTER statements. Table sites written without a qualifier
+ * set `qualify`; column sites and written-qualifier table sites do not.
+ */
+const mysqlCompletionSites = (schemaSource: string, tables: number): CompletionSite[] => {
+  const from = schemaSource.lastIndexOf("CREATE TABLE ");
+  const table = schemaSource.slice(from, schemaSource.indexOf(";", from) + 1);
+  const t = tables - 1;
+  const target = mysqlTable(t);
+  const parent = `table_${t - 1}`;
+  const qualifiedParent = `app.${parent}`;
+  const grand = `app.table_${t - 2}`;
+  return [
+    // CREATE TABLE local key lists, first and post-comma.
+    {
+      expected: "column",
+      site: "create-table primary-key local first",
+      statement: cutAfter(table, "PRIMARY KEY ("),
+    },
+    {
+      expected: "column",
+      site: "create-table primary-key local post-comma",
+      statement: cutAfter(table, "PRIMARY KEY (id, "),
+    },
+    {
+      expected: "column",
+      site: "create-table unique local first",
+      statement: cutAfter(table, `UNIQUE KEY uq_${t} (`),
+    },
+    {
+      expected: "column",
+      site: "create-table unique local post-comma",
+      statement: cutAfter(table, `UNIQUE KEY uq_${t} (code, `),
+    },
+    {
+      expected: "column",
+      site: "create-table foreign-key local first",
+      statement: cutAfter(table, `CONSTRAINT fk_${t}_parent FOREIGN KEY (`),
+    },
+    {
+      expected: "column",
+      site: "create-table foreign-key local post-comma",
+      statement: cutAfter(table, "FOREIGN KEY (parent_id, "),
+    },
+    // CREATE TABLE foreign-key parent: unqualified (qualify) and a written `app.` qualifier.
+    {
+      expected: "table",
+      qualify: true,
+      site: "create-table foreign-key parent unqualified",
+      statement: cutAfter(table, "REFERENCES "),
+    },
+    {
+      expected: "table",
+      site: "create-table foreign-key parent written app.",
+      statement: cutAfter(table, "REFERENCES app."),
+    },
+    // CREATE TABLE referenced columns: unqualified and qualified parent, first and post-comma.
+    {
+      expected: "column",
+      site: "create-table foreign-key referenced unqualified first",
+      statement: cutAfter(table, `REFERENCES ${parent} (`),
+    },
+    {
+      expected: "column",
+      site: "create-table foreign-key referenced unqualified post-comma",
+      statement: cutAfter(table, `REFERENCES ${parent} (id, `),
+    },
+    {
+      expected: "column",
+      site: "create-table foreign-key referenced qualified first",
+      statement: cutAfter(table, `REFERENCES ${grand} (`),
+    },
+    {
+      expected: "column",
+      site: "create-table foreign-key referenced qualified post-comma",
+      statement: cutAfter(table, `REFERENCES ${grand} (id, `),
+    },
+    // CREATE INDEX target: unqualified (qualify) and a written `app.` qualifier.
+    {
+      expected: "table",
+      qualify: true,
+      site: "create-index target unqualified",
+      statement: "CREATE INDEX bench_idx ON ",
+    },
+    {
+      expected: "table",
+      site: "create-index target written app.",
+      statement: "CREATE INDEX bench_idx ON app.",
+    },
+    // CREATE INDEX bare terms, plain and UNIQUE, first and post-comma. The written target must
+    // resolve to a relation the completion schema declares — `app.table_${t}` — or the synthetic
+    // row completes against an undeclared connection-database name and offers zero candidates.
+    {
+      expected: "column",
+      site: "create-index terms plain first",
+      statement: `CREATE INDEX bench_idx ON ${target} (`,
+    },
+    {
+      expected: "column",
+      site: "create-index terms plain post-comma",
+      statement: `CREATE INDEX bench_idx ON ${target} (id, `,
+    },
+    {
+      expected: "column",
+      site: "create-index terms unique first",
+      statement: `CREATE UNIQUE INDEX bench_uq ON ${target} (`,
+    },
+    {
+      expected: "column",
+      site: "create-index terms unique post-comma",
+      statement: `CREATE UNIQUE INDEX bench_uq ON ${target} (code, `,
+    },
+    // The qualified-target control: bare terms on a second declared relation, the foreign-key
+    // parent, so the control stays distinct from the four rows above and proves the term scope
+    // follows the written qualified target.
+    {
+      expected: "column",
+      site: "create-index terms qualified-target control",
+      statement: `CREATE INDEX bench_idx ON ${qualifiedParent} (`,
+    },
+    // ALTER TABLE ADD PRIMARY KEY local columns, first and post-comma.
+    {
+      expected: "column",
+      site: "alter add-primary-key local first",
+      statement: `ALTER TABLE ${target} ADD PRIMARY KEY (`,
+    },
+    {
+      expected: "column",
+      site: "alter add-primary-key local post-comma",
+      statement: `ALTER TABLE ${target} ADD PRIMARY KEY (id, `,
+    },
+    // ALTER TABLE ADD FOREIGN KEY local columns, first and post-comma.
+    {
+      expected: "column",
+      site: "alter add-foreign-key local first",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (`,
+    },
+    {
+      expected: "column",
+      site: "alter add-foreign-key local post-comma",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id, `,
+    },
+    // ALTER TABLE ADD FOREIGN KEY parent: unqualified (qualify) and a written `app.` qualifier.
+    {
+      expected: "table",
+      qualify: true,
+      site: "alter add-foreign-key parent unqualified",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES `,
+    },
+    {
+      expected: "table",
+      site: "alter add-foreign-key parent written app.",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES app.`,
+    },
+    // ALTER TABLE ADD FOREIGN KEY referenced columns: unqualified and qualified parent, first and post-comma.
+    {
+      expected: "column",
+      site: "alter add-foreign-key referenced unqualified first",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES ${parent} (`,
+    },
+    {
+      expected: "column",
+      site: "alter add-foreign-key referenced unqualified post-comma",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES ${parent} (id, `,
+    },
+    {
+      expected: "column",
+      site: "alter add-foreign-key referenced qualified first",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES ${grand} (`,
+    },
+    {
+      expected: "column",
+      site: "alter add-foreign-key referenced qualified post-comma",
+      statement: `ALTER TABLE ${target} ADD FOREIGN KEY (parent_id) REFERENCES ${grand} (id, `,
+    },
+  ];
+};
+
+/**
+ * Negative correctness controls (never timing rows): excluded positions must give no completion,
+ * alone and after the schema, and each `repair` must parse — otherwise the refusal would be an
+ * unparseable probe rather than the missing site. New-declaration-name and trigger controls are
+ * not representable here: the replacement probe cannot supply a column type after the cursor and
+ * the grammar parses no CREATE TRIGGER yet, so those stay in the pure test suite.
+ */
+const mysqlCompletionNegativeControls = (
+  tables: number,
+): readonly { partial: string; repair: string; site: string }[] => {
+  const t = tables - 1;
+  const target = mysqlTable(t);
+  return [
+    {
+      partial: `CREATE TABLE ${target} (id INT, code INT, INDEX bench_idx (`,
+      repair: `CREATE TABLE ${target} (id INT, code INT, INDEX bench_idx (uncutsql_completion));`,
+      site: "inline plain INDEX element list",
+    },
+    {
+      partial: `ALTER TABLE ${target} ADD INDEX bench_idx (`,
+      repair: `ALTER TABLE ${target} ADD INDEX bench_idx (uncutsql_completion);`,
+      site: "alter add-index local list",
+    },
+    {
+      partial: "CREATE VIEW bench_view AS SELECT id FROM ",
+      repair: "CREATE VIEW bench_view AS SELECT id FROM uncutsql_completion;",
+      site: "view FROM",
+    },
+    {
+      partial: `CREATE INDEX bench_idx ON ${target} (code, (`,
+      repair: `CREATE INDEX bench_idx ON ${target} (code, (uncutsql_completion));`,
+      site: "functional index term",
+    },
+    {
+      partial: `ALTER TABLE ${target} ADD COLUMN bench_col INT AFTER `,
+      repair: `ALTER TABLE ${target} ADD COLUMN bench_col INT AFTER uncutsql_completion;`,
+      site: "alter add-column AFTER",
+    },
+    {
+      partial: "DROP TABLE ",
+      repair: "DROP TABLE uncutsql_completion;",
+      site: "drop target",
+    },
+    {
+      partial: "CREATE TABLE bench_check (id INT CHECK (",
+      repair: "CREATE TABLE bench_check (id INT CHECK (uncutsql_completion));",
+      site: "check expression body",
+    },
+    {
+      partial: `RENAME TABLE ${target} TO `,
+      repair: `RENAME TABLE ${target} TO uncutsql_completion;`,
+      site: "rename destination",
+    },
+    {
+      partial: "ALTER TABLE ",
+      repair: "ALTER TABLE uncutsql_completion ADD PRIMARY KEY (id);",
+      site: "alter target",
+    },
+  ];
+};
+
+// Execution: only here, after the analyze block, do the completion `analyze`/`complete` calls —
+// preflight checks, warm-ups and samples — run. The rows collect into their own array, leaving
+// every historical section untouched.
+const mysqlCompletionTables = Math.max(mysqlTableCount, 3);
+const mysqlCompletionSchema = synthesizeMysqlCompletion(mysqlCompletionTables);
+const mysqlCompletionStatements = synthesizedMysqlCompletionStatements(mysqlCompletionTables);
+const mysqlCompletionLabel = `mysql: completion synthetic (${mysqlCompletionTables} tables)`;
+
+// Correctness preflight, before any timing: the schema parses to the generator's statement count
+// and analyzes cleanly, so every site is measured against the declarations a consumer would see.
+if (mysqlParse(mysqlCompletionSchema).length !== mysqlCompletionStatements) {
+  throw new Error(`${mysqlCompletionLabel}: statement count does not match the generator`);
+}
+const mysqlCompletionAnalysis = mysqlService.analyze(mysqlCompletionSchema);
+if (mysqlCompletionAnalysis.diagnostics.length !== 0 || mysqlCompletionAnalysis.ast === undefined) {
+  throw new Error(
+    `${mysqlCompletionLabel}: the completion schema must analyze cleanly with an AST`,
+  );
+}
+
+// Negative correctness controls: excluded positions give no completion, alone and after the
+// schema, and each repair parses — the refusal is the missing site, not an unparseable probe.
+for (const { partial, repair, site } of mysqlCompletionNegativeControls(mysqlCompletionTables)) {
+  if (mysqlService.complete(partial, partial.length) !== undefined) {
+    throw new Error(`${site}: the excluded position must give no completion alone`);
+  }
+  const synthetic = mysqlCompletionSchema + partial;
+  if (mysqlService.complete(synthetic, synthetic.length) !== undefined) {
+    throw new Error(`${site}: the excluded position must give no completion after the schema`);
+  }
+  if (mysqlService.analyze(repair).ast === undefined) {
+    throw new Error(`${site}: the control repair must parse, or the refusal is vacuous`);
+  }
+}
+// An external table is never offered: the foreign-key parent site still completes, but no
+// declaration of the external name is visible while managed tables are.
+{
+  const external =
+    "DECLARE EXTERNAL TABLE app.ext (id INT); " +
+    "CREATE TABLE app.table_99 (parent_id INT, FOREIGN KEY (parent_id) REFERENCES ";
+  const completion = mysqlService.complete(external, external.length);
+  if (completion?.expected !== "table") {
+    throw new Error("the external control must still complete the foreign-key parent site");
+  }
+  const texts = (completion.declarations ?? []).map((declaration) => declaration.text);
+  if (texts.includes("ext") || !texts.includes("table_99")) {
+    throw new Error(
+      `the external control must hide app.ext and keep managed tables, found: ${texts.join(", ")}`,
+    );
+  }
+}
+
+const mysqlSites = mysqlCompletionSites(mysqlCompletionSchema, mysqlCompletionTables);
+
+// Candidate preflight (non-timed, outside benchmarkCompletion and its measured callback): every
+// synthetic site row must complete with its expected kind and qualify AND offer nonempty intended
+// candidates, read with core completionCandidates from the completion's own declarations plus the
+// schema analysis — the shape the extension reads. A row whose written target resolves to no
+// declared relation offers zero candidates and fails here with its site identity and count, so a
+// vacuous timing row is never measured silently.
+for (const site of mysqlSites) {
+  const source = mysqlCompletionSchema + site.statement;
+  const completion = mysqlService.complete(source, source.length);
+  const qualify = site.qualify ?? false;
+  if (
+    completion === undefined ||
+    completion.expected !== site.expected ||
+    (completion.qualify ?? false) !== qualify
+  ) {
+    throw new Error(
+      `${site.site}: expected a ${site.expected} completion with qualify ${qualify}, found ` +
+        (completion === undefined
+          ? "no completion"
+          : `${completion.expected} with qualify ${completion.qualify ?? false}`),
+    );
+  }
+  const candidates = completionCandidates(completion, [
+    { declarations: completion.declarations ?? [] },
+    mysqlCompletionAnalysis,
+  ]);
+  if (candidates.length === 0) {
+    throw new Error(
+      `${site.site}: the synthetic row offers ${candidates.length} candidates — a vacuous timing row`,
+    );
+  }
+}
+
+const mysqlCompletionRows = benchmarkCompletion(
+  mysqlService,
+  "MySQL",
+  mysqlCompletionSchema,
+  mysqlCompletionStatements,
+  mysqlSites,
+);
+
+// The separate completion output section: a rounded Markdown table (evidence only) and a
+// machine-readable JSON block with the raw unrounded values, the site identities, the input
+// records and the evaluation thresholds — sufficient for the later external pass/fail evaluation,
+// with no averaging across sites and no rounding before the verdict.
+console.log(
+  `\n## MySQL completion (MYF-02)\n\n` +
+    `\`languageService.complete(document, document.length)\` through the package exports, at every ` +
+    `approved MySQL site: CREATE TABLE partials cut from the last table of the separate ` +
+    `deterministic completion schema (synthesizeMysqlCompletion(${mysqlCompletionTables}) at ` +
+    `--mysql-tables ${mysqlTableCount}; current input ` +
+    `${Buffer.byteLength(mysqlCompletionSchema)} bytes, ` +
+    `${mysqlCompletionStatements} statements, sha256 ${sha256(mysqlCompletionSchema)}), and ` +
+    `one-line CREATE INDEX and ALTER statements; ${demoIterations.warmup} warm-up + ` +
+    `${demoIterations.runs} samples per document, every call checking the expected kind and ` +
+    `qualify. Excluded positions are negative correctness controls, not timing rows.\n`,
+);
+console.log(
+  "| Site | Expected | Qualify | Alone median ms | Alone p95 ms | Synthetic median ms | Synthetic p95 ms | Ratio |",
+);
+console.log("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |");
+for (const { alone, site, synthetic } of mysqlCompletionRows) {
+  console.log(
+    `| ${site.site} | ${site.expected} | ${site.qualify ?? false} | ${alone.medianMs.toFixed(3)} | ${alone.p95Ms.toFixed(3)} | ` +
+      `${synthetic.medianMs.toFixed(3)} | ${synthetic.p95Ms.toFixed(3)} | ` +
+      `${(synthetic.medianMs / alone.medianMs).toFixed(2)} |`,
+  );
+}
+console.log(
+  "\nRaw unrounded rows, input records and evaluation thresholds (machine-readable; the rounded" +
+    " table above is evidence only, never pass/fail input):\n```json",
+);
+console.log(
+  JSON.stringify(
+    {
+      analyzeRows: mysqlAnalyzeRows.map((row) => ({
+        bytes: row.bytes,
+        document: row.document,
+        medianMs: row.medianMs,
+        operation: row.operation,
+        p95Ms: row.p95Ms,
+        statements: row.statements,
+      })),
+      command:
+        `node scripts/bench/dialect-baseline.ts --runs ${demoIterations.runs} --warmup ${demoIterations.warmup}` +
+        ` --tables ${tableCount} --synthetic-runs ${syntheticIterations.runs}` +
+        ` --synthetic-warmup ${syntheticIterations.warmup} --mysql-tables ${mysqlTableCount}` +
+        ` --postgresql-tables ${postgresqlTableCount}`,
+      commit,
+      completionRows: mysqlCompletionRows.map(({ alone, site, synthetic }) => ({
+        alone: {
+          bytes: alone.bytes,
+          medianMs: alone.medianMs,
+          p95Ms: alone.p95Ms,
+          statements: alone.statements,
+        },
+        expected: site.expected,
+        qualify: site.qualify ?? false,
+        site: site.site,
+        synthetic: {
+          bytes: synthetic.bytes,
+          medianMs: synthetic.medianMs,
+          p95Ms: synthetic.p95Ms,
+          statements: synthetic.statements,
+        },
+        syntheticOverAloneMedian: synthetic.medianMs / alone.medianMs,
+      })),
+      cpu: `${cpu[0]?.model ?? "unknown"} (${cpu.length} logical cores)`,
+      iterations: { runs: demoIterations.runs, warmup: demoIterations.warmup },
+      node: process.version,
+      os: `${platform()} ${release()} ${arch()}`,
+      schemas: {
+        analyze: {
+          bytes: Buffer.byteLength(mysqlSynthetic),
+          generator: `synthesizeMysql(${mysqlTableCount})`,
+          sha256: sha256(mysqlSynthetic),
+          statements: mysqlSyntheticStatements,
+        },
+        completion: {
+          bytes: Buffer.byteLength(mysqlCompletionSchema),
+          generator: `synthesizeMysqlCompletion(${mysqlCompletionTables})`,
+          sha256: sha256(mysqlCompletionSchema),
+          statements: mysqlCompletionStatements,
+        },
+      },
+      thresholds: {
+        aloneMedianMs: 30,
+        aloneP95Ms: 60,
+        syntheticMedianMs: 30,
+        syntheticOverAloneMedianRatio: 1.5,
+        syntheticP95Ms: 60,
+      },
+    },
+    null,
+    2,
+  ),
+);
+console.log("```");
