@@ -22,7 +22,9 @@
 // shapes: any ALTER action outside the minimal whitelist closes the whole graph, a DECLARE
 // EXTERNAL TABLE binds nothing, and seeded context externals are refused outright. Exported at
 // the package root and the ./language-service subpath with exactly `analyze` and `complete`;
-// `name` is deliberately absent, so exporting the service activates no rename (PD-10).
+// `name` is deliberately absent, so exporting the service activates no rename (PD-10). The
+// internal parse-spy/count seam of the PD-27 performance slice lives in the package-unexported
+// completion-parse-spy.ts, which the pure tests import by relative source path.
 import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
@@ -48,6 +50,7 @@ import type { ForeignKeyElement } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { identifier } from "./codecs/lexical.ts";
 import type { Statement } from "./codecs/schema.ts";
+import { completionParseSpy } from "./completion-parse-spy.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { schema } from "./grammar.ts";
@@ -67,7 +70,10 @@ type MutableSymbol = Omit<SchemaSymbol, "children"> & { children: SchemaSymbol[]
 /** Built once at module load from the default grammar, as the dialect's own document parser. */
 const parser = document(schema, trivia);
 
-const parse = (source: string) => Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+const parse = (source: string) => {
+  completionParseSpy.current?.({ hit: false, text: source });
+  return Effect.runSync(Effect.result(parser.decodeWithSourceMap(source)));
+};
 
 const parsedOf = (source: string) => {
   const parsed = parse(source);
@@ -1264,8 +1270,38 @@ const boundaries = (source: string, end: number) => {
   return found;
 };
 
+/**
+ * The invocation-local parse frame of one `complete` call (PD-27 slice A). A fresh map per
+ * invocation, keyed by the exact input text, caches the parse result — Success AND Failure — so
+ * an identical text parses once however many probes request it. Nothing else is cached: no
+ * Walked, analysis, declaration or lifetime closure, and no entry survives the invocation — no
+ * module, service, document or version cache. `analyze` keeps the module-level `parse`, which
+ * never reads this map, and every early return and probe order is unchanged.
+ */
+const completionRun = () => {
+  const cache = new Map<string, ReturnType<typeof parse>>();
+  const run = {
+    parse: (text: string): ReturnType<typeof parse> => {
+      const cached = cache.get(text);
+      if (cached !== undefined) {
+        completionParseSpy.current?.({ hit: true, text });
+        return cached;
+      }
+      const parsed = parse(text);
+      cache.set(text, parsed);
+      return parsed;
+    },
+    parsedOf: (text: string) => {
+      const parsed = run.parse(text);
+      return parsed._tag === "Success" ? parsed.success : undefined;
+    },
+  };
+  return run;
+};
+
 /** The context documents and the analyzed document read as one script, as core's frame gives them. */
-const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
+const precedingOf = ({ documents }: SchemaContext, run: ReturnType<typeof completionRun>) =>
+  followingScript(documents, run.parsedOf);
 
 /** The completed statement in its document: `source` offsets of `text` are `original(offset)`. */
 interface Probe {
@@ -1452,7 +1488,8 @@ const inDocument = (
   boundary: number,
   head: string,
   tail: string,
-  preceding?: ReturnType<typeof precedingOf>,
+  preceding: ReturnType<typeof precedingOf> | undefined,
+  run: ReturnType<typeof completionRun>,
 ): DocumentProbe | undefined => {
   const repaired = head + placeholder + tail + (tail.endsWith(";") ? "" : ";");
   const rest = statementEnd(source, offset);
@@ -1465,7 +1502,7 @@ const inDocument = (
     }
     const walked = walk(
       script?.text ?? text,
-      script ? (Result.succeed(script.parsed) as ReturnType<typeof parse>) : parse(text),
+      script ? (Result.succeed(script.parsed) as ReturnType<typeof parse>) : run.parse(text),
       undefined,
       base + boundary + head.length,
     );
@@ -1508,9 +1545,13 @@ const inDocument = (
  * inside strings and comments never count as actions. Documents that do not parse (mid-typing) are
  * skipped — the probe walks' own graph-closure signals still apply to the repaired text.
  */
-const originalGraphClosed = (source: string, context?: SchemaContext): boolean =>
+const originalGraphClosed = (
+  source: string,
+  context: SchemaContext | undefined,
+  run: ReturnType<typeof completionRun>,
+): boolean =>
   [...(context?.documents ?? []), source].some((document) => {
-    const parsed = parse(document);
+    const parsed = run.parse(document);
     return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
   });
 
@@ -1524,8 +1565,13 @@ const originalGraphClosed = (source: string, context?: SchemaContext): boolean =
  * when the insert does not parse, the failure is not repairable by the identifier and no refusal
  * follows — ordinary mid-typing completion and unrelated parse-failure fallback remain available.
  */
-const insertedGraphClosed = (source: string, start: number, offset: number): boolean => {
-  const parsed = parse(source.slice(0, start) + placeholder + source.slice(offset));
+const insertedGraphClosed = (
+  source: string,
+  start: number,
+  offset: number,
+  run: ReturnType<typeof completionRun>,
+): boolean => {
+  const parsed = run.parse(source.slice(0, start) + placeholder + source.slice(offset));
   return parsed._tag === "Success" && statementsGraphClosed(parsed.success.value);
 };
 
@@ -1543,10 +1589,13 @@ const complete = (
   if (!externalsAreEmpty(context?.externals)) {
     return undefined;
   }
+  // PD-27 slice A: one fresh invocation-local parse frame per call, threaded through every probe
+  // below; it caches parse results only, never walks or analyses.
+  const run = completionRun();
   // A graph-closed original document refuses completion outright, before any probe repair can
   // delete suffix syntax: a non-whitelisted ALTER action after the cursor still refuses, and the
   // repaired statement alone never revives a site the original document's graph boundary closes.
-  if (originalGraphClosed(source, context)) {
+  if (originalGraphClosed(source, context, run)) {
     return undefined;
   }
   const start = prefixStart(source, offset);
@@ -1554,10 +1603,10 @@ const complete = (
   // completion identifier, the original check above skips the document — and the replacement
   // probe would delete the suffix hiding a non-whitelisted action. Inserting the placeholder at
   // the cursor, suffix preserved, reveals it. No refusal when the insert does not parse.
-  if (insertedGraphClosed(source, start, offset)) {
+  if (insertedGraphClosed(source, start, offset, run)) {
     return undefined;
   }
-  const preceding = context && precedingOf(context);
+  const preceding = context && precedingOf(context, run);
   let previous = start - 1;
   while (previous >= 0 && /\s/.test(source[previous]!)) {
     previous -= 1;
@@ -1572,7 +1621,7 @@ const complete = (
         break;
       }
       const text = head + placeholder + tail;
-      const walked = walk(text, parse(text), undefined, head.length);
+      const walked = walk(text, run.parse(text), undefined, head.length);
       if (walked.parseFailure !== undefined) {
         failedBefore ||= walked.parseFailure < head.length;
         continue;
@@ -1596,7 +1645,7 @@ const complete = (
       if (!preceding && !hasScopeChangingStatement(source)) {
         return { ...alone, span: { end: offset, start } };
       }
-      const probed = inDocument(source, offset, boundary, head, tail, preceding);
+      const probed = inDocument(source, offset, boundary, head, tail, preceding, run);
       // A graph-closed full-document probe refuses the completion outright: the repaired statement
       // alone must never revive a site that the document's graph boundary closes. An ordinary
       // parse or no-site outcome still falls back to the statement alone.

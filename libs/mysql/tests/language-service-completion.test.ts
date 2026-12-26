@@ -19,14 +19,33 @@
 // comments). The replacement probe omits ordinary post-cursor same-statement declarations by
 // contract. No benchmark rows, package exports or VS Code wiring.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 
 import { completionCandidates } from "@uncutsql/core";
 import type { SchemaCompletion, SchemaContext } from "@uncutsql/core";
 
+import { completionParseSpy } from "../src/completion-parse-spy.ts";
 import { languageService } from "../src/language-service.ts";
 
 const { analyze, complete } = languageService;
+
+// The internal parse-spy listener is reset after every case, so no test listener leaks into the
+// next; it is a listener, not a parse cache.
+afterEach(() => {
+  completionParseSpy.current = undefined;
+});
+
+/** The parse events of one call, read through the internal seam and reset in `finally`. */
+const parseEvents = (run: () => unknown): { hit: boolean; text: string }[] => {
+  const events: { hit: boolean; text: string }[] = [];
+  completionParseSpy.current = (event) => events.push(event);
+  try {
+    run();
+  } finally {
+    completionParseSpy.current = undefined;
+  }
+  return events;
+};
 
 /** The cursor offset of a marked source and the source without its `▮` marker. */
 const marked = (text: string) => {
@@ -855,4 +874,460 @@ test("keeps the SQL-aware boundary with a still-partial suffix", () => {
     ["t", "a"],
   );
   assert.deepEqual(candidates(partialSuffix), ["a"]);
+});
+
+test("the internal parse spy is reachable only by relative source path, never through the package exports", async () => {
+  // PD-27: the seam is package-unexported — absent from package.json exports, the tsdown entries
+  // and src/index.ts — so neither module namespace can reach it, while the pure tests import it by
+  // relative source path (every parse-count test below proves that import works).
+  const root = await import("@uncutsql/mysql");
+  const subpath = await import("@uncutsql/mysql/language-service");
+  assert.equal("completionParseSpy" in root, false);
+  assert.equal("completionParseSpy" in subpath, false);
+  assert.deepEqual(Object.keys(subpath), ["languageService"]);
+  assert.deepEqual(Object.keys(subpath.languageService), ["analyze", "complete"]);
+  assert.equal(typeof completionParseSpy, "object");
+});
+
+test("characterizes an unparseable context document alone as current-document-only", () => {
+  const text = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
+  const failed = completeAt(text, { documents: ["CREATE TABLE c (z INT,,);"] });
+  assert.ok(failed);
+  // Current-document-only: no context declaration and no document index.
+  assert.deepEqual(
+    (failed.declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.document ?? null,
+    ]),
+    [
+      ['[null,null,"u"]', null],
+      ['[null,null,"u","b"]', null],
+    ],
+  );
+  // Control: a parseable context document declares into the completion with its document index.
+  const parseable = completeAt(text, { documents: ["CREATE TABLE c (z INT);"] });
+  assert.ok(parseable);
+  assert.deepEqual(
+    (parseable.declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.document ?? null,
+    ]),
+    [
+      ['[null,null,"c"]', 0],
+      ['[null,null,"c","z"]', 0],
+      ['[null,null,"u"]', null],
+      ['[null,null,"u","b"]', null],
+    ],
+  );
+});
+
+test("characterizes an unparseable context document with a graph-open sibling, in either order, as current-document-only", () => {
+  const text = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
+  const unparseable = "CREATE TABLE c (z INT,,);";
+  const open = "CREATE TABLE d (w INT);";
+  for (const documents of [
+    [unparseable, open],
+    [open, unparseable],
+  ]) {
+    const completion = completeAt(text, { documents });
+    assert.ok(completion, documents.join());
+    assert.deepEqual(
+      (completion.declarations ?? []).map((declaration) => declaration.key),
+      ['[null,null,"u"]', '[null,null,"u","b"]'],
+      documents.join(),
+    );
+  }
+  // Control: the graph-open sibling alone declares into the completion.
+  const control = completeAt(text, { documents: [open] });
+  assert.ok(control);
+  assert.deepEqual(
+    (control.declarations ?? []).map((declaration) => declaration.key),
+    ['[null,null,"d"]', '[null,null,"d","w"]', '[null,null,"u"]', '[null,null,"u","b"]'],
+  );
+});
+
+test("characterizes an unparseable context document with a graph-closed sibling, in either order, as a refusal", () => {
+  const text = "CREATE TABLE u (b INT, PRIMARY KEY (▮));";
+  const unparseable = "CREATE TABLE c (z INT,,);";
+  const closed = "ALTER TABLE d DROP COLUMN w;";
+  for (const documents of [
+    [unparseable, closed],
+    [closed, unparseable],
+  ]) {
+    assert.equal(completeAt(text, { documents }), undefined, documents.join());
+  }
+  // Control: a graph-open sibling does not refuse.
+  assert.ok(completeAt(text, { documents: ["CREATE TABLE d (w INT);"] }));
+});
+
+test("a graph-closed context document short-circuits every later document and probe parse", () => {
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const closed = "ALTER TABLE d DROP COLUMN w;";
+  const unparseable = "CREATE TABLE c (z INT,,);";
+  const parseable = "CREATE TABLE c (z INT);";
+  // The first document closes the graph: it alone is parsed, and no later document, the source or
+  // any probe is ever parsed.
+  assert.deepEqual(
+    parseEvents(() => complete!(source, offset, { documents: [closed, unparseable, parseable] })),
+    [{ hit: false, text: closed }],
+  );
+  // A graph-open first document is parsed, then the closed second one stops the scan: the third
+  // document and the source still go unparsed.
+  const open = "CREATE TABLE d (w INT);";
+  assert.deepEqual(
+    parseEvents(() => complete!(source, offset, { documents: [open, closed, parseable] })),
+    [
+      { hit: false, text: open },
+      { hit: false, text: closed },
+    ],
+  );
+});
+
+test("invalid offsets and refused seeded externals parse nothing", () => {
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  for (const bad of [-1, 1.5, Number.NaN, source.length + 1]) {
+    assert.deepEqual(
+      parseEvents(() => complete!(source, bad)),
+      [],
+      `offset ${bad}`,
+    );
+  }
+  assert.deepEqual(
+    parseEvents(() => complete!(source, offset, contextWith({ tables: ["t"] }))),
+    [],
+  );
+  // Control: a valid call parses.
+  assert.ok(parseEvents(() => complete!(source, offset)).length > 0);
+});
+
+test("pins the entire completion structure, alone and with a context", () => {
+  // The whole SchemaCompletion — optional-field presence, declaration order and every field, keys,
+  // scopes, spans and context document indexes — not only the candidate text (PD-27
+  // characterization).
+  const alone = marked("CREATE TABLE t (a INT, b INT, PRIMARY KEY (▮));");
+  assert.deepEqual(complete!(alone.source, alone.offset), {
+    declarations: [
+      {
+        key: '[null,null,"t"]',
+        kind: "table",
+        nameKey: '["preserve","t"]',
+        scope: "[null,null]",
+        selection: { end: 14, start: 13 },
+        text: "t",
+      },
+      {
+        key: '[null,null,"t","a"]',
+        kind: "column",
+        nameKey: '["foldAscii","a"]',
+        scope: '[null,null,"t"]',
+        selection: { end: 17, start: 16 },
+        text: "a",
+      },
+      {
+        key: '[null,null,"t","b"]',
+        kind: "column",
+        nameKey: '["foldAscii","b"]',
+        scope: '[null,null,"t"]',
+        selection: { end: 24, start: 23 },
+        text: "b",
+      },
+    ],
+    expected: "column",
+    scope: '[null,null,"t"]',
+    span: { end: alone.offset, start: alone.offset },
+  });
+  const contextual = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  assert.deepEqual(
+    complete!(contextual.source, contextual.offset, { documents: ["CREATE TABLE c (z INT);"] }),
+    {
+      declarations: [
+        {
+          document: 0,
+          key: '[null,null,"c"]',
+          kind: "table",
+          nameKey: '["preserve","c"]',
+          scope: "[null,null]",
+          selection: { end: 14, start: 13 },
+          text: "c",
+        },
+        {
+          document: 0,
+          key: '[null,null,"c","z"]',
+          kind: "column",
+          nameKey: '["foldAscii","z"]',
+          scope: '[null,null,"c"]',
+          selection: { end: 17, start: 16 },
+          text: "z",
+        },
+        {
+          key: '[null,null,"u"]',
+          kind: "table",
+          nameKey: '["preserve","u"]',
+          scope: "[null,null]",
+          selection: { end: 14, start: 13 },
+          text: "u",
+        },
+        {
+          key: '[null,null,"u","b"]',
+          kind: "column",
+          nameKey: '["foldAscii","b"]',
+          scope: '[null,null,"u"]',
+          selection: { end: 17, start: 16 },
+          text: "b",
+        },
+      ],
+      expected: "column",
+      scope: '[null,null,"u"]',
+      span: { end: contextual.offset, start: contextual.offset },
+    },
+  );
+});
+
+test("the invocation-local frame parses identical Success and Failure texts once each", () => {
+  // PD-27 slice A: the frame keys by the exact input text and caches the parse result — Success
+  // AND Failure — so an identical text parses once however many probes request it.
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  for (const document of ["CREATE TABLE c (z INT);", "CREATE TABLE c (z INT,,);"]) {
+    // The context document is requested twice — by the original graph-closure check and by the
+    // following-script frame — and parses once: one miss, then one hit. The second document does
+    // not parse, proving Failures are cached too.
+    const events = parseEvents(() => complete!(source, offset, { documents: [document] }));
+    assert.deepEqual(
+      events.filter((event) => event.text === document),
+      [
+        { hit: false, text: document },
+        { hit: true, text: document },
+      ],
+      document,
+    );
+    // Invariant: every distinct text parses exactly once, and every hit follows a miss of the
+    // same text — no text is parsed twice and no hit appears without a prior miss.
+    const distinct = new Set(events.map((event) => event.text));
+    assert.equal(events.filter((event) => !event.hit).length, distinct.size, document);
+    const missed = new Set<string>();
+    for (const event of events) {
+      if (event.hit) {
+        assert.ok(missed.has(event.text), `hit without prior miss: ${event.text}`);
+      } else {
+        missed.add(event.text);
+      }
+    }
+  }
+});
+
+test("different probe texts at the same offset and document never share a cache entry", () => {
+  // The key is the exact text, not an offset or document identity: the tails tried at one cursor
+  // are different texts and each parses separately.
+  const { offset, source } = marked("CREATE TABLE t (a INT, FOREIGN KEY (▮)");
+  const events = parseEvents(() => complete!(source, offset));
+  const distinct = new Set(events.map((event) => event.text));
+  assert.equal(events.filter((event) => !event.hit).length, distinct.size);
+  const texts = [...distinct];
+  assert.ok(texts.length > 2, "several distinct probe texts are tried");
+  // Two different tails at the same offset are different texts and both parse.
+  const withCloser = events.filter((event) => event.text.endsWith("uncutsql_completion);"));
+  const withDoubleCloser = events.filter((event) => event.text.endsWith("uncutsql_completion));"));
+  assert.ok(withCloser.length > 0 && withDoubleCloser.length > 0);
+  assert.ok([...withCloser, ...withDoubleCloser].every((event) => !event.hit));
+});
+
+test("sequential complete calls share nothing: each invocation starts a fresh frame", () => {
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const first = parseEvents(() =>
+    complete!(source, offset, { documents: ["CREATE TABLE c (z INT);"] }),
+  );
+  const second = parseEvents(() =>
+    complete!(source, offset, { documents: ["CREATE TABLE c (z INT);"] }),
+  );
+  // Byte-identical event sequences: the second invocation re-parses everything the first cached.
+  assert.deepEqual(second, first);
+  assert.ok(
+    first.some((event) => event.hit),
+    "the invocation itself has hits",
+  );
+});
+
+test("analyze never reads the completion frame and never shares its entries", () => {
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const events = parseEvents(() => {
+    complete!(source, offset);
+    complete!(source, offset);
+    analyze(source);
+  });
+  // The source text is parsed by each complete invocation's original check and once more by
+  // analyze's own global parse: three misses, no hit — no module-level or cross-call cache.
+  const sourceEvents = events.filter((event) => event.text === source);
+  assert.equal(sourceEvents.filter((event) => !event.hit).length, 3);
+  assert.ok(sourceEvents.every((event) => !event.hit));
+  // analyze alone emits only actual parses.
+  const analyzed = parseEvents(() => analyze(source));
+  assert.deepEqual(analyzed, [{ hit: false, text: source }]);
+});
+
+test("a graph-open context document drops from two parses to one with correct source maps and indexes", () => {
+  const document = "CREATE TABLE c (z INT);";
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  let result: SchemaCompletion | undefined;
+  const events = parseEvents(() => {
+    result = complete!(source, offset, { documents: [document] });
+  });
+  // Legacy parsed the context document twice (original check, then the following-script frame);
+  // the frame serves the second request from its cache.
+  assert.deepEqual(
+    events.filter((event) => event.text === document),
+    [
+      { hit: false, text: document },
+      { hit: true, text: document },
+    ],
+  );
+  // The cached parse result stays immutable through the shifted source-map cloning: the context
+  // declarations keep their document index and their document-relative spans.
+  assert.ok(result);
+  assert.deepEqual(
+    (result.declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.document ?? null,
+      declaration.selection.start,
+      declaration.selection.end,
+    ]),
+    [
+      ['[null,null,"c"]', 0, 13, 14],
+      ['[null,null,"c","z"]', 0, 16, 17],
+      ['[null,null,"u"]', null, 13, 14],
+      ['[null,null,"u","b"]', null, 16, 17],
+    ],
+  );
+});
+
+test("a repeated identical end-of-input Failure probe is served from the frame", () => {
+  // The cursor sits at end of input after a scope-changing statement, so the full-document probe
+  // tries two identical `after` variants; the earlier statement does not parse, so both variants
+  // fail — and the second request is served from the frame instead of re-parsing. The completion
+  // itself still falls back to the repaired statement alone.
+  const source = "CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
+  let result: SchemaCompletion | undefined;
+  const events = parseEvents(() => {
+    result = complete!(source, source.length);
+  });
+  assert.ok(result);
+  assert.equal(result.expected, "column");
+  const failing = `${source}uncutsql_completion);`;
+  assert.deepEqual(
+    events.filter((event) => event.text === failing),
+    [
+      { hit: false, text: failing },
+      { hit: true, text: failing },
+    ],
+  );
+});
+
+test("pins the exact probe request sequences that the walk-equivalence evidence relies on", () => {
+  // Review turn 4 (PD-27 amendment): the invocation-local frame caches parse results only, never
+  // Walked objects, and the walk-sequence equivalence evidence (scratchpad walk-seq-*.json: 92
+  // cases, 481 walks, zero diffs legacy vs cached) is valid only while the probe structure is
+  // exactly this. These pins freeze the observable request sequences — preflight order,
+  // boundaries, tails, and the hit pattern — so ANY future probe-structure change fails here and
+  // forces re-review of that evidence instead of silently invalidating it.
+  const alone = marked("CREATE TABLE t (a INT, b INT, PRIMARY KEY (▮));");
+  const aloneOriginal = "CREATE TABLE t (a INT, b INT, PRIMARY KEY ());";
+  const aloneRepaired = "CREATE TABLE t (a INT, b INT, PRIMARY KEY (uncutsql_completion));";
+  assert.deepEqual(
+    parseEvents(() => complete!(alone.source, alone.offset)),
+    [
+      { hit: false, text: aloneOriginal },
+      { hit: false, text: aloneRepaired },
+      { hit: false, text: "CREATE TABLE t (a INT, b INT, PRIMARY KEY (uncutsql_completion)" },
+      { hit: true, text: aloneRepaired },
+    ],
+  );
+  const contextual = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const document = "CREATE TABLE c (z INT);";
+  const contextualSource = "CREATE TABLE u (b INT, PRIMARY KEY ());";
+  const contextualRepaired = "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion));";
+  assert.deepEqual(
+    parseEvents(() => complete!(contextual.source, contextual.offset, { documents: [document] })),
+    [
+      { hit: false, text: document },
+      { hit: false, text: contextualSource },
+      { hit: false, text: contextualRepaired },
+      { hit: true, text: document },
+      { hit: false, text: "CREATE TABLE u (b INT, PRIMARY KEY (uncutsql_completion)" },
+      { hit: true, text: contextualRepaired },
+      { hit: true, text: contextualRepaired },
+    ],
+  );
+  const eof = "CREATE TABLE t (a INT,,); ALTER TABLE t ADD PRIMARY KEY (";
+  assert.deepEqual(
+    parseEvents(() => complete!(eof, eof.length)),
+    [
+      { hit: false, text: eof },
+      { hit: false, text: `${eof}uncutsql_completion` },
+      { hit: false, text: " ALTER TABLE t ADD PRIMARY KEY (uncutsql_completion)" },
+      { hit: false, text: `${eof}uncutsql_completion);` },
+      { hit: true, text: `${eof}uncutsql_completion);` },
+    ],
+  );
+});
+
+test("pins repeated-identical context documents at different indexes: first-result retention and source-map immutability", () => {
+  // Review turn 4 item 4: the same context document text at two document indexes is requested four
+  // times (twice by the original graph check, twice by the following-script frame) and parses
+  // once — the FIRST result is retained and served at both indexes — while the first document's
+  // declarations keep document: 0 and their unshifted spans, proving the shifted source-map clones
+  // never mutate the cached parse result. The Failure variant pins the same for parse failures.
+  const { offset, source } = marked("CREATE TABLE u (b INT, PRIMARY KEY (▮));");
+  const document = "CREATE TABLE c (z INT);";
+  let success: SchemaCompletion | undefined;
+  const successEvents = parseEvents(() => {
+    success = complete!(source, offset, { documents: [document, document] });
+  });
+  assert.deepEqual(
+    successEvents.filter((event) => event.text === document),
+    [
+      { hit: false, text: document },
+      { hit: true, text: document },
+      { hit: true, text: document },
+      { hit: true, text: document },
+    ],
+  );
+  assert.ok(success);
+  assert.deepEqual(
+    (success.declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.document ?? null,
+      declaration.selection.start,
+      declaration.selection.end,
+    ]),
+    [
+      ['[null,null,"c"]', 0, 13, 14],
+      ['[null,null,"c","z"]', 0, 16, 17],
+      ['[null,null,"u"]', null, 13, 14],
+      ['[null,null,"u","b"]', null, 16, 17],
+    ],
+  );
+  const failingDocument = "CREATE TABLE c (z INT,,);";
+  let refused: SchemaCompletion | undefined;
+  const failureEvents = parseEvents(() => {
+    refused = complete!(source, offset, { documents: [failingDocument, failingDocument] });
+  });
+  assert.deepEqual(
+    failureEvents.filter((event) => event.text === failingDocument),
+    [
+      { hit: false, text: failingDocument },
+      { hit: true, text: failingDocument },
+      { hit: true, text: failingDocument },
+    ],
+  );
+  assert.ok(refused);
+  // An unparseable context document leaves the completion current-document-only, as pinned above.
+  assert.deepEqual(
+    (refused.declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.document ?? null,
+    ]),
+    [
+      ['[null,null,"u"]', null],
+      ['[null,null,"u","b"]', null],
+    ],
+  );
 });
