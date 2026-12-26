@@ -1,9 +1,17 @@
 import { Effect } from "effect";
 
-import { encodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { attempt, encodeError, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
-import { encodeTableName, finish, reader, take } from "./create-table/clauses.ts";
+import {
+  encodeTableName,
+  finish,
+  need,
+  nonEmpty,
+  peek,
+  reader,
+  take,
+} from "./create-table/clauses.ts";
 import type { TableName } from "./create-table/clauses.ts";
 import type { MysqlNames } from "./lexical.ts";
 import type { MysqlSyntax } from "./syntax.ts";
@@ -29,8 +37,30 @@ export interface Delete {
   readonly table: TableName;
 }
 
+/**
+ * One VALUES cell of the restricted internal INSERT: the NULL keyword or a canonical integer kept
+ * as its exact text (magnitude `0|[1-9][0-9]*` with at most one direct unary minus on a nonzero
+ * magnitude), so the AST is JSON-restorable and the resolution proof can re-check it exactly.
+ */
+export type InsertValue =
+  | { readonly _tag: "Null" }
+  | { readonly _tag: "Integer"; readonly text: string };
+
+/**
+ * `INSERT INTO name [(column, …)] VALUES (value, …)` — the single-row, full-coverage literal
+ * insert of the same restricted internal MYF-05 slice. The optional `columns` preserves the
+ * presence or absence of the written column list and, when present, its written order; `values`
+ * is the single row in written order. Only the internal replay reads this codec.
+ */
+export interface Insert {
+  readonly _tag: "Insert";
+  readonly columns?: readonly string[];
+  readonly table: TableName;
+  readonly values: readonly InsertValue[];
+}
+
 /** The internal data statements, disjoint from the public `Statement` union. */
-export type DataStatement = Truncate | Delete;
+export type DataStatement = Truncate | Delete | Insert;
 
 /** The codecs the data statement rules are built from. */
 export interface DataStatementRules {
@@ -128,6 +158,164 @@ export const deleteRule = ({ names, syntax }: DataStatementRules): Codec<Delete>
         }),
       encode: (value) =>
         Effect.map(encodeTableName(names, value.table), (name) => `DELETE FROM ${name}`),
+    }),
+  );
+};
+
+/**
+ * The canonical integer cell text — magnitude `0|[1-9][0-9]*` with at most one direct unary minus
+ * on a nonzero magnitude — shared by the cell decode, the cell encode and the resolution proof of
+ * `model/data-resolution.ts`, so the three cannot drift apart.
+ */
+export const canonicalIntegerText = (text: string): boolean =>
+  /^-?(0|[1-9][0-9]*)$/.test(text) && text !== "-0";
+
+/**
+ * The restricted internal `INSERT INTO name [(column, …)] VALUES (value, …)` codec. INTO and
+ * VALUES are required and one nonempty row is read; the optional INTO, the singular VALUE, a
+ * second row, aliases, modifiers, PARTITION, SELECT/SET/TABLE/WITH sources, ON DUPLICATE KEY
+ * UPDATE, RETURNING and every trailing form are committed refusals, so a matched INSERT never
+ * falls back to the unchanged public grammar. Cells are the NULL keyword or a canonical integer;
+ * any other expression is a committed refusal. The canonical print keeps the presence or absence
+ * and the written order of the column list and of the values.
+ */
+export const insertRule = ({ names, syntax }: DataStatementRules): Codec<Insert> => {
+  const verb = syntax.keyword("INSERT");
+  /**
+   * One VALUES cell: NULL, or a canonical integer read directly from the source so that `+1`,
+   * `-0`, `01`, `1.5`, `1e3`, quoted strings, keywords and every other expression are refused
+   * committedly rather than misparsed. The integer keeps its canonical text.
+   */
+  const cell: Codec<InsertValue> = make<InsertValue>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const start = (yield* syntax.trivia.decode(cursor)).next;
+        const nil = yield* attempt(syntax.keyword("NULL"), start);
+        if (nil !== undefined) {
+          return read({ _tag: "Null" }, nil.next, nil.nodes);
+        }
+        let offset = start.offset;
+        const negative = start.source[offset] === "-";
+        if (negative) {
+          offset += 1;
+        }
+        const digitsStart = offset;
+        while (/^[0-9]$/.test(start.source[offset] ?? "")) {
+          offset += 1;
+        }
+        const digits = start.source.slice(digitsStart, offset);
+        const next = { ...start, offset };
+        const text = negative ? `-${digits}` : digits;
+        if (!canonicalIntegerText(text)) {
+          return yield* Effect.fail(notSupportedYet(start, "INSERT with an unsupported value"));
+        }
+        // The cell must end at the row's comma or close parenthesis, after trivia.
+        const after = (yield* syntax.trivia.decode(next)).next;
+        const following = after.source[after.offset];
+        if (after.offset < after.source.length && following !== "," && following !== ")") {
+          return yield* Effect.fail(notSupportedYet(after, "INSERT with an unsupported value"));
+        }
+        return read({ _tag: "Integer", text }, next, []);
+      }),
+    encode: (value) => {
+      if (value._tag === "Null") {
+        return Effect.succeed("NULL");
+      }
+      // The encoder refuses what the decoder never reads, so a hand-built cell cannot print a
+      // noncanonical integer.
+      return canonicalIntegerText(value.text)
+        ? Effect.succeed(value.text)
+        : encodeError(`INSERT with an unsupported value ${JSON.stringify(value.text)}`);
+    },
+  });
+  return located(
+    "Insert",
+    make<Insert>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          const start = state.cursor;
+          if ((yield* take(state, verb)) === undefined) {
+            return yield* Effect.fail(parseError(start, "INSERT"));
+          }
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("DELAYED"), "INSERT DELAYED"],
+            [syntax.keyword("HIGH_PRIORITY"), "INSERT HIGH_PRIORITY"],
+            [syntax.keyword("IGNORE"), "INSERT IGNORE"],
+            [syntax.keyword("LOW_PRIORITY"), "INSERT LOW_PRIORITY"],
+          ]);
+          if ((yield* take(state, syntax.keyword("INTO"))) === undefined) {
+            // INTO is required in this slice; the optional-INTO spelling is a committed refusal.
+            const at = (yield* syntax.trivia.decode(state.cursor)).next;
+            return yield* Effect.fail(notSupportedYet(at, "INSERT without INTO"));
+          }
+          const table = yield* syntax.decodeTableName(names, state);
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("AS"), "INSERT with an alias"],
+            [syntax.keyword("PARTITION"), "INSERT with PARTITION"],
+            [syntax.keyword("SELECT"), "INSERT with a SELECT source"],
+            [syntax.keyword("SET"), "INSERT with SET"],
+            [syntax.keyword("TABLE"), "INSERT with a TABLE source"],
+            [syntax.keyword("WITH"), "INSERT with a WITH source"],
+          ]);
+          const listed = yield* take(state, syntax.nameList(names, "InsertColumns"));
+          // The keyword boundary keeps VALUES from matching the singular VALUE refusal.
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("VALUE"), "INSERT with singular VALUE"],
+          ]);
+          if ((yield* take(state, syntax.keyword("VALUES"))) === undefined) {
+            const at = (yield* syntax.trivia.decode(state.cursor)).next;
+            return yield* Effect.fail(notSupportedYet(at, "INSERT without VALUES"));
+          }
+          // The MySQL 8.0.19 ROW() row constructor is a later slice, refused committedly.
+          yield* refuseUnread(syntax, state, [[syntax.keyword("ROW"), "INSERT with ROW"]]);
+          yield* need(state, syntax.openParen);
+          if (yield* peek(state, syntax.closeParen)) {
+            const at = (yield* syntax.trivia.decode(state.cursor)).next;
+            return yield* Effect.fail(notSupportedYet(at, "INSERT with an empty VALUES row"));
+          }
+          const cells: InsertValue[] = [yield* need(state, cell)];
+          while ((yield* take(state, syntax.comma)) !== undefined) {
+            cells.push(yield* need(state, cell));
+          }
+          yield* need(state, syntax.closeParen);
+          if (yield* peek(state, syntax.comma)) {
+            // Several rows are a later slice; a matched INSERT never falls back on them.
+            const at = (yield* syntax.trivia.decode(state.cursor)).next;
+            return yield* Effect.fail(notSupportedYet(at, "INSERT with several rows"));
+          }
+          yield* refuseUnread(syntax, state, [
+            [syntax.keyword("ON"), "INSERT with ON DUPLICATE KEY UPDATE"],
+            [syntax.keyword("RETURNING"), "INSERT with RETURNING"],
+            [trailingWord(syntax, "INSERT with a trailing form"), "INSERT with a trailing form"],
+          ]);
+          // A direct decode refuses every trailing form committedly too, not only the document
+          // loop: after trivia, only the statement terminator or the end of input may follow.
+          // The reader is left before that trivia, so the document loop still reads its own
+          // separator and multi-statement documents keep decoding.
+          const at = (yield* syntax.trivia.decode(state.cursor)).next;
+          if (at.offset < at.source.length && at.source[at.offset] !== ";") {
+            return yield* Effect.fail(notSupportedYet(at, "INSERT with a trailing form"));
+          }
+          return finish(state, {
+            _tag: "Insert",
+            table,
+            values: cells,
+            ...(listed === undefined ? {} : { columns: listed.value }),
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const table = yield* encodeTableName(names, value.table);
+          const columns =
+            value.columns === undefined
+              ? ""
+              : ` ${yield* syntax.nameList(names).encode(value.columns)}`;
+          // The encoder refuses what the decoder never reads: an empty row cannot print.
+          const row = yield* nonEmpty(value.values, "value");
+          const cells = yield* Effect.forEach(row, (item) => cell.encode(item));
+          return `INSERT INTO ${table}${columns} VALUES (${cells.join(", ")})`;
+        }),
     }),
   );
 };

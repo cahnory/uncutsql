@@ -9,7 +9,7 @@ import type {
   StatementFlow,
 } from "@uncutsql/core";
 
-import { deleteRule, truncateRule } from "./codecs/data-statements.ts";
+import { deleteRule, insertRule, truncateRule } from "./codecs/data-statements.ts";
 import type { DataStatement } from "./codecs/data-statements.ts";
 import { mysqlNames, mysqlTokens } from "./codecs/lexical.ts";
 import { schemaRule } from "./codecs/schema.ts";
@@ -21,20 +21,25 @@ import { combineDocuments, statementLocation } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { copyLexicon, mysqlLexicon } from "./lexer/lexicon.ts";
 import { copyTrivia, mysqlTrivia } from "./lexer/trivia.ts";
-import { refuseUnknownTag, resolveDelete, resolveTruncate } from "./model/data-resolution.ts";
+import {
+  refuseUnknownTag,
+  resolveDelete,
+  resolveInsert,
+  resolveTruncate,
+} from "./model/data-resolution.ts";
 import type { DataStatementFacts } from "./model/data-resolution.ts";
 
 /**
  * Internal (MYF-05 restricted slice), not re-exported by the package index: the direct-source
  * composition root of the internal data replay. It builds the default lexical codecs exactly as
- * `assembleMysqlGrammar` does, attempts the internal TRUNCATE and DELETE codecs in that order and
- * delegates every other statement from the original cursor to the unchanged public grammar, so a
- * document without data statements parses exactly as the public grammar parses it. The walk of
- * `database.ts` resolves each data statement through the walk's own target check; flows and uses
- * are buffered and returned only when the whole replay succeeds, so a later failure discards all
- * of them. This is partial data-flows-only output, not the ADR 0048 public one-flow-per-statement
- * contract; a later public integration must move the factory into `assembleMysqlGrammar`, not done
- * here.
+ * `assembleMysqlGrammar` does, attempts the internal TRUNCATE, DELETE and INSERT codecs in that
+ * order and delegates every other statement from the original cursor to the unchanged public
+ * grammar, so a document without data statements parses exactly as the public grammar parses it.
+ * The walk of `database.ts` resolves each data statement through the walk's own target check;
+ * flows and uses are buffered and returned only when the whole replay succeeds, so a later
+ * failure discards all of them. This is partial data-flows-only output, not the ADR 0048 public
+ * one-flow-per-statement contract; a later public integration must move the factory into
+ * `assembleMysqlGrammar`, not done here.
  */
 
 const tokens = mysqlTokens(copyTrivia(mysqlTrivia));
@@ -42,12 +47,13 @@ const syntax = mysqlSyntax(tokens);
 const names = mysqlNames(copyLexicon(mysqlLexicon), tokens);
 const truncate = truncateRule({ names, syntax });
 const remove = deleteRule({ names, syntax });
+const insert = insertRule({ names, syntax });
 
 /**
- * The internal statement codec: TRUNCATE, then DELETE, then the public statement from the
- * original cursor on an uncommitted non-match; a committed data error propagates and never falls
- * back, so a filtered delete never parses as a prefix. The encoder writes a data statement
- * canonically and delegates every old tag to the public encoder.
+ * The internal statement codec: TRUNCATE, then DELETE, then INSERT, then the public statement
+ * from the original cursor on an uncommitted non-match; a committed data error propagates and
+ * never falls back, so a filtered delete or an unsupported insert never parses as a prefix. The
+ * encoder writes a data statement canonically and delegates every old tag to the public encoder.
  */
 export const dataStatement: Codec<Statement | DataStatement> = make<Statement | DataStatement>({
   decode: (cursor) =>
@@ -60,6 +66,10 @@ export const dataStatement: Codec<Statement | DataStatement> = make<Statement | 
       if (deleted !== undefined) {
         return deleted;
       }
+      const inserted = yield* attempt(insert, cursor);
+      if (inserted !== undefined) {
+        return inserted;
+      }
       return yield* grammar.statement.decode(cursor);
     }),
   encode: (value) => {
@@ -68,6 +78,9 @@ export const dataStatement: Codec<Statement | DataStatement> = make<Statement | 
     }
     if (value._tag === "Delete") {
       return remove.encode(value);
+    }
+    if (value._tag === "Insert") {
+      return insert.encode(value);
     }
     return grammar.statement.encode(value);
   },
@@ -121,6 +134,13 @@ export const replayDataStatements = (
       }
       if (statement._tag === "Delete") {
         const facts = resolveDelete(statement, location, context);
+        if (facts !== undefined) {
+          buffered.push({ facts, statement });
+        }
+        return;
+      }
+      if (statement._tag === "Insert") {
+        const facts = resolveInsert(statement, location, context);
         if (facts !== undefined) {
           buffered.push({ facts, statement });
         }

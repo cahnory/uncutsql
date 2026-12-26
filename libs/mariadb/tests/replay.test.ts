@@ -110,3 +110,37 @@ test("a hand-built DELETE fails closed in the shared walk; MariaDB gains no data
   const refused = run(Effect.result(dialect.parse("DELETE FROM t")));
   assert.ok(Result.isFailure(refused), "DELETE FROM is accepted by the public grammar");
 });
+
+test("a hand-built INSERT fails closed in the shared walk; MariaDB gains no data statement", () => {
+  // MariaDB shares mysqlModel/toDatabaseSchema, so the internal Insert tag reaches the same
+  // switch: without an internal data handler it must fail closed, and the public grammar still
+  // rejects INSERT INTO.
+  const parsed = run(Effect.result(dialect.parse("CREATE TABLE t (id INT)")));
+  assert.ok(Result.isSuccess(parsed), "the DDL document is refused");
+  const result = run(
+    Effect.result(
+      dialect.toDatabaseSchema([
+        ...parsed.success,
+        {
+          _tag: "Insert",
+          columns: ["id"],
+          table: { name: "t" },
+          values: [{ _tag: "Integer", text: "1" }],
+        } as unknown as Statement,
+      ]),
+    ),
+  );
+  assert.ok(Result.isFailure(result), "the hand-built Insert is accepted");
+  const failure = result.failure as SchemaDiffError;
+  assert.equal(failure.diagnostics.length, 1, JSON.stringify(failure.diagnostics));
+  assert.equal(failure.diagnostics[0]!.code, "NotModelledYet");
+  assert.equal(
+    failure.diagnostics[0]!.message,
+    "INSERT INTO t: data statements are not supported yet",
+  );
+  assert.equal(failure.diagnostics[0]!.statement, 1);
+  // The public grammar still rejects the form with its own exact diagnostic.
+  const refused = run(Effect.result(dialect.parse("INSERT INTO t VALUES (1)")));
+  assert.ok(Result.isFailure(refused), "INSERT INTO is accepted by the public grammar");
+  assert.equal(refused.failure.message, "The INSERT INTO statement at 1:1 is not supported yet");
+});

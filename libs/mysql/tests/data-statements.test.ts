@@ -58,6 +58,204 @@ test("DELETE FROM reads the single-table form and writes the canonical DELETE FR
   }
 });
 
+test("INSERT INTO reads the single-row literal form and writes the canonical form", () => {
+  for (const [source, expected, printed] of [
+    [
+      "INSERT INTO t VALUES (1)",
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "1" }] },
+      "INSERT INTO t VALUES (1)",
+    ],
+    [
+      "insert into t values (1)",
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "1" }] },
+      "INSERT INTO t VALUES (1)",
+    ],
+    [
+      "INSERT INTO t (id) VALUES (1)",
+      {
+        _tag: "Insert",
+        columns: ["id"],
+        table: { name: "t" },
+        values: [{ _tag: "Integer", text: "1" }],
+      },
+      "INSERT INTO t (id) VALUES (1)",
+    ],
+    // The written order of the list and of the values is preserved, not the model order.
+    [
+      "INSERT INTO t (b, a) VALUES (2, 1)",
+      {
+        _tag: "Insert",
+        columns: ["b", "a"],
+        table: { name: "t" },
+        values: [
+          { _tag: "Integer", text: "2" },
+          { _tag: "Integer", text: "1" },
+        ],
+      },
+      "INSERT INTO t (b, a) VALUES (2, 1)",
+    ],
+    [
+      "INSERT INTO `db`.`t` (`a`) VALUES (-1)",
+      {
+        _tag: "Insert",
+        columns: ["a"],
+        table: { database: "db", name: "t" },
+        values: [{ _tag: "Integer", text: "-1" }],
+      },
+      "INSERT INTO db.t (a) VALUES (-1)",
+    ],
+    [
+      "INSERT INTO t (a) VALUES (NULL)",
+      { _tag: "Insert", columns: ["a"], table: { name: "t" }, values: [{ _tag: "Null" }] },
+      "INSERT INTO t (a) VALUES (NULL)",
+    ],
+    [
+      "INSERT INTO t VALUES (0, -12, NULL)",
+      {
+        _tag: "Insert",
+        table: { name: "t" },
+        values: [
+          { _tag: "Integer", text: "0" },
+          { _tag: "Integer", text: "-12" },
+          { _tag: "Null" },
+        ],
+      },
+      "INSERT INTO t VALUES (0, -12, NULL)",
+    ],
+  ] as const) {
+    const value = run(internalStatement.decode(source));
+    assert.deepEqual(value, expected, source);
+    assert.equal(run(internalStatement.encode(value)), printed, source);
+    assert.deepEqual(run(internalStatement.decode(printed)), value, printed);
+  }
+});
+
+test("every unsupported INSERT form is a committed refusal, directly and in a document", () => {
+  for (const [source, what] of [
+    ["INSERT t VALUES (1)", "INSERT without INTO"],
+    ["INSERT INTO t VALUE (1)", "INSERT with singular VALUE"],
+    ["INSERT INTO t VALUES ROW(1)", "INSERT with ROW"],
+    ["INSERT INTO t VALUES (1), (2)", "INSERT with several rows"],
+    ["INSERT INTO t VALUES ()", "INSERT with an empty VALUES row"],
+    ["INSERT DELAYED INTO t VALUES (1)", "INSERT DELAYED"],
+    ["INSERT HIGH_PRIORITY INTO t VALUES (1)", "INSERT HIGH_PRIORITY"],
+    ["INSERT IGNORE INTO t VALUES (1)", "INSERT IGNORE"],
+    ["INSERT LOW_PRIORITY INTO t VALUES (1)", "INSERT LOW_PRIORITY"],
+    ["INSERT INTO t AS x VALUES (1)", "INSERT with an alias"],
+    ["INSERT INTO t PARTITION (p0) VALUES (1)", "INSERT with PARTITION"],
+    ["INSERT INTO t SET a = 1", "INSERT with SET"],
+    ["INSERT INTO t SELECT 1", "INSERT with a SELECT source"],
+    ["INSERT INTO t TABLE u", "INSERT with a TABLE source"],
+    ["INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c", "INSERT with a WITH source"],
+    [
+      "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE id = 2",
+      "INSERT with ON DUPLICATE KEY UPDATE",
+    ],
+    ["INSERT INTO t VALUES (1) RETURNING id", "INSERT with RETURNING"],
+    ["INSERT INTO t VALUES (1) extra", "INSERT with a trailing form"],
+    // Non-word trailing forms: the direct codec refuses them committedly too, not only the
+    // document loop's separator check.
+    ["INSERT INTO t VALUES (1) `extra`", "INSERT with a trailing form"],
+    ["INSERT INTO t VALUES (1) (extra)", "INSERT with a trailing form"],
+    ["INSERT INTO t VALUES (1) + 2", "INSERT with a trailing form"],
+    ["INSERT INTO t VALUES (+1)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (-0)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (01)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (1.5)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (1e3)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES ('a')", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (TRUE)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (DEFAULT)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (t.id)", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (ABS(1))", "INSERT with an unsupported value"],
+    ["INSERT INTO t VALUES (- 1)", "INSERT with an unsupported value"],
+    ["INSERT INTO t", "INSERT without VALUES"],
+    ["INSERT INTO t (id)", "INSERT without VALUES"],
+  ] as const) {
+    // The direct codec refuses committedly too, not only the document loop.
+    const direct = run(Effect.result(dataStatement.decode({ offset: 0, source })));
+    assert.ok(Result.isFailure(direct), `${source} is accepted by the direct codec`);
+    assert.equal(direct.failure.committed, true, source);
+    assert.ok(direct.failure.message.includes(what), `${source}: ${direct.failure.message}`);
+    const error = failure(source);
+    assert.equal(error.committed, true, source);
+    assert.ok(error.message.includes(what), `${source}: ${error.message}`);
+    assert.match(error.message, /is not supported yet$/, source);
+    // Never the public grammar's wording: once INSERT matches there is no fallback.
+    assert.ok(!error.message.includes("The INSERT"), `${source}: ${error.message}`);
+  }
+  // A missing verb, target, row parenthesis or cell is committed too, and never falls back.
+  for (const source of [
+    "INSERT",
+    "INSERT INTO",
+    "INSERT INTO t VALUES 1",
+    "INSERT INTO t VALUES (1",
+    "INSERT INTO t VALUES (1,)",
+  ]) {
+    const error = failure(source);
+    assert.equal(error.committed, true, source);
+    assert.ok(!error.message.includes("The INSERT"), `${source}: ${error.message}`);
+  }
+  // The terminator and trailing trivia still decode — the trailing guard rejects only real
+  // trailing forms, and the document loop keeps its own separator for multi-statement documents.
+  for (const source of [
+    "INSERT INTO t VALUES (1);",
+    "INSERT INTO t VALUES (1) ; ",
+    "INSERT INTO t VALUES (1) -- a trailing comment",
+  ]) {
+    const direct = run(Effect.result(dataStatement.decode({ offset: 0, source })));
+    assert.ok(
+      Result.isSuccess(direct),
+      `${source}: ${Result.isFailure(direct) ? direct.failure.message : ""}`,
+    );
+  }
+  const multi = run(internal.decode("INSERT INTO t VALUES (1); INSERT INTO t VALUES (2)"));
+  assert.deepEqual(
+    multi.map((item) => item._tag),
+    ["Insert", "Insert"],
+  );
+});
+
+test("the direct INSERT encoder refuses empty rows and noncanonical cells", () => {
+  // The encoder refuses what the decoder never reads, so a hand-built statement cannot print an
+  // empty row or a noncanonical integer; production replay revalidates both before encoding.
+  for (const [handBuilt, expected] of [
+    [{ _tag: "Insert", table: { name: "t" }, values: [] }, "Expected at least one value"],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "01" }] },
+      'INSERT with an unsupported value "01"',
+    ],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "+1" }] },
+      'INSERT with an unsupported value "+1"',
+    ],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "-0" }] },
+      'INSERT with an unsupported value "-0"',
+    ],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "" }] },
+      'INSERT with an unsupported value ""',
+    ],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "1.5" }] },
+      'INSERT with an unsupported value "1.5"',
+    ],
+  ] as const) {
+    const encoded = run(Effect.result(internalStatement.encode(handBuilt)));
+    assert.ok(Result.isFailure(encoded), JSON.stringify(handBuilt));
+    assert.equal(encoded.failure.message, expected, JSON.stringify(handBuilt));
+  }
+  // Control: canonical cells still encode and reparse.
+  const value = {
+    _tag: "Insert",
+    table: { name: "t" },
+    values: [{ _tag: "Integer", text: "1" }, { _tag: "Integer", text: "-12" }, { _tag: "Null" }],
+  } as const;
+  assert.equal(run(internalStatement.encode(value)), "INSERT INTO t VALUES (1, -12, NULL)");
+  assert.deepEqual(run(internalStatement.decode("INSERT INTO t VALUES (1, -12, NULL)")), value);
+});
+
 test("every filtered, aliased, modified and multi-table DELETE form is a committed refusal", () => {
   for (const [source, what] of [
     ["DELETE FROM t, u", "DELETE with several tables"],
@@ -148,6 +346,33 @@ test("a mixed TRUNCATE and DELETE document round-trips in source order", () => {
   assert.deepEqual(run(internal.decode(printed)), value);
 });
 
+test("a mixed TRUNCATE, DELETE and INSERT document round-trips in source order", () => {
+  const source =
+    "CREATE TABLE t (id INT); INSERT INTO t (id) VALUES (1); DELETE FROM t; TRUNCATE TABLE t; INSERT INTO t VALUES (2);";
+  const value = run(internal.decode(source));
+  assert.deepEqual(
+    value.map((item) => item._tag),
+    ["CreateTable", "Insert", "Delete", "Truncate", "Insert"],
+  );
+  assert.deepEqual(value[1], {
+    _tag: "Insert",
+    columns: ["id"],
+    table: { name: "t" },
+    values: [{ _tag: "Integer", text: "1" }],
+  });
+  assert.deepEqual(value[4], {
+    _tag: "Insert",
+    table: { name: "t" },
+    values: [{ _tag: "Integer", text: "2" }],
+  });
+  const printed = run(internal.encode(value));
+  assert.equal(printed.match(/INSERT INTO t \(id\) VALUES \(1\);/g)?.length, 1, printed);
+  assert.equal(printed.match(/INSERT INTO t VALUES \(2\);/g)?.length, 1, printed);
+  assert.equal(printed.match(/DELETE FROM t;/g)?.length, 1, printed);
+  assert.equal(printed.match(/TRUNCATE TABLE t;/g)?.length, 1, printed);
+  assert.deepEqual(run(internal.decode(printed)), value);
+});
+
 test("a DDL-only document parses, prints and models exactly as the public grammar does", () => {
   const source = [
     "-- a leading comment, read by both codecs",
@@ -201,6 +426,8 @@ test("the public grammar still rejects the data statements and its record is unc
     ["TRUNCATE TABLE db.t", "The TRUNCATE TABLE statement at 1:1 is not supported yet"],
     ["DELETE FROM t", "The DELETE FROM statement at 1:1 is not supported yet"],
     ["DELETE FROM db.t", "The DELETE FROM statement at 1:1 is not supported yet"],
+    ["INSERT INTO t VALUES (1)", "The INSERT INTO statement at 1:1 is not supported yet"],
+    ["INSERT INTO t (id) VALUES (1)", "The INSERT INTO statement at 1:1 is not supported yet"],
   ] as const) {
     const result = run(Effect.result(publicDocument.decode(source)));
     assert.ok(Result.isFailure(result), `${source} is accepted by the public grammar`);
@@ -212,6 +439,10 @@ test("the public grammar still rejects the data statements and its record is unc
   for (const [handBuilt, expected] of [
     [{ _tag: "Truncate", table: { name: "t" } }, "No statement member writes Truncate"],
     [{ _tag: "Delete", table: { name: "t" } }, "No statement member writes Delete"],
+    [
+      { _tag: "Insert", table: { name: "t" }, values: [{ _tag: "Integer", text: "1" }] },
+      "No statement member writes Insert",
+    ],
   ] as const) {
     const encoded = run(Effect.result(grammar.statement.encode(handBuilt as unknown as Statement)));
     assert.ok(Result.isFailure(encoded));

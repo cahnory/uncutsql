@@ -44,7 +44,11 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
-import { dataStatementLabel, dataStatementTable } from "./model/data-resolution.ts";
+import {
+  dataStatementLabel,
+  dataStatementMeta,
+  dataStatementTable,
+} from "./model/data-resolution.ts";
 import type { DataResolutionContext } from "./model/data-resolution.ts";
 import {
   caseVariantExternal,
@@ -195,8 +199,8 @@ export interface ReplayOptions {
 
 /**
  * Internal (MYF-05 restricted slice): the data handler of one replay, called for a data statement
- * (Truncate or Delete) and for any tag outside the old union and the data tags, with the walk
- * context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
+ * (Truncate, Delete or Insert) and for any tag outside the old union and the data tags, with the
+ * walk context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
  * and `ReplayOptions` are unchanged, and without a handler a hand-built data statement fails
  * closed in the walk.
  */
@@ -1652,14 +1656,15 @@ const walkSchema = (
           renameTable(statement);
           break;
         case "Truncate":
-        case "Delete": {
+        case "Delete":
+        case "Insert": {
           if (data === undefined) {
             // No internal data handler: a hand-built data statement fails closed, its shape
             // validated before the target is read.
             const table = dataStatementTable(statement);
             report(
               table === undefined
-                ? { name: statement._tag === "Truncate" ? "<truncate>" : "<delete>" }
+                ? { name: dataStatementMeta[statement._tag].placeholder }
                 : identityOf(table),
               NotModelledYet,
               `${dataStatementLabel(statement)}: data statements are not supported yet`,

@@ -1,4 +1,4 @@
-import type { DataFlow, TableIdentity } from "@uncutsql/core";
+import type { DataFlow, TableIdentity, ValueExpression } from "@uncutsql/core";
 
 /** The statement location of one replay position. */
 export interface DataLocation {
@@ -43,3 +43,29 @@ export const lowerTruncate = (target: TableIdentity, location: DataLocation): Da
  */
 export const lowerDelete = (target: TableIdentity, location: DataLocation): DataFlow =>
   lowerTotalRemoval("delete", target, location);
+
+/**
+ * Lowers one resolved INSERT to its data flow (MYF-05 restricted internal slice): a Total write
+ * of the target row with the proven assignments in written (or model) order, no reads, and empty
+ * side writes. The empty `sideWrites` is justified only by the closed replay envelope of
+ * `model/data-resolution.ts`: the public Statement union has no trigger members and the internal
+ * replay refuses hand-built unknown tags, so no trigger can fire inside an accepted replay. This
+ * is a closed managed-model assumption, not discovery of triggers on a live database. `mayAbort`
+ * is a conservative abort flag, not a transaction, FK, trigger or fit proof; no domains are
+ * attached, so core invents no fit verdict.
+ */
+export const lowerInsert = (
+  target: TableIdentity,
+  assignments: readonly { readonly column: string; readonly value: ValueExpression }[],
+  location: DataLocation,
+): DataFlow => ({
+  _tag: "DataFlow",
+  assignments,
+  mayAbort: true,
+  reads: [],
+  rows: { shape: { _tag: "Total" }, sources: [] },
+  sideWrites: [],
+  target,
+  write: "insert",
+  ...location,
+});
