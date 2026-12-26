@@ -1,19 +1,19 @@
 // MYF-03 N2: real CLI acceptance of two managed databases with an external foreign key, against
 // native MySQL 8.4 (ADR 0010 Decision 8, ADR 0065 Decision 10.4 Option A). Raw SQL creates the
-// external auth.users outside the generated migrations; real unwrapped `generate` writes the v1/v2
-// chain for the managed databases app and audit, with app.child referencing auth.users and a
-// separate connection database holding history and progress. The test-only capability wrapper
-// ({ ...mysqlDialect, supportsExternals: true }) is loaded only for the verify/apply-gated paths
-// and is removed at final enablement; the production dialect never sees it and
-// `mysqlDialect.supportsExternals` stays unset. `UNCUTSQL_MYSQL_URL` selects an external server
-// and `UNCUTSQL_MYSQL=off` skips the native test.
+// external auth.users outside the generated migrations; real `generate` writes the v1/v2 chain
+// for the managed databases app and audit, with app.child referencing auth.users and a separate
+// connection database holding history and progress. The production dialect reports
+// supportsExternals, so the entire scenario runs on it directly: no test-only capability wrapper
+// exists anymore. `UNCUTSQL_MYSQL_URL` selects an external server and `UNCUTSQL_MYSQL=off` skips
+// the native test.
 //
-// STATUS: the parent serial native run on 2026-12-24 passed 10/10; its measurements are recorded
-// in the MYF-03 roadmap. Pure generate/verify mechanics are also proven by
-// libs/cli/tests/generate-mysql-externals.test.ts and libs/cli/tests/apply-mysql-externals.test.ts.
-// No threshold is asserted on the recorded catalog reads. Every subtest gates on its
-// body's completion, so a failed prerequisite stops the scenario before later commands can
-// overwrite the refused steps' evidence; the outer cleanup still runs.
+// STATUS: the MYF-03 roadmap records the exact accepted revision and its native evidence. This
+// revision runs entirely on the production dialect; this source comment makes no native-pass
+// claim. Pure generate/verify mechanics are also proven by
+// libs/cli/tests/generate-mysql-externals.test.ts and
+// libs/cli/tests/apply-mysql-externals.test.ts. No threshold is asserted on the recorded catalog
+// reads. Every subtest gates on its body's completion, so a failed prerequisite stops the scenario
+// before later commands can overwrite the refused steps' evidence; the outer cleanup still runs.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -89,31 +89,21 @@ interface Snapshot {
 const project = () => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-mysql-externals-"));
   // Package specifiers resolve from the configuration's directory, which is outside the
-  // workspace here, so the configuration names the workspace packages by URL.
-  const config = (dialect: string) =>
-    writeFileSync(
-      join(cwd, "uncutsql.config.json"),
-      JSON.stringify({
-        dialect,
-        driver: import.meta.resolve("@uncutsql/mysql-driver"),
-        experimentalDialect: "mysql",
-        experimentalDriver: "mysql",
-        managedSchemas: ["app", "audit"],
-        schema: "schema.sql",
-      }),
-    );
-  // Real unwrapped generate: the production dialect, whose supportsExternals stays unset.
-  config(mysqlUrl);
-  // The test-only capability wrapper for the verify/apply-gated paths, as a module inside the
-  // project. Production code and the production dialect never see it.
+  // workspace here, so the configuration names the workspace packages by URL. The config always
+  // selects the real production dialect module, which reports supportsExternals: no test-only
+  // capability wrapper module exists anymore, so the entire scenario below runs unwrapped.
   writeFileSync(
-    join(cwd, "dialect-wrapper.mjs"),
-    `import { dialect as base } from ${JSON.stringify(mysqlUrl)};\n` +
-      `export * from ${JSON.stringify(mysqlUrl)};\n` +
-      "export const dialect = { ...base, supportsExternals: true };\n",
+    join(cwd, "uncutsql.config.json"),
+    JSON.stringify({
+      dialect: mysqlUrl,
+      driver: import.meta.resolve("@uncutsql/mysql-driver"),
+      experimentalDialect: "mysql",
+      experimentalDriver: "mysql",
+      managedSchemas: ["app", "audit"],
+      schema: "schema.sql",
+    }),
   );
-  const wrapped = () => config("./dialect-wrapper.mjs");
-  return { config, cwd, wrapped };
+  return cwd;
 };
 
 const run = (cwd: string, args: string[]) =>
@@ -133,8 +123,8 @@ const flat = (sql: string) => sql.replaceAll("`", "");
 const renameTableDestination = /RENAME\s+TABLE\s+[^;]*\bTO\s+auth[.\s;,]/;
 const alterRenameDestination = /ALTER\s+TABLE\s+[^;]*\bRENAME\s+(?:TO\s+)?auth[.\s;,]/;
 
-test("the production mysql dialect keeps supportsExternals unset", () => {
-  assert.equal(mysqlDialect.supportsExternals, undefined);
+test("the production mysql dialect reports supportsExternals", () => {
+  assert.equal(mysqlDialect.supportsExternals, true);
 });
 
 test(
@@ -147,7 +137,7 @@ test(
       const [current] = await rows("SELECT DATABASE() AS db");
       const connectionDb = String(current!["db"]);
       const target = await server.target(connectionDb);
-      const { cwd, wrapped } = project();
+      const cwd = project();
       const ok = (args: string[]) => {
         const result = run(cwd, args);
         assert.equal(result.status, 0, result.stderr);
@@ -243,7 +233,7 @@ test(
         );
 
         await step(
-          "real unwrapped generate writes both managed databases and the lock declarations",
+          "real production generate writes both managed databases and the lock declarations",
           () => {
             writeFileSync(join(cwd, "schema.sql"), v1);
             const first = run(cwd, ["generate", "--confirm-externals"]);
@@ -395,9 +385,8 @@ test(
         );
 
         await step(
-          "wrapped verify accepts the chain and fails on a removed declaration, column or ordered key",
+          "production verify accepts the chain and fails on a removed declaration, column or ordered key",
           () => {
-            wrapped();
             const verified = run(cwd, ["verify"]);
             assert.equal(verified.status, 0, verified.stderr);
             assert.match(verified.stdout, /Verified 2 migration\(s\)\./);

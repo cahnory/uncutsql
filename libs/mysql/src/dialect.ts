@@ -45,6 +45,10 @@ export const dialect: Dialect<
   resolveSemanticSchema,
   schemaDependencies,
   supportsDropGuards: true,
+  // MYF-03 activation: the dialect reports the external tables its migrations rely on, so the
+  // CLI derives each migration's reliance, verify seeds the replay from the schema declarations,
+  // and rebase replays external references (ADR 0036 amendment A2, ADR 0038 Decision 1).
+  supportsExternals: true,
   supportsManagedSchemas: true,
   toDatabaseSchema,
 };

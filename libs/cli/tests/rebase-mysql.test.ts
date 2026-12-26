@@ -21,7 +21,6 @@ import { compactGenerated } from "../src/compact.ts";
 import { schemaDigest } from "../src/lock.ts";
 import {
   cli,
-  dialect,
   modelOf,
   mysqlDialect,
   project as mysqlProject,
@@ -168,9 +167,9 @@ test("mysql: rebase retargets a statement on a renamed table", (t) => {
 // MYF-03: external-aware rebase coverage. Every graph below manages two databases (app, audit)
 // and declares auth.users external, referenced by the managed foreign keys of app.child and
 // app.message. Initial files and locks come from real CLI generate runs through the shared
-// helper; the rebase commands run under the test-only { ...mysqlDialect, supportsExternals: true }
-// wrapper module, which the production dialect never sees. DDL only: no data statement is
-// carried or regenerated here (MYF-04 authored-DML acceptance stays open).
+// helper; the rebase commands run on the production dialect, which reports supportsExternals and
+// replays the external references seeded from the schema declarations. DDL only: no data statement
+// is carried or regenerated here (MYF-04 authored-DML acceptance stays open).
 
 const declarations =
   "DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));\n";
@@ -289,7 +288,7 @@ interface ExternalSchemas {
 /**
  * Builds a rebase graph in the shared helper's project: real generated base, an optional common
  * migration on both sides, the target's rename answered in its review file, and the branch's own
- * migrations. The config stays on the production dialect until the test wraps it.
+ * migrations. The config selects the production dialect, which reports supportsExternals.
  */
 const externalGraph = (t: TestContext, schemas: ExternalSchemas) => {
   const f = mysqlProject(t);
@@ -488,24 +487,13 @@ const assertManagedOnly = (g: ReturnType<typeof externalGraph>, external = "auth
   }
 };
 
-test("mysql: rebase replays external references only under the test-only capability wrapper", (t) => {
-  // The production flag stays undefined; only the test-only wrapper activates the external paths.
-  assert.equal(mysqlDialect.supportsExternals, undefined);
-  assert.equal(dialect.supportsExternals, true);
+test("mysql: rebase replays external references on the production dialect", (t) => {
+  // Activation proof: the production dialect reports supportsExternals, so the rebase replay is
+  // seeded with the schema's declarations and reaches the statement decision directly.
+  assert.equal(mysqlDialect.supportsExternals, true);
   const g = externalGraph(t, tableGraph);
   g.put("schema.sql", afterRetarget);
   const before = [g.snapshot("migrations"), g.snapshot("target")];
-  // The production dialect cannot replay the managed foreign key to auth.users.
-  const production = g.writeDecisions();
-  assert.equal(production.status, 1);
-  assert.match(
-    production.stderr,
-    /target\/000001\.up\.sql statement 3: A foreign key of app\.child is in database auth, which no earlier CREATE DATABASE declares/,
-  );
-  assert.deepEqual([g.snapshot("migrations"), g.snapshot("target")], before);
-  assert.ok(!existsSync(join(g.root, "uncutsql.rebase.json")));
-  // The wrapper seeds the replay with the declarations and reaches the statement decision.
-  g.f.configure({ wrapper: true });
   const written = g.writeDecisions();
   assert.equal(written.status, 0, written.stderr);
   expectDecision(
@@ -524,7 +512,6 @@ test("mysql: rebase skips a statement on a renamed table with external reference
     `${H}\nALTER TABLE app.child ADD COLUMN note VARCHAR(10) AFTER user_id;\n${messageSql}`,
   );
   assert.ok(!g.branchUp.includes("-- uncutsql-decisions:"));
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", afterSkip);
   const migrations = g.snapshot("migrations");
   const target = g.snapshot("target");
@@ -577,7 +564,6 @@ test("mysql: rebase skips a statement on a renamed table with external reference
 
 test("mysql: rebase retargets a statement on a renamed table with external references", async (t) => {
   const g = externalGraph(t, tableGraph);
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", afterRetarget);
   const migrations = g.snapshot("migrations");
   const target = g.snapshot("target");
@@ -663,7 +649,6 @@ test("mysql: rebase retargets a statement on a renamed column with external refe
     body(g.branchUp),
     `${H}\n-- WARNING: Column nick of app.child becomes NOT NULL; the statement fails if a row holds NULL.\nALTER TABLE app.child MODIFY COLUMN nick VARCHAR(10) NOT NULL;\n${messageSql}`,
   );
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", columnModifiedAfter);
   const target = g.snapshot("target");
   assert.equal(g.writeDecisions().status, 0);
@@ -706,7 +691,6 @@ test("mysql: rebase refuses ambiguous retargets and writes nothing", (t) => {
     body(position.branchUp),
     `${H}\nALTER TABLE app.child ADD COLUMN note VARCHAR(10) AFTER nick;\n${messageSql}`,
   );
-  position.f.configure({ wrapper: true });
   position.put("schema.sql", columnPositionedAfter);
   const beforePosition = [position.snapshot("migrations"), position.snapshot("target")];
   assert.equal(position.writeDecisions().status, 0);
@@ -729,7 +713,6 @@ test("mysql: rebase refuses ambiguous retargets and writes nothing", (t) => {
     body(multi.branchUp),
     `${H}\nALTER TABLE app.child ADD COLUMN note VARCHAR(10) AFTER user_id, ADD COLUMN tag VARCHAR(10) AFTER note;\n${messageSql}`,
   );
-  multi.f.configure({ wrapper: true });
   multi.put("schema.sql", afterMulti);
   const beforeMulti = [multi.snapshot("migrations"), multi.snapshot("target")];
   assert.equal(multi.writeDecisions().status, 0);
@@ -750,7 +733,6 @@ test("mysql: rebase refuses ambiguous retargets and writes nothing", (t) => {
 
 test("mysql: rebase regenerates the pair with external references", async (t) => {
   const g = externalGraph(t, tableGraph);
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", afterRetarget);
   const target = g.snapshot("target");
   assert.equal(g.writeDecisions().status, 0);
@@ -807,16 +789,8 @@ test("mysql: rebase onto a compacted target replays the baseline document with e
   const baselineDown = g.read("target/baseline-000002.down.sql");
   g.put("schema.sql", reliedAfter);
   const before = [g.snapshot("migrations"), g.snapshot("target")];
-  // The production dialect cannot replay the compacted baseline document's external reference.
-  const production = g.writeDecisions();
-  assert.equal(production.status, 1);
-  assert.match(
-    production.stderr,
-    /target\/baseline-000002\.up\.sql statement 3: A foreign key of app\.child is in database auth, which no earlier CREATE DATABASE declares/,
-  );
-  assert.deepEqual([g.snapshot("migrations"), g.snapshot("target")], before);
-  // The wrapper replays the baseline document with the declarations seeded from the schema.
-  g.f.configure({ wrapper: true });
+  // The production dialect replays the compacted baseline document with the declarations seeded
+  // from the schema, reaching the statement decision directly.
   const target = g.snapshot("target");
   const written = g.writeDecisions();
   assert.equal(written.status, 0, written.stderr);
@@ -898,7 +872,6 @@ test("mysql: rebase onto a compacted target replays the baseline document with e
 
 test("mysql: rebased chains derive up and down external reliance from the lock", async (t) => {
   const g = externalGraph(t, reliedGraph);
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", reliedAfter);
   const target = g.snapshot("target");
   assert.equal(g.writeDecisions().status, 0);
@@ -994,7 +967,6 @@ test("mysql: rebased chains derive up and down external reliance from the lock",
 
 test("mysql: ungenerated declaration edits do not alter apply-time declarations", async (t) => {
   const g = externalGraph(t, tableGraph);
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", afterRetarget);
   assert.equal(g.writeDecisions().status, 0);
   g.answer({ action: "retarget", target: "kid" });
@@ -1013,7 +985,6 @@ test("mysql: ungenerated declaration edits do not alter apply-time declarations"
 
 test("mysql: rebase needs no confirmation for an external only the branch lock declares", (t) => {
   const g = externalGraph(t, branchOnlyGraph);
-  g.f.configure({ wrapper: true });
   // The premise of the control: the target's lock declares no external at all.
   assert.equal(JSON.parse(g.read("target/uncutsql.lock.json")).database.externals, undefined);
   g.put("schema.sql", branchOnlyAfter);
@@ -1040,7 +1011,6 @@ test("mysql: rebase needs no confirmation for an external only the branch lock d
 
 test("mysql: rebase refuses a changed external shape unconfirmed and writes it confirmed", (t) => {
   const g = externalGraph(t, branchOnlyGraph);
-  g.f.configure({ wrapper: true });
   g.put("schema.sql", branchOnlyChanged);
   const before = [g.snapshot("migrations"), g.snapshot("target")];
   // The changed shape is new to both locks, so the rebase refuses without confirmation.
@@ -1075,7 +1045,6 @@ test("mysql: rebase refuses a changed external shape unconfirmed and writes it c
 
 test("mysql: rebase confirmation matches a case-variant external identity exactly", (t) => {
   const g = externalGraph(t, branchOnlyGraph);
-  g.f.configure({ wrapper: true });
   // A case-variant identity no migration references reaches the confirmation gate as a new table.
   g.put("schema.sql", branchOnlyCaseVariant);
   const before = [g.snapshot("migrations"), g.snapshot("target")];
@@ -1146,7 +1115,6 @@ test("mysql: the managed-only guard reads parsed identities, not SQL text", () =
 
 test("mysql: rebase fails on malformed schema declarations before any write", (t) => {
   const g = externalGraph(t, branchOnlyGraph);
-  g.f.configure({ wrapper: true });
   const before = [g.snapshot("migrations"), g.snapshot("target")];
   const unchanged = () =>
     assert.deepEqual([g.snapshot("migrations"), g.snapshot("target")], before);
@@ -1198,7 +1166,6 @@ test("mysql: rebase fails on malformed schema declarations before any write", (t
 test("mysql: rebase fails on malformed locked external shapes before any write", (t) => {
   // A locked external table without its identity fails the lock decode before any directory write.
   const missingIdentity = externalGraph(t, branchOnlyGraph);
-  missingIdentity.f.configure({ wrapper: true });
   missingIdentity.put("schema.sql", branchOnlyAfter);
   const lock = JSON.parse(missingIdentity.read("migrations/uncutsql.lock.json"));
   lock.database.externals = { tables: [{ name: "users" }] };
@@ -1220,7 +1187,6 @@ test("mysql: rebase fails on malformed locked external shapes before any write",
 
   // A wrong-typed externals list fails the same way.
   const wrongType = externalGraph(t, branchOnlyGraph);
-  wrongType.f.configure({ wrapper: true });
   wrongType.put("schema.sql", branchOnlyAfter);
   const other = JSON.parse(wrongType.read("migrations/uncutsql.lock.json"));
   other.database.externals = { tables: "nope" };

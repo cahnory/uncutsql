@@ -22,8 +22,8 @@ import {
 // MYF-03 G2b: derivation proofs from real generated chains. Positive fixtures are real CLI
 // `generate` output through the shared helper; only the folded-union, ordered-key and
 // unreplayable-fallback edge cases use deliberate post-generation edits (append), each in its own
-// test. The capability wrapper is test-only, for the apply-gated path, and removed at final
-// enablement.
+// test. The production dialect reports supportsExternals, so every derivation below runs on it
+// directly.
 
 const declarations = `DECLARE EXTERNAL TABLE auth.users (id INT NOT NULL, email VARCHAR(10) NOT NULL, PRIMARY KEY (id), UNIQUE (email));
 `;
@@ -52,10 +52,10 @@ const chainBV3 = `${preamble}${declarations}${childNoFks}${messageNoFk}${event}`
 
 const primaryKey = { columns: ["id"], kind: "PrimaryKey" } as const;
 
-test("the production mysql dialect keeps supportsExternals unset", () => {
-  assert.equal(mysqlDialect.supportsExternals, undefined);
+test("the production mysql dialect reports supportsExternals", () => {
+  assert.equal(mysqlDialect.supportsExternals, true);
   assert.equal(dialect.supportsExternals, true);
-  // The model level already honors declarations; only the public capability flag is unset.
+  // The model level honors declarations and the public capability flag now reports them too.
   assert.ok(modelOf(chainAV1).externals!.tables!.length === 1);
 });
 
@@ -109,22 +109,19 @@ test("up and down derive each real migration's reliance, per combined document",
   assert.deepEqual(none, { sources: [], warnings: [] });
 });
 
-test("the production dialect stays gated: every migration relies on every external", async (t) => {
+test("the production dialect derives each migration's own reliance, with no fallback warning", async (t) => {
   const f = project(t);
   assert.equal(f.generate(chainAV1, { confirm: true }).status, 0);
   assert.equal(f.generate(chainAV2).status, 0);
-  const all = f.lock().database.externals;
-  const gated = await f.record("up", f.at(0), mysqlDialect);
+  // Activation proof through the production dialect named explicitly: migration 1 derives exactly
+  // the used auth.users id column and primary key, migration 2 derives nothing, and no warning
+  // fires — the old every-migration-relies-on-every-external fallback is gone.
+  const derived = await f.record("up", f.at(0), mysqlDialect);
+  assert.deepEqual(derived.warnings, []);
   assert.deepEqual(
-    gated.sources.map((source) => source.externals),
-    [all, all],
+    derived.sources.map((source) => source.externals),
+    [{ tables: [f.expectTable("users", ["id"], primaryKey)] }, {}],
   );
-  assert.equal(gated.warnings.length, 1);
-  assert.match(
-    gated.warnings[0]!,
-    /Dialect mysql does not report the externals that migrations use/,
-  );
-  assert.match(gated.warnings[0]!, /Migration 1 and the later ones/);
 });
 
 test("a compacted baseline derives the union of its real document's uses", async (t) => {

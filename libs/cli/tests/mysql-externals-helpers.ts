@@ -23,11 +23,11 @@ import { applyGenerated } from "../src/apply.ts";
 import { schemaDigest } from "../src/lock.ts";
 
 // Shared MySQL external fixtures for the CLI tests (MYF-03 G2). Positive fixtures come from real
-// CLI `generate` runs of the unwrapped production dialect; the real dialect computes models and
-// digests; deliberate post-generation edits construct only the folded-union, ordered-key and
-// unreplayable-fallback edge cases. The capability wrapper below exists for the verify/apply-gated
-// paths only and is removed at final enablement: production code and the production dialect never
-// see it.
+// CLI `generate` runs of the production dialect; the real dialect computes models and digests;
+// deliberate post-generation edits construct only the folded-union, ordered-key and
+// unreplayable-fallback edge cases. The production dialect reports supportsExternals, so every
+// verify/apply/rebase-gated path below runs on it directly: no test-only capability wrapper
+// exists anymore.
 export const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 // The CLI does not depend on @uncutsql/mysql, so the dialect is loaded from its source.
 export const mysqlUrl = new URL("../../mysql/src/index.ts", import.meta.url).href;
@@ -46,7 +46,8 @@ export const mysql = (await import(mysqlUrl)) as {
 };
 
 export const mysqlDialect = mysql.dialect;
-export const dialect: Dialect<unknown, unknown> = { ...mysqlDialect, supportsExternals: true };
+/** The production dialect itself; the alias only keeps the test imports stable. */
+export const dialect: Dialect<unknown, unknown> = mysqlDialect;
 
 export const run = <A, E>(effect: Effect.Effect<A, E>): A => {
   const result = Effect.runSync(Effect.result(effect));
@@ -111,7 +112,7 @@ export interface Project {
    * Deliberate post-generation edit: appends a statement to a migration's up file and recomputes
    * every chain hash and the lock's tip hash. By default the edit stays COHERENT: the post-edit
    * chain is replayed with the real dialect, every affected header schema digest and the lock's
-   * database model are recomputed, so wrapped verifyGenerated still accepts the edited chain. The
+   * database model are recomputed, so verifyGenerated still accepts the edited chain. The
    * declared external seed is captured before the edit and preserved explicitly in the lock and
    * digests — diffDatabases compares managed structure only, so verify stays clean while the
    * folded-union edge keeps its two spellings of one column key. Pass `coherent: false` only for
@@ -128,8 +129,6 @@ export interface Project {
     options?: { readonly coherent?: boolean },
   ) => void;
   readonly at: (id: number) => MigrationCheckpoint;
-  /** Rewrites the config, optionally pointing the dialect at the test-only wrapper module. */
-  readonly configure: (options?: { readonly wrapper?: boolean }) => void;
   readonly directory: string;
   readonly down: (id: number) => string;
   /** The lock's canonical subset of the named external table a use reports. */
@@ -166,29 +165,17 @@ export const project = (
     spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
   const directory = join(cwd, "migrations");
 
-  const configure = (options: { readonly wrapper?: boolean } = {}) => {
-    const selected = options.wrapper ? writeWrapper() : mysqlUrl;
-    put(
-      "uncutsql.config.json",
-      JSON.stringify({
-        dialect: selected,
-        experimentalDialect: "mysql",
-        managedSchemas,
-        schema: "schema.sql",
-      }),
-    );
-  };
-  /** The test-only capability wrapper as a module inside the project, for spawned commands. */
-  const writeWrapper = () => {
-    put(
-      "dialect-wrapper.mjs",
-      `import { dialect as base } from ${JSON.stringify(mysqlUrl)};\n` +
-        `export * from ${JSON.stringify(mysqlUrl)};\n` +
-        "export const dialect = { ...base, supportsExternals: true };\n",
-    );
-    return "./dialect-wrapper.mjs";
-  };
-  configure();
+  // The project config always selects the real production dialect module; no test-only capability
+  // wrapper module exists anymore.
+  put(
+    "uncutsql.config.json",
+    JSON.stringify({
+      dialect: mysqlUrl,
+      experimentalDialect: "mysql",
+      managedSchemas,
+      schema: "schema.sql",
+    }),
+  );
 
   const generate = (sql: string, options: { readonly confirm?: boolean } = {}): GenerateResult => {
     put("schema.sql", sql);
@@ -366,7 +353,6 @@ export const project = (
   return {
     append,
     at,
-    configure,
     directory,
     down,
     expectTable,
