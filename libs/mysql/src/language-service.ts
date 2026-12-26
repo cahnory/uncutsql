@@ -435,6 +435,17 @@ const walk = (
    * Only when NO managed lifetime is found does an exact external declaration suppress the
    * reference — forward exact externals still bind nothing, and case variants never match an
    * external key, so they never navigate to an external declaration.
+   *
+   * The walk-time `found` and `key` decide only what must be known while walking: whether an
+   * exact external declaration suppresses the reference (fail closed, precedence unchanged) and
+   * what the CREATE INDEX occurrence reads. The reference keys and the scopes derived from them
+   * defer through `read`, called when the post-walk key is read, once every lifetime is known: a
+   * reference may name a relation a LATER statement declares — the model accepts a forward
+   * foreign-key parent — which the walk-time lookup cannot see yet and would permanently pin to
+   * the plain written key. Read after the walk, `at` finds the running lifetime, else the next
+   * one born, so the reference binds that lifetime and builds the very key its declaration
+   * builds, ended suffix and final relation name included. A backward reference reads the same
+   * lifetime either way, so its keys are byte-identical.
    */
   const resolve = (database: string | undefined, name: string, statement: number) => {
     const written = relationKey(database, name);
@@ -443,6 +454,7 @@ const walk = (
       external: found === undefined && externalKeys.has(written),
       found,
       key: names.relationKeyOf(found, database, name),
+      read: () => names.relations.at(written, statement),
     };
   };
 
@@ -512,8 +524,9 @@ const walk = (
 
   /**
    * A reference to the relation a `QualifiedName` node writes: the span covers the whole qualified
-   * name, the selection only the final token. Dropped only when resolution finds no managed
-   * lifetime and the written exact key is external-declared (fail closed).
+   * name, the selection only the final token. Dropped only when the walk-time resolution finds no
+   * managed lifetime and the written exact key is external-declared (fail closed). The key defers
+   * through `read` to assembly, so a name a later statement declares binds that lifetime.
    */
   const relationUse = (
     node: SourceNode,
@@ -521,11 +534,15 @@ const walk = (
     name: string,
     statement: number,
   ): void => {
-    const { external, key } = resolve(database, name, statement);
+    const { external, read } = resolve(database, name, statement);
     if (external) {
       return;
     }
-    references.push({ ...span(node), key, selection: span(finalToken(node)) });
+    references.push({
+      ...span(node),
+      key: () => names.relationKeyOf(read(), database, name)(),
+      selection: span(finalToken(node)),
+    });
   };
 
   /**
@@ -538,6 +555,13 @@ const walk = (
    * of the database an unqualified name resolves in (qualifying when written without one), the
    * referenced columns in the parent relation's scope, plain when this document does not declare
    * the parent so another document's declarations still match through equal opaque keys.
+   *
+   * The parent key, the referenced-column keys and their scope all defer through `read` to
+   * assembly: the model accepts a forward parent — a CREATE TABLE whose FOREIGN KEY names a
+   * relation a LATER statement declares — and only the post-walk lookup sees that lifetime, so
+   * only it can build the ended-suffixed key and final-name column key the declarations carry
+   * after a later RENAME or DROP. A parent this document never declares keeps the plain written
+   * keys either way.
    */
   const foreignKey = (
     element: ForeignKeyElement,
@@ -546,28 +570,29 @@ const walk = (
     statement: number,
   ): void => {
     const database = element.referencedDatabase ?? childDatabase;
-    const { external, found, key } = resolve(database, element.referencedTable, statement);
+    const { external, read } = resolve(database, element.referencedTable, statement);
     if (external) {
       return;
     }
     const target = descendant(node, "QualifiedName");
     const token = finalToken(target);
-    references.push({ ...span(target), key, selection: span(token) });
+    references.push({
+      ...span(target),
+      key: () => names.relationKeyOf(read(), database, element.referencedTable)(),
+      selection: span(token),
+    });
     site(token, statement, "table", () => databaseScope(database), target.start === token.start);
-    const referencedScope: Key =
-      found === undefined
-        ? () => relationKey(database, element.referencedTable)
-        : names.relationScope(found.relation);
+    const referencedScope: Key = () => {
+      const found = read();
+      return found === undefined
+        ? relationKey(database, element.referencedTable)
+        : names.relationScope(found.relation)();
+    };
     for (const [order, column] of identifiers(descendant(node, "ReferencedColumns")).entries()) {
+      const name = element.referencedColumns[order]!;
       references.push({
         ...span(column),
-        key: names.columnKey(
-          found,
-          database,
-          element.referencedTable,
-          element.referencedColumns[order]!,
-          statement,
-        ),
+        key: () => names.columnKey(read(), database, element.referencedTable, name, statement)(),
       });
       site(column, statement, "column", referencedScope);
     }
@@ -677,7 +702,10 @@ const walk = (
         // leaves unfailed — `failed` above: the combined replay's current-document failures when
         // a context replay ran, otherwise the local script-diagnostics failures, which suppress
         // an absence whose target the document nowhere declares — and never under the accepted
-        // ALTER closure or an external binding.
+        // ALTER closure or an external binding. Audited apart from the reference paths: the
+        // replay refuses a CREATE INDEX whose target no earlier statement declares, so the
+        // walk-time lookup never misses a forward lifetime the post-walk lookup would find, and
+        // the occurrence contract keeps the statement-time key `resolve` reads here.
         symbols.push({
           children: [],
           kind: "index",
