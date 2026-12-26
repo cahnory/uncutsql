@@ -449,3 +449,68 @@ test("domain checks: a failing literal never fits, a passing one fits, an unknow
   // No checks: the outcome is the column values' alone.
   assert.equal(fitsInto(of(integer("-1")), column("anything"))._tag, "Fits");
 });
+
+// MYF-05 (ADR 0065 Decision 3.5): statement-local read versions in domains.
+
+test("a column read forwards its version class to the lookup", () => {
+  const seen: unknown[] = [];
+  const lookup = (ref: unknown) => {
+    seen.push(ref);
+    return of(short(10));
+  };
+  const at = (version?: number): ValueExpression => ({
+    _tag: "Column",
+    column: "name",
+    table: users,
+    ...(version === undefined ? {} : { version }),
+  });
+  // Absent and 0 share the input key: the canonical ref carries no version.
+  assert.deepEqual(domainOf(at(), lookup), of(short(10)));
+  assert.deepEqual(domainOf(at(0), lookup), of(short(10)));
+  assert.deepEqual(seen, [
+    { column: "name", table: users },
+    { column: "name", table: users },
+  ]);
+  // A positive version keeps its ordinal, as a canonical ref.
+  seen.length = 0;
+  assert.deepEqual(domainOf(at(2), lookup), of(short(10)));
+  assert.deepEqual(seen, [{ column: "name", table: users, version: 2 }]);
+  // A malformed version is anything without a lookup.
+  seen.length = 0;
+  assert.deepEqual(domainOf(at(-1), lookup), { null: "maybe", values: "anything" });
+  assert.deepEqual(domainOf(at(1.5), lookup), { null: "maybe", values: "anything" });
+  assert.deepEqual(seen, []);
+});
+
+test("a domain CHECK reads the written value at the input version only", () => {
+  const lit = (item: string | number): ValueExpression => ({ _tag: "Literal", value: item });
+  const written = (version?: number): ValueExpression => ({
+    _tag: "Column",
+    ...writtenValue,
+    ...(version === undefined ? {} : { version }),
+  });
+  const outcome = (domain: ValueDomain, checks: readonly Condition[]) =>
+    fitsInto(domain, { checks, nullable: true, values: "anything" })._tag;
+  const greater = (version?: number): Condition => ({
+    _tag: "Compare",
+    left: written(version),
+    op: ">",
+    right: lit(0),
+  });
+  // Absent and 0 are the written value, as before versions.
+  assert.equal(outcome(of(integer("5")), [greater()]), "Fits");
+  assert.equal(outcome(of(integer("5")), [greater(0)]), "Fits");
+  assert.equal(outcome(of(integer("-1")), [greater(0)]), "NeverFits");
+  // A positive or malformed version reads statement-local content: the check is not proven.
+  assert.equal(outcome(of(integer("5")), [greater(1)]), "MayNotFit");
+  assert.equal(outcome(of(integer("-1")), [greater(1)]), "MayNotFit");
+  assert.equal(outcome(of(integer("5")), [greater(-1)]), "MayNotFit");
+  const notNull = (version?: number): Condition => ({
+    _tag: "IsNull",
+    negated: true,
+    value: written(version),
+  });
+  assert.equal(outcome({ null: "always", values: [] }, [notNull()]), "NeverFits");
+  assert.equal(outcome({ null: "always", values: [] }, [notNull(0)]), "NeverFits");
+  assert.equal(outcome({ null: "always", values: [] }, [notNull(1)]), "MayNotFit");
+});

@@ -2,7 +2,8 @@
  * Value domains and fit outcomes (ADR 0048 Decision 7). The dialect states the domains of literals,
  * conversion targets and columns; core combines them and never reads SQL.
  */
-import type { ColumnRef, Condition, ValueExpression } from "./data-flow.ts";
+import { versionClass } from "./data-flow.ts";
+import type { ColumnRef, Condition, ValueExpression, VersionedColumnRef } from "./data-flow.ts";
 import { schemaValueEqual } from "./model.ts";
 import type { SchemaValue } from "./model.ts";
 import type { SemanticValueDomain } from "./semantic.ts";
@@ -45,7 +46,7 @@ type Null = ValueDomain["null"];
 type NumericDomain = Extract<SemanticValueDomain, { kind: "decimal" | "integer" | "real" }>;
 type TextDomain = Extract<SemanticValueDomain, { kind: "text" }>;
 type Call = Extract<ValueExpression, { _tag: "Call" }>;
-type Lookup = (column: ColumnRef) => ValueDomain | undefined;
+type Lookup = (column: VersionedColumnRef) => ValueDomain | undefined;
 
 const anything: ValueDomain = { null: "maybe", values: "anything" };
 
@@ -170,7 +171,22 @@ export const domainOf = (value: ValueExpression, lookup: Lookup): ValueDomain =>
   const of = (item: ValueExpression) => domainOf(item, lookup);
   switch (value._tag) {
     case "Column": {
-      return lookup(value) ?? anything;
+      // The canonical ref is forwarded: absent and 0 share the input key, a positive version keeps
+      // its ordinal, and a malformed version is anything without a lookup (ADR 0065 Decision 3.5).
+      switch (versionClass(value)) {
+        case "input": {
+          return lookup({ column: value.column, table: value.table }) ?? anything;
+        }
+        case "malformed": {
+          return anything;
+        }
+        case "positive": {
+          const { column, table, version } = value;
+          return (
+            lookup({ column, table, ...(version === undefined ? {} : { version }) }) ?? anything
+          );
+        }
+      }
     }
     case "Null": {
       return { null: "always", values: [] };
@@ -444,8 +460,13 @@ const fitsValues = (value: ValueDomain, column: ColumnDomain): FitOutcome => {
  */
 type Truth = "?" | "f" | "n" | "t";
 
+/**
+ * Whether `value` is the written-value column of a domain CHECK. Input-only proof: a positive or
+ * malformed version reads statement-local content, never the value being checked.
+ */
 const isWritten = (value: ValueExpression) =>
   value._tag === "Column" &&
+  versionClass(value) === "input" &&
   value.column === writtenValue.column &&
   value.table.name === writtenValue.table.name &&
   value.table.schema === undefined;

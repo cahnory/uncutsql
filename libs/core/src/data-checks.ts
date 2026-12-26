@@ -5,20 +5,27 @@ import type { CostLine } from "./cost-preview.ts";
  * never fit. Reads only data flows, never SQL text.
  */
 import {
+  backedUpdateOf,
   classifyFlows,
   columnsRead,
+  conditionHasNonInputRead,
   findColumn,
   findTable,
   flowDiagnostic,
+  flowHasNonInputRead,
   generatedColumns,
+  hasNonInputRead,
   isExpected,
   label,
+  latestPriorOrdinal,
+  normalizedShape,
   sameTable,
   sourceColumn,
   sourceTable,
   statementGroups,
   traceBack,
   valueReads,
+  versionClass,
 } from "./data-flow.ts";
 import type {
   ClassifyFlowsInput,
@@ -28,6 +35,7 @@ import type {
   StatementFlow,
   StructureStep,
   ValueExpression,
+  VersionedColumnRef,
 } from "./data-flow.ts";
 import type { MigrationDecision, TypeMigrationDecision } from "./decisions.ts";
 import type { Dialect, TypeChange, TypeChangeSupport } from "./dialect.ts";
@@ -43,6 +51,7 @@ import type {
 import { composeFlows, foldFlows } from "./net-flow.ts";
 import type { FoldState } from "./net-flow.ts";
 import { domainOf, fitsInto } from "./value-domain.ts";
+import type { ValueDomain } from "./value-domain.ts";
 import { isRecord } from "./values.ts";
 
 /** An entry of a decisions line: the resolved decisions of up, or what a down's line holds. */
@@ -215,11 +224,17 @@ const startingNames = (
   return { generatedOf, startingColumn, startingTable };
 };
 
-/** A conversion after which the column still holds its own values. */
+/**
+ * A conversion after which the column still holds its own values. Input-only proof: any positive
+ * or malformed read version in the value, nested reads included, reads statement-local content,
+ * never the column's own input values — so the entire proof, a lossless classification included,
+ * is gated on every read being input-class.
+ */
 const keepsValues = (step: Extract<StructureStep, { _tag: "ColumnConverted" }>) =>
-  step.classification === "lossless" ||
-  // Only the collation changes.
-  (step.value._tag === "Column" && step.value.column === step.column);
+  !hasNonInputRead(step.value) &&
+  (step.classification === "lossless" ||
+    // Only the collation changes.
+    (step.value._tag === "Column" && step.value.column === step.column));
 
 /**
  * The decisions a generated down is classified with: up's table and column renames, inverted. Type
@@ -441,6 +456,11 @@ const carriedRefusals = (
     }
     for (const { value } of flow.assignments) {
       for (const ref of columnsRead(value)) {
+        // Input-only proof: a positive or malformed read version reads statement-local content and
+        // carries no input data, so it marks nothing.
+        if (versionClass(ref) !== "input") {
+          continue;
+        }
         const found = startingColumn(ref);
         if (found) {
           read.add(columnKey(found.table, found.column));
@@ -813,6 +833,9 @@ const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["col
   const condition =
     write === "update" &&
     shape._tag === "Filtered" &&
+    // Input-only proof: a positive or malformed read version anywhere in the condition, nested
+    // conjuncts included, selects statement-local content, so no unset-row selection is proven.
+    !conditionHasNonInputRead(shape.condition) &&
     sources.length === 1 &&
     sameTable(sources[0]!, target!)
       ? shape.condition
@@ -831,8 +854,12 @@ const harmlessColumns = (flow: DataFlow, tables: FoldState): HarmlessWrites["col
           ...(content?.fresh ? [content.content] : []),
         ]
       : [];
+    // Input-only proof: a positive or malformed read version reads statement-local content.
     const isColumn = (value: ValueExpression) =>
-      value._tag === "Column" && value.column === column && sameTable(value.table, target!);
+      value._tag === "Column" &&
+      versionClass(value) === "input" &&
+      value.column === column &&
+      sameTable(value.table, target!);
     return condition && selectsUnset(condition, isColumn, known) ? [column] : [];
   });
 };
@@ -974,20 +1001,66 @@ const fitVerdicts = (
   const fitGuards: DataChecks["fitGuards"][number][] = [];
   const refusals: DiffDiagnostic[] = [];
   const empty = new Set<string>();
-  const check = (flow: DataFlow, first: boolean): readonly string[] => {
+  const check = (
+    flow: DataFlow,
+    first: boolean,
+    backed: DataFlow | undefined,
+  ): readonly string[] => {
     if (flow.guard || !flow.domains || !flow.target) {
       return [];
     }
     const guards: string[] = [];
     const asked = authored.has(location(flow)) ? fitGuard : undefined;
+    // Input-only proof: with a positive or malformed read version the written rows are not proven,
+    // so the guard may not claim to select every row.
     const select =
-      first || (flow.write === "update" && flow.rows.shape._tag === "Total") ? "all" : "none";
+      !flowHasNonInputRead(flow) &&
+      (first || (flow.write === "update" && flow.rows.shape._tag === "Total"))
+        ? "all"
+        : "none";
     const { assignments, domains, target } = flow;
-    const lookup = (ref: ColumnRef) =>
-      domains.reads.find(
-        ({ column }) => column.column === ref.column && sameTable(column.table, ref.table),
-      )?.holds;
-    for (const { column, value } of assignments) {
+    // The hook sees the shape the flow composes as: a versioned top-level condition is exactly
+    // Opaque for every consumer (ADR 0065 Decision 3.5).
+    const rows = { ...flow.rows, shape: normalizedShape(flow.rows.shape) };
+    for (const [at, { column, value }] of assignments.entries()) {
+      // Exact per-read-point domain lookup (ADR 0065 Decision 3.5). Core never synthesizes a
+      // stored or coerced domain from the target's accepts or the right-hand side's domain.
+      const lookup = (ref: VersionedColumnRef): ValueDomain | undefined => {
+        switch (versionClass(ref)) {
+          case "input": {
+            // Absent and 0 share the input key; the first matching entry holds, as before versions.
+            return domains.reads.find(
+              ({ column }) =>
+                versionClass(column) === "input" &&
+                column.column === ref.column &&
+                sameTable(column.table, ref.table),
+            )?.holds;
+          }
+          case "malformed": {
+            return undefined;
+          }
+          case "positive": {
+            // Backed only at the column's latest prior ordinal in this flow, with exactly one
+            // matching entry; duplicate, missing, future, older, filtered, cross-flow and unbacked
+            // reads are unknown, with no input-version fallback.
+            if (
+              backed !== flow ||
+              !sameTable(ref.table, target) ||
+              latestPriorOrdinal(flow, ref.column, at) !== ref.version
+            ) {
+              return undefined;
+            }
+            const matches = domains.reads.filter(
+              ({ column }) =>
+                versionClass(column) === "positive" &&
+                column.version === ref.version &&
+                column.column === ref.column &&
+                sameTable(column.table, ref.table),
+            );
+            return matches.length === 1 ? matches[0]!.holds : undefined;
+          }
+        }
+      };
       const altered = alteredIn(value);
       if (altered) {
         const { stored, written } = altered;
@@ -1013,7 +1086,7 @@ const fitVerdicts = (
           column,
           ...(domains.table ? { model: domains.table } : {}),
           reason: outcome.reason,
-          rows: flow.rows,
+          rows,
           select,
           source: domain,
           table: target,
@@ -1040,6 +1113,8 @@ const fitVerdicts = (
     return guards;
   };
   for (const group of statementGroups(flows)) {
+    // Positive read versions are backed only by the group's single eligible update.
+    const backed = backedUpdateOf(group);
     // The tables the statement creates count; its own writes do not.
     for (const flow of group.filter((flow) => flow._tag === "StructureFlow")) {
       trackEmpty(empty, flow);
@@ -1053,7 +1128,7 @@ const fitVerdicts = (
     for (const { flow } of writes) {
       trackEmpty(empty, flow);
     }
-    const statements = writes.flatMap(({ first, flow }) => check(flow, first));
+    const statements = writes.flatMap(({ first, flow }) => check(flow, first, backed));
     if (statements.length > 0) {
       fitGuards.push({ ...at(group[0]!), statements });
     }

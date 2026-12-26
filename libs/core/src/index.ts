@@ -126,6 +126,7 @@ export type {
   StructureFlow,
   StructureStep,
   ValueExpression,
+  VersionedColumnRef,
 } from "./data-flow.ts";
 export { domainOf, fitsInto, writtenValue } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";

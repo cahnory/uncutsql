@@ -28,3 +28,23 @@ test("opaque keeps the reads it is given, in order", () => {
     '{"_tag":"Opaque","reads":[{"column":"a","table":{"name":"t"}},{"column":"b","table":{"name":"u","schema":"s"}}]}',
   );
 });
+
+test("opaque keeps read versions, in order and in the serialized bytes", () => {
+  const value = opaque([
+    { column: "a", table: { name: "t" }, version: 2 },
+    { column: "b", table: { name: "u", schema: "s" } },
+    { column: "c", table: { name: "t" }, version: 0 },
+  ]);
+  assert.deepEqual(value, {
+    _tag: "Opaque",
+    reads: [
+      { column: "a", table: { name: "t" }, version: 2 },
+      { column: "b", table: { name: "u", schema: "s" } },
+      { column: "c", table: { name: "t" }, version: 0 },
+    ],
+  });
+  assert.equal(
+    JSON.stringify(value),
+    '{"_tag":"Opaque","reads":[{"column":"a","table":{"name":"t"},"version":2},{"column":"b","table":{"name":"u","schema":"s"}},{"column":"c","table":{"name":"t"},"version":0}]}',
+  );
+});

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { valueReads } from "../src/data-flow.ts";
+import { backedUpdateOf, statementGroups, valueReads } from "../src/data-flow.ts";
 import type {
   ColumnRef,
   Condition,
@@ -13,6 +13,7 @@ import type {
   StructureStep,
   TableIdentity,
   ValueExpression,
+  VersionedColumnRef,
 } from "../src/index.ts";
 import { composeFlows } from "../src/net-flow.ts";
 import type { NetTable } from "../src/net-flow.ts";
@@ -625,4 +626,420 @@ test("a statement creates a table and inserts into it", () => {
   const made = find(net, "copies");
   assert.deepEqual(made.origin, users);
   assert.deepEqual(content(made, "nick"), column("nick"));
+});
+
+// Statement-local read versions (ADR 0065 Decision 3.5), on hand-written flows.
+
+const refAt = (name: string, version: number, from: TableIdentity = users): VersionedColumnRef => ({
+  ...ref(name, from),
+  version,
+});
+const at = (name: string, version: number, from: TableIdentity = users): ValueExpression => ({
+  _tag: "Column",
+  ...refAt(name, version, from),
+});
+const opaqueAt = (...reads: VersionedColumnRef[]): ValueExpression => ({ _tag: "Opaque", reads });
+
+test("a versioned swap reads the earlier assignment, the unversioned control reads the input", () => {
+  const swapped = usersAfter(
+    data({
+      assignments: [
+        { column: "full_name", value: at("nick", 0) },
+        { column: "nick", value: at("full_name", 1) },
+      ],
+    }),
+  );
+  assert.deepEqual(content(swapped, "full_name"), column("nick"));
+  assert.deepEqual(content(swapped, "nick"), column("nick"));
+  const control = usersAfter(update({ full_name: column("nick"), nick: column("full_name") }));
+  assert.deepEqual(content(control, "full_name"), column("nick"));
+  assert.deepEqual(content(control, "nick"), column("full_name"));
+});
+
+test("an Opaque read resolves through the local history, never the input fallback", () => {
+  const resolved = usersAfter(
+    data({
+      assignments: [
+        { column: "id", value: opaqueAt(refAt("full_name", 0)) },
+        { column: "nick", value: opaqueAt(refAt("id", 1)) },
+      ],
+    }),
+  );
+  // The input content of id reads id itself; only the local history reads full_name, so the
+  // exact reads distinguish history resolution from an input fallback.
+  assert.deepEqual(content(resolved, "id"), opaque(ref("full_name")));
+  assert.deepEqual(content(resolved, "nick"), opaque(ref("full_name")));
+});
+
+test("a modeled-call chain composes through the local history", () => {
+  const chain = usersAfter(
+    data({
+      assignments: [
+        { column: "full_name", value: lower(at("full_name", 0)) },
+        { column: "nick", value: lower(at("full_name", 1)) },
+      ],
+    }),
+  );
+  assert.deepEqual(content(chain, "full_name"), lower(column("full_name")));
+  assert.deepEqual(content(chain, "nick"), lower(lower(column("full_name"))));
+});
+
+test("carried content and each added row keep independent histories", () => {
+  const net = usersAfter(
+    insert({ full_name: literal("A") }),
+    insert({ full_name: literal("B") }),
+    data({
+      assignments: [
+        { column: "full_name", value: lower(at("full_name", 0)) },
+        { column: "nick", value: at("full_name", 1) },
+      ],
+    }),
+  );
+  assert.deepEqual(content(net, "full_name"), lower(column("full_name")));
+  assert.deepEqual(content(net, "nick"), lower(column("full_name")));
+  // Each added row resolves through its own history, never its neighbour's.
+  assert.deepEqual(values(net, 0), { full_name: lower(literal("A")), nick: lower(literal("A")) });
+  assert.deepEqual(values(net, 1), { full_name: lower(literal("B")), nick: lower(literal("B")) });
+});
+
+test("a positive version never carries into a later statement", () => {
+  const stale = usersAfter(
+    update({ full_name: lower(column("full_name")) }),
+    data({ assignments: [{ column: "nick", value: at("full_name", 1) }] }),
+  );
+  assert.deepEqual(content(stale, "nick"), opaque());
+  const input = usersAfter(
+    update({ full_name: lower(column("full_name")) }),
+    update({ nick: column("full_name") }),
+  );
+  assert.deepEqual(content(input, "nick"), lower(column("full_name")));
+});
+
+test("malformed, future, cross-table and non-update positive reads are unknown", () => {
+  for (const version of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+    const net = usersAfter(
+      update({ full_name: lower(column("full_name")) }),
+      data({ assignments: [{ column: "nick", value: at("full_name", version) }] }),
+    );
+    assert.deepEqual(content(net, "nick"), opaque(), `version ${version}`);
+  }
+  const future = usersAfter(
+    data({
+      assignments: [
+        { column: "full_name", value: lower(column("full_name")) },
+        { column: "nick", value: at("full_name", 2) },
+      ],
+    }),
+  );
+  assert.deepEqual(content(future, "nick"), opaque());
+  const crossTable = usersAfter(
+    data({
+      assignments: [
+        { column: "full_name", value: lower(column("full_name")) },
+        { column: "nick", value: at("full_name", 1, log) },
+      ],
+    }),
+  );
+  assert.deepEqual(content(crossTable, "nick"), opaque());
+  const inserted = usersAfter(
+    data({
+      assignments: [{ column: "nick", value: at("full_name", 1) }],
+      rows: { shape: total, sources: [] },
+      write: "insert",
+    }),
+  );
+  assert.deepEqual(values(inserted).nick, opaque());
+});
+
+test("backedUpdateOf accepts only the single eligible update of a group", () => {
+  const flow = data({
+    assignments: [
+      { column: "full_name", value: lower(column("full_name")) },
+      { column: "nick", value: at("full_name", 1) },
+    ],
+  });
+  assert.equal(backedUpdateOf([flow]), flow);
+  // Guard, read-only and empty-structure flows of the statement do not disqualify it.
+  assert.equal(
+    backedUpdateOf([flow, data({ guard: { kind: "integrity" }, write: "delete" })]),
+    flow,
+  );
+  assert.equal(backedUpdateOf([flow, data({ write: "none" })]), flow);
+  assert.equal(backedUpdateOf([flow, structure()]), flow);
+  // Each other predicate fails independently.
+  assert.equal(backedUpdateOf([flow, logged({ line: literal("x") })]), undefined);
+  assert.equal(
+    backedUpdateOf([
+      flow,
+      structure({ _tag: "ColumnAdded", column: "tag", content: literal("t"), table: users }),
+    ]),
+    undefined,
+  );
+  assert.equal(backedUpdateOf([{ ...flow, write: "insert" }]), undefined);
+  const { target: _target, ...nowhere } = flow;
+  assert.equal(backedUpdateOf([nowhere]), undefined);
+  assert.equal(
+    backedUpdateOf([
+      { ...flow, rows: { shape: filtered(isNull(column("id"))), sources: [users] } },
+    ]),
+    undefined,
+  );
+  assert.equal(
+    backedUpdateOf([{ ...flow, rows: { shape: total, sources: [users, log] } }]),
+    undefined,
+  );
+  assert.equal(backedUpdateOf([{ ...flow, rows: { shape: total, sources: [log] } }]), undefined);
+  assert.equal(
+    backedUpdateOf([
+      {
+        ...flow,
+        assignments: [
+          { column: "nick", value: literal("a") },
+          { column: "nick", value: at("nick", 1) },
+        ],
+      },
+    ]),
+    undefined,
+  );
+});
+
+test("a second content writer or content-bearing step disqualifies backing, guards do not", () => {
+  const versioned = (extra: StatementFlow) =>
+    content(
+      find(
+        together(
+          data({
+            assignments: [
+              { column: "full_name", value: lower(column("full_name")) },
+              { column: "nick", value: at("full_name", 1) },
+            ],
+          }),
+          extra,
+        ),
+        "users",
+      ),
+      "nick",
+    );
+  assert.deepEqual(versioned(logged({ line: literal("x") })), opaque());
+  assert.deepEqual(
+    versioned(
+      structure({ _tag: "ColumnAdded", column: "tag", content: literal("t"), table: users }),
+    ),
+    opaque(),
+  );
+  // A guard flow writes its own scratch table, so it neither collides nor disqualifies.
+  assert.deepEqual(
+    versioned(
+      data({
+        guard: { kind: "integrity" },
+        rows: { shape: total, sources: [log] },
+        target: log,
+        write: "delete",
+      }),
+    ),
+    lower(column("full_name")),
+  );
+  assert.deepEqual(versioned(data({ write: "none" })), lower(column("full_name")));
+  assert.deepEqual(versioned(structure()), lower(column("full_name")));
+});
+
+test("colliding flows keep their versions through the transformation but gain no backing", () => {
+  const flows = [
+    // A prior statement gives nick a literal content, so the unbacked read below must resolve to
+    // exactly empty reads rather than to anything the input or the held content reads.
+    data({ assignments: [{ column: "nick", value: literal("N") }] }),
+    { ...data({ assignments: [{ column: "nick", value: at("full_name", 1) }] }), statement: 1 },
+    { ...data({ assignments: [{ column: "id", value: literal("1") }] }), statement: 1 },
+  ];
+  const transformed = statementGroups(flows)[1]![0] as DataFlow;
+  assert.deepEqual(transformed.assignments[0]!.value, {
+    _tag: "Opaque",
+    reads: [{ column: "full_name", table: users, version: 1 }],
+  });
+  const net = find(together(...flows), "users");
+  // Unbacked after the collision: the positive read resolves to the canonical unknown with
+  // exactly empty reads, never to the input content of full_name.
+  assert.deepEqual(content(net, "nick"), opaque());
+});
+
+test("disjoint flows of one statement share no history across flows", () => {
+  const net = find(
+    together(
+      data({
+        assignments: [{ column: "full_name", value: lower(column("full_name")) }],
+        disjointGroup: 0,
+      }),
+      data({
+        assignments: [{ column: "nick", value: at("full_name", 1) }],
+        disjointGroup: 0,
+      }),
+    ),
+    "users",
+  );
+  assert.deepEqual(content(net, "nick"), opaque());
+});
+
+test("a filtered flow gains no backing, no post-filter history and no CASE simplification", () => {
+  const net = usersAfter(
+    insert({ full_name: literal("A"), id: literal("1"), nick: literal("N") }),
+    data({
+      assignments: [
+        { column: "full_name", value: lower(column("full_name")) },
+        { column: "nick", value: at("full_name", 1) },
+      ],
+      rows: { shape: filtered(isNull(column("id"))), sources: [users] },
+    }),
+  );
+  assert.deepEqual(content(net, "nick"), when(isNull(column("id")), opaque(), column("nick")));
+  assert.deepEqual(values(net).nick, when(isNull(literal("1")), opaque(), literal("N")));
+});
+
+test("a positive or malformed version in the top-level condition makes the shape exactly Opaque", () => {
+  for (const version of [1, -1]) {
+    const removed = usersAfter(
+      insert({ id: literal("1") }),
+      data({
+        rows: { shape: filtered(isNull(at("id", version))), sources: [users] },
+        write: "delete",
+      }),
+    );
+    assert.deepEqual(removed.rows, { _tag: "Opaque" }, `delete at version ${version}`);
+    assert.deepEqual(removed.added[0]!.rows.shape, { _tag: "Opaque" });
+    const inserted = compose(
+      data({
+        assignments: [{ column: "line", value: column("full_name") }],
+        rows: { shape: filtered(isNull(at("id", version))), sources: [users] },
+        target: log,
+        write: "insert",
+      }),
+    );
+    assert.deepEqual(find(inserted, "log").added[0]!.rows.shape, { _tag: "Opaque" });
+  }
+});
+
+test("no read version survives into the net output, explicit 0 included", () => {
+  const net = usersAfter(
+    data({
+      assignments: [
+        { column: "full_name", value: lower(at("full_name", 0)) },
+        { column: "nick", value: at("full_name", 1) },
+        { column: "id", value: opaqueAt(refAt("nick", 0), refAt("full_name", 1)) },
+      ],
+    }),
+  );
+  assert.equal(JSON.stringify(net).includes("version"), false);
+  assert.deepEqual(content(net, "id"), opaque(ref("nick"), ref("full_name")));
+});
+
+test("backedUpdateOf rejects every additional side-writing flow through statementGroups", () => {
+  const flow = data({
+    assignments: [
+      { column: "full_name", value: lower(column("full_name")) },
+      { column: "nick", value: at("full_name", 1) },
+    ],
+  });
+  // A read-only flow that side-writes is a content writer, same table or every table alike.
+  const sideWriteCases: DataFlow["sideWrites"][] = [[users], [log], "every table"];
+  for (const sideWrites of sideWriteCases) {
+    const [group] = statementGroups([flow, data({ sideWrites, write: "none" })]);
+    assert.equal(backedUpdateOf(group ?? []), undefined, JSON.stringify(sideWrites));
+  }
+  // A genuinely read-only flow with no side writes keeps the backing.
+  const [control] = statementGroups([flow, data({ sideWrites: [], write: "none" })]);
+  assert.equal(backedUpdateOf(control ?? []), flow);
+  // A side-writing flow disqualifies regardless of guard; a guard flow without side writes does not.
+  const [guarded] = statementGroups([
+    flow,
+    data({ guard: { kind: "integrity" }, sideWrites: [users], write: "none" }),
+  ]);
+  assert.equal(backedUpdateOf(guarded ?? []), undefined);
+  const [guardControl] = statementGroups([
+    flow,
+    data({ guard: { kind: "integrity" }, write: "none" }),
+  ]);
+  assert.equal(backedUpdateOf(guardControl ?? []), flow);
+});
+
+test("a versioned top-level condition makes an update's shape exactly Opaque and keeps every condition read", () => {
+  for (const version of [1, -1]) {
+    // A mixed condition: one versioned conjunct, one unversioned.
+    const updated = usersAfter(
+      insert({ full_name: literal("A"), id: literal("1") }),
+      data({
+        assignments: [{ column: "nick", value: column("id") }],
+        rows: {
+          shape: filtered(and(isNull(at("id", version)), isNull(column("full_name")))),
+          sources: [users],
+        },
+      }),
+    );
+    assert.deepEqual(updated.rows, { _tag: "Opaque" }, `update rows at version ${version}`);
+    assert.deepEqual(
+      updated.added[0]!.rows.shape,
+      { _tag: "Opaque" },
+      `added rows at version ${version}`,
+    );
+    // The unversioned conjunct's read survives, resolved through the versioned reader and erased.
+    assert.deepEqual(
+      content(updated, "nick"),
+      opaque(ref("id"), ref("full_name"), ref("nick")),
+      `update content at version ${version}`,
+    );
+  }
+  // Controls: an input-only condition, absent and explicit 0 alike, keeps the CASE nesting.
+  for (const condition of [
+    and(isNull(column("id")), isNull(column("full_name"))),
+    and(isNull(at("id", 0)), isNull(column("full_name"))),
+  ]) {
+    const updated = usersAfter(
+      insert({ full_name: literal("A"), id: literal("1") }),
+      data({
+        assignments: [{ column: "nick", value: column("id") }],
+        rows: { shape: filtered(condition), sources: [users] },
+      }),
+    );
+    assert.deepEqual(updated.rows, total);
+    assert.deepEqual(
+      content(updated, "nick"),
+      when(and(isNull(column("id")), isNull(column("full_name"))), column("id"), column("nick")),
+    );
+  }
+});
+
+test("backedUpdateOf rejects a candidate with any side writes of its own", () => {
+  const candidate = (sideWrites: DataFlow["sideWrites"]) =>
+    data({
+      assignments: [
+        { column: "full_name", value: lower(column("full_name")) },
+        { column: "nick", value: at("full_name", 1) },
+      ],
+      sideWrites,
+    });
+  // Own target, other table and every table alike disqualify the candidate, through statementGroups.
+  const cases: DataFlow["sideWrites"][] = [[users], [log], "every table"];
+  for (const sideWrites of cases) {
+    const [group] = statementGroups([candidate(sideWrites)]);
+    assert.equal(backedUpdateOf(group ?? []), undefined, JSON.stringify(sideWrites));
+  }
+  // Empty side writes keep the backing.
+  const control = candidate([]);
+  const [group] = statementGroups([control]);
+  assert.equal(backedUpdateOf(group ?? []), control);
+});
+
+test("a candidate with other-table side writes composes its positive reads as unknown", () => {
+  const net = compose(
+    data({
+      assignments: [
+        { column: "full_name", value: lower(column("full_name")) },
+        { column: "nick", value: at("full_name", 1) },
+      ],
+      sideWrites: [log],
+    }),
+  );
+  // The side write blurs log only: users keeps its modeled content, but the positive read is
+  // unbacked without the candidate's empty side writes, so it resolves to the canonical unknown.
+  assert.deepEqual(content(find(net, "users"), "full_name"), lower(column("full_name")));
+  assert.deepEqual(content(find(net, "users"), "nick"), opaque());
+  assert.deepEqual(content(find(net, "log"), "line"), opaque(ref("line", log)));
 });

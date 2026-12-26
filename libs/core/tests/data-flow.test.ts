@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { flowDiagnostic, superficiallyEqual } from "../src/data-flow.ts";
+import {
+  columnsRead,
+  flowDiagnostic,
+  statementGroups,
+  superficiallyEqual,
+  valueReads,
+} from "../src/data-flow.ts";
 import {
   classifyFlows,
   generatedColumns,
@@ -608,4 +614,160 @@ test("only the copy of a rebuild is keyed, by the rebuilt table", () => {
   };
   assert.equal(keyed(create, copy(), renamed), undefined);
   assert.equal(keyed(copy(), swap), undefined);
+});
+
+// MYF-05 (ADR 0065 Decision 3.5): statement-local read versions.
+
+const at = (name: string, version: number, from = users): ValueExpression => ({
+  _tag: "Column",
+  column: name,
+  table: from,
+  version,
+});
+
+const versionedUpdate = (assignments: DataFlow["assignments"]): DataFlow =>
+  flow({
+    assignments,
+    target: users,
+    write: "update",
+  });
+
+test("columnsRead and valueReads keep the versions the dialect stated", () => {
+  const value: ValueExpression = {
+    _tag: "Case",
+    branches: [
+      {
+        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+        then: at("id", 1),
+        when: { _tag: "IsNull", negated: false, value: at("age", 2) },
+      },
+    ],
+    else: convert(at("name", 0)),
+  };
+  assert.deepEqual(columnsRead(value), [
+    { _tag: "Column", column: "age", table: users, version: 2 },
+    { _tag: "Column", column: "id", table: users, version: 1 },
+    { _tag: "Column", column: "name", table: users, version: 0 },
+  ]);
+  assert.deepEqual(valueReads(value), [
+    { _tag: "Column", column: "id", table: users, version: 1 },
+    { _tag: "Column", column: "name", table: users, version: 0 },
+  ]);
+  assert.deepEqual(
+    columnsRead({ _tag: "Opaque", reads: [{ column: "age", table: users, version: 3 }] }),
+    [{ column: "age", table: users, version: 3 }],
+  );
+});
+
+test("backed positive versions make assignment order significant", () => {
+  const a = versionedUpdate([
+    { column: "age", value: at("id", 0) },
+    { column: "score", value: at("age", 1) },
+    { column: "id", value: zero },
+  ]);
+  const b = versionedUpdate([
+    { column: "age", value: at("id", 0) },
+    { column: "id", value: zero },
+    { column: "score", value: at("age", 1) },
+  ]);
+  assert.ok(superficiallyEqual(a, a));
+  assert.ok(superficiallyEqual(b, b));
+  assert.ok(!superficiallyEqual(a, b), "the same assignments in another order differ");
+  // Location and domain metadata stay excluded.
+  assert.ok(superficiallyEqual(a, { ...a, statement: 7 }));
+  assert.ok(superficiallyEqual(a, { ...a, domains: { reads: [], targets: [] } }));
+});
+
+test("a malformed or unbacked version proves no superficial equality", () => {
+  const cases: Record<string, DataFlow> = {
+    "a future version": versionedUpdate([
+      { column: "age", value: at("id", 0) },
+      { column: "score", value: at("age", 2) },
+    ]),
+    "a malformed version in an assignment": versionedUpdate([
+      { column: "age", value: at("id", -1) },
+    ]),
+    "a malformed version in the flow reads": flow({
+      reads: [{ column: "id", table: users, version: -1 }],
+      target: users,
+      write: "update",
+    }),
+    "a positive version in a flow that is no backed update": copy({ full_name: at("name", 1) }),
+    "a positive version no earlier assignment backs": versionedUpdate([
+      { column: "score", value: at("age", 1) },
+    ]),
+  };
+  for (const [name, data] of Object.entries(cases)) {
+    assert.ok(!superficiallyEqual(data, data), `${name} is not equal to itself`);
+  }
+});
+
+test("a versioned read is authored, not plumbing", () => {
+  assert.equal(classify(copy({ full_name: at("name", 0) })), "plumbing");
+  assert.equal(classify(copy({ full_name: at("name", 1) })), "authored");
+  assert.equal(classify(copy({ full_name: at("name", -1) })), "authored");
+});
+
+test("readsAfterWrite ignores read versions", () => {
+  const write = flow({
+    assignments: [{ column: "age", value: zero }],
+    target: users,
+    write: "update",
+  });
+  const reading = (version: number) =>
+    flow({ reads: [{ column: "age", table: users, version }], write: "none" });
+  assert.ok(readsAfterWrite(write, reading(0)));
+  assert.ok(readsAfterWrite(write, reading(1)));
+  assert.ok(readsAfterWrite(write, reading(-1)));
+});
+
+test("the collision transformation preserves read versions", () => {
+  const a = versionedUpdate([{ column: "age", value: at("id", 2) }]);
+  const b = versionedUpdate([{ column: "score", value: zero }]);
+  const [group] = statementGroups([a, b]);
+  assert.equal(group?.length, 2);
+  const [first, second] = group ?? [];
+  assert.deepEqual(first, {
+    ...a,
+    assignments: [
+      {
+        column: "age",
+        value: { _tag: "Opaque", reads: [{ column: "id", table: users, version: 2 }] },
+      },
+    ],
+    rows: { ...a.rows, shape: { _tag: "Opaque" } },
+  });
+  assert.deepEqual(second, {
+    ...b,
+    assignments: [{ column: "score", value: { _tag: "Opaque", reads: [] } }],
+    rows: { ...b.rows, shape: { _tag: "Opaque" } },
+  });
+});
+
+test("the collision transformation omits input versions from the rebuilt reads", () => {
+  const b = versionedUpdate([{ column: "score", value: zero }]);
+  const rebuilt = (a: DataFlow) => {
+    const [group] = statementGroups([a, b]);
+    const flow = group?.[0];
+    assert.equal(flow?._tag, "DataFlow");
+    return (flow as DataFlow).assignments[0]!.value;
+  };
+  // Absent and explicit 0 read the input: the rebuilt reads reconstruct exactly as at HEAD.
+  for (const value of [column("id"), at("id", 0)]) {
+    assert.deepEqual(rebuilt(versionedUpdate([{ column: "age", value }])), {
+      _tag: "Opaque",
+      reads: [{ column: "id", table: users }],
+    });
+    assert.equal(
+      JSON.stringify(rebuilt(versionedUpdate([{ column: "age", value }]))),
+      '{"_tag":"Opaque","reads":[{"column":"id","table":{"name":"users"}}]}',
+    );
+  }
+  // Positive and malformed versions are preserved: erasing them would read them as the input.
+  for (const version of [2, -1]) {
+    assert.deepEqual(rebuilt(versionedUpdate([{ column: "age", value: at("id", version) }])), {
+      _tag: "Opaque",
+      reads: [{ column: "id", table: users, version }],
+    });
+  }
 });

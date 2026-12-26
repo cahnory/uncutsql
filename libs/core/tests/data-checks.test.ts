@@ -1140,3 +1140,374 @@ test("a write into a table the statement creates destroys nothing", () => {
   const { harmlessWrites } = together([create(["first"]), copy(["first"])]);
   assert.deepEqual(harmlessWrites, [{ columns: "every column", statement: 0 }]);
 });
+
+// MYF-05 (ADR 0065 Decision 3.5): input-only proofs and exact per-version domain lookup.
+
+const at = (name: string, version: number, from: TableIdentity = users): ValueExpression => ({
+  _tag: "Column",
+  column: name,
+  table: from,
+  version,
+});
+
+test("a versioned read carries no input data", () => {
+  // Absent and explicit 0 read the input, as before versions.
+  assert.deepEqual(codes([data([column("full")]), structure(drop("full"))]), []);
+  assert.deepEqual(codes([data([at("full", 0)]), structure(drop("full"))]), []);
+  // A positive or malformed version reads statement-local content: the drop is refused.
+  assert.deepEqual(codes([data([at("full", 1)]), structure(drop("full"))]), ["UncarriedColumn"]);
+  assert.deepEqual(codes([data([at("full", -1)]), structure(drop("full"))]), ["UncarriedColumn"]);
+  const opaque: ValueExpression = {
+    _tag: "Opaque",
+    reads: [{ column: "full", table: users, version: 1 }],
+  };
+  assert.deepEqual(codes([data([opaque]), structure(drop("full"))]), ["UncarriedColumn"]);
+});
+
+test("a versioned conversion keeps no values", () => {
+  const changed = { after: intFull, typeChange };
+  // An input read (absent or 0) of the column itself keeps its values, as before versions.
+  assert.deepEqual(codes([converted(column("full"))], [], { after: schema, typeChange }), []);
+  assert.deepEqual(codes([converted(at("full", 0))], [], { after: schema, typeChange }), []);
+  // A positive or malformed version reads statement-local content: the conversion keeps no values
+  // and is no expected input conversion either, so it is authored and refused twice.
+  assert.deepEqual(codes([converted(at("full", 1))], [], changed), [
+    "UncarriedConversion",
+    "UnexpectedContent",
+  ]);
+  assert.deepEqual(codes([converted(at("full", -1))], [], changed), [
+    "UncarriedConversion",
+    "UnexpectedContent",
+  ]);
+  // A lossless classification proves nothing either: the whole proof is input-only.
+  assert.deepEqual(codes([converted(at("full", 1), "lossless")], [], changed), [
+    "UncarriedConversion",
+    "UnexpectedContent",
+  ]);
+  assert.deepEqual(codes([converted(at("full", -1), "lossless")], [], changed), [
+    "UncarriedConversion",
+    "UnexpectedContent",
+  ]);
+  // Nested reads count too: a conversion wrapping a versioned read keeps no values.
+  assert.deepEqual(codes([converted({ ...cast, value: at("full", 1) }, "lossless")], [], changed), [
+    "UncarriedConversion",
+    "UnexpectedContent",
+  ]);
+  // Controls: input-only reads keep values under a lossless classification, absent and 0 alike.
+  assert.deepEqual(codes([converted(cast, "lossless")], [], changed), []);
+  assert.deepEqual(
+    codes([converted({ ...cast, value: at("full", 0) }, "lossless")], [], changed),
+    [],
+  );
+});
+
+test("a positive read is judged by its own version's domain only", () => {
+  const text = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const integer = { null: "never" as const, values: [{ kind: "integer" as const }] };
+  const targets = [into("full")];
+  type Reads = NonNullable<DataFlow["domains"]>["reads"];
+  // A backed update: id is assigned first, so full := id@1 reads what id was assigned.
+  const backed = (read: ValueExpression, reads: Reads, shape: RowShape = total) =>
+    data([], {
+      assignments: [
+        { column: "id", value: literal },
+        { column: "full", value: read },
+      ],
+      domains: { reads, targets },
+      rows: { shape, sources: [users] },
+      target: users,
+    });
+  const refused = (flow: DataFlow) => fitRefusals(flow).map((item) => [item.table, item.column]);
+  // The versioned entry holds: text never fits the integer column, integer does.
+  assert.deepEqual(
+    refused(
+      backed(at("id", 1), [{ column: { column: "id", table: users, version: 1 }, holds: text }]),
+    ),
+    [[users, "full"]],
+  );
+  assert.deepEqual(
+    refused(
+      backed(at("id", 1), [{ column: { column: "id", table: users, version: 1 }, holds: integer }]),
+    ),
+    [],
+  );
+  // Absent and 0 share the input key, in both directions.
+  assert.deepEqual(
+    refused(
+      backed(column("id"), [{ column: { column: "id", table: users, version: 0 }, holds: text }]),
+    ),
+    [[users, "full"]],
+  );
+  assert.deepEqual(
+    refused(backed(at("id", 0), [{ column: { column: "id", table: users }, holds: text }])),
+    [[users, "full"]],
+  );
+  // No fallback to the input version's domain: the positive read is unknown, asked as anything.
+  const fallback = backed(at("id", 1), [{ column: { column: "id", table: users }, holds: text }]);
+  assert.deepEqual(refused(fallback), []);
+  const asked = hooked([fallback]).requests;
+  assert.deepEqual(
+    asked.map(({ source }) => source),
+    [{ null: "maybe", values: "anything" }],
+  );
+  // Duplicate entries at the same version prove nothing.
+  assert.deepEqual(
+    refused(
+      backed(at("id", 1), [
+        { column: { column: "id", table: users, version: 1 }, holds: text },
+        { column: { column: "id", table: users, version: 1 }, holds: text },
+      ]),
+    ),
+    [],
+  );
+  // A future version: the flow backs only the latest prior ordinal.
+  assert.deepEqual(
+    refused(
+      backed(at("id", 2), [{ column: { column: "id", table: users, version: 2 }, holds: text }]),
+    ),
+    [],
+  );
+  // A cross-table read is not backed by this flow.
+  assert.deepEqual(
+    refused(
+      backed(at("id", 1, archive), [
+        { column: { column: "id", table: archive, version: 1 }, holds: text },
+      ]),
+    ),
+    [],
+  );
+  // A Filtered shape disqualifies the backing altogether.
+  assert.deepEqual(
+    refused(
+      backed(
+        at("id", 1),
+        [{ column: { column: "id", table: users, version: 1 }, holds: text }],
+        whereFull,
+      ),
+    ),
+    [],
+  );
+  // Duplicate assignment targets disqualify the backing too.
+  assert.deepEqual(
+    refused(
+      data([], {
+        assignments: [
+          { column: "id", value: literal },
+          { column: "id", value: literal },
+          { column: "full", value: at("id", 1) },
+        ],
+        domains: {
+          reads: [{ column: { column: "id", table: users, version: 1 }, holds: text }],
+          targets,
+        },
+        rows: { shape: total, sources: [users] },
+        target: users,
+      }),
+    ),
+    [],
+  );
+});
+
+test("a versioned read selects no rows for the fit guard", () => {
+  const select = (read: ValueExpression) => {
+    const flow = data([], {
+      assignments: [
+        { column: "id", value: literal },
+        { column: "full", value: read },
+      ],
+      domains: { reads: [], targets: [into("full")] },
+      rows: { shape: total, sources: [users] },
+      target: users,
+    });
+    return hooked([flow]).requests.map((item) => item.select);
+  };
+  const opaque = (version?: number): ValueExpression => ({
+    _tag: "Opaque",
+    reads: [{ column: "id", table: users, ...(version === undefined ? {} : { version }) }],
+  });
+  assert.deepEqual(select(opaque()), ["all"]);
+  assert.deepEqual(select(opaque(0)), ["all"]);
+  assert.deepEqual(select(opaque(1)), ["none"]);
+  assert.deepEqual(select(opaque(-1)), ["none"]);
+});
+
+test("a side-writing second flow disqualifies the backing and its domain lookup", () => {
+  const text = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const backed = data([], {
+    assignments: [
+      { column: "id", value: literal },
+      { column: "full", value: at("id", 1) },
+    ],
+    domains: {
+      reads: [{ column: { column: "id", table: users, version: 1 }, holds: text }],
+      targets: [into("full")],
+    },
+    rows: { shape: total, sources: [users] },
+    target: users,
+  });
+  const neverFits = (flows: readonly StatementFlow[]) =>
+    together(flows)
+      .refusals.filter((item) => item.code === "NeverFits")
+      .map((item) => [item.table, item.column]);
+  const asked = (flows: readonly StatementFlow[]) => {
+    const requests: FitGuardRequest[] = [];
+    together(flows, {
+      fitGuard: (request) => {
+        requests.push(request);
+        return { _tag: "Guard", statements: [`check ${request.column}`] };
+      },
+    });
+    return requests;
+  };
+  // The single backed update trusts its own version's domain.
+  assert.deepEqual(neverFits([backed]), [[users, "full"]]);
+  // A genuinely read-only second flow keeps the backing and the lookup.
+  assert.deepEqual(neverFits([backed, data([], { write: "none" })]), [[users, "full"]]);
+  // A read-only flow that side-writes is a content writer: no backing, no trusted domain, and
+  // the fit guard is asked about the unknown domain rather than the versioned entry.
+  const sideWriteCases: DataFlow["sideWrites"][] = [[users], "every table"];
+  for (const sideWrites of sideWriteCases) {
+    const flows = [backed, data([], { sideWrites, write: "none" })];
+    assert.deepEqual(neverFits(flows), [], JSON.stringify(sideWrites));
+    assert.deepEqual(
+      asked(flows).map((request) => request.source),
+      [{ null: "maybe", values: "anything" }],
+      JSON.stringify(sideWrites),
+    );
+  }
+});
+
+test("a positive or malformed conjunct makes the condition opaque for harmless writes", () => {
+  const fill = (condition: Condition) => ({
+    ...update("full", other, where(condition)),
+    defaults: [{ column: "full", value: literal }],
+  });
+  const conjunct = (id: ValueExpression): Condition => ({
+    _tag: "And",
+    conditions: [eq(column("full"), literal), eq(id, other)],
+  });
+  // Input-only conjuncts keep the default proof, absent and explicit 0 alike.
+  assert.deepEqual(harmless([fill(conjunct(column("id")))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([fill(conjunct(at("id", 0)))]), [[0, ["full"]]]);
+  // A positive or malformed conjunct reads statement-local content: no harmless column is proven.
+  assert.deepEqual(harmless([fill(conjunct(at("id", 1)))]), [[0, []]]);
+  assert.deepEqual(harmless([fill(conjunct(at("id", -1)))]), [[0, []]]);
+  // The same column makes the version gate sharp: recognized at input, skipped when versioned.
+  const sameColumn = (value: ValueExpression): Condition => ({
+    _tag: "And",
+    conditions: [eq(column("full"), literal), eq(value, other)],
+  });
+  assert.deepEqual(harmless([fill(sameColumn(at("full", 0)))]), [[0, ["full"]]]);
+  assert.deepEqual(harmless([fill(sameColumn(at("full", 1)))]), [[0, []]]);
+  assert.deepEqual(harmless([fill(sameColumn(at("full", -1)))]), [[0, []]]);
+});
+
+test("a fit guard request carries the normalized row shape", () => {
+  const guessing = (condition: Condition) =>
+    data([unknown], {
+      domains: { reads: [], targets: [into("target0")] },
+      rows: { shape: where(condition), sources: [users] },
+    });
+  const rowsOf = (flow: DataFlow) => hooked([flow]).requests[0]!.rows;
+  const input = guessing(eq(column("full"), literal));
+  const explicitZero = guessing(eq(at("full", 0), literal));
+  // Input-only conditions pass through unchanged, absent and explicit 0 alike.
+  assert.deepEqual(rowsOf(input), input.rows);
+  assert.deepEqual(rowsOf(explicitZero), explicitZero.rows);
+  // A positive or malformed condition reads statement-local content: exactly Opaque.
+  for (const version of [1, -1]) {
+    const flow = guessing(eq(at("full", version), literal));
+    assert.deepEqual(rowsOf(flow), { shape: { _tag: "Opaque" }, sources: [users] });
+  }
+});
+
+test("a candidate with any side writes of its own loses backing and its domain lookup", () => {
+  const text = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const candidate = (sideWrites: DataFlow["sideWrites"]) =>
+    data([], {
+      assignments: [
+        { column: "id", value: literal },
+        { column: "full", value: at("id", 1) },
+      ],
+      domains: {
+        reads: [{ column: { column: "id", table: users, version: 1 }, holds: text }],
+        targets: [into("full")],
+      },
+      rows: { shape: total, sources: [users] },
+      sideWrites,
+      target: users,
+    });
+  const neverFits = (flows: readonly StatementFlow[]) =>
+    together(flows)
+      .refusals.filter((item) => item.code === "NeverFits")
+      .map((item) => [item.table, item.column]);
+  const asked = (flows: readonly StatementFlow[]) => {
+    const requests: FitGuardRequest[] = [];
+    together(flows, {
+      fitGuard: (request) => {
+        requests.push(request);
+        return { _tag: "Guard", statements: [`check ${request.column}`] };
+      },
+    });
+    return requests;
+  };
+  // Empty side writes keep the backing and the exact domain lookup.
+  assert.deepEqual(neverFits([candidate([])]), [[users, "full"]]);
+  // Own target, other table and every table alike: no backing, no trusted domain — the fit guard
+  // is asked about the unknown domain rather than the versioned entry.
+  const cases: DataFlow["sideWrites"][] = [[users], [archive], "every table"];
+  for (const sideWrites of cases) {
+    const flows = [candidate(sideWrites)];
+    assert.deepEqual(neverFits(flows), [], JSON.stringify(sideWrites));
+    assert.deepEqual(
+      asked(flows).map((request) => request.source),
+      [{ null: "maybe", values: "anything" }],
+      JSON.stringify(sideWrites),
+    );
+  }
+});
+
+test("a guarded side-writing second flow also disqualifies the backing and its domain lookup", () => {
+  const text = { null: "never" as const, values: [{ kind: "text" as const }] };
+  const backed = data([], {
+    assignments: [
+      { column: "id", value: literal },
+      { column: "full", value: at("id", 1) },
+    ],
+    domains: {
+      reads: [{ column: { column: "id", table: users, version: 1 }, holds: text }],
+      targets: [into("full")],
+    },
+    rows: { shape: total, sources: [users] },
+    target: users,
+  });
+  const neverFits = (flows: readonly StatementFlow[]) =>
+    together(flows)
+      .refusals.filter((item) => item.code === "NeverFits")
+      .map((item) => [item.table, item.column]);
+  const asked = (flows: readonly StatementFlow[]) => {
+    const requests: FitGuardRequest[] = [];
+    together(flows, {
+      fitGuard: (request) => {
+        requests.push(request);
+        return { _tag: "Guard", statements: [`check ${request.column}`] };
+      },
+    });
+    return requests;
+  };
+  // A side-writing flow counts as a content writer regardless of guard: no backing, no trusted
+  // domain — the fit guard is asked about the unknown domain rather than the versioned entry.
+  const flows = [
+    backed,
+    data([], { guard: { kind: "integrity" }, sideWrites: [users], write: "none" }),
+  ];
+  assert.deepEqual(neverFits(flows), []);
+  assert.deepEqual(
+    asked(flows).map((request) => request.source),
+    [{ null: "maybe", values: "anything" }],
+  );
+  // A guarded additional flow without side writes keeps the backing and the trusted domain.
+  assert.deepEqual(neverFits([backed, data([], { guard: { kind: "integrity" }, write: "none" })]), [
+    [users, "full"],
+  ]);
+});

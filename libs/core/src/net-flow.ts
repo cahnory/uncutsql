@@ -2,7 +2,17 @@
  * The net flow of a file (ADR 0048 Decision 4): what each surviving column and row set holds, as
  * expressions over the schema the file starts from. It reads only flow values, never SQL text.
  */
-import { columnsRead, conditionValues, generatedColumns, statementGroups } from "./data-flow.ts";
+import {
+  backedUpdateOf,
+  columnsRead,
+  conditionValues,
+  flowHasNonInputRead,
+  generatedColumns,
+  normalizedShape,
+  sameTable,
+  statementGroups,
+  versionClass,
+} from "./data-flow.ts";
 import type {
   ColumnRef,
   Condition,
@@ -11,6 +21,7 @@ import type {
   StatementFlow,
   StructureStep,
   ValueExpression,
+  VersionedColumnRef,
 } from "./data-flow.ts";
 import { tableKey } from "./model.ts";
 import type { DatabaseSchema, TableIdentity } from "./model.ts";
@@ -67,11 +78,14 @@ type Tables = Map<string, TableState>;
 export type FoldState = ReadonlyMap<string, Readonly<TableState>>;
 
 /** The content of a column a statement reads; `undefined` when the net flow does not know it. */
-type Read = (ref: ColumnRef) => ValueExpression | undefined;
+type Read = (ref: VersionedColumnRef) => ValueExpression | undefined;
 
 const unknown: ValueExpression = { _tag: "Opaque", reads: [] };
 
-/** Each column the values read, once. */
+/**
+ * Each column the values read, once, at the input version: read versions erase here, after
+ * resolution, explicit 0 included (ADR 0065 Decision 3.5).
+ */
 const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
   const found = new Map<string, ColumnRef>();
   for (const { column, table } of values.flatMap(columnsRead)) {
@@ -80,8 +94,39 @@ const readsIn = (values: readonly ValueExpression[]): readonly ColumnRef[] => {
   return [...found.values()];
 };
 
-const composeReads = (reads: readonly ColumnRef[], read: Read): readonly ColumnRef[] =>
+const composeReads = (reads: readonly VersionedColumnRef[], read: Read): readonly ColumnRef[] =>
   readsIn(reads.map((ref) => read(ref) ?? unknown));
+
+/** The statement-local assignment history of one row class: column → latest ordinal and content. */
+type History = Map<string, { readonly content: ValueExpression; readonly ordinal: number }>;
+
+/**
+ * `input` with statement-local version resolution (ADR 0065 Decision 3.5): input versions read the
+ * statement-before snapshot; positive versions read only the row class's local history, at their
+ * column's latest prior ordinal; malformed and unbacked versions read nothing, so composition
+ * lowers them to the canonical unknown `Opaque`, never to the input.
+ */
+const versionedRead =
+  (input: Read, history: History | undefined, table: TableIdentity): Read =>
+  (ref) => {
+    switch (versionClass(ref)) {
+      case "input": {
+        return input(ref);
+      }
+      case "malformed": {
+        return undefined;
+      }
+      case "positive": {
+        const entry = history?.get(ref.column);
+        return entry !== undefined && sameTable(ref.table, table) && entry.ordinal === ref.version
+          ? entry.content
+          : undefined;
+      }
+    }
+  };
+
+/** How a flow application wraps its row-class input readers with version resolution. */
+type WrapRead = (input: Read, row: AddedRows | undefined, index: number) => Read;
 
 /** `value` with each column it reads replaced by that column's content. */
 const compose = (value: ValueExpression, read: Read): ValueExpression => {
@@ -216,20 +261,25 @@ const assign = (
   location: Location,
   column: string,
   next: Next,
+  wrapRead?: WrapRead,
 ) => {
   const found = state.columns.get(column);
+  const carried = carriedRead(before);
   state.columns.set(column, {
-    content: next(carriedRead(before), found?.content ?? unknown),
+    content: next(wrapRead ? wrapRead(carried, undefined, -1) : carried, found?.content ?? unknown),
     writers: written(found?.writers ?? [], location),
   });
   const previous = before.get(tableKey(state.table))?.added;
-  state.added = state.added.map((row, index) => ({
-    ...row,
-    values: new Map(row.values).set(
-      column,
-      next(addedRead(before, state.table, previous?.[index]), row.values.get(column) ?? unknown),
-    ),
-  }));
+  state.added = state.added.map((row, index) => {
+    const added = addedRead(before, state.table, previous?.[index]);
+    return {
+      ...row,
+      values: new Map(row.values).set(
+        column,
+        next(wrapRead ? wrapRead(added, row, index) : added, row.values.get(column) ?? unknown),
+      ),
+    };
+  });
 };
 
 const self = (state: TableState, column: string): ColumnRef => ({ column, table: state.table });
@@ -266,15 +316,23 @@ const renameColumn = (state: TableState, from: string, to: string) => {
   state.added = state.added.map((row) => ({ ...row, values: renameKey(row.values, from, to) }));
 };
 
-const applyStep = (tables: Tables, before: Tables, location: Location, step: StructureStep) => {
+const applyStep = (
+  tables: Tables,
+  before: Tables,
+  location: Location,
+  step: StructureStep,
+  versioned: boolean,
+) => {
   switch (step._tag) {
     case "TableCreated": {
+      const carried = carriedRead(before);
+      const read = versioned ? versionedRead(carried, undefined, step.table) : carried;
       tables.set(tableKey(step.table), {
         added: [],
         columns: new Map(
           step.columns.map(({ column, content }) => [
             column,
-            { content: compose(content, carriedRead(before)), fresh: true, writers: [location] },
+            { content: compose(content, read), fresh: true, writers: [location] },
           ]),
         ),
         inserted: false,
@@ -331,7 +389,14 @@ const applyStep = (tables: Tables, before: Tables, location: Location, step: Str
             : step._tag === "ColumnConverted"
               ? step.value
               : { _tag: "Opaque", reads: step.reads.map((column) => self(state, column)) };
-        assign(state, before, location, step.column, composed(value));
+        assign(
+          state,
+          before,
+          location,
+          step.column,
+          composed(value),
+          versioned ? (input: Read) => versionedRead(input, undefined, step.table) : undefined,
+        );
         if (step._tag === "ColumnAdded") {
           state.columns.set(step.column, { ...state.columns.get(step.column)!, fresh: true });
         }
@@ -353,21 +418,54 @@ const applyUpdate = (
   state: TableState,
   before: Tables,
   location: Location,
-  { assignments, rows }: DataFlow,
+  flow: DataFlow,
+  backed: boolean,
 ) => {
-  const { shape, sources } = rows;
+  const { assignments, rows } = flow;
+  // Absent/0-only flows run the pre-version composition unchanged; positive or malformed read
+  // versions take the version-aware readers (ADR 0065 Decision 3.5).
+  const versioned = flowHasNonInputRead(flow);
+  const shape = normalizedShape(rows.shape);
+  // A top-level condition holding a positive or malformed read version selects statement-local
+  // content: the row shape is exactly Opaque for every consumer, carried and added rows alike
+  // (ADR 0065 Decision 3.5). An already-Opaque shape is left as it is.
+  if (rows.shape._tag === "Filtered" && shape._tag === "Opaque") {
+    state.rows = { _tag: "Opaque" };
+    state.added = state.added.map((row) => ({
+      ...row,
+      rows: { ...row.rows, shape: { _tag: "Opaque" } },
+    }));
+  }
+  const { sources } = rows;
   const own =
     sources.length === 1 &&
     tableKey(sources[0]!) === tableKey(state.table) &&
     (shape._tag === "Total" || shape._tag === "Filtered");
+  // The statement-local history of each row class, filled only for the group's backed update:
+  // independent latest-value maps for the carried content and for every added row.
+  const backing = versioned && backed;
+  const carriedHistory: History = new Map();
+  const addedHistories: History[] = state.added.map(() => new Map());
+  const wrapRead: WrapRead | undefined = versioned
+    ? (input, row, index) =>
+        versionedRead(
+          input,
+          backing ? (row === undefined ? carriedHistory : addedHistories[index]!) : undefined,
+          state.table,
+        )
+    : undefined;
   for (const { column, value } of assignments) {
     if (!state.columns.has(column)) {
       continue;
     }
     let next = composed(value);
     if (!own) {
+      // The reads come from the original shape: the normalized Opaque shape holds no condition,
+      // and its reads are resolved through the versioned reader before versions erase in readsIn.
       const conditionReads =
-        shape._tag === "Filtered" ? conditionValues(shape.condition).flatMap(columnsRead) : [];
+        rows.shape._tag === "Filtered"
+          ? conditionValues(rows.shape.condition).flatMap(columnsRead)
+          : [];
       next = (read, held) => ({
         _tag: "Opaque",
         reads: readsIn([
@@ -385,7 +483,22 @@ const applyUpdate = (
         else: held,
       });
     }
-    assign(state, before, location, column, next);
+    assign(state, before, location, column, next, wrapRead);
+    if (backing) {
+      // History entries are the fully composed, version-free contents just written; a Total shape
+      // adds no filter wrapper. Recorded after the write, so a read sees earlier assignments only.
+      carriedHistory.set(column, {
+        content: state.columns.get(column)!.content,
+        ordinal: (carriedHistory.get(column)?.ordinal ?? 0) + 1,
+      });
+      state.added.forEach((row, index) => {
+        const history = addedHistories[index]!;
+        history.set(column, {
+          content: row.values.get(column) ?? unknown,
+          ordinal: (history.get(column)?.ordinal ?? 0) + 1,
+        });
+      });
+    }
   }
 };
 
@@ -396,28 +509,35 @@ const applyInsert = (
   before: Tables,
   state: TableState,
   location: Location,
-  { assignments, rows }: DataFlow,
+  flow: DataFlow,
 ) => {
+  const { assignments, rows } = flow;
+  // Inserts are never backed: positive or malformed read versions resolve to unknown, not input.
+  const versioned = flowHasNonInputRead(flow);
+  const shape = normalizedShape(rows.shape);
+  const wrap = (input: Read): Read =>
+    versioned ? versionedRead(input, undefined, state.table) : input;
+  const carried = wrap(carriedRead(before));
   const [first, ...others] = rows.sources;
   const source = first && others.length === 0 ? before.get(tableKey(first)) : undefined;
   const values = (read: Read) =>
     new Map(assignments.map(({ column, value }) => [column, compose(value, read)]));
-  if (source && rows.shape._tag !== "Opaque" && !holdsRows(state)) {
+  if (source && shape._tag !== "Opaque" && !holdsRows(state)) {
     // A copy: the source's rows, the added ones included, become the table's rows.
     state.origin = source.origin;
-    state.rows = thenShape(source.rows, composeShape(rows.shape, carriedRead(before)));
+    state.rows = thenShape(source.rows, composeShape(shape, carried));
     state.added = source.added.map((row) => {
-      const read = addedRead(before, source.table, row);
+      const read = wrap(addedRead(before, source.table, row));
       return {
         location: row.location,
         rows: {
-          shape: thenShape(row.rows.shape, composeShape(rows.shape, read)),
+          shape: thenShape(row.rows.shape, composeShape(shape, read)),
           sources: row.rows.sources,
         },
         values: values(read),
       };
     });
-    const contents = values(carriedRead(before));
+    const contents = values(carried);
     for (const { column, value } of assignments) {
       const found = state.columns.get(column);
       if (found) {
@@ -435,18 +555,23 @@ const applyInsert = (
   }
   const inserted: AddedRows = {
     location,
-    rows: { shape: composeShape(rows.shape, carriedRead(before)), sources: rows.sources },
-    values: values(carriedRead(before)),
+    rows: { shape: composeShape(shape, carried), sources: rows.sources },
+    values: values(carried),
   };
   // Conflict handling may skip, replace or update the rows already there.
-  if (rows.shape._tag === "Opaque" && holdsRows(state)) {
+  if (shape._tag === "Opaque" && holdsRows(state)) {
     blur(tables, location, [state.table]);
   }
   state.added = [...state.added, inserted];
 };
 
-const removeRows = (state: TableState, before: Tables, { rows, write }: DataFlow) => {
-  const { shape } = rows;
+const removeRows = (state: TableState, before: Tables, flow: DataFlow) => {
+  const { rows, write } = flow;
+  // Deletes are never backed: positive or malformed read versions resolve to unknown, not input.
+  const versioned = flowHasNonInputRead(flow);
+  const shape = normalizedShape(rows.shape);
+  const wrap = (input: Read): Read =>
+    versioned ? versionedRead(input, undefined, state.table) : input;
   if (write === "truncate" || shape._tag === "Total") {
     state.added = [];
     state.origin = undefined;
@@ -460,13 +585,16 @@ const removeRows = (state: TableState, before: Tables, { rows, write }: DataFlow
           condition: { _tag: "Not", condition: composeCondition(shape.condition, read) },
         }
       : { _tag: "Opaque" };
-  state.rows = thenShape(state.rows, kept(carriedRead(before)));
+  state.rows = thenShape(state.rows, kept(wrap(carriedRead(before))));
   const previous = before.get(tableKey(state.table))?.added;
   state.added = state.added.map((row, index) => ({
     ...row,
     rows: {
       ...row.rows,
-      shape: thenShape(row.rows.shape, kept(addedRead(before, state.table, previous?.[index]))),
+      shape: thenShape(
+        row.rows.shape,
+        kept(wrap(addedRead(before, state.table, previous?.[index]))),
+      ),
     },
   }));
 };
@@ -475,7 +603,13 @@ const isInsert = (flow: StatementFlow): flow is DataFlow =>
   flow._tag === "DataFlow" && flow.write === "insert" && !flow.guard;
 
 /** The write of `flow` to its target, without its side writes. */
-const applyData = (tables: Tables, before: Tables, location: Location, flow: DataFlow) => {
+const applyData = (
+  tables: Tables,
+  before: Tables,
+  location: Location,
+  flow: DataFlow,
+  backed: DataFlow | undefined,
+) => {
   const { target, write } = flow;
   const state =
     !flow.guard && write !== "none" && target ? tables.get(tableKey(target)) : undefined;
@@ -483,7 +617,7 @@ const applyData = (tables: Tables, before: Tables, location: Location, flow: Dat
     return;
   }
   if (write === "update") {
-    applyUpdate(state, before, location, flow);
+    applyUpdate(state, before, location, flow, backed === flow);
   } else if (write === "insert") {
     applyInsert(tables, before, state, location, flow);
     state.inserted = true;
@@ -499,13 +633,17 @@ const applyStatement = (
   location: Location,
   group: readonly StatementFlow[],
 ) => {
+  // The one flow whose positive read versions this statement backs, on the groups output.
+  const backed = backedUpdateOf(group);
   // Inserts come last: no other write of the statement sees the rows it adds.
   for (const flow of [...group.filter((flow) => !isInsert(flow)), ...group.filter(isInsert)]) {
     if (flow._tag === "DataFlow") {
-      applyData(tables, before, location, flow);
+      applyData(tables, before, location, flow, backed);
     } else {
+      // Structure steps are never backed: versioned reads in their contents resolve to unknown.
+      const versioned = flowHasNonInputRead(flow);
       for (const step of flow.steps) {
-        applyStep(tables, before, location, step);
+        applyStep(tables, before, location, step, versioned);
       }
     }
   }
@@ -554,15 +692,118 @@ const recompute = (
   }
 };
 
+/** `ref` without its statement-local read version, which net output never carries (0 included). */
+const eraseRef = <T extends VersionedColumnRef>(ref: T): T => {
+  if (ref.version === undefined) {
+    return ref;
+  }
+  const { version: _version, ...rest } = ref;
+  return rest as T;
+};
+
+/**
+ * `value` with every read version erased, after resolution (ADR 0065 Decision 3.5). Literal data
+ * is data, never a read position, so it is never touched; unchanged values keep their identity.
+ */
+const eraseValue = (value: ValueExpression): ValueExpression => {
+  switch (value._tag) {
+    case "Column": {
+      return eraseRef(value);
+    }
+    case "Opaque": {
+      return value.reads.some((ref) => ref.version !== undefined)
+        ? { ...value, reads: value.reads.map(eraseRef) }
+        : value;
+    }
+    case "Convert": {
+      const inner = eraseValue(value.value);
+      return inner === value.value ? value : { ...value, value: inner };
+    }
+    case "Call": {
+      const args = value.args.map(eraseValue);
+      return args.every((arg, at) => arg === value.args[at]) ? value : { ...value, args };
+    }
+    case "Case": {
+      const branches = value.branches.map((branch) => ({
+        // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+        then: eraseValue(branch.then),
+        when: eraseCondition(branch.when),
+      }));
+      const otherwise = eraseValue(value.else);
+      return branches.every(
+        (branch, at) =>
+          branch.then === value.branches[at]!.then && branch.when === value.branches[at]!.when,
+      ) && otherwise === value.else
+        ? value
+        : { ...value, branches, else: otherwise };
+    }
+    default: {
+      return value;
+    }
+  }
+};
+
+/** `condition` with every read version erased, after resolution; see `eraseValue`. */
+const eraseCondition = (condition: Condition): Condition => {
+  switch (condition._tag) {
+    case "IsNull": {
+      const value = eraseValue(condition.value);
+      return value === condition.value ? condition : { ...condition, value };
+    }
+    case "Compare": {
+      const left = eraseValue(condition.left);
+      const right = eraseValue(condition.right);
+      return left === condition.left && right === condition.right
+        ? condition
+        : { ...condition, left, right };
+    }
+    case "And":
+    case "Or": {
+      const conditions = condition.conditions.map(eraseCondition);
+      return conditions.every((item, at) => item === condition.conditions[at])
+        ? condition
+        : { ...condition, conditions };
+    }
+    case "Not": {
+      const inner = eraseCondition(condition.condition);
+      return inner === condition.condition ? condition : { _tag: "Not", condition: inner };
+    }
+    case "OpaqueCondition": {
+      return condition.reads.some((ref) => ref.version !== undefined)
+        ? { ...condition, reads: condition.reads.map(eraseRef) }
+        : condition;
+    }
+  }
+};
+
+/** `shape` with every read version erased, after resolution; see `eraseValue`. */
+const eraseShape = (shape: RowShape): RowShape => {
+  if (shape._tag !== "Filtered") {
+    return shape;
+  }
+  const condition = eraseCondition(shape.condition);
+  return condition === shape.condition ? shape : { ...shape, condition };
+};
+
+/** `rows` with its shape's read versions erased, after resolution; see `eraseValue`. */
+const eraseRows = (rows: DataFlow["rows"]): DataFlow["rows"] => {
+  const shape = eraseShape(rows.shape);
+  return shape === rows.shape ? rows : { ...rows, shape };
+};
+
 const toNetTable = ({ added, columns, origin, rows, table }: TableState): NetTable => ({
   added: added.map(({ location, rows, values }) => ({
     ...location,
-    assignments: [...values].map(([column, value]) => ({ column, value })),
-    rows,
+    assignments: [...values].map(([column, value]) => ({ column, value: eraseValue(value) })),
+    rows: eraseRows(rows),
   })),
-  columns: [...columns].map(([column, { content, writers }]) => ({ column, content, writers })),
+  columns: [...columns].map(([column, { content, writers }]) => ({
+    column,
+    content: eraseValue(content),
+    writers,
+  })),
   ...(origin ? { origin } : {}),
-  rows,
+  rows: eraseShape(rows),
   table,
 });
 
