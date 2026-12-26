@@ -5,7 +5,9 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import type { SchemaDiffError } from "@uncutsql/core";
 import { dialect as mysql } from "@uncutsql/mysql";
+import type { Statement } from "@uncutsql/mysql";
 
 import { dialect } from "../src/index.ts";
 
@@ -79,4 +81,32 @@ test("a column CHECK that reads another column refuses that column's drop", () =
       replay("CREATE TABLE t (a INT, b INT CHECK (b > 0)); ALTER TABLE t DROP COLUMN b"),
     ),
   );
+});
+
+test("a hand-built DELETE fails closed in the shared walk; MariaDB gains no data statement", () => {
+  // MariaDB shares mysqlModel's walk (model.ts), so the internal Delete tag reaches the same
+  // switch: without an internal data handler it must fail closed, and the public grammar still
+  // rejects DELETE FROM.
+  const parsed = run(Effect.result(dialect.parse("CREATE TABLE t (id INT)")));
+  assert.ok(Result.isSuccess(parsed), "the DDL document is refused");
+  const result = run(
+    Effect.result(
+      dialect.toDatabaseSchema([
+        ...parsed.success,
+        { _tag: "Delete", table: { name: "t" } } as unknown as Statement,
+      ]),
+    ),
+  );
+  assert.ok(Result.isFailure(result), "the hand-built Delete is accepted");
+  const failure = result.failure as SchemaDiffError;
+  assert.equal(failure.diagnostics.length, 1, JSON.stringify(failure.diagnostics));
+  assert.equal(failure.diagnostics[0]!.code, "NotModelledYet");
+  assert.equal(
+    failure.diagnostics[0]!.message,
+    "DELETE FROM t: data statements are not supported yet",
+  );
+  assert.equal(failure.diagnostics[0]!.statement, 1);
+  // The public grammar still rejects the form.
+  const refused = run(Effect.result(dialect.parse("DELETE FROM t")));
+  assert.ok(Result.isFailure(refused), "DELETE FROM is accepted by the public grammar");
 });

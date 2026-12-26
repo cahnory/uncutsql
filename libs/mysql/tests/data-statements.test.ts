@@ -41,6 +41,59 @@ test("TRUNCATE reads both spellings and writes the canonical TRUNCATE TABLE form
   }
 });
 
+test("DELETE FROM reads the single-table form and writes the canonical DELETE FROM form", () => {
+  for (const [source, table, printed] of [
+    ["DELETE FROM t", { name: "t" }, "DELETE FROM t"],
+    ["delete from t", { name: "t" }, "DELETE FROM t"],
+    ["DELETE FROM T", { name: "T" }, "DELETE FROM T"],
+    ["DELETE FROM `t`", { name: "t" }, "DELETE FROM t"],
+    ["DELETE FROM db.t", { database: "db", name: "t" }, "DELETE FROM db.t"],
+    ["DELETE FROM `db`.`t`", { database: "db", name: "t" }, "DELETE FROM db.t"],
+    ["DELETE FROM `order`", { name: "order" }, "DELETE FROM `order`"],
+  ] as const) {
+    const value = run(internalStatement.decode(source));
+    assert.deepEqual(value, { _tag: "Delete", table }, source);
+    assert.equal(run(internalStatement.encode(value)), printed, source);
+    assert.deepEqual(run(internalStatement.decode(printed)), value, printed);
+  }
+});
+
+test("every filtered, aliased, modified and multi-table DELETE form is a committed refusal", () => {
+  for (const [source, what] of [
+    ["DELETE FROM t, u", "DELETE with several tables"],
+    ["DELETE FROM t WHERE id = 1", "DELETE with a trailing form"],
+    ["DELETE FROM t ORDER BY id", "DELETE with a trailing form"],
+    ["DELETE FROM t LIMIT 1", "DELETE with a trailing form"],
+    ["DELETE FROM t USING u", "DELETE with a trailing form"],
+    ["DELETE FROM t PARTITION (p0)", "DELETE with a trailing form"],
+    ["DELETE FROM t extra", "DELETE with a trailing form"],
+    // The AS alias after the target is refused as a trailing form, committedly.
+    ["DELETE FROM t AS x", "DELETE with a trailing form"],
+    ["DELETE IGNORE FROM t", "DELETE IGNORE"],
+    ["DELETE LOW_PRIORITY FROM t", "DELETE LOW_PRIORITY"],
+    ["DELETE QUICK FROM t", "DELETE QUICK"],
+    ["DELETE t FROM t", "DELETE with an alias, several tables or no FROM"],
+    ["DELETE t1, t2 FROM t1", "DELETE with an alias, several tables or no FROM"],
+  ] as const) {
+    const error = failure(source);
+    assert.equal(error.committed, true, source);
+    assert.ok(error.message.includes(what), `${source}: ${error.message}`);
+    assert.match(error.message, /is not supported yet$/, source);
+    // Never the public grammar's wording: once DELETE matches there is no fallback.
+    assert.ok(!error.message.includes("The DELETE"), `${source}: ${error.message}`);
+  }
+  // The critical case: a filtered delete never parses as a prefix emitting a Total flow.
+  assert.equal(failure("DELETE FROM t WHERE id = 1").committed, true);
+  // Missing FROM or name is committed too, and never falls back to the public grammar.
+  for (const source of ["DELETE", "DELETE FROM", "DELETE FROM ;"]) {
+    const error = failure(source);
+    assert.equal(error.committed, true, source);
+    assert.ok(!error.message.includes("The DELETE"), `${source}: ${error.message}`);
+  }
+  // Any other trailing token is refused committedly by the document loop's separator check.
+  assert.equal(failure("DELETE FROM t `x`").committed, true);
+});
+
 test("multi-target, trailing and nameless TRUNCATE forms are committed refusals", () => {
   for (const [source, what] of [
     ["TRUNCATE TABLE t, u", "TRUNCATE with several tables"],
@@ -76,6 +129,22 @@ test("a mixed document round-trips and prints every TRUNCATE canonically", () =>
   assert.deepEqual(value[2], { _tag: "Truncate", table: { name: "t" } });
   const printed = run(internal.encode(value));
   assert.equal(printed.match(/TRUNCATE TABLE t;/g)?.length, 2, printed);
+  assert.deepEqual(run(internal.decode(printed)), value);
+});
+
+test("a mixed TRUNCATE and DELETE document round-trips in source order", () => {
+  const source = "CREATE TABLE t (id INT); DELETE FROM t; TRUNCATE TABLE t; DELETE FROM `t`;";
+  const value = run(internal.decode(source));
+  assert.deepEqual(
+    value.map((item) => item._tag),
+    ["CreateTable", "Delete", "Truncate", "Delete"],
+  );
+  assert.deepEqual(value[1], { _tag: "Delete", table: { name: "t" } });
+  assert.deepEqual(value[2], { _tag: "Truncate", table: { name: "t" } });
+  assert.deepEqual(value[3], { _tag: "Delete", table: { name: "t" } });
+  const printed = run(internal.encode(value));
+  assert.equal(printed.match(/DELETE FROM t;/g)?.length, 2, printed);
+  assert.equal(printed.match(/TRUNCATE TABLE t;/g)?.length, 1, printed);
   assert.deepEqual(run(internal.decode(printed)), value);
 });
 
@@ -123,20 +192,31 @@ test("a failing DDL document fails identically through the internal fallback", (
   assert.equal(leftError.message, rightError.message);
 });
 
-test("the public grammar still rejects TRUNCATE and its record is unchanged", () => {
-  for (const source of ["TRUNCATE t", "TRUNCATE TABLE t", "TRUNCATE TABLE db.t"]) {
+test("the public grammar still rejects the data statements and its record is unchanged", () => {
+  // Per-tag exact diagnostics: the previous TRUNCATE-specific pins, restored as exact strings,
+  // with equivalent exact DELETE pins.
+  for (const [source, expected] of [
+    ["TRUNCATE t", "The TRUNCATE T statement at 1:1 is not supported yet"],
+    ["TRUNCATE TABLE t", "The TRUNCATE TABLE statement at 1:1 is not supported yet"],
+    ["TRUNCATE TABLE db.t", "The TRUNCATE TABLE statement at 1:1 is not supported yet"],
+    ["DELETE FROM t", "The DELETE FROM statement at 1:1 is not supported yet"],
+    ["DELETE FROM db.t", "The DELETE FROM statement at 1:1 is not supported yet"],
+  ] as const) {
     const result = run(Effect.result(publicDocument.decode(source)));
     assert.ok(Result.isFailure(result), `${source} is accepted by the public grammar`);
     const error = result.failure as ParseError;
     assert.equal(error.committed, true, source);
-    assert.match(error.message, /^The TRUNCATE\b/, source);
-    assert.match(error.message, /is not supported yet$/, source);
+    assert.equal(error.message, expected, source);
   }
-  // The public statement encoder has no Truncate writer either.
-  const handBuilt = { _tag: "Truncate", table: { name: "t" } } as unknown as Statement;
-  const encoded = run(Effect.result(grammar.statement.encode(handBuilt)));
-  assert.ok(Result.isFailure(encoded));
-  assert.match(encoded.failure.message, /No statement member writes Truncate/);
+  // The public statement encoder has no data statement writer either, pinned per tag.
+  for (const [handBuilt, expected] of [
+    [{ _tag: "Truncate", table: { name: "t" } }, "No statement member writes Truncate"],
+    [{ _tag: "Delete", table: { name: "t" } }, "No statement member writes Delete"],
+  ] as const) {
+    const encoded = run(Effect.result(grammar.statement.encode(handBuilt as unknown as Statement)));
+    assert.ok(Result.isFailure(encoded));
+    assert.equal(encoded.failure.message, expected);
+  }
   assert.deepEqual(Object.keys(grammar).sort(), [
     "alterDatabase",
     "alterTable",

@@ -34,7 +34,7 @@ import type { CreateIndex } from "./codecs/create-index.ts";
 import type { TableName } from "./codecs/create-table/clauses.ts";
 import type { CreateTable } from "./codecs/create-table/types.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import type { Truncate } from "./codecs/data-statements.ts";
+import type { DataStatement } from "./codecs/data-statements.ts";
 import type { AlterDatabase, DropDatabase } from "./codecs/database-changes.ts";
 import type { DeclareExternalTable } from "./codecs/declare-external.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -44,7 +44,7 @@ import { familyGrammar } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { alterTableModel, describeAction, renameReferencedColumns } from "./model/alterations.ts";
 import type { CharsetPair } from "./model/charsets.ts";
-import { truncateLabel, truncateTable } from "./model/data-resolution.ts";
+import { dataStatementLabel, dataStatementTable } from "./model/data-resolution.ts";
 import type { DataResolutionContext } from "./model/data-resolution.ts";
 import {
   caseVariantExternal,
@@ -194,13 +194,14 @@ export interface ReplayOptions {
 }
 
 /**
- * Internal (MYF-05 restricted slice): the data handler of one replay, called for a Truncate and
- * for any tag outside the old union + Truncate, with the walk context the resolution reads. It is
- * not part of the public model: `MysqlModel.toDatabaseSchema` and `ReplayOptions` are unchanged,
- * and without a handler a hand-built Truncate fails closed in the walk.
+ * Internal (MYF-05 restricted slice): the data handler of one replay, called for a data statement
+ * (Truncate or Delete) and for any tag outside the old union and the data tags, with the walk
+ * context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
+ * and `ReplayOptions` are unchanged, and without a handler a hand-built data statement fails
+ * closed in the walk.
  */
 export type MysqlDataHandler = (
-  statement: Statement | Truncate,
+  statement: Statement | DataStatement,
   at: number,
   context: DataResolutionContext,
 ) => void;
@@ -259,7 +260,7 @@ export const mysqlModel = (profile: Partial<ModelProfile> = {}): MysqlModel => {
  */
 const toSchema = (
   rules: ModelRules,
-  statements: readonly (Statement | Truncate)[],
+  statements: readonly (Statement | DataStatement)[],
   side: Side = "after",
   options: ReplayOptions = {},
   data?: MysqlDataHandler,
@@ -300,7 +301,7 @@ const proveSeedTable = (rules: ModelRules, table: DatabaseTable): Effect.Effect<
 /** The walk of `toSchema`, with the proven seed tables already ingested. */
 const walkSchema = (
   rules: ModelRules,
-  statements: readonly (Statement | Truncate)[],
+  statements: readonly (Statement | DataStatement)[],
   side: Side,
   options: ReplayOptions,
   seedTables: readonly DatabaseTable[],
@@ -1650,15 +1651,18 @@ const walkSchema = (
         case "RenameTable":
           renameTable(statement);
           break;
-        case "Truncate": {
+        case "Truncate":
+        case "Delete": {
           if (data === undefined) {
-            // No internal data handler: a hand-built Truncate fails closed, its shape validated
-            // before the target is read.
-            const table = truncateTable(statement);
+            // No internal data handler: a hand-built data statement fails closed, its shape
+            // validated before the target is read.
+            const table = dataStatementTable(statement);
             report(
-              table === undefined ? { name: "<truncate>" } : identityOf(table),
+              table === undefined
+                ? { name: statement._tag === "Truncate" ? "<truncate>" : "<delete>" }
+                : identityOf(table),
               NotModelledYet,
-              `TRUNCATE TABLE ${truncateLabel(statement)}: data statements are not supported yet`,
+              `${dataStatementLabel(statement)}: data statements are not supported yet`,
             );
             break;
           }
@@ -1676,7 +1680,7 @@ const walkSchema = (
           // runtime. The public walk keeps its old unknown-tag default (nothing); the internal
           // replay fails closed through its data handler.
           if (data !== undefined) {
-            data(statement as Statement | Truncate, index, {
+            data(statement as Statement | DataStatement, index, {
               existing,
               externalsPresent: externalDeclarations.length > 0 || seedTables.length > 0,
               identityOf,
@@ -2503,12 +2507,22 @@ export const fromDatabaseSchema: MysqlModel["fromDatabaseSchema"] = mysql.fromDa
  * Internal (MYF-05 restricted slice), not re-exported by the package index: the schema walk with
  * a data handler, for the internal data replay (`data-replay.ts`). MySQL's own profile, so the
  * model the replay proves is exactly the public one; the public `toDatabaseSchema` is unchanged
- * and passes no handler.
+ * and passes no handler. The walk receives a FRESH options object holding only the external seed:
+ * a full `ReplayOptions` variable is structurally assignable to the narrowed parameter type, so
+ * forwarding the original object would let its `onDataStatement`/`onExternalUse` callbacks ride
+ * along and fire in the walk at runtime. The copy is the runtime isolation — no public callback
+ * can be invoked through this entry, whatever object the caller passed.
  */
 export const replayDataSchema = (
-  statements: readonly (Statement | Truncate)[],
+  statements: readonly (Statement | DataStatement)[],
   data: MysqlDataHandler,
   side: Side = "after",
-  options: ReplayOptions = {},
+  options: Pick<ReplayOptions, "externals"> = {},
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
-  toSchema(modelRules({ ...mysqlModelProfile }), statements, side, options, data);
+  toSchema(
+    modelRules({ ...mysqlModelProfile }),
+    statements,
+    side,
+    options.externals === undefined ? {} : { externals: options.externals },
+    data,
+  );

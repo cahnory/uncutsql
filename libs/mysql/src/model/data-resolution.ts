@@ -2,9 +2,9 @@ import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type { DatabaseTable, DataFlow, DataStatementUse, TableIdentity } from "@uncutsql/core";
 
 import type { TableName } from "../codecs/create-table/clauses.ts";
-import type { Truncate } from "../codecs/data-statements.ts";
+import type { DataStatement, Delete, Truncate } from "../codecs/data-statements.ts";
 import { referencesTable } from "./alterations.ts";
-import { lowerTruncate } from "./data-flow.ts";
+import { lowerDelete, lowerTruncate } from "./data-flow.ts";
 import type { DataLocation } from "./data-flow.ts";
 import { relationIdentity, relationLabel } from "./identity.ts";
 
@@ -38,10 +38,10 @@ export interface DataStatementFacts {
 }
 
 /**
- * The target name of a hand-built Truncate, validated before it is read: a plain record with a
- * string `name` and an absent or string `database`. Anything else is malformed.
+ * The target name of a hand-built data statement, validated before it is read: a plain record
+ * with a string `name` and an absent or string `database`. Anything else is malformed.
  */
-export const truncateTable = (statement: Truncate): TableName | undefined => {
+export const dataStatementTable = (statement: DataStatement): TableName | undefined => {
   const table: unknown = (statement as { readonly table?: unknown }).table;
   if (typeof table !== "object" || table === null || Array.isArray(table)) {
     return undefined;
@@ -53,48 +53,60 @@ export const truncateTable = (statement: Truncate): TableName | undefined => {
   return { ...(database === undefined ? {} : { database }), name };
 };
 
-/** The label of a Truncate target for messages, shape-validated like `truncateTable`. */
-export const truncateLabel = (statement: Truncate): string => {
-  const table = truncateTable(statement);
+/** The bare target label of a hand-built data statement for messages, shape-validated. */
+const dataStatementName = (statement: DataStatement): string => {
+  const table = dataStatementTable(statement);
   return table === undefined
     ? "<unknown>"
     : relationLabel(relationIdentity(table.database, table.name));
 };
 
+/** The verb of a hand-built data statement, as the walk's target check and messages read it. */
+const dataStatementVerb = (statement: DataStatement): string =>
+  statement._tag === "Truncate" ? "TRUNCATE TABLE" : "DELETE FROM";
+
 /**
- * Resolves one Truncate of the internal replay (MYF-05 restricted slice). The target must be a
- * managed table the walk's own check accepts — unknown, view, case-mismatch and qualified-database
- * targets are reported by that check — and the temporary boundary refuses, with `NotModelledYet`
- * and no flow or use: a table with its own foreign keys, a table any managed foreign key
- * references, and any replay with an external declaration or seed present. This is a conservative
- * internal boundary, not a claim about MySQL server behavior. Returns the flow and the use without
- * its canonical print on success, and undefined after reporting on any refusal.
+ * The message prefix of a hand-built data statement — `TRUNCATE TABLE name` or
+ * `DELETE FROM name`, with `<unknown>` for a malformed target.
  */
-export const resolveTruncate = (
-  statement: Truncate,
-  location: DataLocation,
+export const dataStatementLabel = (statement: DataStatement): string =>
+  `${dataStatementVerb(statement)} ${dataStatementName(statement)}`;
+
+/**
+ * The shared guards of one managed removal (MYF-05 restricted internal slice), in the ratified
+ * order: the shape validated by `dataStatementTable`, the walk's own target check — unknown,
+ * view, case-mismatch and qualified-database targets keep their original diagnostics — then the
+ * temporary boundary: no foreign keys of the target, no managed foreign key referencing it, and
+ * no external table present, each NotModelledYet with no flow or use. This is a conservative
+ * internal boundary, not a claim about MySQL server behavior. Returns the target identity on
+ * success, and undefined after reporting on any refusal.
+ */
+const managedRemovalTarget = (
+  statement: DataStatement,
   context: DataResolutionContext,
-): DataStatementFacts | undefined => {
-  const what = `TRUNCATE TABLE ${truncateLabel(statement)}`;
-  const table = truncateTable(statement);
+): TableIdentity | undefined => {
+  const truncate = statement._tag === "Truncate";
+  const what = dataStatementLabel(statement);
+  const table = dataStatementTable(statement);
   if (table === undefined) {
     context.report(
-      { name: truncateLabel(statement) },
+      { name: dataStatementName(statement) },
       NotModelledYet,
-      `${what}: a malformed TRUNCATE is not supported yet`,
+      `${what}: a malformed ${truncate ? "TRUNCATE" : "DELETE"} is not supported yet`,
     );
     return undefined;
   }
   const identity = context.identityOf(table);
-  if (!context.existing(identity, "table", "TRUNCATE TABLE")) {
+  if (!context.existing(identity, "table", dataStatementVerb(statement))) {
     return undefined;
   }
   const target = context.relations.get(tableKey(identity))!;
+  const noun = truncate ? "truncated" : "deleted";
   if (target.constraints.some((item) => item.kind === "ForeignKey")) {
     context.report(
       identity,
       NotModelledYet,
-      `${what}: foreign keys of the truncated table are not supported yet`,
+      `${what}: foreign keys of the ${noun} table are not supported yet`,
     );
     return undefined;
   }
@@ -106,7 +118,7 @@ export const resolveTruncate = (
     context.report(
       identity,
       NotModelledYet,
-      `${what}: foreign keys referencing the truncated table are not supported yet`,
+      `${what}: foreign keys referencing the ${noun} table are not supported yet`,
     );
     return undefined;
   }
@@ -116,6 +128,23 @@ export const resolveTruncate = (
       NotModelledYet,
       `${what}: external tables in the replay are not supported yet`,
     );
+    return undefined;
+  }
+  return identity;
+};
+
+/**
+ * Resolves one Truncate of the internal replay (MYF-05 restricted slice): the shared
+ * managed-removal guards, then the TRUNCATE flow and use. Returns the facts without the
+ * canonical print on success, and undefined after reporting on any refusal.
+ */
+export const resolveTruncate = (
+  statement: Truncate,
+  location: DataLocation,
+  context: DataResolutionContext,
+): DataStatementFacts | undefined => {
+  const identity = managedRemovalTarget(statement, context);
+  if (identity === undefined) {
     return undefined;
   }
   return {
@@ -132,9 +161,36 @@ export const resolveTruncate = (
 };
 
 /**
- * Fail-closed refusal of a statement tag outside the old union + Truncate, for the internal replay
- * only (MYF-05 restricted slice): the public walk keeps its old unknown-tag default. The walk's
- * `locate` attaches the statement location to the reported diagnostic.
+ * Resolves one Delete of the internal replay: the same shared guards, then the DELETE flow and
+ * use. The use deliberately reports the target in `reads.tables`, like PostgreSQL and unlike
+ * TRUNCATE; the flow's own `reads` stays empty.
+ */
+export const resolveDelete = (
+  statement: Delete,
+  location: DataLocation,
+  context: DataResolutionContext,
+): DataStatementFacts | undefined => {
+  const identity = managedRemovalTarget(statement, context);
+  if (identity === undefined) {
+    return undefined;
+  }
+  return {
+    flow: lowerDelete(identity, location),
+    use: {
+      kind: "delete",
+      overwrites: [],
+      reads: { columns: [], tables: [identity] },
+      ...location,
+      target: identity,
+      writes: { columns: [], tables: [identity] },
+    },
+  };
+};
+
+/**
+ * Fail-closed refusal of a statement tag outside the old union and the internal data tags, for
+ * the internal replay only (MYF-05 restricted slice): the public walk keeps its old unknown-tag
+ * default. The walk's `locate` attaches the statement location to the reported diagnostic.
  */
 export const refuseUnknownTag = (
   tag: string,
