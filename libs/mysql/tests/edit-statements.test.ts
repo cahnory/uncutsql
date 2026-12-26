@@ -52,6 +52,13 @@ const refused = (base: string, source: string, target: string) => {
   ]);
 };
 
+/** The one failure of replaying `donor` after `base`, for pairing with another statement. */
+const failureOf = (base: string, donor: string): DiffDiagnostic => {
+  const [diagnostic] = failures(base, donor);
+  assert.ok(diagnostic, "the donor statement fails before it is retargeted");
+  return diagnostic;
+};
+
 const source = `-- first
 CREATE TABLE x (id INT);  /* kept */
 DROP TABLE x ; -- after
@@ -225,6 +232,226 @@ describe("editStatements retarget of an index or named-constraint target", () =>
     assert.equal(
       retarget(base, "ALTER TABLE t DROP FOREIGN KEY old;", "renamed"),
       "ALTER TABLE t DROP FOREIGN KEY renamed;",
+    );
+  });
+});
+
+describe("editStatements retarget index and constraint identity", () => {
+  // Legacy review item 8: the diagnostic carries the folded name of the missing index or
+  // constraint in `missing` — and, for a constraint, its kind — and the rewriter compares the
+  // full identity against the action's own name and kind. A diagnostic paired with a statement
+  // that names a different object, or the other constraint kind of the same folded name, must
+  // refuse, not rename that object; a diagnostic that carries no name or kind must refuse rather
+  // than guess from the owner table alone.
+
+  it("refuses DROP INDEX when the diagnostic misses a different index", () => {
+    const base = "CREATE TABLE t (id INT PRIMARY KEY, a INT, INDEX renamed (a), INDEX other (a));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP INDEX old;");
+    assert.equal(diagnostic.code, "UndeclaredIndex");
+    assert.deepEqual(diagnostic.missing, { index: "old", table: { name: "t" } });
+    // `other` exists, so only the identity comparison can refuse this pairing.
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP INDEX other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses RENAME INDEX when the diagnostic misses a different index", () => {
+    const base = "CREATE TABLE t (id INT PRIMARY KEY, a INT, INDEX renamed (a), INDEX other (a));";
+    const diagnostic = failureOf(base, "ALTER TABLE t RENAME INDEX old TO next;");
+    assert.equal(diagnostic.code, "UndeclaredIndex");
+    assert.deepEqual(diagnostic.missing, { index: "old", table: { name: "t" } });
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t RENAME INDEX other TO next;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses DROP CHECK when the diagnostic misses a different constraint", () => {
+    const base =
+      "CREATE TABLE t (id INT PRIMARY KEY, a INT, CONSTRAINT renamed CHECK (a > 0), CONSTRAINT other CHECK (a > 0));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP CHECK old;");
+    assert.equal(diagnostic.code, "UndeclaredConstraint");
+    assert.deepEqual(diagnostic.missing, {
+      constraint: "old",
+      constraintKind: "check",
+      table: { name: "t" },
+    });
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP CHECK other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses DROP FOREIGN KEY when the diagnostic misses a different constraint", () => {
+    const base =
+      "CREATE TABLE p (id INT PRIMARY KEY);" +
+      " CREATE TABLE t (a INT, b INT, CONSTRAINT renamed FOREIGN KEY (a) REFERENCES p (id), CONSTRAINT other FOREIGN KEY (b) REFERENCES p (id));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP FOREIGN KEY old;");
+    assert.equal(diagnostic.code, "UndeclaredConstraint");
+    assert.deepEqual(diagnostic.missing, {
+      constraint: "old",
+      constraintKind: "foreignKey",
+      table: { name: "t" },
+    });
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP FOREIGN KEY other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses DROP CHECK when the diagnostic misses a foreign key of the same folded name", () => {
+    const base =
+      "CREATE TABLE t (a INT, CONSTRAINT old CHECK (a > 0), CONSTRAINT renamed CHECK (a > 0));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP FOREIGN KEY old;");
+    assert.equal(diagnostic.code, "UndeclaredConstraint");
+    // The pairing drops a CHECK that exists: only the carried kind can refuse it, and the
+    // refusal means no SQL is rewritten.
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP CHECK old;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+    assert.deepEqual(diagnostic.missing, {
+      constraint: "old",
+      constraintKind: "foreignKey",
+      table: { name: "t" },
+    });
+  });
+
+  it("refuses DROP FOREIGN KEY when the diagnostic misses a CHECK of the same folded name", () => {
+    const base =
+      "CREATE TABLE p (id INT PRIMARY KEY);" +
+      " CREATE TABLE t (a INT, b INT, CONSTRAINT old FOREIGN KEY (a) REFERENCES p (id), CONSTRAINT renamed FOREIGN KEY (b) REFERENCES p (id));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP CHECK old;");
+    assert.equal(diagnostic.code, "UndeclaredConstraint");
+    // The pairing drops a foreign key that exists: only the carried kind can refuse it.
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP FOREIGN KEY old;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+    assert.deepEqual(diagnostic.missing, {
+      constraint: "old",
+      constraintKind: "check",
+      table: { name: "t" },
+    });
+  });
+
+  it("carries and compares the index name folded, whatever the spelling", () => {
+    const base = "CREATE TABLE t (id INT PRIMARY KEY, a INT, INDEX Renamed (a));";
+    const donor = "ALTER TABLE t DROP INDEX OLD;";
+    assert.deepEqual(failureOf(base, donor).missing, { index: "old", table: { name: "t" } });
+    assert.equal(retarget(base, donor, "renamed"), "ALTER TABLE t DROP INDEX renamed;");
+  });
+
+  it("carries and compares the constraint name folded, whatever the spelling", () => {
+    const base = "CREATE TABLE t (id INT PRIMARY KEY, a INT, CONSTRAINT Renamed CHECK (a > 0));";
+    const donor = "ALTER TABLE t DROP CHECK OLD;";
+    assert.deepEqual(failureOf(base, donor).missing, {
+      constraint: "old",
+      constraintKind: "check",
+      table: { name: "t" },
+    });
+    assert.equal(retarget(base, donor, "renamed"), "ALTER TABLE t DROP CHECK renamed;");
+  });
+
+  it("retargets DROP FOREIGN KEY when the carried kind and name match", () => {
+    const base =
+      "CREATE TABLE p (id INT PRIMARY KEY);" +
+      " CREATE TABLE t (a INT, CONSTRAINT renamed FOREIGN KEY (a) REFERENCES p (id));";
+    const donor = "ALTER TABLE t DROP FOREIGN KEY old;";
+    assert.deepEqual(failureOf(base, donor).missing, {
+      constraint: "old",
+      constraintKind: "foreignKey",
+      table: { name: "t" },
+    });
+    assert.equal(retarget(base, donor, "renamed"), "ALTER TABLE t DROP FOREIGN KEY renamed;");
+  });
+
+  it("refuses an index retarget whose diagnostic carries no missing object", () => {
+    const diagnostic: DiffDiagnostic = {
+      code: "UndeclaredIndex",
+      message: "other is not an index of t",
+      side: "after",
+      table: { name: "t" },
+    };
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP INDEX other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses an index retarget whose diagnostic identifies only the owner table", () => {
+    const diagnostic: DiffDiagnostic = {
+      code: "UndeclaredIndex",
+      message: "other is not an index of t",
+      missing: { table: { name: "t" } },
+      side: "after",
+      table: { name: "t" },
+    };
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP INDEX other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses a constraint retarget whose diagnostic names no constraint", () => {
+    // `DROP PRIMARY KEY` reports UndeclaredConstraint without naming one, so the pairing must
+    // refuse rather than rename the CHECK the statement happens to hold.
+    const base = "CREATE TABLE t (a INT, CONSTRAINT other CHECK (a > 0));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP PRIMARY KEY;");
+    assert.equal(diagnostic.code, "UndeclaredConstraint");
+    assert.equal(diagnostic.missing, undefined);
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP CHECK other;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses a constraint retarget whose diagnostic carries no constraint kind", () => {
+    // A name without a kind is not a proven identity: the rewriter withholds it rather than
+    // risking a cross-kind rewrite.
+    const diagnostic: DiffDiagnostic = {
+      code: "UndeclaredConstraint",
+      message: "old is not a CHECK of t",
+      missing: { constraint: "old", table: { name: "t" } },
+      side: "after",
+      table: { name: "t" },
+    };
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP CHECK old;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
+    );
+  });
+
+  it("refuses an index retarget the conservative walk does not reach", () => {
+    const base = "CREATE TABLE t (id INT PRIMARY KEY, a INT, INDEX renamed (a), INDEX other (a));";
+    const diagnostic = failureOf(base, "ALTER TABLE t DROP INDEX old;");
+    assert.deepEqual(diagnostic.missing, { index: "old", table: { name: "t" } });
+    assert.partialDeepStrictEqual(
+      refusal("ALTER TABLE t DROP INDEX other, DROP INDEX renamed;", [
+        { action: "retarget", diagnostic, statement: 0, target: "renamed" },
+      ]),
+      { reason: "UnsupportedRetarget" },
     );
   });
 });

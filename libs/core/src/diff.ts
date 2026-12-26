@@ -33,9 +33,20 @@ import type {
   TableIdentity,
 } from "./model.ts";
 
-/** A table or other relation by catalog names, or one of its columns. */
+/** A table or other relation by catalog names, or one of its columns, indexes or constraints. */
 export interface MissingObject {
   readonly column?: string;
+  /** The folded name of the missing named constraint, when the dialect carries it. */
+  readonly constraint?: string;
+  /**
+   * The kind of the missing named constraint, when the dialect carries it: dialect-neutral
+   * lowercase identifiers, so a retarget never rewrites an action of the other kind that shares
+   * the folded name. MySQL maps its model kinds `Check` and `ForeignKey` to `check` and
+   * `foreignKey`.
+   */
+  readonly constraintKind?: "check" | "foreignKey";
+  /** The folded name of the missing index, when the dialect carries it. */
+  readonly index?: string;
   readonly table: TableIdentity;
 }
 
@@ -51,7 +62,8 @@ export interface DiffDiagnostic {
   readonly message: string;
   /**
    * The object an `Undeclared<Kind>` diagnostic misses, when `table` and `column` do not name it
-   * (the statement refers to it from another object). Set and read by the dialect.
+   * completely: the statement refers to it from another object, or the missing index or
+   * constraint name is one those fields cannot hold. Set and read by the dialect.
    */
   readonly missing?: MissingObject;
   readonly side: "before" | "after";

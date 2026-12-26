@@ -141,6 +141,8 @@ export const dropKeys = (
   const primary = table.constraints.find((item) => item.kind === "PrimaryKey");
   const dropPrimary = (action: AlterTableAction) => {
     if (primary === undefined || removed.has(primary)) {
+      // `DROP PRIMARY KEY` names no constraint, so the diagnostic carries no name identity and a
+      // retarget refuses rather than guessing one from the owner table.
       refuse(action, "UndeclaredConstraint", `${label} has no primary key`);
     } else {
       removed.add(primary);
@@ -149,7 +151,12 @@ export const dropKeys = (
   const index = (action: AlterTableAction, name: string): string | undefined => {
     const key = foldKey(name);
     if (!indexes.has(key) || dropped.has(key) || renamed.has(key)) {
-      refuse(action, "UndeclaredIndex", `${name} is not an index of ${label}`);
+      // The folded name travels in `missing` so a retarget compares identity and refuses a
+      // statement that names a different index, instead of rewriting whatever name it holds.
+      refuse(action, "UndeclaredIndex", `${name} is not an index of ${label}`, undefined, {
+        index: key,
+        table: table.identity,
+      });
       return undefined;
     }
     return key;
@@ -160,8 +167,17 @@ export const dropKeys = (
     const found = named(kind, name);
     const what = kind === "Check" ? "CHECK" : "foreign key";
     if (found === undefined || removed.has(found.constraint)) {
-      refuse(action, "UndeclaredConstraint", `${name} is not a ${what} of ${label}`);
+      // The folded name and the kind travel in `missing` so a retarget compares the full
+      // identity: a missing foreign key never retargets a DROP CHECK of the same name, and the
+      // inverse, instead of rewriting whatever constraint the statement holds.
+      refuse(action, "UndeclaredConstraint", `${name} is not a ${what} of ${label}`, undefined, {
+        constraint: foldKey(name),
+        constraintKind: kind === "Check" ? "check" : "foreignKey",
+        table: table.identity,
+      });
     } else if (found.column !== undefined && rules.columnChecks === "attribute") {
+      // The constraint exists and is only undroppable this way: no name is missing, so the
+      // diagnostic carries none and a retarget refuses rather than renaming a present constraint.
       refuse(
         action,
         "UndeclaredConstraint",
@@ -189,6 +205,8 @@ export const dropKeys = (
             indexes.has(foldKey(action.name)) ||
             (primary !== undefined && foldKey(action.name) === "primary"));
         if (other) {
+          // The name may denote a key or foreign key that exists: no single missing constraint
+          // identity is proven, so the diagnostic carries none and a retarget refuses.
           refuse(
             action,
             "UndeclaredConstraint",

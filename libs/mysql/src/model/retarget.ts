@@ -2,13 +2,15 @@
 // walk is conservative: one `ALTER TABLE` action, one `DROP TABLE`/`DROP VIEW` target or one
 // `RENAME TABLE` pair; a multi-action, ambiguous or unsupported case returns the statement
 // unchanged or `undefined`, so core refuses rather than guesses. Relation identity is exact
-// (`relationIdentity`/`tableKey`); column and foreign-key parent names compare folded (`foldKey`).
-// Index and constraint rewriters rely on the caller pairing the diagnostic with the one-action
-// statement that replay produced it for; they never infer a name from message text.
+// (`relationIdentity`/`tableKey`); column, index, constraint and foreign-key parent names compare
+// folded (`foldKey`). Index and constraint rewriters compare the folded name the diagnostic
+// carries in `missing` against the action's own name — and, for constraints, the carried kind
+// against the action's kind — and refuse when either is absent or different; they never infer a
+// name from message text or guess one from the owner table alone.
 // Declaration targets (`RenameColumn.target`, `ChangeColumn.column.name`, `RenameIndex.target`,
 // the `to` side of a `RENAME TABLE` pair) are never rewritten.
 import { tableKey } from "@uncutsql/core";
-import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
+import type { DiffDiagnostic, MissingObject, TableIdentity } from "@uncutsql/core";
 
 import type { AlterTable, AlterTableAction } from "../codecs/alter-table.ts";
 import type { TableName } from "../codecs/create-table/clauses.ts";
@@ -18,10 +20,16 @@ import { foreignKeyTargetDatabase } from "./constraints.ts";
 import { relationIdentity } from "./identity.ts";
 import { foldKey } from "./names.ts";
 
-/** The missing object of a diagnostic: its relation by exact key, and its column folded. */
+/** The missing object of a diagnostic: its relation by exact key, and its member names folded. */
 interface Missing {
   /** The folded column the relation misses; absent when the relation itself is missing. */
   readonly column?: string;
+  /** The folded named constraint the relation misses, when the diagnostic carries it. */
+  readonly constraint?: string;
+  /** The kind of the missing named constraint, when the diagnostic carries it. */
+  readonly constraintKind?: MissingObject["constraintKind"];
+  /** The folded index the relation misses, when the diagnostic carries it. */
+  readonly index?: string;
   /** `tableKey` of the missing relation. */
   readonly relation: string;
 }
@@ -183,8 +191,20 @@ const retargetColumn = (
   }
 };
 
-/** `statement` with the missing index renamed; only a drop or rename names one directly. */
-const retargetIndex = (statement: Statement, missing: Missing, to: string): Statement => {
+/**
+ * `statement` with the missing index renamed; only a drop or rename names one directly. The
+ * diagnostic must carry the folded name of the missing index: when it is absent or differs from
+ * the action's own name, the rewrite refuses (`undefined`) rather than guessing from the owner
+ * table alone.
+ */
+const retargetIndex = (
+  statement: Statement,
+  missing: Missing,
+  to: string,
+): Statement | undefined => {
+  if (missing.index === undefined) {
+    return undefined;
+  }
   if (statement._tag !== "AlterTable" || !denotes(missing, statement.table)) {
     return statement;
   }
@@ -194,17 +214,32 @@ const retargetIndex = (statement: Statement, missing: Missing, to: string): Stat
   }
   switch (action._tag) {
     case "DropIndex":
-      return { ...statement, actions: [{ ...action, name: to }] };
     case "RenameIndex":
-      // `target` declares the new name; only `name` targets the existing index.
-      return { ...statement, actions: [{ ...action, name: to }] };
+      // `target` declares the new name; only `name` targets the existing index, and only when it
+      // is the one the diagnostic misses.
+      return foldKey(action.name) === missing.index
+        ? { ...statement, actions: [{ ...action, name: to }] }
+        : undefined;
     default:
       return statement;
   }
 };
 
-/** `statement` with the missing named constraint renamed; only a drop names one directly. */
-const retargetConstraint = (statement: Statement, missing: Missing, to: string): Statement => {
+/**
+ * `statement` with the missing named constraint renamed; only a drop names one directly. The
+ * diagnostic must carry the folded name AND the kind of the missing constraint: when either is
+ * absent, or the action names the other kind or a different name, the rewrite refuses
+ * (`undefined`) rather than guessing from the owner table alone. A missing foreign key never
+ * retargets a `DROP CHECK` of the same folded name, and the inverse.
+ */
+const retargetConstraint = (
+  statement: Statement,
+  missing: Missing,
+  to: string,
+): Statement | undefined => {
+  if (missing.constraint === undefined || missing.constraintKind === undefined) {
+    return undefined;
+  }
   if (statement._tag !== "AlterTable" || !denotes(missing, statement.table)) {
     return statement;
   }
@@ -214,8 +249,12 @@ const retargetConstraint = (statement: Statement, missing: Missing, to: string):
   }
   switch (action._tag) {
     case "DropCheck":
-    case "DropForeignKey":
-      return { ...statement, actions: [{ ...action, name: to }] };
+    case "DropForeignKey": {
+      const kind = action._tag === "DropCheck" ? "check" : "foreignKey";
+      return missing.constraintKind === kind && foldKey(action.name) === missing.constraint
+        ? { ...statement, actions: [{ ...action, name: to }] }
+        : undefined;
+    }
     default:
       // `DROP PRIMARY KEY` names no constraint, and a `DROP INDEX PRIMARY` refusal is ambiguous.
       return statement;
@@ -233,9 +272,22 @@ export const retargetStatement = (
   to: string,
 ): Statement | undefined => {
   const table = diagnostic.missing?.table ?? diagnostic.table;
-  const missing: Missing = { relation: tableKey(table) };
+  const missing: Missing = {
+    relation: tableKey(table),
+    ...(diagnostic.missing?.constraint === undefined
+      ? {}
+      : { constraint: foldKey(diagnostic.missing.constraint) }),
+    ...(diagnostic.missing?.constraintKind === undefined
+      ? {}
+      : { constraintKind: diagnostic.missing.constraintKind }),
+    ...(diagnostic.missing?.index === undefined
+      ? {}
+      : { index: foldKey(diagnostic.missing.index) }),
+  };
   // Set when the statement refers to the missing object from another object (`checkReference`),
-  // so `table` and `column` name the owner rather than the missing object.
+  // so `table` and `column` name the owner rather than the missing object. Only the relation and
+  // column cases read it: an index or constraint name carried by `missing` identifies a direct
+  // target on the owner table, which those rewriters compare against the action's own name.
   const referenced = diagnostic.missing !== undefined;
   switch (diagnostic.code) {
     case "UndeclaredTable":
@@ -248,9 +300,9 @@ export const retargetStatement = (
         : retargetColumn(statement, { ...missing, column: foldKey(column) }, to, referenced);
     }
     case "UndeclaredIndex":
-      return referenced ? statement : retargetIndex(statement, missing, to);
+      return retargetIndex(statement, missing, to);
     case "UndeclaredConstraint":
-      return referenced ? statement : retargetConstraint(statement, missing, to);
+      return retargetConstraint(statement, missing, to);
     default:
       // `UndeclaredNamespace`, `UnknownTable`, `UnknownColumn` and every other code stay
       // unsupported.
