@@ -45,7 +45,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | ------ | ------------------------- | ------------------------------ | ---------------------------------------------------------- | --------------- | --------------------------- |
 | MYF-01 | Docs / MySQL              | —                              | ADR 0065 accepted, native facts, speed budget, form counts | Low–medium      | ✅ Done (MYF-R1/R2 decided) |
 | MYF-02 | Core / MySQL / VS Code    | MYF-01                         | Language service                                           | Medium          | 🟨 Active                   |
-| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | 🟨 Active                   |
+| MYF-03 | Core / MySQL / driver     | MYF-01                         | Schema dependencies, managed databases, externals          | Medium–high     | ✅ Done                     |
 | MYF-04 | Core / MySQL              | MYF-01                         | Statement editing for rebase                               | Low             | 🟨 Active                   |
 | MYF-05 | Core / MySQL              | MYF-03                         | Data statement subset and data flows                       | High            | 🟨 Active                   |
 | MYF-06 | Driver / CLI              | MYF-05                         | Transaction groups and the capability gate                 | Medium–high     | ⬜ Todo                     |
@@ -53,7 +53,7 @@ Decided 2026-12-18 (Claude), with MYF-R1, MYF-R2 and MYF-R3 decided by the user 
 | MYF-08 | MySQL                     | MYF-05, MYF-07                 | Fit guards and cost preview                                | Medium          | ⬜ Todo                     |
 | MYF-09 | Core / MySQL / CLI        | MYF-04, MYF-06, MYF-08         | "Migrate" answer and rebase of data migrations             | High            | ⬜ Todo                     |
 | MYF-10 | MySQL / TypeScript / demo | MYF-01                         | Type limits                                                | Low             | ✅ Done                     |
-| MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | ⬜ Todo                     |
+| MYF-11 | MySQL / driver / CLI      | MYF-03                         | `extract`                                                  | High            | 🟨 Active                   |
 | MYF-12 | Driver / CLI              | MYF-06, MYF-11                 | `adopt` and `compact`                                      | Medium          | ⬜ Todo                     |
 | MYF-13 | All                       | MYF-02, MYF-09, MYF-10, MYF-12 | Documentation, demo, speed check, release                  | Low             | ⬜ Todo                     |
 
@@ -73,8 +73,8 @@ flowchart TD
     F2 & F9 & F10 & F12 --> F13[MYF-13 Docs, demo, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class F1,F10 done
-    class F2,F3,F4,F5 active
+    class F1,F3,F10 done
+    class F2,F4,F5,F11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -163,8 +163,8 @@ Completion and forward references are slices, not full MYF-02: the exports have 
 - [x] **MYF-R3 (user decision 2026-12-19):** extend `schemaDependencies` with `DROP TABLE`/`DROP VIEW` relation-target needs and bare `ALTER DATABASE`/`DROP DATABASE` database needs, with ordering and replay tests (ADR 0065 Open question 10).
 - [x] Managed databases: `supportsManagedSchemas: true`; `managedSchemas` lists database names; the connection database is always managed and not listed; `checkManagedScope` diagnostics as ADR 0024 Decision 1 (Decision 10.3). Static record and CLI scope are proven; native two-database/driver acceptance remains below.
 - [x] `DECLARE EXTERNAL TABLE [db.]name (…)` in the MySQL grammar, with MySQL column types, keys and `NOT NULL`; built as a family that later roadmaps extend (functions with MYO, the accounts and privileges roadmap's members with MYP).
-- [ ] `toDatabaseSchema` honours `externals` and `onExternalUse`; `supportsExternals: true`; seeded externals in static replay (ADR 0036 amendment, ADR 0038).
-- [ ] Driver: preflight and per-run externals check from `INFORMATION_SCHEMA` (ADR 0024 Decision 5, ADR 0038 Decision 2). Prove natively which keys InnoDB accepts as a foreign-key target, as ADR 0024 P2.
+- [x] `toDatabaseSchema` honours `externals` and `onExternalUse`; `supportsExternals: true`; seeded externals in static replay (ADR 0036 amendment, ADR 0038).
+- [x] Driver: preflight and per-run externals check from `INFORMATION_SCHEMA` (ADR 0024 Decision 5, ADR 0038 Decision 2). Prove natively which keys InnoDB accepts as a foreign-key target, as ADR 0024 P2.
 
 **Progress (2026-12-20): schemaDependencies and MYF-R3 done, managed databases and externals active.** The hook shares replay's foreign-key database resolution, keeps view needs before declaration, and processes rename sources/destinations left to right. The initial slice was reviewed APPROVE with no remaining findings; its pure proof was 17/17 focused dependency tests, 18/18 CLI load-order tests, 594 MySQL tests with 192 native tests explicitly skipped, and 238/238 MariaDB tests outside `native.test.ts`. **MYF-R3** now adds every `DROP TABLE`/`DROP VIEW` relation-target and bare `ALTER DATABASE`/`DROP DATABASE` replay-order edge (ADR 0065 Open question 10). Its independent review is APPROVE with no findings; the focused MySQL and CLI suites pass 19/19 each, covering multiple targets, reverse path order, real temporary-directory check/codegen and successful replay. MySQL/CLI typechecks and scoped lint/format are green. These tests prove the added edges, not every possible mirror-replay dependency; managed databases and externals remain open.
 
@@ -241,6 +241,46 @@ Identity-setting matrices, external rebase coverage and the final unwrapped reru
 
 Native setting-0 evidence, real external cleanup acceptance and native exceptional error-snapshot coverage remain open; exceptional snapshot behavior is pure-tested only, no native identity-setting pass is claimed in this slice, and the public `supportsExternals` gates stay open with the production flag unset. The external DDL rebase coverage named as open on 2026-12-24 landed test-only in `07b22799` (see MYF-04). No public capability, version or publication claim changes.
 
+**Progress (2026-12-26): driver identity-matrix evidence recorded at `953efbb8`; public activation remains a separate commit.** `953efbb8` records the identity evidence in the driver tests: the dedicated setting-0 run 8 passes on a fresh pinned 8.4.13.1 linux-x64/ext4 case-sensitive server (pass 1/fail 0/skipped 2 — settings 1 and 2 skip on a setting-0 server), and embedded discovery run 5 passes settings 1 and 2 (pass 2/fail 0/skipped 1; setting 0 skips only for this host's MY-010158; broad-read totals 10/13, `pendingParentTriage []`). Parent pure proof: driver 130/130 with root gates green, the exact historical N1 eleven-file scope 125/125 (105 MySQL-driver + 15 MariaDB-driver + 5 PostgreSQL-driver), and MariaDB non-leakage 19/19. Refreshed serial native proof: driver 91/91, MySQL 206/206, N1 5/5 and N2 10/10 — N2 then still wrapped for verify/apply, with production `supportsExternals` unset. The independent review is APPROVE.
+
+**Progress (2026-12-26): public `supportsExternals` activated at `7740c10c`; MYF-03 is done.** The separate activation commit sets `supportsExternals: true` in `libs/mysql/src/dialect.ts` and removes every test-only wrapper; the reviewed activation diff is `5d74c8e6f587e6d81fc5b2f2bfab1aa228e212a3e6c1b54a0a4b84e197cbdf8a` (seven files, 94 insertions, 162 deletions), and the independent review is APPROVE. Parent pure/root proof: focused 41/41; full pure CLI 533/533 (35 files), MySQL 1009/1009 (58 files) and MariaDB 255/255 (13 files); driver 130/130; the exact historical N1 eleven-file scope 125/125 (105 MySQL-driver + 15 MariaDB-driver + 5 PostgreSQL-driver); root types/format/lint/boundaries/groups/publishable green; MariaDB non-leakage 19/19. Native proof, all serial: the dedicated setting-0 matrix on a fresh pinned 8.4.13.1 linux-x64/ext4 case-sensitive server (tunnel 127.0.0.1:33312, listener PID 81821) passes 1/fail 0/skipped 2 with all three Unicode variants done, `pendingParentTriage []`, totalBroadReads 12 and seven databases cleaned with `postCleanupVerified=true`; the embedded matrix passes settings 1 and 2 with setting 0 skipped only for MY-010158 (tests 3/pass 2/fail 0/skipped 1, broad-read totals 10/13); driver native 91/91; MySQL native 206/206; N1 native 5/5; N2 `apps/demo/tests/mysql-externals.test.ts` entirely unwrapped 10/10 — production `supportsExternals: true` with real production generate/verify/apply/refusal/no-op/down/up/history and external snapshots, distinct from `953efbb8`'s still-wrapped N2. This closes the last two MYF-03 checkboxes, and the milestone table marks MYF-03 Done per the roadmap's own rule.
+
+Activation broad `INFORMATION_SCHEMA.TABLES` measurements at `7740c10c` are informational only—no row-count or latency threshold is asserted; the two tables above remain history. Logs: `mysql-n1-apply-activation.log`, `mysql-n2-unwrapped-activation.log`, `mysql-identity-setting0-activation.log`, `mysql-identity-embedded-activation.log`. Rows are shown in read order; ms ranges cover that run's reads. The dedicated setting-0 run used a fresh pinned 8.4.13.1 linux-x64/ext4 case-sensitive server.
+
+N1 activation (driver apply/resumption, 5/5):
+
+| Scenario / run          | Broad reads | Visible rows    |  Elapsed ms |
+| ----------------------- | ----------: | --------------- | ----------: |
+| N1-1 fresh up           |           1 | 333             |       1.275 |
+| N1-2 post-commit change |           3 | 332 / 332 / 335 | 0.808–0.920 |
+| N1-3 up seed            |           3 | 332 / 332 / 335 | 0.830–0.932 |
+| N1-3 down refused       |           1 | 335             |       0.829 |
+| N1-4 interrupted        |           2 | 332 / 332       | 0.787–0.824 |
+| N1-4 refused            |           1 | 335             |       0.809 |
+| N1-4 resumed            |           3 | 335 / 335 / 336 | 0.768–0.900 |
+| N1-5 initial apply      |           3 | 332 / 332 / 335 | 0.723–0.815 |
+| N1-5 no-op              |           1 | 336             |       0.755 |
+| N1-5 no-op refused      |           1 | 336             |       0.814 |
+
+Scenario totals are N1-1=1, N1-2=3, N1-3=4, N1-4=6 and N1-5=5 broad reads, matching the pure control flow and the historical table above.
+
+N2 activation (demo two-database acceptance, entirely unwrapped, 10/10):
+
+| Measurement point          | Visible rows | Elapsed ms |
+| -------------------------- | -----------: | ---------: |
+| Before refused fresh apply |          332 |        1.5 |
+| After refused fresh apply  |          332 |        1.1 |
+| After successful apply     |          336 |        0.9 |
+| After down and up          |          337 |        0.9 |
+
+Identity-matrix activation totals:
+
+| Identity-matrix run               | Setting | Broad reads | Visible rows |    Elapsed ms |
+| --------------------------------- | ------: | ----------: | ------------ | ------------: |
+| Dedicated setting 0, fresh server |       0 |          12 | 338          | 27.637–37.134 |
+| Embedded                          |       1 |          10 | 336          |   0.805–1.375 |
+| Embedded                          |       2 |          13 | 337 / 340    |   0.815–1.098 |
+
 **Acceptance:** a MySQL project with two managed databases and an external table referenced by a foreign key generates, applies, verifies and reports a changed external at apply, natively; a cycle between documents is refused as ADR 0062 Decision 4.
 **Depends on:** MYF-01
 **Design:** ADR 0065 Decision 10; ADRs 0024, 0038, 0062. Reuses PGA-02 and SLO-02.
@@ -263,7 +303,7 @@ Native setting-0 evidence, real external cleanup acceptance and native exception
 - `07b22799` (test-only) extends `libs/cli/tests/rebase-mysql.test.ts` with external-aware rebase coverage: skip and retarget on renamed tables and columns with external references, ambiguous-retarget refusal writing nothing, regenerate, compacted-target rebase, up/down external-reliance derivation from the lock, confirmation flows for changed external shapes, and malformed declaration/lock refusal before any write. The runs use the test-only `{ ...mysqlDialect, supportsExternals: true }` wrapper; the production dialect is unchanged.
 - `b1cfb1bf` carries the missing object's identity in core's `MissingObject` (folded index name, folded constraint name and `check`/`foreignKey` kind); MySQL's retarget rewriters compare that identity against the action's own name and kind and refuse on any absence or mismatch, so a missing foreign key never retargets a `DROP CHECK` of the same folded name, and the inverse (2026-12-21 review item 8).
 
-Rebase remains DDL-only: no data statement is carried or regenerated, authored-DML acceptance stays open (MYF-09), the final end-to-end `rebase` checkbox is unchecked, and the test-only capability wrapper remains in place.
+Rebase remains DDL-only: no data statement is carried or regenerated, authored-DML acceptance stays open (MYF-09), and the final end-to-end `rebase` checkbox is unchecked. The external paths in this slice used the test-only capability wrapper; activation `7740c10c` later removed it and reran the external rebase coverage on the production dialect as part of the pure CLI 533/533 proof.
 
 **Acceptance:** the rebase tests that PostgreSQL runs for skip and retarget pass on MySQL fixtures; PostgreSQL and SQLite outputs unchanged.
 **Depends on:** MYF-01
@@ -284,6 +324,8 @@ Rebase remains DDL-only: no data statement is carried or regenerated, authored-D
 - `461de99d` makes core read `ValueExpression.Column.version` (Decision 3.5): `VersionedColumnRef` and `versionClass`; composition resolves a positive version only against the bounded statement-local history of the group's single eligible update (`backedUpdateOf`, `latestPriorOrdinal`) and lowers malformed or unbacked versions to the canonical unknown `Opaque`, never to the input; the overwrite check and the domain lookup are version-aware; flows whose reads are absent or explicitly 0 only are pinned byte-identical to the pre-version implementation.
 
 These are core halves only: the milestone table marks MYF-05 Active on these landed core slices with every checkbox still unchecked, no dialect producer sets `version` yet, the MySQL single-table `UPDATE` producer and the native `SET a = b, b = a` test remain open, and MYF-05's parse, reporting and flow checkboxes are untouched.
+
+**Progress (2026-12-26): the restricted internal TRUNCATE slice lands at `b3882427`; every MYF-05 checkbox stays open.** The internal replay reads `TRUNCATE t` and `TRUNCATE TABLE t` with canonical print `TRUNCATE TABLE [db.]name` and its refusals. The target must be a managed table the walk's own check accepts, and the conservative `NotModelledYet` boundary refuses a table with its own foreign keys, a table any managed foreign key references, and any replay with an external declaration or seed present. Flows and uses are Total and buffered atomically — returned only when the whole replay succeeds — and the slice reuses the original `referencesTable` module-internally and proves real internal unknown-tag dispatch (`refuseUnknownTag`; the public walk keeps its old unknown-tag default). The public grammar keeps rejecting TRUNCATE, and the public index, `ReplayOptions.onDataStatement`, driver, capability and `toDataFlow` surfaces are unchanged. Reviewer turn 10 is APPROVE; parent proof: new tests 16/16, MySQL pure 1009/1009, core/PostgreSQL/SQLite 482/482, libSQL/D1 321/321, MariaDB/drivers 277/277, root gates green. The next internal DELETE is planned and ratified in PD-18 but not implemented; every MYF-05 checkbox stays open and the milestone stays Active.
 
 **Acceptance:** the report shows the subset's probes of `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` parsed and modelled; the composed flows of the native tests match the rows MySQL stores; PostgreSQL and SQLite flows unchanged.
 **Depends on:** MYF-03
@@ -352,6 +394,8 @@ These are core halves only: the milestone table marks MYF-05 Active on these lan
 - [ ] `restoreDefinitions` and `schemaParts` in `@uncutsql/mysql`; definitions from `INFORMATION_SCHEMA` or `SHOW CREATE`, relativized; an unreadable text is an omission (11.3).
 - [ ] One part per table in load order, one directory per database (11.4); self-check (11.5); consistent read-only snapshot (11.6).
 - [ ] Invariant 7 on the syntax coverage setups and the demo schemas: extract, replay, compare.
+
+**Progress (2026-12-26): internal CHECK-only `restoreDefinitions` lands at `63d280d1`; every MYF-11 checkbox stays open.** The new internal `libs/mysql/src/extract.ts` (with `tests/extract.test.ts`) restores `Check` expressions into a model from raw catalog definition text (`INFORMATION_SCHEMA.CHECK_CLAUSE`): identity is exact (`tableKey`, no folding), unknown table/check records are ignored, and any missing, duplicate, wrong-kind, null-text or unparseable definition refuses the whole table while other tables continue and every refusal is collected; the input model is never mutated and restoring is idempotent. It is an internal relative-path module only — no package export, driver, CLI or capability claim. Reviewer turn 1 is APPROVE; parent proof: the explicit eight-file battery 255/255 and MySQL typecheck/scoped gates green. PD-05 expression-only merge hardening and generated-expression restoration are ratified for the next slice in PD-19 but not implemented; layout, defaults, indexes, views, driver, snapshot and executor remain open, and the milestone table marks MYF-11 Active on this internal slice with every checkbox still unchecked.
 
 **Acceptance:** `extract` on a database built by the demo's MySQL migrations writes files that `generate` reads back with no change; each omission kind has a test.
 **Depends on:** MYF-03
