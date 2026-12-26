@@ -103,6 +103,7 @@ export {
   firedSideWrites,
   generatedColumns,
   identityCall,
+  opaque,
   overlappingWrites,
   readsAfterWrite,
   sameStructuralKey,

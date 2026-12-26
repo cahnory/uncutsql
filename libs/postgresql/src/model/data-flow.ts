@@ -9,6 +9,7 @@ import {
   anyOfValues,
   firedSideWrites,
   identityCall,
+  opaque,
   schemaValueEqual,
   tableKey,
   upsertValue,
@@ -143,8 +144,6 @@ type Reads = (node: unknown) => readonly ColumnRef[];
 
 /** The scratch table of the generated drop and type-change guards. */
 const guardName = "__uncutsql_drop_guard";
-
-const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({ _tag: "Opaque", reads });
 
 // Reads are deduplicated and ordered by name: core compares them in order.
 const columnRefs = (reads: readonly ColumnRef[]) =>

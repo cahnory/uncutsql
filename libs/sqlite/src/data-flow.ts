@@ -9,6 +9,7 @@ import {
   anyOfValues,
   firedSideWrites,
   identityCall as identity,
+  opaque,
   schemaValueEqual,
   upsertValue,
 } from "@uncutsql/core";
@@ -110,8 +111,6 @@ interface Location {
 type Flow = Omit<DataFlow, "document" | "statement">;
 type NamedSource = Extract<TableSource, { readonly table: unknown }>;
 type Reads = (expression: unknown) => readonly ColumnRef[];
-
-const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({ _tag: "Opaque", reads });
 
 // Reads are deduplicated and ordered by name: core compares them in order.
 const tableName = ({ catalog, name }: TableIdentity) => JSON.stringify([catalog, name]);

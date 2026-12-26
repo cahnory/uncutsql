@@ -825,6 +825,12 @@ export const classifyFlows = (input: ClassifyFlowsInput): readonly FlowClass[] =
       );
     });
 
+/** Anything not modeled: reads the listed columns and may produce any value. */
+export const opaque = (reads: readonly ColumnRef[] = []): ValueExpression => ({
+  _tag: "Opaque",
+  reads,
+});
+
 /** The identity the engine gives a new row: a rowid, an identity or a sequence value. */
 export const identityCall: ValueExpression = {
   _tag: "Call",
