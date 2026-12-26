@@ -388,6 +388,12 @@ export const startProgress = (
       ${json(state.snapshot)}, ${json(state.fingerprint)}, NULL, UTC_TIMESTAMP(6))`,
   ]);
 
+const progressUpdateSql = (id: number, done: number, state: LiveState): string =>
+  `UPDATE \`${progressTable}\` SET statements_done = ${done},
+      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
+      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
+    WHERE id = ${id}`;
+
 /** Moves the progress row to `done` statements with the live state after them. */
 export const updateProgress = (
   session: MysqlSession,
@@ -395,12 +401,52 @@ export const updateProgress = (
   done: number,
   state: LiveState,
 ): Effect.Effect<void, MysqlExecutionError> =>
-  transaction(session, "Record migration progress", [
-    `UPDATE \`${progressTable}\` SET statements_done = ${done},
-      database_json = ${json(state.snapshot)}, catalog_json = ${json(state.fingerprint)},
-      last_error = NULL, updated_at = UTC_TIMESTAMP(6)
-    WHERE id = ${id}`,
-  ]);
+  transaction(session, "Record migration progress", [progressUpdateSql(id, done, state)]);
+
+/**
+ * The UPDATE half of a group progress write. It deliberately has no START/COMMIT and preserves the
+ * original rejection as an internal cause so the group runner can distinguish connection loss.
+ */
+export const updateProgressInGroup = (
+  session: MysqlSession,
+  id: number,
+  done: number,
+  state: LiveState,
+): Effect.Effect<void, unknown> =>
+  Effect.asVoid(
+    Effect.tryPromise({
+      catch: (cause) => cause,
+      try: () => session.query(progressUpdateSql(id, done, state)),
+    }),
+  );
+
+/** Validates the one-row progress UPDATE through ROW_COUNT(), without committing the group. */
+export const validateProgressUpdateInGroup = (
+  session: MysqlSession,
+): Effect.Effect<void, unknown> =>
+  Effect.gen(function* () {
+    const rows = yield* Effect.tryPromise({
+      catch: (cause) => cause,
+      try: () => session.query("SELECT ROW_COUNT() AS affected"),
+    });
+    const value = rows.length === 1 ? rows[0]!["affected"] : undefined;
+    const numeric =
+      (typeof value === "number" && Number.isSafeInteger(value)) || typeof value === "bigint";
+    if (!numeric) {
+      return yield* Effect.fail(
+        new MysqlExecutionError({
+          message: "Record migration progress: ROW_COUNT() returned a malformed or missing result",
+        }),
+      );
+    }
+    if (Number(value) !== 1) {
+      return yield* Effect.fail(
+        new MysqlExecutionError({
+          message: `Record migration progress: ROW_COUNT() returned ${String(value)}; expected exactly one updated row`,
+        }),
+      );
+    }
+  });
 
 /** Records the error that stopped the migration in its progress row. */
 export const recordProgressError = (

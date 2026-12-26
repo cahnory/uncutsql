@@ -52,6 +52,24 @@ export interface ScriptStatement {
   readonly sql: string;
 }
 
+/**
+ * Internal execution metadata paired with a checked statement. `undefined` classification is the
+ * legacy DDL singleton; it is not a public ScriptStatement field.
+ */
+export interface ClassifiedScriptStatement<T> {
+  readonly classification: T | undefined;
+  readonly statement: ScriptStatement;
+}
+
+/** Forms which no internal classifier may make executable. Other non-DDL forms are data-only. */
+export type IntrinsicScriptForm = "implicit-commit" | "unknown";
+
+/** Relative-internal classifier seam. Production checkScript always supplies no classifier. */
+export type ScriptClassifier<T> = (
+  statement: ScriptStatement,
+  intrinsic: IntrinsicScriptForm | undefined,
+) => T | undefined;
+
 /** A script that fails the protocol: "Invalid migration script: <reason>". */
 const invalid = (reason: string) =>
   new MysqlExecutionError({ message: `Invalid migration script: ${reason}` });
@@ -302,15 +320,35 @@ const allowed = (tokens: readonly Token[]): boolean => {
   }
 };
 
+/**
+ * The non-DDL forms an internal classifier may consider. This is a refusal boundary, never an
+ * admission: INSERT/UPDATE/DELETE still require explicit transactional metadata, TRUNCATE stays
+ * implicit-commit, and every other form (including REPLACE, CTE, SELECT, SET, transaction control
+ * and temporary tables) stays unknown even when a classifier claims otherwise.
+ */
+const intrinsicForm = (tokens: readonly Token[]): IntrinsicScriptForm | undefined => {
+  switch (wordAt(tokens, 0)) {
+    case "insert":
+    case "update":
+    case "delete":
+      return undefined;
+    case "truncate":
+      return "implicit-commit";
+    default:
+      return "unknown";
+  }
+};
+
 /** One line of at most 80 characters of a statement, for error messages. */
 export const excerpt = (sql: string): string => {
   const line = sql.replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
 
-const checkStatement = (
+const checkStatement = <T>(
   statement: Statement,
-): Effect.Effect<ScriptStatement, MysqlExecutionError> => {
+  classifier?: ScriptClassifier<T>,
+): Effect.Effect<ClassifiedScriptStatement<T>, MysqlExecutionError> => {
   const { tokens } = statement;
   const recognized = guardOf(statement);
   for (const [index, token] of tokens.entries()) {
@@ -333,18 +371,23 @@ const checkStatement = (
       );
     }
   }
-  if (recognized === undefined && !allowed(tokens)) {
-    return Effect.fail(
-      invalid(
-        `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
-      ),
-    );
-  }
-  return Effect.succeed({
+  const checked: ScriptStatement = {
     ...(recognized === undefined ? {} : { guard: recognized.guard }),
     number: statement.number,
     sql: statement.sql,
-  });
+  };
+  if (recognized === undefined && !allowed(tokens)) {
+    const classification = classifier?.(checked, intrinsicForm(tokens));
+    if (classification === undefined) {
+      return Effect.fail(
+        invalid(
+          `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
+        ),
+      );
+    }
+    return Effect.succeed({ classification, statement: checked });
+  }
+  return Effect.succeed({ classification: undefined, statement: checked });
 };
 
 /**
@@ -426,6 +469,11 @@ export interface ScriptProtocol {
   readonly checkScript: (
     source: string,
   ) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError>;
+  /** Relative-internal execution metadata; absent from the package entry and public checkScript. */
+  readonly checkScriptInternal: <T>(
+    source: string,
+    classifier?: ScriptClassifier<T>,
+  ) => Effect.Effect<readonly ClassifiedScriptStatement<T>[], MysqlExecutionError>;
   readonly splitScript: (
     source: string,
   ) => Effect.Effect<readonly ScriptStatement[], MysqlExecutionError>;
@@ -438,12 +486,18 @@ export interface ScriptProtocol {
  */
 export const scriptProtocol = (trivia: MysqlTrivia): ScriptProtocol => {
   const scanner = scannerOf(trivia);
+  const checkInternal = <T>(source: string, classifier?: ScriptClassifier<T>) =>
+    Effect.flatMap(
+      Effect.suspend(() => Effect.fromResult(split(source, scanner))),
+      (statements) =>
+        Effect.forEach(statements, (statement) => checkStatement(statement, classifier)),
+    );
   return {
     checkScript: (source) =>
-      Effect.flatMap(
-        Effect.suspend(() => Effect.fromResult(split(source, scanner))),
-        (statements) => Effect.forEach(statements, checkStatement),
+      Effect.map(checkInternal(source), (statements) =>
+        statements.map(({ statement }) => statement),
       ),
+    checkScriptInternal: checkInternal,
     splitScript: (source) =>
       Effect.suspend(() =>
         Effect.fromResult(

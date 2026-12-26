@@ -606,3 +606,10 @@ test("externalTables: a profile without the capability refuses externals before 
 // The type of a derived profile is the profile type.
 const _derived: MysqlDriverProfile = { ...mysqlProfile, introspection: exampleIntrospection };
 void _derived;
+
+// Legacy custom profiles need no internal capability/classifier field and remain type-compatible.
+const _legacyCustomProfile: MysqlDriverProfile = {
+  ...mysqlProfile,
+  dialect: { ...mysqlProfile.dialect, name: "legacy-custom" },
+};
+void _legacyCustomProfile;

@@ -32,6 +32,7 @@ import type { MysqlConnection, MysqlSession, MysqlTarget } from "./connection.ts
 import { describeCause, MysqlExecutionError } from "./error.ts";
 import { checkPendingExternals, checkRepeatExternals, downExternals } from "./externals.ts";
 import type { ExternalCheckOptions } from "./externals.ts";
+import { GroupHook } from "./group-hook.ts";
 import {
   acquireLock,
   createTables,
@@ -44,6 +45,8 @@ import {
   releaseLock,
   startProgress,
   updateProgress,
+  updateProgressInGroup,
+  validateProgressUpdateInGroup,
 } from "./history.ts";
 import type { HistoryRules, HistoryState, LiveState } from "./history.ts";
 import { StatementHook } from "./hook.ts";
@@ -51,9 +54,19 @@ import { inspectDatabase } from "./inspect.ts";
 import type { LiveSchema } from "./inspect.ts";
 import { externalCheckOptions, mysqlProfile } from "./profile.ts";
 import type { MysqlDriverProfile } from "./profile.ts";
-import { differsMessage, resumption } from "./progress.ts";
+import { differsMessage, interiorMessage, stepResumption } from "./progress.ts";
 import { excerpt, scriptProtocol } from "./script.ts";
-import type { ScriptProtocol, ScriptStatement } from "./script.ts";
+import type { ScriptClassifier, ScriptProtocol, ScriptStatement } from "./script.ts";
+import {
+  capabilityOf,
+  executableStepsRefusal,
+  isConnectionEnded,
+  isUnknownOutcome,
+  runGroup,
+  splitSteps,
+  stepBoundary,
+} from "./steps.ts";
+import type { InternalStepCapability, StepMetadata } from "./steps.ts";
 
 export {
   checkNameCase,
@@ -105,6 +118,7 @@ const environmentPassword = (variable: string): readonly string[] => {
 
 /** A profile with the values derived from it once per executor. */
 interface Driver {
+  readonly capability: InternalStepCapability;
   readonly history: HistoryRules;
   readonly profile: MysqlDriverProfile;
   readonly script: ScriptProtocol;
@@ -312,6 +326,7 @@ const runMigrations = <V extends Error, RV>(
     }
     const { lastId } = run;
     const hook = yield* StatementHook;
+    const groupHook = yield* GroupHook;
     const appliedIds: number[] = [];
     let currentId: number | undefined;
 
@@ -513,7 +528,21 @@ const runMigrations = <V extends Error, RV>(
               }
               sql = next.down.sql;
             }
-            const statements = yield* driver.script.checkScript(sql);
+            const capability = driver.capability;
+            const classify: ScriptClassifier<StepMetadata> | undefined = capability.allowed
+              ? (statement, intrinsic) =>
+                  intrinsic === undefined ? capability.classify(statement) : { kind: intrinsic }
+              : undefined;
+            const classified = yield* driver.script.checkScriptInternal<StepMetadata>(
+              sql,
+              classify,
+            );
+            const steps = splitSteps(classified);
+            const stepRefusal = executableStepsRefusal(steps);
+            if (stepRefusal !== undefined) {
+              return yield* fail(`Invalid migration script: ${stepRefusal}`);
+            }
+            const statements = classified.map(({ statement }) => statement);
             if (externalOptions !== undefined) {
               // ADR 0038 Decision 3, adapted to MySQL's per-statement commits: the repeat check
               // runs after the script is selected and checked, and before any history or
@@ -553,21 +582,40 @@ const runMigrations = <V extends Error, RV>(
                 return yield* fail("Unrecognized migration-progress row");
               }
               from = done;
+              const boundary = stepBoundary(steps, done);
+              if (boundary.kind === "invalid") {
+                return yield* fail("Unrecognized migration-progress row");
+              }
+              if (boundary.kind === "interior") {
+                return yield* fail(
+                  interiorMessage(id, done, total, boundary.step.first, boundary.step.last, down),
+                );
+              }
               // After the last statement, only the verification below remains: it runs again
               // on the live state (a failed one may have been fixed since).
               if (done < total || !(down || id === lastId)) {
-                const following = statements[done];
-                const decision = resumption(
+                const resumable = stepResumption(
                   progress.state,
                   stateOf(actual),
-                  following && driver.script.statementTargets(following.sql, parsed.database),
+                  steps,
+                  done,
+                  (statement) => driver.script.statementTargets(statement.sql, parsed.database),
                 );
+                if (resumable.kind === "invalid") {
+                  return yield* fail("Unrecognized migration-progress row");
+                }
+                if (resumable.kind === "interior") {
+                  return yield* fail(
+                    interiorMessage(id, done, total, resumable.first, resumable.last, down),
+                  );
+                }
+                const decision = resumable.decision;
                 if (decision.kind === "differs") {
                   return yield* fail(differsMessage(id, done, total, decision.entries, down));
                 }
+                from = resumable.from;
                 if (decision.kind === "statement") {
-                  // Statement `done + 1` took effect; only its progress update was lost.
-                  from = done + 1;
+                  // Only a following DDL singleton can take ADR0010 case 2's lost-progress path.
                   yield* updateProgress(session, id, from, stateOf(actual));
                 }
               }
@@ -579,8 +627,61 @@ const runMigrations = <V extends Error, RV>(
                   yield* endConnection(session);
                 }
               });
+            const runGroupStatementHook = (point: "after" | "before", statement: number) =>
+              Effect.tryPromise({
+                catch: (cause) => cause,
+                try: async () => {
+                  if (await hook({ migrationId: id, point, statement })) {
+                    await session.close().catch(() => undefined);
+                  }
+                },
+              });
             let state = actual;
-            for (const statement of statements.slice(from)) {
+            for (const step of steps) {
+              if (step.last <= from) {
+                continue;
+              }
+              if (step.kind === "group") {
+                if (from >= step.first) {
+                  return yield* fail(interiorMessage(id, from, total, step.first, step.last, down));
+                }
+                const runGroupHook = (point: "afterCommit" | "beforeCommit") =>
+                  Effect.tryPromise({
+                    catch: (cause) => cause,
+                    try: async () =>
+                      groupHook({
+                        firstStatement: step.first,
+                        lastStatement: step.last,
+                        migrationId: id,
+                        point,
+                      }),
+                  });
+                state = yield* runGroup({
+                  afterCommit: () => runGroupHook("afterCommit"),
+                  afterStatement: (statement) => runGroupStatementHook("after", statement.number),
+                  beforeCommit: () => runGroupHook("beforeCommit"),
+                  beforeStatement: (statement) => runGroupStatementHook("before", statement.number),
+                  connection: session,
+                  down,
+                  group: step,
+                  inspect: () => inspect(driver, session, databases),
+                  migrationId: id,
+                  recordError: (message) =>
+                    recordProgressError(session, id, redact(driver, message, target)),
+                  statementCount: total,
+                  stateOf,
+                  updateProgress: (done, live) => updateProgressInGroup(session, id, done, live),
+                  validateProgressUpdate: () => validateProgressUpdateInGroup(session),
+                });
+                continue;
+              }
+              if (step.kind !== "ddl") {
+                continue;
+              }
+              const statement = step.statements[0]!.statement;
+              if (statement.number <= from) {
+                continue;
+              }
               yield* runHook("before", statement.number);
               yield* Effect.tryPromise({
                 catch: (cause) => cause,
@@ -662,7 +763,21 @@ const runMigrations = <V extends Error, RV>(
             restore(
               acquireLock(session, parsed.database, lock, driver.profile.lock, options.onLockWait),
             ),
-            () => Effect.ensuring(restore(underLock), releaseLock(session, lock)),
+            () => {
+              let connectionEnded = false;
+              return Effect.ensuring(
+                restore(underLock).pipe(
+                  Effect.tapError((error) =>
+                    Effect.sync(() => {
+                      if (isUnknownOutcome(error) || isConnectionEnded(error)) {
+                        connectionEnded = true;
+                      }
+                    }),
+                  ),
+                ),
+                Effect.suspend(() => (connectionEnded ? Effect.void : releaseLock(session, lock))),
+              );
+            },
           ),
         );
       }),
@@ -700,6 +815,7 @@ export const mysqlExecutor = (
   readonly rollback: ExecutorCapabilities<MysqlExecutionError>["apply"];
 } => {
   const driver: Driver = {
+    capability: capabilityOf(profile),
     history: { dialect: profile.dialect.name, introspection: profile.introspection },
     profile,
     script: scriptProtocol(profile.trivia),
