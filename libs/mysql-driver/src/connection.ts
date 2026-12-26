@@ -379,9 +379,42 @@ export interface MysqlConnectionIdentity {
 }
 
 /**
+ * The catalog side of the connection identity, read SEPARATELY from the basic identity and only
+ * when external tables actually require it (externals.ts reads it at the start of a check that
+ * resolves table identities, under the lock and before any TABLES read). Splitting the two keeps
+ * the established ordering — basic `DATABASE()`/`lower_case_table_names` read, then the name-case
+ * rule, then the lock — and keeps runs without externals issuing no catalog statements at all.
+ */
+export interface MysqlCatalogIdentity {
+  /**
+   * The connection database's catalog spelling — the one `SCHEMATA` row the server flags as
+   * current — or `null` when zero or several rows are flagged, in which case the catalog
+   * spelling is unresolved and non-ASCII ownership fails closed.
+   */
+  readonly catalogDatabase: string | null;
+  /** Every `SCHEMA_NAME` spelling visible to the connection, as `INFORMATION_SCHEMA.SCHEMATA` retains them. */
+  readonly catalogSchemas: readonly string[];
+}
+
+/**
+ * The catalog read of the connection identity: every schema spelling the connection can see,
+ * with the server itself flagging the row of the connection database (`SCHEMA_NAME = DATABASE()`
+ * under the catalog's own collation). The flag is the server's answer, not a JavaScript fold:
+ * at setting 2 `DATABASE()` can return a different spelling than the catalog retains, and only
+ * the server knows they are the same database. Zero or several flagged rows leave the catalog
+ * spelling unresolved (`null`), which the external check treats fail-closed.
+ */
+export const connectionCatalogIdentityQuery =
+  "SELECT SCHEMA_NAME AS name, (SCHEMA_NAME = DATABASE()) AS is_current FROM INFORMATION_SCHEMA.SCHEMATA";
+
+/** The server's flag of a comparison expression, however the driver decodes it. */
+const flagOf = (value: unknown): boolean => value === 1 || value === "1" || value === true;
+
+/**
  * Reads the actual `DATABASE()` and `lower_case_table_names` together, once per connection. The
  * actual database spelling matters for the external check's connection-owned rejection and
- * candidate resolution, which the target URL's spelling cannot give.
+ * candidate resolution, which the target URL's spelling cannot give. This is the BASIC identity
+ * only: the catalog spellings are read separately (see {@link readConnectionCatalogIdentity}).
  */
 export const readConnectionIdentity = (
   session: MysqlSession,
@@ -400,6 +433,28 @@ export const readConnectionIdentity = (
     };
   });
 
+/**
+ * Reads the catalog side of the connection identity — every schema spelling plus the server-
+ * flagged row of the connection database. Called only when external tables actually require it.
+ */
+export const readConnectionCatalogIdentity = (
+  session: MysqlSession,
+  target?: MysqlTarget,
+): Effect.Effect<MysqlCatalogIdentity, MysqlExecutionError> =>
+  Effect.gen(function* () {
+    const schemata = yield* run(
+      session,
+      connectionCatalogIdentityQuery,
+      "Read the connection database's catalog spelling",
+      target,
+    );
+    const flagged = schemata.filter((schema) => flagOf(schema["is_current"]));
+    return {
+      catalogDatabase: flagged.length === 1 ? text(flagged[0]!["name"]) : null,
+      catalogSchemas: schemata.map((schema) => text(schema["name"])),
+    };
+  });
+
 /** Reads the server's `lower_case_table_names` (0, 1 or 2), once per connection. */
 export const readLowerCaseTableNames = (
   session: MysqlSession,
@@ -408,9 +463,11 @@ export const readLowerCaseTableNames = (
   Effect.map(readConnectionIdentity(session, target), (identity) => identity.lowerCaseTableNames);
 
 /**
- * The connection-name fold shared by the lock name, the run's name checks and the external
- * check's identity comparisons: the identity at `lower_case_table_names` 0, lower case at 1 and
- * 2, exactly as the lock name has always folded.
+ * The connection-name fold shared by the lock name and the run's managed name checks: the
+ * identity at `lower_case_table_names` 0, lower case at 1 and 2, exactly as the lock name has
+ * always folded. The external check does NOT use this fold — its per-part relation (externals.ts)
+ * folds only proven ASCII parts and keeps non-ASCII parts exact — but lockName and the managed
+ * folding keep these historical bytes.
  */
 export const foldConnectionName = (name: string, lowerCaseTableNames: number): string =>
   lowerCaseTableNames === 0 ? name : name.toLowerCase();

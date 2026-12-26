@@ -6,26 +6,49 @@
 //
 // The check reads through `ExternalCheckOptions`: the actual connection identity (DATABASE() and
 // lower_case_table_names, read together in connection.ts), the active profile's COLUMN_TYPE
-// parser, and the profile's catalog query builders. A profile without the `externalTables`
-// capability refuses a run whose inputs carry externals before connecting (profile.ts); this
-// module never invents a default identity or parser.
+// parser, and the profile's catalog query builders. The catalog side of the identity — the
+// SCHEMATA spellings — is read separately, only when a check actually resolves external table
+// identities (see externalMismatches), so runs without externals issue no catalog statements and
+// the basic identity read plus the name-case rule keep their established first position. A
+// profile without the `externalTables` capability refuses a run whose inputs carry externals
+// before connecting (profile.ts); this module never invents a default identity or parser.
 //
-// Identity resolution is connection/case-aware, with the JavaScript connection-name fold as the
-// final authority. The TABLES statement is a broad candidate read with NO case predicate: no
-// SQL-side case mapping (LOWER or a collation) is proven to agree with the JavaScript fold for
-// every Unicode name (context-sensitive final sigma, İ expanding to i + U+0307, …), so any
-// SQL-side prefilter could false-negative a candidate the fold would match. The check resolves
-// the candidates with the shared connection-name fold (identity at setting 0, lower case at 1
-// and 2). Zero candidates mean the declared table is missing; more than one folded match is
-// ambiguous and fails closed; one match is resolved, and its ACTUAL returned TABLE_SCHEMA/
-// TABLE_NAME spelling drives the COLUMNS and STATISTICS reads. Those follow-ups select
-// TABLE_SCHEMA/TABLE_NAME and the check filters their rows by the resolved identity exactly:
-// their plain-equality WHERE is only a superset prefilter (any collation returns the exact rows;
-// a case-insensitive one also returns case variants), so at setting 0 the case variants app.P
-// and app.p never mix their columns or keys. Before any catalog query, the check rejects
-// externals owned by the connection database (exact at setting 0, folded at 1 and 2), folded
-// duplicate identities, and unsupported non-table external kinds; any such rejection fails the
-// whole check without querying.
+// Identity resolution is connection/case-aware under the per-part external relation (decision
+// item 11, fail-closed non-ASCII): setting 0 keeps every part exact; settings 1 and 2 fold ASCII
+// parts with the proven ASCII fold and keep non-ASCII parts EXACT — unproven non-ASCII aliases
+// are refused, never folded, and no complete Unicode mapping is invented. The historical
+// JavaScript connection-name fold (foldConnectionName) is NOT this relation: lockName and the
+// managed folding keep its bytes, and this module never calls it. The TABLES statement is a
+// broad candidate read with NO case predicate: no SQL-side case mapping (LOWER or a collation)
+// is proven to agree with the server's own fold for every Unicode name (context-sensitive final
+// sigma, İ expanding to i + U+0307, …), so any SQL-side prefilter could false-negative a
+// candidate; the relation is applied in JavaScript to the broad rows, and repeat checks reread
+// the broad statement uncached to observe intervening changes. One relation-match resolves the
+// table, and its ACTUAL returned TABLE_SCHEMA/TABLE_NAME spelling drives the COLUMNS and
+// STATISTICS reads; more than one match is ambiguous and fails closed. Zero matches are an
+// ordinary "is missing" ONLY when non-ASCII aliasing is ruled out by the evidence — no
+// possibly-aliasing candidate row exists, or the declaration and every possibly-aliasing
+// candidate are all-ASCII, where the proven fold is complete on both sides; otherwise the check
+// refuses with a truthful disjunction ("is missing or has an unproven non-ASCII alias …"), which
+// never claims an alias exists, only that the declaration and catalog evidence cannot rule one
+// out. Those follow-ups select TABLE_SCHEMA/TABLE_NAME and the check filters their rows by the
+// resolved identity exactly: their plain-equality WHERE is only a superset prefilter (any
+// collation returns the exact rows; a case-insensitive one also returns case variants), so at
+// setting 0 the case variants app.P and app.p never mix their columns or keys. Rejections split
+// into two passes. The STATIC pass needs no catalog read and runs first: unqualified identities,
+// unsupported non-table external kinds, folded duplicate identities, and externals owned by the
+// connection database through DATABASE()'s own connection spelling — any static rejection fails
+// the whole check with zero catalog statements. The OWNERSHIP pass is the one documented
+// exception that must read the catalog: recognizing the connection database by the spelling
+// INFORMATION_SCHEMA.SCHEMATA retains (so an exact non-ASCII match can never bypass ownership)
+// requires the SCHEMATA read, which therefore runs only after the static pass found nothing and
+// at least one table remains, and always before the broad TABLES read. When neither spelling
+// relation-matches: setting 0 is exact and decides; two all-ASCII spellings are decided by the
+// proven fold; everything else — any non-ASCII part on either side — is UNRESOLVED and fails
+// closed with its own dedicated refusal rather than proceeding as an external. No rule clears a
+// declaration by relation-matching some OTHER catalog row: that would assume the server refuses
+// every fold-duplicate schema name, proven for ASCII pairs only, so potentially aliasing rows
+// are never treated as proof of distinctness.
 //
 // Option A comparison rules, proven natively on MySQL 8.4 (libs/mysql/tests/native/externals.ts
 // and native.test.ts): only an unpartitioned InnoDB BASE TABLE is FK-capable (views and
@@ -78,7 +101,7 @@ import type {
 import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 
 import type { MysqlSession } from "./connection.ts";
-import { foldConnectionName } from "./connection.ts";
+import { readConnectionCatalogIdentity } from "./connection.ts";
 import { MysqlExecutionError } from "./error.ts";
 import { projectColumnType, query, quoteString } from "./inspect.ts";
 
@@ -141,11 +164,11 @@ export interface ExternalCatalogQueries {
   readonly statistics: (database: string, name: string) => string;
   /**
    * The broad TABLES candidate read: every visible table row, with no case predicate. The checker
-   * applies the connection-name fold in JavaScript as the final authority; no SQL-side case
-   * mapping is proven to agree with it for every Unicode name, so none may prefilter. The read is
-   * intentionally a superset of the JavaScript Unicode folding: its cost scales with the catalog
-   * rows visible to the connection, and repeat checks intentionally reread it (no cross-repeat
-   * caching) so an intervening change to an external table is observed before the next statement.
+   * applies the per-part external relation in JavaScript; no SQL-side case mapping is proven to
+   * agree with the server's own fold for every Unicode name, so none may prefilter. The read is
+   * intentionally a superset of any folding: its cost scales with the catalog rows visible to the
+   * connection, and repeat checks intentionally reread it (no cross-repeat caching) so an
+   * intervening change to an external table is observed before the next statement.
    */
   readonly tables: () => string;
 }
@@ -162,26 +185,114 @@ export interface ExternalCheckOptions {
   readonly queries: ExternalCatalogQueries;
 }
 
+/**
+ * The options of one check after its catalog identity read: the basic options plus the connection
+ * database's catalog spelling read from the session (see {@link externalMismatches}). Internal:
+ * callers build only the basic options; the catalog side is read only when a check actually
+ * resolves table identities and the static pass found nothing, so runs without externals issue
+ * no catalog statements.
+ */
+interface ResolvedExternalCheckOptions extends ExternalCheckOptions {
+  /**
+   * The connection database's catalog spelling (the `SCHEMATA` row the server flagged as
+   * current), or `null` when zero or several rows were flagged — unresolved, and every
+   * non-ASCII-involved ownership then fails closed.
+   */
+  readonly connectionCatalogDatabase: string | null;
+}
+
 /** A migration of a run and what the SQL it runs relies on: without `externals`, everything. */
 export interface ExternalReliance {
   readonly externals?: DatabaseExternals | undefined;
   readonly id: number;
 }
 
+/** Whether an identity part is pure ASCII — the only case mapping proven against the server. */
+const isAsciiPart = (part: string): boolean => {
+  for (const character of part) {
+    if ((character.codePointAt(0) ?? 0) > 0x7f) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** The proven ASCII case fold: ASCII letters only, every other code point left untouched. */
+const asciiFoldPart = (part: string): string =>
+  part.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 /**
- * An external table's identity for attribution and its name in messages. The key folds the
- * database and name with the connection-name fold, so a migration's relied declaration matches
- * the checked declaration under `lower_case_table_names` 1 and 2; the label keeps the declared
- * spelling. At setting 0 the key is exactly core's `table ${tableKey(identity)}`.
+ * The canonical form of one external identity part under the per-part relation (decision item
+ * 11, fail-closed non-ASCII). Setting 0 keeps the exact spelling; settings 1 and 2 fold ASCII
+ * parts with the proven ASCII fold and keep non-ASCII parts EXACT — unproven non-ASCII aliases
+ * are refused, never folded, and no complete Unicode mapping is invented. Two parts are
+ * relation-equal exactly when their canonical forms are equal, so keys built from these forms
+ * (ownership, duplicates, reliance attribution, table object keys) all use the same relation.
+ * This relation is external-identity only: `foldConnectionName` and `lockName` keep their
+ * historical bytes for managed names, and managed folding is unchanged.
+ */
+const externalPartKey = (part: string, lowerCaseTableNames: number): string =>
+  lowerCaseTableNames === 0 || !isAsciiPart(part) ? part : asciiFoldPart(part);
+
+/** Whether two identity parts are equal under the per-part external relation. */
+const externalPartsEqual = (left: string, right: string, lowerCaseTableNames: number): boolean =>
+  externalPartKey(left, lowerCaseTableNames) === externalPartKey(right, lowerCaseTableNames);
+
+/**
+ * Whether two identity parts could be server-fold aliases of each other: relation-equal, or
+ * either side non-ASCII, whose server fold is unproven. This invents no mapping — it only
+ * refuses to rule aliasing out where the proven ASCII fold cannot decide.
+ */
+const couldAliasPart = (left: string, right: string, lowerCaseTableNames: number): boolean =>
+  externalPartsEqual(left, right, lowerCaseTableNames) || !isAsciiPart(left) || !isAsciiPart(right);
+
+/**
+ * Whether non-ASCII aliasing is RULED OUT for an unresolved declaration, from both the
+ * declaration and the candidate evidence (decision item 11). Aliasing is ruled out only when no
+ * possibly-aliasing candidate row exists (nothing visible to alias to), or when the declaration
+ * and every possibly-aliasing candidate are all-ASCII, where the proven fold is complete on
+ * both sides. A candidate is possibly-aliasing when both of its parts could alias the
+ * declaration's parts; a row in a proven-distinct all-ASCII schema is not evidence. Everything
+ * else cannot rule aliasing out and gets the dedicated truthful refusal, which claims no alias
+ * exists — only that the evidence cannot rule one out.
+ */
+const aliasingRuledOut = (
+  candidates: readonly Row[],
+  database: string,
+  name: string,
+  lowerCaseTableNames: number,
+): boolean => {
+  const relevant = candidates.filter(
+    (row) =>
+      couldAliasPart(database, text(row["db"]), lowerCaseTableNames) &&
+      couldAliasPart(name, text(row["name"]), lowerCaseTableNames),
+  );
+  if (relevant.length === 0) {
+    return true;
+  }
+  const declarationNonAscii = !isAsciiPart(database) || !isAsciiPart(name);
+  const candidateNonAscii = relevant.some(
+    (row) => !isAsciiPart(text(row["db"])) || !isAsciiPart(text(row["name"])),
+  );
+  return !declarationNonAscii && !candidateNonAscii;
+};
+
+/**
+ * An external table's identity for attribution and its name in messages. The key canonicalizes
+ * the database and name with the per-part external relation, so a migration's relied declaration
+ * matches the checked declaration under the same relation at every setting; the label keeps the
+ * declared spelling. At setting 0 the key is exactly core's `table ${tableKey(identity)}`, and
+ * for all-ASCII identities at settings 1 and 2 it is byte-identical to the historical
+ * connection-name fold.
  */
 const tableObject = (table: DatabaseTable, options: ExternalCheckOptions): ExternalObject => {
   const identity = table.identity;
-  const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
+  const key = (name: string) => externalPartKey(name, options.lowerCaseTableNames);
   return {
     key: `table ${JSON.stringify([
       identity.catalog ?? null,
-      identity.schema === undefined ? null : fold(identity.schema),
-      fold(identity.name),
+      identity.schema === undefined ? null : key(identity.schema),
+      key(identity.name),
     ])}`,
     label:
       identity.schema === undefined
@@ -521,17 +632,56 @@ export const mysqlExternalCatalogQueries: ExternalCatalogQueries = Object.freeze
 });
 
 /**
- * The rejections decided before any catalog query: unqualified identities, externals owned by
- * the connection database (exact at setting 0, folded at 1 and 2), folded duplicate identities,
- * and unsupported non-table kinds. Any rejection fails the whole check without querying.
+ * Whether a declaration's schema is the connection database, which is always managed. The
+ * connection database is recognized by BOTH its actual spellings — DATABASE()'s connection
+ * spelling (decided statically, before any catalog read, in {@link staticMismatches}) and the
+ * catalog spelling INFORMATION_SCHEMA.SCHEMATA retains, read independently in connection.ts —
+ * under the per-part relation, so an exact non-ASCII match can never bypass ownership (the
+ * setting-2 reproduction: DATABASE() = i, catalog TABLE_SCHEMA = İ, declaration İ.own). When
+ * neither spelling relation-matches: setting 0 is exact and decides; two all-ASCII spellings are
+ * decided by the proven fold — which already said no match, and the catalog spelling of the same
+ * database folds identically, so no catalog row can re-match an all-ASCII declaration the
+ * connection spelling refused. Everything else — any non-ASCII part on either side — is
+ * UNRESOLVED and fails closed. No clearance rule infers distinctness from a relation-matching
+ * catalog row OTHER than the connection database's: that would assume the server refuses every
+ * fold-duplicate schema name, which is proven for ASCII pairs only — not for non-ASCII alias
+ * pairs — so potentially aliasing rows are never treated as proof of distinctness.
  */
-const prequeryMismatches = (
+const connectionOwnership = (
+  database: string,
+  options: ResolvedExternalCheckOptions,
+): "distinct" | "owned" | "unresolved" => {
+  const setting = options.lowerCaseTableNames;
+  if (externalPartsEqual(database, options.connectionDatabase, setting)) {
+    return "owned";
+  }
+  const catalog = options.connectionCatalogDatabase;
+  if (catalog !== null && externalPartsEqual(database, catalog, setting)) {
+    return "owned";
+  }
+  if (setting === 0) {
+    return "distinct";
+  }
+  if (isAsciiPart(database) && isAsciiPart(options.connectionDatabase)) {
+    return "distinct";
+  }
+  return "unresolved";
+};
+
+/**
+ * The STATIC rejections, decided from the declarations alone — no catalog read: unqualified
+ * identities, externals owned by the connection database through DATABASE()'s own connection
+ * spelling, duplicate identities under the per-part relation, and unsupported non-table kinds.
+ * Any static rejection fails the whole check with zero catalog statements. Ownership against the
+ * catalog spelling is deliberately NOT decided here — it needs the SCHEMATA read (see
+ * {@link ownershipMismatches}).
+ */
+const staticMismatches = (
   externals: DatabaseExternals | undefined,
   tables: readonly DatabaseTable[],
   options: ExternalCheckOptions,
 ): readonly ExternalMismatch[] => {
   const mismatches: ExternalMismatch[] = [];
-  const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
   const seen = new Map<string, ExternalObject>();
   for (const table of tables) {
     const external = tableObject(table, options);
@@ -540,7 +690,8 @@ const prequeryMismatches = (
       mismatches.push(mismatchOf(external, "is not qualified by a database"));
       continue;
     }
-    if (fold(database) === fold(options.connectionDatabase)) {
+    // Ownership through the connection spelling alone needs no catalog read.
+    if (externalPartsEqual(database, options.connectionDatabase, options.lowerCaseTableNames)) {
       mismatches.push(
         mismatchOf(
           external,
@@ -549,13 +700,14 @@ const prequeryMismatches = (
       );
       continue;
     }
-    const key = JSON.stringify([fold(database), fold(table.name)]);
-    const first = seen.get(key);
+    // The canonical key is relation-equal exactly when the identities are, so duplicates are
+    // detected under the same per-part relation as ownership and candidate resolution.
+    const first = seen.get(external.key);
     if (first !== undefined) {
       mismatches.push(mismatchOf(external, `duplicates the folded identity of ${first.label}`));
       continue;
     }
-    seen.set(key, external);
+    seen.set(external.key, external);
   }
   for (const fn of externals?.functions ?? []) {
     mismatches.push(
@@ -585,8 +737,48 @@ const prequeryMismatches = (
 };
 
 /**
+ * The OWNERSHIP rejections — the one pass that must read the catalog. Recognizing the connection
+ * database by the spelling INFORMATION_SCHEMA.SCHEMATA retains requires the SCHEMATA read, so
+ * this pass runs only after the static pass found nothing, and always before the broad TABLES
+ * read. Owned and unresolved ownership both fail closed here; an unresolved refusal claims no
+ * ownership — only that the evidence cannot rule it out.
+ */
+const ownershipMismatches = (
+  tables: readonly DatabaseTable[],
+  options: ResolvedExternalCheckOptions,
+): readonly ExternalMismatch[] => {
+  const mismatches: ExternalMismatch[] = [];
+  for (const table of tables) {
+    const database = table.identity.schema;
+    if (database === undefined) {
+      continue; // Decided statically; kept total for direct calls.
+    }
+    const ownership = connectionOwnership(database, options);
+    if (ownership === "owned") {
+      mismatches.push(
+        mismatchOf(
+          tableObject(table, options),
+          `is in the connection database ${options.connectionDatabase}, which is always managed`,
+        ),
+      );
+    } else if (ownership === "unresolved") {
+      // Fail-closed: non-ASCII aliasing cannot be ruled out for the connection database, so the
+      // declaration is never proceeded with as an external. This claims no ownership — only that
+      // the evidence cannot rule it out.
+      mismatches.push(
+        mismatchOf(
+          tableObject(table, options),
+          `has unproven connection-database ownership under lower_case_table_names=${options.lowerCaseTableNames}: the catalog evidence cannot rule out that schema ${JSON.stringify(database)} is the connection database, which is always managed — declare a schema distinct from the connection database`,
+        ),
+      );
+    }
+  }
+  return mismatches;
+};
+
+/**
  * One declared table against the live catalog. The broad TABLES candidates are resolved with the
- * connection-name fold (zero means missing, more than one folded match is ambiguous and fails
+ * per-part external relation (zero means missing, more than one match is ambiguous and fails
  * closed), and the resolved row's actual spelling drives the COLUMNS and STATISTICS reads. Those
  * follow-ups select TABLE_SCHEMA/TABLE_NAME, and their rows are filtered by the resolved identity
  * exactly before any comparison: the plain-equality WHERE is only a superset prefilter, so a
@@ -602,20 +794,39 @@ const checkTable = (
     const database = table.identity.schema;
     const external = tableObject(table, options);
     if (database === undefined) {
-      // Unreachable after prequeryMismatches; kept total for direct calls.
+      // Unreachable after staticMismatches; kept total for direct calls.
       return [mismatchOf(external, "is not qualified by a database")];
     }
-    const fold = (name: string) => foldConnectionName(name, options.lowerCaseTableNames);
     const matching = candidates.filter(
       (row) =>
-        fold(text(row["db"])) === fold(database) && fold(text(row["name"])) === fold(table.name),
+        externalPartsEqual(text(row["db"]), database, options.lowerCaseTableNames) &&
+        externalPartsEqual(text(row["name"]), table.name, options.lowerCaseTableNames),
     );
     if (matching.length === 0) {
+      // Fail-closed non-ASCII (decision item 11): an unresolved declaration is an ordinary
+      // missing ONLY when the declaration and candidate evidence rule non-ASCII aliasing out.
+      // Otherwise the check refuses with a truthful disjunction — it never claims an alias
+      // exists, only that the evidence cannot rule one out — and demands the exact stored
+      // spelling rather than inventing a Unicode mapping.
+      if (
+        options.lowerCaseTableNames !== 0 &&
+        !aliasingRuledOut(candidates, database, table.name, options.lowerCaseTableNames)
+      ) {
+        return [
+          mismatchOf(
+            external,
+            `is missing or has an unproven non-ASCII alias under lower_case_table_names=${options.lowerCaseTableNames}: the declaration and catalog evidence cannot rule out a non-ASCII alias — declare the exact stored spelling retained in INFORMATION_SCHEMA`,
+          ),
+        ];
+      }
       return [mismatchOf(external, "is missing")];
     }
     if (matching.length > 1) {
       return [
-        mismatchOf(external, "has ambiguous catalog candidates under the connection name fold"),
+        mismatchOf(
+          external,
+          "has ambiguous catalog candidates under the per-part external identity relation",
+        ),
       ];
     }
     const row = matching[0]!;
@@ -640,12 +851,15 @@ const checkTable = (
   });
 
 /**
- * Every mismatch between `externals` and the live catalog, the tables in key order. Any
- * pre-query rejection fails the check without querying. The broad TABLES candidate read runs
- * once for the whole check, when at least one table is declared. Must run on a session set up by
- * the driver. Not checked, as ADR 0024 Decision 5 rules for PostgreSQL: privileges and
- * foreign-key type compatibility (the server fails at the statement), and locks (the check reads
- * the catalog without locking).
+ * Every mismatch between `externals` and the live catalog, the tables in key order. The static
+ * rejections (unqualified identities, connection-spelling ownership, folded duplicates,
+ * unsupported kinds) fail the check with zero catalog statements; the ownership pass against the
+ * catalog spelling is the one documented exception that reads SCHEMATA, only when the static pass
+ * found nothing and at least one table remains, and always before the broad TABLES candidate
+ * read, which runs once for the whole check. Must run on a session set up by the driver. Not
+ * checked, as ADR 0024 Decision 5 rules for PostgreSQL: privileges and foreign-key type
+ * compatibility (the server fails at the statement), and locks (the check reads the catalog
+ * without locking).
  */
 export const externalMismatches = (
   session: MysqlSession,
@@ -656,15 +870,32 @@ export const externalMismatches = (
     const tables = (externals?.tables ?? []).toSorted((left, right) =>
       compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
     );
-    const rejected = prequeryMismatches(externals, tables, options);
-    if (rejected.length > 0) {
-      return rejected;
+    // The static pass needs no catalog read: any rejection fails the check with zero catalog
+    // statements, and a run without external tables issues no catalog statements at all — the
+    // basic identity read plus the name-case rule keep their established first position.
+    const statutory = staticMismatches(externals, tables, options);
+    if (statutory.length > 0) {
+      return statutory;
     }
     if (tables.length === 0) {
       return [];
     }
+    // The ownership pass is the documented exception that must read the catalog: the SCHEMATA
+    // spelling is read ONLY here — when external tables actually require it and the static pass
+    // found nothing — under the lock, before the broad TABLES read. It is reread on every check,
+    // like the broad TABLES read: migrations create and drop schemas mid-run, and ownership must
+    // observe the current list.
+    const catalog = yield* readConnectionCatalogIdentity(session);
+    const resolved: ResolvedExternalCheckOptions = {
+      ...options,
+      connectionCatalogDatabase: catalog.catalogDatabase,
+    };
+    const owned = ownershipMismatches(tables, resolved);
+    if (owned.length > 0) {
+      return owned;
+    }
     // One broad read for the whole check: no SQL-side case predicate may suppress a candidate
-    // the connection-name fold would match.
+    // the per-part external relation would match.
     const candidates = yield* query(
       session,
       options.queries.tables(),
@@ -672,7 +903,7 @@ export const externalMismatches = (
     );
     return [
       ...(yield* Effect.forEach(tables, (table) =>
-        checkTable(session, table, candidates, options),
+        checkTable(session, table, candidates, resolved),
       )),
     ].flat();
   });
@@ -711,9 +942,10 @@ const objectsOf = (
 
 /**
  * Whether SQL relying on `externals` relies on `part` of the external `key`. Absent externals
- * mean everything; an empty object means none. Table identity compares under the connection
- * name fold; columns compare by their `DatabaseColumn.key` ASCII fold; keys compare kind, arity
- * and ORDERED column keys — never sorted sets and never leading subsets. A whole-object part
+ * mean everything; an empty object means none. Table identity compares through the same
+ * per-part relation that built the keys (canonical forms, so attribution matches resolution);
+ * columns compare by their `DatabaseColumn.key` ASCII fold; keys compare kind, arity and
+ * ORDERED column keys — never sorted sets and never leading subsets. A whole-object part
  * attributes to every migration relying on any part of the object.
  */
 const reliesOn = (

@@ -16,9 +16,11 @@ import {
 } from "@uncutsql/mysql-driver";
 
 import {
+  connectionCatalogIdentityQuery,
   connectionOptions,
   foldConnectionName,
   openConnection,
+  readConnectionCatalogIdentity,
   readConnectionIdentity,
   readLowerCaseTableNames,
   setUpSession,
@@ -214,7 +216,7 @@ test("lower_case_table_names=1 refuses names with an upper-case letter", () => {
   );
 });
 
-test("the connection identity reads DATABASE() and lower_case_table_names in one query", async () => {
+test("the basic connection identity reads DATABASE() and lower_case_table_names in one query", async () => {
   const statements: string[] = [];
   const session: MysqlSession = {
     query: async (sql) => {
@@ -226,7 +228,8 @@ test("the connection identity reads DATABASE() and lower_case_table_names in one
   assert.deepEqual(statements, [
     "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
   ]);
-  // The actual DATABASE() spelling is kept as the server returns it, case included.
+  // The actual DATABASE() spelling is kept as the server returns it, case included. The basic
+  // identity carries no catalog spellings: those are read separately, only when needed.
   assert.deepEqual(identity, { database: "Shop", lowerCaseTableNames: 2 });
   // The historical reader delegates to the same single read.
   statements.length = 0;
@@ -234,6 +237,45 @@ test("the connection identity reads DATABASE() and lower_case_table_names in one
   assert.deepEqual(statements, [
     "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
   ]);
+});
+
+test("the catalog identity reads the SCHEMATA spellings with the server-flagged current row", async () => {
+  const statements: string[] = [];
+  const session: MysqlSession = {
+    query: async (sql) => {
+      statements.push(sql);
+      return [
+        { is_current: 0, name: "app" },
+        { is_current: 1, name: "Shop" },
+      ];
+    },
+  };
+  const identity = await Effect.runPromise(readConnectionCatalogIdentity(session));
+  assert.deepEqual(statements, [connectionCatalogIdentityQuery]);
+  // Every schema spelling is kept as the catalog retains it, and the server-flagged row gives
+  // the connection database's catalog spelling independently of DATABASE().
+  assert.deepEqual(identity, {
+    catalogDatabase: "Shop",
+    catalogSchemas: ["app", "Shop"],
+  });
+  // Zero or several flagged rows leave the catalog spelling unresolved (null), fail-closed.
+  const ambiguous: MysqlSession = {
+    query: async () => [
+      { is_current: 1, name: "Shop" },
+      { is_current: 1, name: "SHOP" },
+    ],
+  };
+  assert.equal(
+    (await Effect.runPromise(readConnectionCatalogIdentity(ambiguous))).catalogDatabase,
+    null,
+  );
+  const unflagged: MysqlSession = {
+    query: async () => [{ is_current: 0, name: "Shop" }],
+  };
+  assert.equal(
+    (await Effect.runPromise(readConnectionCatalogIdentity(unflagged))).catalogDatabase,
+    null,
+  );
 });
 
 test("the connection-name fold is the identity at setting 0 and lower case at 1 and 2", () => {

@@ -19,7 +19,7 @@ import type { DatabaseExternals, DatabaseSchema, DatabaseTable, SchemaValue } fr
 import { dialect } from "@uncutsql/mysql";
 
 import type { MysqlSession } from "../src/connection.ts";
-import { foldConnectionName } from "../src/connection.ts";
+import { connectionCatalogIdentityQuery, foldConnectionName } from "../src/connection.ts";
 import {
   checkDownExternals,
   checkExternals,
@@ -127,6 +127,11 @@ const fakeSession = (answer: (sql: string) => readonly Row[]) => {
   const session: MysqlSession = {
     query: async (sql) => {
       statements.push(sql);
+      if (sql === connectionCatalogIdentityQuery) {
+        // No SCHEMATA rows: the catalog spelling is unresolved, which the all-ASCII ownership
+        // rule decides without them.
+        return [];
+      }
       return answer(sql);
     },
   };
@@ -141,6 +146,7 @@ const fakeSession = (answer: (sql: string) => readonly Row[]) => {
 const catalogServer = (input: {
   readonly candidates: readonly Row[];
   readonly columns?: readonly (readonly [string, string, readonly Row[]])[];
+  readonly schemata?: readonly Row[];
   readonly statistics?: readonly (readonly [string, string, readonly Row[]])[];
 }) => {
   const statements: string[] = [];
@@ -154,6 +160,12 @@ const catalogServer = (input: {
   const session: MysqlSession = {
     query: async (sql) => {
       statements.push(sql);
+      if (sql === connectionCatalogIdentityQuery) {
+        // The catalog identity read of the check: the SCHEMATA spellings with the server-flagged
+        // current row. Defaults to no rows (unresolved catalog spelling), which the all-ASCII
+        // ownership rule decides without them.
+        return input.schemata ?? [];
+      }
       if (sql === mysqlExternalCatalogQueries.tables()) {
         return input.candidates;
       }
@@ -202,6 +214,22 @@ const reliedTable = (
 };
 
 const flip = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.flip(effect));
+
+/**
+ * A hand-built declaration for identities the grammar may not parse (the non-ASCII case pairs):
+ * the column shape matches a parsed `a INT NOT NULL` declaration, only the identity is swapped.
+ */
+const handTable = (schema: string, name: string): DatabaseTable => ({
+  columns: [{ constraints: [], dataType: { name: "int" }, key: "a", name: "a" }],
+  constraints: [],
+  identity: { name, schema },
+  name,
+  options: {},
+});
+
+/** The dedicated fail-closed diagnostic substrings (decision item 11). */
+const ALIAS = "unproven non-ASCII alias";
+const OWNERSHIP = "unproven connection-database ownership";
 
 test("an exact primary key and composite and secondary unique keys match", () => {
   const rows = catalog({
@@ -731,7 +759,7 @@ test("key mismatches carry their part for the preflight attribution", () => {
 // ---------------------------------------------------------------------------
 // Connection identity, candidate resolution and pre-query rejections.
 
-test("an external owned by the connection database is rejected before any query, per setting", async () => {
+test("an external owned by the connection database is rejected before any TABLES query, per setting", async () => {
   const cases: readonly [number, string, string, boolean][] = [
     [0, "app", "app", true], // exact at setting 0
     [0, "App", "app", false], // case differs at setting 0: a different database
@@ -764,10 +792,14 @@ test("an external owned by the connection database is rejected before any query,
         ],
         `setting ${setting}, declared ${declaredDb}, connection ${connectionDb}`,
       );
-      assert.equal(statements.length, 0, "a rejection issues no catalog query");
+      assert.deepEqual(
+        statements,
+        [],
+        "ownership through the connection spelling alone is a static rejection: zero catalog statements",
+      );
     } else {
       assert.deepEqual(found, [], `setting ${setting}, declared ${declaredDb}`);
-      assert.equal(statements.length, 3);
+      assert.equal(statements.length, 4);
     }
   }
 });
@@ -784,13 +816,14 @@ test("the resolved candidate's actual spelling drives the column and key reads",
     externalMismatches(session, model.externals, options({ lowerCaseTableNames: 1 })),
   );
   assert.deepEqual(found, []);
-  assert.equal(statements.length, 3);
-  // The candidate read is the broad one, with no case predicate and no declared literal; the
-  // column and key reads use the resolved actual spelling.
-  assert.equal(statements[0], mysqlExternalCatalogQueries.tables());
-  assert.ok(!statements[0]!.includes("App") && !statements[0]!.includes("LOWER"));
-  assert.equal(statements[1], mysqlExternalCatalogQueries.columns("app", "p"));
-  assert.equal(statements[2], mysqlExternalCatalogQueries.statistics("app", "p"));
+  assert.equal(statements.length, 4);
+  // The catalog identity read comes first, then the broad candidate read with no case predicate
+  // and no declared literal; the column and key reads use the resolved actual spelling.
+  assert.equal(statements[0], connectionCatalogIdentityQuery);
+  assert.equal(statements[1], mysqlExternalCatalogQueries.tables());
+  assert.ok(!statements[1]!.includes("App") && !statements[1]!.includes("LOWER"));
+  assert.equal(statements[2], mysqlExternalCatalogQueries.columns("app", "p"));
+  assert.equal(statements[3], mysqlExternalCatalogQueries.statistics("app", "p"));
 });
 
 test("zero, one and ambiguous candidates resolve or fail closed", async () => {
@@ -803,8 +836,11 @@ test("zero, one and ambiguous candidates resolve or fail closed", async () => {
     ),
     ["table app.p is missing"],
   );
-  assert.equal(zero.statements.length, 1);
-  // One candidate: resolved, three reads.
+  assert.deepEqual(zero.statements, [
+    connectionCatalogIdentityQuery,
+    mysqlExternalCatalogQueries.tables(),
+  ]);
+  // One candidate: resolved, four reads.
   const one = catalogServer({
     candidates: [tableRow()],
     columns: [["app", "p", [liveColumn("app", "p", "a", "int")]]],
@@ -814,7 +850,7 @@ test("zero, one and ambiguous candidates resolve or fail closed", async () => {
     await Effect.runPromise(externalMismatches(one.session, model.externals, options())),
     [],
   );
-  assert.equal(one.statements.length, 3);
+  assert.equal(one.statements.length, 4);
   // Two folded-equal candidates at setting 1: ambiguous, fail closed without further reads.
   const ambiguous = catalogServer({
     candidates: [tableRow({ name: "p" }), tableRow({ name: "P" })],
@@ -827,12 +863,15 @@ test("zero, one and ambiguous candidates resolve or fail closed", async () => {
     ).map(({ message, part }) => [message, part]),
     [
       [
-        "table app.p has ambiguous catalog candidates under the connection name fold",
+        "table app.p has ambiguous catalog candidates under the per-part external identity relation",
         { kind: "object" },
       ],
     ],
   );
-  assert.equal(ambiguous.statements.length, 1);
+  assert.deepEqual(ambiguous.statements, [
+    connectionCatalogIdentityQuery,
+    mysqlExternalCatalogQueries.tables(),
+  ]);
   // At setting 0 the same candidates are not ambiguous: only the exact spelling matches.
   const exact = catalogServer({
     candidates: [tableRow({ name: "p" }), tableRow({ name: "P" })],
@@ -845,7 +884,7 @@ test("zero, one and ambiguous candidates resolve or fail closed", async () => {
     ),
     [],
   );
-  assert.equal(exact.statements.length, 3);
+  assert.equal(exact.statements.length, 4);
   // At setting 0 a case-variant candidate alone does not satisfy an exactly-spelled declaration.
   const variant = catalogServer({ candidates: [tableRow({ name: "P" })] });
   assert.deepEqual(
@@ -856,7 +895,10 @@ test("zero, one and ambiguous candidates resolve or fail closed", async () => {
     ).map(({ message }) => message),
     ["table app.p is missing"],
   );
-  assert.equal(variant.statements.length, 1);
+  assert.deepEqual(variant.statements, [
+    connectionCatalogIdentityQuery,
+    mysqlExternalCatalogQueries.tables(),
+  ]);
 });
 
 test("the active profile's parser reads COLUMN_TYPE", async () => {
@@ -891,7 +933,7 @@ test("the active profile's parser reads COLUMN_TYPE", async () => {
   );
 });
 
-test("unsupported external kinds are rejected before any query", async () => {
+test("unsupported external kinds are rejected before any TABLES query", async () => {
   const externals: DatabaseExternals = {
     enums: [{ identity: { name: "e", schema: "app" }, name: "e", values: ["a"] }],
     extensions: [{ name: "ext" }],
@@ -919,10 +961,14 @@ test("unsupported external kinds are rejected before any query", async () => {
       ],
     ],
   );
-  assert.equal(statements.length, 0, "a rejection issues no catalog query, not even for the table");
+  assert.deepEqual(
+    statements,
+    [],
+    "unsupported kinds are static rejections: zero catalog statements, not even for the table",
+  );
 });
 
-test("folded duplicate identities are rejected before any query, per setting", async () => {
+test("folded duplicate identities are rejected before any TABLES query, per setting", async () => {
   const externals: DatabaseExternals = {
     tables: [
       declared("DECLARE EXTERNAL TABLE App.P (a INT NOT NULL)"),
@@ -943,7 +989,11 @@ test("folded duplicate identities are rejected before any query, per setting", a
     ).map(({ message }) => message),
     ["table app.p duplicates the folded identity of table App.P"],
   );
-  assert.equal(folded.statements.length, 0);
+  assert.deepEqual(
+    folded.statements,
+    [],
+    "folded duplicates are static rejections: zero catalog statements",
+  );
   // At setting 0 the spellings are distinct identities: both resolve from the one broad read and
   // match, each with its own follow-ups.
   const exact = catalogServer({
@@ -963,9 +1013,11 @@ test("folded duplicate identities are rejected before any query, per setting", a
     ),
     [],
   );
-  // One broad read, then both tables' column and key reads in key order.
-  assert.equal(exact.statements.length, 5);
-  assert.equal(exact.statements[0], mysqlExternalCatalogQueries.tables());
+  // The catalog identity read, one broad read, then both tables' column and key reads in key
+  // order.
+  assert.equal(exact.statements.length, 6);
+  assert.equal(exact.statements[0], connectionCatalogIdentityQuery);
+  assert.equal(exact.statements[1], mysqlExternalCatalogQueries.tables());
 });
 
 // ---------------------------------------------------------------------------
@@ -993,9 +1045,10 @@ test("externalMismatches reads the candidates once, then each declared table in 
     found.map(({ message }) => message),
     ["table app.a column y is bigint, declared int", "table app.b is missing"],
   );
-  // One broad candidate read, then the resolved tables' follow-ups in key order: app.a, app.b
-  // (missing: no follow-up), other.c.
+  // The catalog identity read, one broad candidate read, then the resolved tables' follow-ups in
+  // key order: app.a, app.b (missing: no follow-up), other.c.
   assert.deepEqual(statements, [
+    connectionCatalogIdentityQuery,
     mysqlExternalCatalogQueries.tables(),
     mysqlExternalCatalogQueries.columns("app", "a"),
     mysqlExternalCatalogQueries.statistics("app", "a"),
@@ -1056,7 +1109,7 @@ test("an unqualified or oddly spelled identity stays total and escapes literals"
     ),
     ["table t is not qualified by a database"],
   );
-  // The session path rejects the unqualified identity before any query.
+  // The session path rejects the unqualified identity statically, before any catalog read.
   const unqualified = fakeSession(() => [tableRow()]);
   assert.deepEqual(
     (
@@ -1066,7 +1119,11 @@ test("an unqualified or oddly spelled identity stays total and escapes literals"
     ).map(({ message }) => message),
     ["table t is not qualified by a database"],
   );
-  assert.equal(unqualified.statements.length, 0);
+  assert.deepEqual(
+    unqualified.statements,
+    [],
+    "an unqualified identity is a static rejection: zero statements",
+  );
   // A qualified but oddly spelled identity stays total: the broad candidate read carries no
   // literal at all, and a resolved odd spelling escapes its literals in the follow-ups.
   const odd = catalogServer({
@@ -1086,11 +1143,12 @@ test("an unqualified or oddly spelled identity stays total and escapes literals"
     found.map(({ message }) => message),
     ["table we'rd.ta`ble column a is missing"],
   );
-  assert.equal(odd.statements.length, 3);
-  assert.equal(odd.statements[0], mysqlExternalCatalogQueries.tables());
-  assert.ok(!odd.statements[0]!.includes("we"));
-  assert.ok(odd.statements[1]!.includes("TABLE_SCHEMA = 'we''rd' AND TABLE_NAME = 'ta`ble'"));
+  assert.equal(odd.statements.length, 4);
+  assert.equal(odd.statements[0], connectionCatalogIdentityQuery);
+  assert.equal(odd.statements[1], mysqlExternalCatalogQueries.tables());
+  assert.ok(!odd.statements[1]!.includes("we"));
   assert.ok(odd.statements[2]!.includes("TABLE_SCHEMA = 'we''rd' AND TABLE_NAME = 'ta`ble'"));
+  assert.ok(odd.statements[3]!.includes("TABLE_SCHEMA = 'we''rd' AND TABLE_NAME = 'ta`ble'"));
 });
 
 // ---------------------------------------------------------------------------
@@ -1515,6 +1573,7 @@ test("setting-0 case variants never mix their column and key rows", async () => 
     [],
   );
   assert.deepEqual(lowerRun.statements, [
+    connectionCatalogIdentityQuery,
     mysqlExternalCatalogQueries.tables(),
     mysqlExternalCatalogQueries.columns("app", "p"),
     mysqlExternalCatalogQueries.statistics("app", "p"),
@@ -1529,6 +1588,7 @@ test("setting-0 case variants never mix their column and key rows", async () => 
     [],
   );
   assert.deepEqual(upperRun.statements, [
+    connectionCatalogIdentityQuery,
     mysqlExternalCatalogQueries.tables(),
     mysqlExternalCatalogQueries.columns("app", "P"),
     mysqlExternalCatalogQueries.statistics("app", "P"),
@@ -1547,69 +1607,543 @@ test("setting-0 case variants never mix their column and key rows", async () => 
   );
 });
 
-test("the broad candidate read suppresses no Unicode candidate the JavaScript fold matches", async () => {
-  // The JavaScript fold is the final authority, and it is not any SQL LOWER(): the final sigma is
-  // context-sensitive and İ expands to i + U+0307.
+test("non-ASCII identity is fail-closed: exact spellings match, unproven aliases are refused", async () => {
+  // Decision item 11: the external relation is per-part — setting 0 exact; settings 1/2 proven
+  // ASCII folding for ASCII parts and EXACT matching for non-ASCII parts. The historical
+  // foldConnectionName is unchanged (lockName and managed bytes) and is NOT the external relation:
   assert.equal(foldConnectionName("ΟΣ", 2), "ος");
   assert.equal(foldConnectionName("İ", 2), "i\u0307");
-  const handTable = (name: string): DatabaseTable => ({
-    columns: [{ constraints: [], dataType: { name: "int" }, key: "a", name: "a" }],
-    constraints: [],
-    identity: { name, schema: "app" },
-    name,
-    options: {},
-  });
-  // Setting 2, declared ΟΣ: the catalog holds final-sigma ος, which the JavaScript fold matches
-  // (a SQL LOWER() comparison would not: it maps Σ to σ unconditionally). A regular-sigma οσ
-  // candidate does NOT match and must not make the resolution ambiguous.
-  const sigma = catalogServer({
-    candidates: [tableRow({ db: "app", name: "οσ" }), tableRow({ db: "app", name: "ος" })],
-    columns: [["app", "ος", [liveColumn("app", "ος", "a", "int")]]],
-    statistics: [["app", "ος", []]],
-  });
-  assert.deepEqual(
-    await Effect.runPromise(
-      externalMismatches(
-        sigma.session,
-        { tables: [handTable("ΟΣ")] },
-        options({ lowerCaseTableNames: 2 }),
-      ),
-    ),
-    [],
-  );
-  assert.equal(sigma.statements[0], mysqlExternalCatalogQueries.tables());
-  assert.ok(!sigma.statements[0]!.includes("LOWER"));
-  assert.equal(sigma.statements[1], mysqlExternalCatalogQueries.columns("app", "ος"));
-  // Setting 2, declared İ: the catalog holds i + U+0307, which the JavaScript fold matches
-  // (MySQL's LOWER() maps İ to plain i, so a SQL-side comparison would false-negative).
-  const dotted = catalogServer({
-    candidates: [tableRow({ db: "app", name: "i\u0307" })],
-    columns: [["app", "i\u0307", [liveColumn("app", "i\u0307", "a", "int")]]],
-    statistics: [["app", "i\u0307", []]],
-  });
-  assert.deepEqual(
-    await Effect.runPromise(
-      externalMismatches(
-        dotted.session,
-        { tables: [handTable("İ")] },
-        options({ lowerCaseTableNames: 2 }),
-      ),
-    ),
-    [],
-  );
-  // The fold still refuses what it must: at setting 0 the spellings compare exactly.
-  const exact = catalogServer({ candidates: [tableRow({ db: "app", name: "ος" })] });
-  assert.deepEqual(
+  const messagesOf = async (
+    server: ReturnType<typeof catalogServer>,
+    table: DatabaseTable,
+    setting: number,
+    over: Partial<ExternalCheckOptions> = {},
+  ) =>
     (
       await Effect.runPromise(
         externalMismatches(
-          exact.session,
-          { tables: [handTable("ΟΣ")] },
+          server.session,
+          { tables: [table] },
+          options({ lowerCaseTableNames: setting, ...over }),
+        ),
+      )
+    ).map(({ message }) => message);
+
+  for (const setting of [1, 2] as const) {
+    // Declared ΟΣ against candidates οσ and ος: neither is the exact spelling, so the resolution
+    // fails closed with the dedicated diagnostic — not a match under the historical JavaScript
+    // fold (which would have matched ος at setting 2).
+    const sigma = catalogServer({
+      candidates: [tableRow({ db: "app", name: "οσ" }), tableRow({ db: "app", name: "ος" })],
+    });
+    const sigmaMessages = await messagesOf(sigma, handTable("app", "ΟΣ"), setting);
+    assert.equal(sigmaMessages.length, 1);
+    // The wording is a truthful disjunction: it never claims an alias exists, only that the
+    // declaration and catalog evidence cannot rule one out.
+    assert.ok(sigmaMessages[0]!.includes(ALIAS), sigmaMessages[0]);
+    assert.ok(sigmaMessages[0]!.includes("is missing or has"), sigmaMessages[0]);
+    assert.ok(sigmaMessages[0]!.includes("cannot rule out"), sigmaMessages[0]);
+    // The catalog identity read ran first, then the broad read once, uncached, with no SQL LOWER
+    // predicate, and the unresolved alias issued no follow-up reads.
+    assert.equal(sigma.statements[0], connectionCatalogIdentityQuery);
+    assert.equal(sigma.statements[1], mysqlExternalCatalogQueries.tables());
+    assert.ok(!sigma.statements[1]!.includes("LOWER"));
+    assert.equal(sigma.statements.length, 2);
+
+    // Exact non-ASCII match is accepted at both settings, and the follow-ups use the actual
+    // stored spelling.
+    const sigmaExact = catalogServer({
+      candidates: [tableRow({ db: "app", name: "ος" })],
+      columns: [["app", "ος", [liveColumn("app", "ος", "a", "int")]]],
+      statistics: [["app", "ος", []]],
+    });
+    assert.deepEqual(await messagesOf(sigmaExact, handTable("app", "ος"), setting), []);
+    assert.deepEqual(sigmaExact.statements, [
+      connectionCatalogIdentityQuery,
+      mysqlExternalCatalogQueries.tables(),
+      mysqlExternalCatalogQueries.columns("app", "ος"),
+      mysqlExternalCatalogQueries.statistics("app", "ος"),
+    ]);
+
+    // Declared İ against candidate i+U+0307: the historical fold would match; the relation
+    // requires exact and refuses the alias with the dedicated diagnostic.
+    const dotted = catalogServer({
+      candidates: [tableRow({ db: "app", name: "i\u0307" })],
+    });
+    const dottedMessages = await messagesOf(dotted, handTable("app", "İ"), setting);
+    assert.equal(dottedMessages.length, 1);
+    assert.ok(dottedMessages[0]!.includes(ALIAS), dottedMessages[0]);
+
+    // Exact İ control: declaring the stored i+U+0307 spelling against the same candidate passes.
+    const dottedExact = catalogServer({
+      candidates: [tableRow({ db: "app", name: "i\u0307" })],
+      columns: [["app", "i\u0307", [liveColumn("app", "i\u0307", "a", "int")]]],
+      statistics: [["app", "i\u0307", []]],
+    });
+    assert.deepEqual(await messagesOf(dottedExact, handTable("app", "i\u0307"), setting), []);
+
+    // ASCII regression control: proven ASCII folding still matches case variants.
+    const ascii = catalogServer({
+      candidates: [tableRow({ db: "app", name: "p" })],
+      columns: [["app", "p", [liveColumn("app", "p", "a", "int")]]],
+      statistics: [["app", "p", []]],
+    });
+    assert.deepEqual(await messagesOf(ascii, handTable("app", "P"), setting), []);
+    assert.equal(ascii.statements[2], mysqlExternalCatalogQueries.columns("app", "p"));
+  }
+
+  // Setting 0 keeps exact identity: declared ΟΣ against candidate ος is an ordinary missing.
+  const exact = catalogServer({ candidates: [tableRow({ db: "app", name: "ος" })] });
+  const exactMessages = await messagesOf(exact, handTable("app", "ΟΣ"), 0);
+  assert.deepEqual(exactMessages, ["table app.ΟΣ is missing"]);
+});
+
+test("unresolved declarations refuse on BOTH declaration and candidate evidence, at settings 1 and 2", async () => {
+  // Decision item 11 evidence rule: an ordinary "is missing" is appropriate only when non-ASCII
+  // aliasing is RULED OUT — no possibly-aliasing candidate row exists, or the declaration and
+  // every possibly-aliasing candidate are all-ASCII. Otherwise the dedicated truthful disjunction
+  // refuses. The matrix below pins both directions at both settings; no mapping is invented.
+  const messagesOf = async (candidates: readonly Row[], table: DatabaseTable, setting: number) => {
+    const server = catalogServer({ candidates });
+    const messages = (
+      await Effect.runPromise(
+        externalMismatches(
+          server.session,
+          { tables: [table] },
+          options({ lowerCaseTableNames: setting }),
+        ),
+      )
+    ).map(({ message }) => message);
+    return { messages, statements: server.statements };
+  };
+  const kelvin = "\u212A";
+  for (const setting of [1, 2] as const) {
+    // Bidirectional Kelvin/lookalike: ASCII declaration k against the non-ASCII Kelvin-sign
+    // candidate cannot rule out cross-ASCII/non-ASCII aliasing — dedicated refusal, NOT an
+    // ordinary missing (the old pin is removed).
+    const asciiToKelvin = await messagesOf(
+      [tableRow({ db: "app", name: kelvin })],
+      handTable("app", "k"),
+      setting,
+    );
+    assert.equal(asciiToKelvin.messages.length, 1);
+    assert.ok(asciiToKelvin.messages[0]!.includes(ALIAS), asciiToKelvin.messages[0]);
+    assert.ok(asciiToKelvin.messages[0]!.includes("cannot rule out"), asciiToKelvin.messages[0]);
+    // And the other direction: non-ASCII declaration Kelvin against the ASCII k candidate.
+    const kelvinToAscii = await messagesOf(
+      [tableRow({ db: "app", name: "k" })],
+      handTable("app", kelvin),
+      setting,
+    );
+    assert.equal(kelvinToAscii.messages.length, 1);
+    assert.ok(kelvinToAscii.messages[0]!.includes(ALIAS), kelvinToAscii.messages[0]);
+
+    // Empty catalog: nothing visible exists to alias to, so aliasing is ruled out and the
+    // refusal is an ordinary missing — even for a non-ASCII declaration.
+    const emptyNonAscii = await messagesOf([], handTable("app", "ΟΣ"), setting);
+    assert.deepEqual(emptyNonAscii.messages, ["table app.ΟΣ is missing"]);
+    const emptyAscii = await messagesOf([], handTable("app", "k"), setting);
+    assert.deepEqual(emptyAscii.messages, ["table app.k is missing"]);
+
+    // Unrelated row in a proven-distinct all-ASCII schema: not possibly-aliasing evidence, so
+    // even a non-ASCII declaration is an ordinary missing.
+    const unrelatedSchema = await messagesOf(
+      [tableRow({ db: "other", name: "p" })],
+      handTable("app", "ΟΣ"),
+      setting,
+    );
+    assert.deepEqual(unrelatedSchema.messages, ["table app.ΟΣ is missing"]);
+    // An ASCII declaration against a non-ASCII candidate in an unrelated schema is likewise an
+    // ordinary missing — the non-ASCII row cannot alias across the proven-distinct schema.
+    const unrelatedNonAscii = await messagesOf(
+      [tableRow({ db: "other", name: kelvin })],
+      handTable("app", "k"),
+      setting,
+    );
+    assert.deepEqual(unrelatedNonAscii.messages, ["table app.k is missing"]);
+
+    // Genuine all-ASCII missing: declaration and candidate all-ASCII, proven fold complete on
+    // both sides — ordinary missing, no dedicated diagnostic.
+    const allAscii = await messagesOf(
+      [tableRow({ db: "app", name: "p" })],
+      handTable("app", "k"),
+      setting,
+    );
+    assert.deepEqual(allAscii.messages, ["table app.k is missing"]);
+
+    // Non-ASCII declaration against an all-ASCII candidate in the SAME schema: the declaration's
+    // own server fold is unproven, so aliasing cannot be ruled out — dedicated refusal whose
+    // wording claims no alias exists, only that the evidence cannot rule one out.
+    const sameSchema = await messagesOf(
+      [tableRow({ db: "app", name: "p" })],
+      handTable("app", "ΟΣ"),
+      setting,
+    );
+    assert.equal(sameSchema.messages.length, 1);
+    assert.ok(sameSchema.messages[0]!.includes(ALIAS), sameSchema.messages[0]);
+    assert.ok(sameSchema.messages[0]!.includes("is missing or has"), sameSchema.messages[0]);
+    // The old assertive claim ("non-ASCII aliases are not proven") is gone: the wording claims
+    // no alias exists, only that the evidence cannot rule one out.
+    assert.ok(!sameSchema.messages[0]!.includes("aliases are not proven"), sameSchema.messages[0]);
+    // No follow-up reads on any refusal: the catalog identity read and the broad read only.
+    assert.deepEqual(sameSchema.statements, [
+      connectionCatalogIdentityQuery,
+      mysqlExternalCatalogQueries.tables(),
+    ]);
+  }
+
+  // Setting 0 is exact by design: aliasing is ruled out, so every zero match is an ordinary
+  // missing — including the Kelvin lookalike in both directions.
+  for (const [candidates, table, expected] of [
+    [[tableRow({ db: "app", name: "\u212A" })], handTable("app", "k"), "table app.k is missing"],
+    [
+      [tableRow({ db: "app", name: "k" })],
+      handTable("app", "\u212A"),
+      "table app.\u212A is missing",
+    ],
+    [[tableRow({ db: "app", name: "ος" })], handTable("app", "ΟΣ"), "table app.ΟΣ is missing"],
+  ] as const) {
+    const server = catalogServer({ candidates });
+    const messages = (
+      await Effect.runPromise(
+        externalMismatches(
+          server.session,
+          { tables: [table] },
           options({ lowerCaseTableNames: 0 }),
         ),
       )
-    ).map(({ message }) => message),
+    ).map(({ message }) => message);
+    assert.deepEqual(messages, [expected]);
+  }
+});
+
+test("connection-database ownership recognizes both actual spellings and fails closed", async () => {
+  // Regression (setting 2): DATABASE() returns i while the catalog retains İ for the same
+  // connection database. A declaration İ.own must be refused as connection-owned before any
+  // TABLES read — exact non-ASCII acceptance must not bypass ownership. The catalog spellings
+  // arrive through the check's own SCHEMATA read (the session answer), not through options.
+  const schemataRow = (name: string, current: boolean): Row => ({
+    is_current: current ? 1 : 0,
+    name,
+  });
+  const messagesOf = async (
+    table: DatabaseTable,
+    over: { connectionDatabase?: string; lowerCaseTableNames?: number; schemata?: Row[] },
+    candidates: readonly Row[] = [],
+  ) => {
+    const server = catalogServer({
+      candidates,
+      ...(over.schemata === undefined ? {} : { schemata: over.schemata }),
+    });
+    const messages = (
+      await Effect.runPromise(
+        externalMismatches(
+          server.session,
+          { tables: [table] },
+          options({
+            connectionDatabase: over.connectionDatabase ?? "shop",
+            lowerCaseTableNames: over.lowerCaseTableNames ?? 0,
+          }),
+        ),
+      )
+    ).map(({ message }) => message);
+    return { messages, statements: server.statements };
+  };
+  const CATALOG_READ = connectionCatalogIdentityQuery;
+  const TABLES_READ = mysqlExternalCatalogQueries.tables();
+  // The reproduced setting-2 case: connection spelling i, catalog spelling İ (flagged current),
+  // declaration İ.
+  const reproduced = await messagesOf(handTable("İ", "own"), {
+    connectionDatabase: "i",
+    lowerCaseTableNames: 2,
+    schemata: [schemataRow("other", false), schemataRow("İ", true)],
+  });
+  assert.equal(reproduced.messages.length, 1);
+  assert.ok(
+    reproduced.messages[0]!.includes("is in the connection database"),
+    reproduced.messages[0],
+  );
+  assert.deepEqual(
+    reproduced.statements,
+    [CATALOG_READ],
+    "the ownership refusal issues the catalog identity read and nothing else",
+  );
+  // The control: DATABASE() itself returns İ — refused by the connection spelling alone, as a
+  // static rejection before any catalog read.
+  const control = await messagesOf(handTable("İ", "own"), {
+    connectionDatabase: "İ",
+    lowerCaseTableNames: 2,
+    schemata: [schemataRow("İ", true)],
+  });
+  assert.ok(control.messages[0]!.includes("is in the connection database"), control.messages[0]);
+  assert.deepEqual(control.statements, []);
+  // Distinct-database control: an all-ASCII declaration against an all-ASCII connection spelling
+  // is proven distinct by the proven fold (the catalog spelling of the same database folds
+  // identically, so no catalog row can re-match it), and proceeds to the catalog.
+  const distinct = await messagesOf(
+    handTable("other", "x"),
+    {
+      connectionDatabase: "i",
+      lowerCaseTableNames: 2,
+      schemata: [schemataRow("other", false), schemataRow("İ", true)],
+    },
+    [],
+  );
+  assert.deepEqual(distinct.messages, ["table other.x is missing"]);
+  assert.deepEqual(distinct.statements, [CATALOG_READ, TABLES_READ]);
+  // Exact non-ASCII distinct schema at settings 1/2: NO clearance rule infers distinctness from
+  // its own catalog row — that would assume the server refuses every fold-duplicate schema name,
+  // proven for ASCII pairs only — so ownership is unresolved and fails closed before the broad
+  // TABLES read. This is the ownership-versus-exact-acceptance tension reported for a
+  // user-contract decision; setting 0 below keeps exact non-ASCII acceptance.
+  const nonAsciiDistinct = await messagesOf(
+    handTable("öther", "x"),
+    {
+      connectionDatabase: "idm_app",
+      lowerCaseTableNames: 2,
+      schemata: [schemataRow("idm_app", true), schemataRow("öther", false)],
+    },
+    [],
+  );
+  assert.equal(nonAsciiDistinct.messages.length, 1);
+  assert.ok(nonAsciiDistinct.messages[0]!.includes(OWNERSHIP), nonAsciiDistinct.messages[0]);
+  assert.deepEqual(
+    nonAsciiDistinct.statements,
+    [CATALOG_READ],
+    "the fail-closed refusal issues the catalog identity read and nothing else",
+  );
+  // The same declaration end to end against its stored row is refused the same way — the stored
+  // row is never read, because ownership fails closed before the broad TABLES read.
+  const stored = catalogServer({
+    candidates: [tableRow({ db: "öther", name: "x" })],
+    columns: [["öther", "x", [liveColumn("öther", "x", "a", "int")]]],
+    schemata: [schemataRow("idm_app", true), schemataRow("öther", false)],
+    statistics: [["öther", "x", []]],
+  });
+  const storedMessages = (
+    await Effect.runPromise(
+      externalMismatches(
+        stored.session,
+        { tables: [handTable("öther", "x")] },
+        options({ connectionDatabase: "idm_app", lowerCaseTableNames: 2 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.equal(storedMessages.length, 1);
+  assert.ok(storedMessages[0]!.includes(OWNERSHIP), storedMessages[0]);
+  assert.deepEqual(stored.statements, [CATALOG_READ]);
+  // Unresolved ownership fails closed before any TABLES read: no SCHEMATA row is flagged
+  // current, so the catalog spelling is unresolved and the non-ASCII declaration cannot clear.
+  const unresolved = await messagesOf(handTable("İ", "own"), {
+    connectionDatabase: "i",
+    lowerCaseTableNames: 2,
+    schemata: [schemataRow("i", false)],
+  });
+  assert.equal(unresolved.messages.length, 1);
+  assert.ok(unresolved.messages[0]!.includes(OWNERSHIP), unresolved.messages[0]);
+  assert.deepEqual(
+    unresolved.statements,
+    [CATALOG_READ],
+    "the fail-closed refusal issues the catalog identity read and nothing else",
+  );
+  // Unresolved with a known catalog spelling but no clearing row: still fail-closed.
+  const unresolvedKnown = await messagesOf(handTable("ı", "own"), {
+    connectionDatabase: "i",
+    lowerCaseTableNames: 2,
+    schemata: [schemataRow("İ", true)],
+  });
+  assert.ok(unresolvedKnown.messages[0]!.includes(OWNERSHIP), unresolvedKnown.messages[0]);
+  assert.deepEqual(unresolvedKnown.statements, [CATALOG_READ]);
+  // All-ASCII proven distinct: no ownership refusal even with an unresolved catalog spelling.
+  const asciiDistinct = await messagesOf(handTable("app", "x"), {
+    connectionDatabase: "shop",
+    lowerCaseTableNames: 2,
+    schemata: [],
+  });
+  assert.deepEqual(asciiDistinct.messages, ["table app.x is missing"]);
+  assert.deepEqual(asciiDistinct.statements, [CATALOG_READ, TABLES_READ]);
+  // Reachability matrix cells at settings 1 AND 2 (user decision 2026-12-26 "Refus temporaire",
+  // accepted as the decided temporary refusal by parent decision PD-01 — fail-closed preserved,
+  // not broadened, not narrowed). An ALL-ASCII declaration against a NON-ASCII DATABASE()
+  // spelling is also unresolved: the proven ASCII fold cannot decide against the server's
+  // unproven fold of the connection spelling (İ has been observed stored as i).
+  for (const setting of [1, 2]) {
+    const asciiAgainstNonAsciiConnection = await messagesOf(handTable("ext_words", "x"), {
+      connectionDatabase: "ÖDB",
+      lowerCaseTableNames: setting,
+      schemata: [schemataRow("ÖDB", true), schemataRow("ext_words", false)],
+    });
+    assert.equal(asciiAgainstNonAsciiConnection.messages.length, 1, `setting ${setting}`);
+    assert.ok(
+      asciiAgainstNonAsciiConnection.messages[0]!.includes(OWNERSHIP),
+      asciiAgainstNonAsciiConnection.messages[0],
+    );
+    assert.deepEqual(asciiAgainstNonAsciiConnection.statements, [CATALOG_READ]);
+    // Both sides non-ASCII and unmatched: unresolved as well (the native proof (d2) covers the
+    // same cell against a real server).
+    const bothNonAscii = await messagesOf(handTable("ΩDB", "x"), {
+      connectionDatabase: "ÖDB",
+      lowerCaseTableNames: setting,
+      schemata: [schemataRow("ÖDB", true), schemataRow("ΩDB", false)],
+    });
+    assert.equal(bothNonAscii.messages.length, 1, `setting ${setting}`);
+    assert.ok(bothNonAscii.messages[0]!.includes(OWNERSHIP), bothNonAscii.messages[0]);
+    assert.deepEqual(bothNonAscii.statements, [CATALOG_READ]);
+  }
+  // Setting 0 is exact: İ is owned only when a spelling matches exactly; the case variant i is a
+  // distinct identity and proceeds (ordinary missing on the empty catalog).
+  const setting0Owned = await messagesOf(handTable("İ", "own"), {
+    connectionDatabase: "İ",
+    lowerCaseTableNames: 0,
+    schemata: [schemataRow("İ", true)],
+  });
+  assert.ok(setting0Owned.messages[0]!.includes("is in the connection database"));
+  assert.deepEqual(
+    setting0Owned.statements,
+    [],
+    "exact connection-spelling ownership is static at setting 0 too",
+  );
+  const setting0Distinct = await messagesOf(handTable("i", "own"), {
+    connectionDatabase: "İ",
+    lowerCaseTableNames: 0,
+    schemata: [schemataRow("İ", true)],
+  });
+  assert.deepEqual(setting0Distinct.messages, ["table i.own is missing"]);
+  assert.deepEqual(setting0Distinct.statements, [CATALOG_READ, TABLES_READ]);
+  // Setting 0 keeps exact non-ASCII schema acceptance end to end: ownership is exact there, so
+  // a distinct exact non-ASCII schema proceeds and the follow-ups use its stored spelling.
+  const setting0Stored = catalogServer({
+    candidates: [tableRow({ db: "öther", name: "x" })],
+    columns: [["öther", "x", [liveColumn("öther", "x", "a", "int")]]],
+    schemata: [schemataRow("shop", true), schemataRow("öther", false)],
+    statistics: [["öther", "x", []]],
+  });
+  const setting0StoredMessages = (
+    await Effect.runPromise(
+      externalMismatches(
+        setting0Stored.session,
+        { tables: [handTable("öther", "x")] },
+        options({ connectionDatabase: "shop", lowerCaseTableNames: 0 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.deepEqual(setting0StoredMessages, []);
+  assert.deepEqual(setting0Stored.statements, [
+    CATALOG_READ,
+    TABLES_READ,
+    mysqlExternalCatalogQueries.columns("öther", "x"),
+    mysqlExternalCatalogQueries.statistics("öther", "x"),
+  ]);
+});
+
+test("non-ASCII duplicates, mixed per-part identity and attribution use the same relation", async () => {
+  // Duplicates are detected under the per-part relation: an exact non-ASCII repeat is a
+  // duplicate, while two different non-ASCII spellings are distinct identities (each resolves
+  // on its own, or refuses on its own).
+  const duplicateServer = catalogServer({ candidates: [] });
+  const duplicates = (
+    await Effect.runPromise(
+      externalMismatches(
+        duplicateServer.session,
+        { tables: [handTable("app", "ΟΣ"), handTable("app", "ΟΣ")] },
+        options({ lowerCaseTableNames: 2 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.equal(duplicates.length, 1);
+  assert.ok(duplicates[0]!.includes("duplicates the folded identity"), duplicates[0]);
+  assert.deepEqual(
+    duplicateServer.statements,
+    [],
+    "the duplicate refusal is static: zero catalog statements",
+  );
+  // Two different non-ASCII spellings are NOT duplicates: both reach the catalog and refuse
+  // independently with the dedicated diagnostic.
+  const distinctServer = catalogServer({
+    candidates: [tableRow({ db: "app", name: "οσ" })],
+  });
+  const distinct = (
+    await Effect.runPromise(
+      externalMismatches(
+        distinctServer.session,
+        { tables: [handTable("app", "ΟΣ"), handTable("app", "ος")] },
+        options({ lowerCaseTableNames: 2 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.equal(distinct.length, 2);
+  assert.ok(
+    distinct.every((message) => message.includes(ALIAS)),
+    distinct.join("; "),
+  );
+  // Mixed per-part identity: an ASCII-foldable schema part plus an exact non-ASCII table part
+  // resolves against the stored row, and the follow-ups use the ACTUAL stored spelling.
+  const mixedServer = catalogServer({
+    candidates: [tableRow({ db: "app", name: "ΟΣ" })],
+    columns: [["app", "ΟΣ", [liveColumn("app", "ΟΣ", "a", "int")]]],
+    statistics: [["app", "ΟΣ", []]],
+  });
+  const mixed = (
+    await Effect.runPromise(
+      externalMismatches(
+        mixedServer.session,
+        { tables: [handTable("APP", "ΟΣ")] },
+        options({ lowerCaseTableNames: 2 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.deepEqual(mixed, []);
+  assert.deepEqual(mixedServer.statements, [
+    connectionCatalogIdentityQuery,
+    mysqlExternalCatalogQueries.tables(),
+    mysqlExternalCatalogQueries.columns("app", "ΟΣ"),
+    mysqlExternalCatalogQueries.statistics("app", "ΟΣ"),
+  ]);
+  // The same declaration at setting 0 is exact and does not match the lowercase schema row.
+  const mixedExactServer = catalogServer({ candidates: [tableRow({ db: "app", name: "ΟΣ" })] });
+  const mixedExact = (
+    await Effect.runPromise(
+      externalMismatches(
+        mixedExactServer.session,
+        { tables: [handTable("APP", "ΟΣ")] },
+        options({ lowerCaseTableNames: 0 }),
+      ),
+    )
+  ).map(({ message }) => message);
+  assert.deepEqual(mixedExact, ["table APP.ΟΣ is missing"]);
+  // Attribution uses the same relation: a migration relying on the exact non-ASCII spelling
+  // attributes; one relying on an unproven alias does not.
+  const checked = { tables: [handTable("app", "ΟΣ")] };
+  const mismatchServer = catalogServer({ candidates: [] });
+  // Empty catalog at setting 2 with a non-ASCII declaration: aliasing is ruled out (nothing to
+  // alias to), so the mismatch is an ordinary missing that attribution can read.
+  const mismatches = await Effect.runPromise(
+    externalMismatches(mismatchServer.session, checked, options({ lowerCaseTableNames: 2 })),
+  );
+  assert.deepEqual(
+    mismatches.map(({ message }) => message),
     ["table app.ΟΣ is missing"],
+  );
+  const exactReliance = { tables: [handTable("app", "ΟΣ")] };
+  const exactReport = formatExternalsReport(
+    "up",
+    checked,
+    mismatches,
+    [{ externals: exactReliance, id: 3 }],
+    options({ lowerCaseTableNames: 2 }),
+  );
+  assert.match(exactReport, /table app\.ΟΣ is missing: needed by migration 3/);
+  const aliasReliance = { tables: [handTable("app", "ος")] };
+  const aliasReport = formatExternalsReport(
+    "up",
+    checked,
+    mismatches,
+    [{ externals: aliasReliance, id: 4 }],
+    options({ lowerCaseTableNames: 2 }),
+  );
+  assert.match(
+    aliasReport,
+    /table app\.ΟΣ is missing: declared in the lock; no migration to apply relies on it/,
   );
 });
 

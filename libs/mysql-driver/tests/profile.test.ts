@@ -526,8 +526,8 @@ const { externalTables: carried, ...withoutExternalTables } = mysqlProfile;
 test("externalTables: mysqlProfile carries the catalog queries and the options thread the identity and parser", () => {
   assert.equal(carried, mysqlExternalCatalogQueries);
   assert.equal(mysqlProfile.externalTables, mysqlExternalCatalogQueries);
-  // The candidate read is broad, with no case predicate: the JavaScript connection-name fold is
-  // the final authority, and no SQL-side case mapping may prefilter it.
+  // The candidate read is broad, with no case predicate: the per-part external relation is
+  // applied in JavaScript, and no SQL-side case mapping may prefilter it.
   const tables = mysqlExternalCatalogQueries.tables();
   assert.match(tables, /INFORMATION_SCHEMA\.TABLES/);
   assert.doesNotMatch(tables, /LOWER|WHERE/i);

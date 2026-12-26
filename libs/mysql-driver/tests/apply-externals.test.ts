@@ -15,6 +15,7 @@ import { dialect } from "@uncutsql/mysql";
 import { ConnectionOpener } from "../src/connection-opener.ts";
 import type { MysqlConnection, MysqlSessionSettings, MysqlTarget } from "../src/connection.ts";
 import { lowerCaseNamesMessage, sessionSqlMode } from "../src/connection.ts";
+import { connectionCatalogIdentityQuery } from "../src/connection.ts";
 import { MysqlExecutionError } from "../src/error.ts";
 import { mysqlExternalCatalogQueries } from "../src/externals.ts";
 import { mysqlExecutor, mysqlProfile } from "../src/index.ts";
@@ -148,9 +149,12 @@ interface FakeServer {
 const fakeServer = (
   answer: (sql: string, statements: readonly string[]) => readonly Row[] | undefined,
   init: {
+    catalogIdentityRows?: Row[];
+    connectionDb?: string;
     existingTables?: string[];
     historyRows?: Row[];
     lowerCaseTableNames?: number;
+    managedDatabases?: string[];
     progressRow?: Row;
   } = {},
 ): FakeServer => {
@@ -159,9 +163,10 @@ const fakeServer = (
   const historyRows = [...(init.historyRows ?? [])];
   const existingTables = new Set(init.existingTables ?? []);
   let currentProgress = init.progressRow;
-  // The introspection and fingerprint statements for the managed databases only: the connection
-  // database `shop` and the desired namespace `app`. The external database must never appear.
-  const managed = databaseList(["shop", "app"]);
+  // The introspection and fingerprint statements for the managed databases only: by default the
+  // connection database `shop` and the desired namespace `app`; an external-only desired model
+  // introspects just the connection database. The external database must never appear.
+  const managed = databaseList(init.managedDatabases ?? ["shop", "app"]);
   const introspection = new Map(
     Object.entries(mysqlProfile.introspection.queries(managed)).map(([key, sql]) => [sql, key]),
   );
@@ -197,7 +202,24 @@ const fakeServer = (
       if (
         sql === "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names"
       ) {
-        return [{ db: "shop", lower_case_table_names: init.lowerCaseTableNames ?? 0 }];
+        return [
+          {
+            db: init.connectionDb ?? "shop",
+            lower_case_table_names: init.lowerCaseTableNames ?? 0,
+          },
+        ];
+      }
+      if (sql === connectionCatalogIdentityQuery) {
+        // The catalog spellings, read independently of DATABASE(): by default the connection
+        // database `shop` is flagged current alongside the managed `app` and external
+        // `ext_words` schemas; tests script other spellings through init.catalogIdentityRows.
+        return (
+          init.catalogIdentityRows ?? [
+            { is_current: 0, name: "app" },
+            { is_current: 0, name: "ext_words" },
+            { is_current: 1, name: init.connectionDb ?? "shop" },
+          ]
+        );
       }
       if (sql.startsWith("SELECT GET_LOCK(")) {
         return [{ acquired: 1 }];
@@ -746,14 +768,29 @@ test("a fresh no-op apply rechecks once with the desired-model wording, and no e
     ),
     error.message,
   );
-  assert.equal(countReads(noop.statements, TABLES_READ), 1, "exactly one external read");
+  assert.equal(countReads(noop.statements, TABLES_READ), 1, "exactly one broad TABLES read");
+  assert.equal(
+    countReads(noop.statements, connectionCatalogIdentityQuery),
+    1,
+    "exactly one catalog identity read",
+  );
   assert.ok(noop.statements.every((sql) => !WRITES.test(sql.trimStart())));
-  // A desired model without externals issues no external read at all, fresh or not.
+  // A desired model without externals issues no external catalog statement at all, fresh or
+  // not — counting EVERY statement, not only the broad TABLES read.
   const plain = modelOf("CREATE DATABASE app;");
   const clean = fakeServer(withDdl(externalAnswers(true)));
   const result = await apply(clean, [m1], TARGET, plain);
   assert.deepEqual(result.appliedIds, [1]);
+  assert.equal(
+    countReads(clean.statements, connectionCatalogIdentityQuery),
+    0,
+    `no SCHEMATA read without externals: ${clean.statements.join(" | ")}`,
+  );
   assert.equal(countReads(clean.statements, TABLES_READ), 0, "no external read without externals");
+  assert.ok(
+    !clean.statements.some((sql) => /WHERE TABLE_SCHEMA = '[^']+' AND TABLE_NAME = '/.test(sql)),
+    "no external follow-up reads without externals",
+  );
 });
 
 test("an external report failure redacts the target password directly", async () => {
@@ -819,10 +856,50 @@ test("setting 1 refuses an uppercase external table name before any lock or cata
   });
   const error = await flip(apply(server, [m1], TARGET, upperDesired("P")));
   assert.equal(error.message, `${lowerCaseNamesMessage} ("P")`);
-  // The case rule runs before the lock and before any external catalog read.
+  // Counting ALL statements: the basic identity read happened (it always does, first), and the
+  // case rule refuses after it — before the lock and before ANY catalog read, SCHEMATA included.
+  assert.equal(
+    countReads(
+      server.statements,
+      "SELECT DATABASE() AS db, @@GLOBAL.lower_case_table_names AS lower_case_table_names",
+    ),
+    1,
+    "the basic identity read still runs first",
+  );
+  assert.equal(
+    countReads(server.statements, connectionCatalogIdentityQuery),
+    0,
+    "no SCHEMATA read",
+  );
   assert.equal(countReads(server.statements, TABLES_READ), 0);
   assert.equal(indexOf(server.statements, "SELECT GET_LOCK("), -1);
   assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
+  assert.ok(
+    server.statements.every(
+      (sql) => !sql.includes("INFORMATION_SCHEMA") || sql === connectionCatalogIdentityQuery,
+    ),
+    `no catalog read at all: ${server.statements.join(" | ")}`,
+  );
+});
+
+test("a run without externals issues no external catalog statements at all, counting every statement", async () => {
+  // The desired model carries no externals: the whole run — preflight position included — must
+  // issue neither the SCHEMATA catalog identity read nor the broad TABLES read.
+  const server = fakeServer(withDdl(() => undefined));
+  const result = await apply(server, [m1], TARGET, modelOf("CREATE DATABASE app;"));
+  assert.deepEqual(result.appliedIds, [1]);
+  assert.equal(
+    countReads(server.statements, connectionCatalogIdentityQuery),
+    0,
+    `no SCHEMATA read: ${server.statements.join(" | ")}`,
+  );
+  assert.equal(countReads(server.statements, TABLES_READ), 0, "no broad TABLES read");
+  // External follow-ups carry literal WHERE TABLE_SCHEMA = '...' AND TABLE_NAME = '...'; the
+  // managed introspection reads use DATABASE() / IN (...) forms and are not external reads.
+  assert.ok(
+    !server.statements.some((sql) => /WHERE TABLE_SCHEMA = '[^']+' AND TABLE_NAME = '/.test(sql)),
+    `no external follow-up reads: ${server.statements.join(" | ")}`,
+  );
 });
 
 test("setting 1 refuses an uppercase external database name, and managed names still refuse", async () => {
@@ -988,4 +1065,200 @@ test("setting 1 still runs a lowercase reliance identity absent from desired (in
   assert.equal(result.rolledBackId, 1);
   assert.equal(result.lastAppliedId, 0);
   assert.equal(countReads(server.statements, TABLES_READ), 2, "down preflight + repeat unchanged");
+});
+
+// ---------------------------------------------------------------------------
+// Non-ASCII external identities through the whole executor (decision item 11,
+// fail-closed non-ASCII): the dedicated diagnostics, the ordinary-missing
+// controls and the connection-ownership wiring, at every setting.
+
+const ALIAS = "unproven non-ASCII alias";
+const OWNERSHIP = "unproven connection-database ownership";
+
+const nonAsciiDesired = (schema: string, table: string): DatabaseSchema =>
+  modelOf(`
+    CREATE DATABASE app;
+    DECLARE EXTERNAL TABLE ${schema}.${table} (a INT NOT NULL, PRIMARY KEY (a));
+  `);
+
+/**
+ * A hand-built desired model for identities the model layer refuses at build time (a non-ASCII
+ * external schema): the same shape modelOf produces for the ASCII form, with only the external
+ * identity swapped. Isolates the driver's ownership proof from the concurrent model workstream;
+ * parser-level integration is retained by nonAsciiDesired for the forms the model accepts.
+ */
+const handDesired = (schema: string, table: string): DatabaseSchema => ({
+  externals: {
+    tables: [
+      {
+        columns: [
+          {
+            constraints: [{ kind: "NotNull", properties: {} }],
+            dataType: { name: "int" },
+            key: "a",
+            name: "a",
+          },
+        ],
+        constraints: [{ kind: "PrimaryKey", properties: { columns: ["a"] } }],
+        identity: { name: table, schema },
+        name: table,
+        options: {},
+      },
+    ],
+  },
+  namespaces: [{ identity: { name: "app" }, name: "app", options: {} }],
+  tables: [],
+});
+
+test("executor refuses an unproven non-ASCII alias at settings 1 and 2, ordinarily missing at setting 0", async () => {
+  for (const setting of [1, 2] as const) {
+    // Stored οσ; the declaration ος is a lowercase non-ASCII alias. At setting 1 the unchanged
+    // uppercase policy does not mask the external check (ος carries no upper-case letter), so
+    // the dedicated diagnostic proves the checker itself refuses.
+    const server = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
+      lowerCaseTableNames: setting,
+    });
+    const error = await flip(apply(server, [m1], TARGET, nonAsciiDesired("ext_words", "ος")));
+    assert.ok(error.message.includes(ALIAS), error.message);
+    assert.ok(error.message.includes("cannot rule out"), error.message);
+    assert.deepEqual(error.appliedIds, []);
+    // The fresh preflight read the broad statement once and wrote nothing.
+    assert.equal(countReads(server.statements, TABLES_READ), 1);
+    assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
+  }
+  // Setting 0 is exact: the same kind of pair is an ordinary missing, not the dedicated
+  // diagnostic — aliasing is ruled out by exact identity.
+  const exact = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
+    lowerCaseTableNames: 0,
+  });
+  const exactError = await flip(apply(exact, [m1], TARGET, nonAsciiDesired("ext_words", "ΟΣ")));
+  assert.ok(exactError.message.includes("is missing"), exactError.message);
+  assert.ok(!exactError.message.includes(ALIAS), exactError.message);
+  assert.deepEqual(exactError.appliedIds, []);
+});
+
+test("executor accepts exact non-ASCII spellings at settings 0, 1 and 2 with stored-spelling follow-ups", async () => {
+  for (const setting of [0, 1, 2] as const) {
+    const server = fakeServer(withDdl(externalMatchFor("ext_words", "οσ")), {
+      lowerCaseTableNames: setting,
+    });
+    const result = await apply(server, [m1], TARGET, nonAsciiDesired("ext_words", "οσ"));
+    assert.deepEqual(result.appliedIds, [1]);
+    assert.equal(countReads(server.statements, TABLES_READ), 3, "preflight + repeat + recheck");
+    assert.ok(
+      server.statements.includes(mysqlExternalCatalogQueries.columns("ext_words", "οσ")),
+      "COLUMNS used the actual stored spelling",
+    );
+    assert.ok(
+      server.statements.includes(mysqlExternalCatalogQueries.statistics("ext_words", "οσ")),
+      "STATISTICS used the actual stored spelling",
+    );
+  }
+});
+
+test("executor refuses a connection-owned non-ASCII schema by its catalog spelling before any read", async () => {
+  // The reproduced setting-2 wiring end to end: DATABASE() returns i, the catalog flags İ as the
+  // connection database's own row, and the declaration İ.own is refused as connection-owned
+  // before the broad TABLES read — exact non-ASCII acceptance does not bypass ownership.
+  const server = fakeServer(withDdl(externalAnswers(true)), {
+    catalogIdentityRows: [
+      { is_current: 0, name: "other" },
+      { is_current: 1, name: "İ" },
+    ],
+    connectionDb: "i",
+    lowerCaseTableNames: 2,
+  });
+  const error = await flip(apply(server, [m1], TARGET, handDesired("İ", "own")));
+  assert.ok(error.message.includes("is in the connection database"), error.message);
+  assert.deepEqual(error.appliedIds, []);
+  // Counting ALL statements: the refusal follows the catalog identity read and precedes any
+  // TABLES read, follow-up or write.
+  assert.equal(countReads(server.statements, connectionCatalogIdentityQuery), 1);
+  assert.equal(countReads(server.statements, TABLES_READ), 0, "refused before any TABLES read");
+  assert.ok(
+    !server.statements.some((sql) => /WHERE TABLE_SCHEMA = '[^']+' AND TABLE_NAME = '/.test(sql)),
+    "no external follow-up reads",
+  );
+  assert.ok(server.statements.every((sql) => !WRITES.test(sql.trimStart())));
+  // Distinct-database control through the same wiring: an all-ASCII schema proven distinct from
+  // the connection database proceeds to the catalog and ordinarily misses there.
+  const distinct = fakeServer(withDdl(externalAnswers(false)), {
+    catalogIdentityRows: [
+      { is_current: 0, name: "other" },
+      { is_current: 1, name: "İ" },
+    ],
+    connectionDb: "i",
+    lowerCaseTableNames: 2,
+  });
+  const distinctError = await flip(apply(distinct, [m1], TARGET, nonAsciiDesired("other", "q")));
+  assert.ok(distinctError.message.includes("is missing"), distinctError.message);
+  assert.ok(!distinctError.message.includes(OWNERSHIP), distinctError.message);
+  assert.equal(countReads(distinct.statements, TABLES_READ), 1);
+  // Unresolved ownership fails closed through the wiring: no SCHEMATA row is flagged current,
+  // so the catalog spelling is unresolved and the non-ASCII declaration is refused before reads.
+  const unresolved = fakeServer(withDdl(externalAnswers(true)), {
+    catalogIdentityRows: [{ is_current: 0, name: "i" }],
+    connectionDb: "i",
+    lowerCaseTableNames: 2,
+  });
+  const unresolvedError = await flip(apply(unresolved, [m1], TARGET, handDesired("İ", "own")));
+  assert.ok(unresolvedError.message.includes(OWNERSHIP), unresolvedError.message);
+  assert.equal(countReads(unresolved.statements, connectionCatalogIdentityQuery), 1);
+  assert.equal(countReads(unresolved.statements, TABLES_READ), 0);
+  assert.ok(unresolved.statements.every((sql) => !WRITES.test(sql.trimStart())));
+  // Tightened fail-closed ownership (review turn 17 blocker 3): no clearance rule infers
+  // distinctness from a relation-matching catalog row — that would assume the server refuses
+  // every fold-duplicate schema name, proven for ASCII pairs only — so a distinct exact
+  // non-ASCII schema at settings 1/2 is refused as unresolved before the broad TABLES read. This
+  // is the ownership-versus-exact-acceptance tension reported for a user-contract decision.
+  const nonAsciiSchema = fakeServer(withDdl(externalAnswers(true)), {
+    catalogIdentityRows: [
+      { is_current: 0, name: "öther" },
+      { is_current: 1, name: "shop" },
+    ],
+    lowerCaseTableNames: 2,
+  });
+  const nonAsciiSchemaError = await flip(
+    apply(nonAsciiSchema, [m1], TARGET, handDesired("öther", "x")),
+  );
+  assert.ok(nonAsciiSchemaError.message.includes(OWNERSHIP), nonAsciiSchemaError.message);
+  assert.deepEqual(nonAsciiSchemaError.appliedIds, []);
+  assert.equal(countReads(nonAsciiSchema.statements, connectionCatalogIdentityQuery), 1);
+  assert.equal(
+    countReads(nonAsciiSchema.statements, TABLES_READ),
+    0,
+    "refused before any TABLES read",
+  );
+  assert.ok(nonAsciiSchema.statements.every((sql) => !WRITES.test(sql.trimStart())));
+});
+
+test("setting 0 accepts an exact non-ASCII external schema end to end with an external-only model", async () => {
+  // Review turn 18 blocker 4: the model workstream's canonicalization refusal is CONDITIONAL,
+  // not universal — probed: an external-only `DECLARE EXTERNAL TABLE öther.x …` parses and
+  // builds fine (namespaces: [], tables: []), while the same declaration plus a managed
+  // `CREATE DATABASE app` is refused with UnprovenCaseAlias (the schema may alias the managed
+  // namespace). The earlier universal claim is narrowed to that reproduced case, and the
+  // setting-0 whole-loop acceptance control below uses a valid external-only desired model.
+  const externalOnly = (schema: string, table: string): DatabaseSchema =>
+    modelOf(`DECLARE EXTERNAL TABLE ${schema}.${table} (a INT NOT NULL, PRIMARY KEY (a));`);
+  const server = fakeServer(withDdl(externalMatchFor("öther", "x")), {
+    catalogIdentityRows: [
+      { is_current: 0, name: "öther" },
+      { is_current: 1, name: "shop" },
+    ],
+    lowerCaseTableNames: 0,
+    managedDatabases: ["shop"],
+  });
+  const result = await apply(server, [m1], TARGET, externalOnly("öther", "x"));
+  assert.deepEqual(result.appliedIds, [1]);
+  // Preflight + per-migration repeat + final no-op recheck, all against the stored spelling.
+  assert.equal(countReads(server.statements, TABLES_READ), 3, "preflight + repeat + recheck");
+  assert.ok(
+    server.statements.includes(mysqlExternalCatalogQueries.columns("öther", "x")),
+    "COLUMNS used the actual stored spelling",
+  );
+  assert.ok(
+    server.statements.includes(mysqlExternalCatalogQueries.statistics("öther", "x")),
+    "STATISTICS used the actual stored spelling",
+  );
 });
