@@ -109,7 +109,7 @@ export const tableReferenceRule = (
   names: MysqlNames,
   syntax: MysqlSyntax,
 ): Codec<TableReference> => {
-  const { dot, openParen, rejectAt, rejectForms } = syntax;
+  const { dot, openParen, rejectAt, rejectForms, tokenStart } = syntax;
   const { queryStarts, rejectedItemEnds, rejectedItemStarts, rejectedPartitions, words } =
     fromTokens(syntax);
   return located(
@@ -129,6 +129,9 @@ export const tableReferenceRule = (
             return yield* rejectAt(start, unsupported("a parenthesized join"));
           }
           const from = state.nodes.length;
+          // The name's first token, captured before the identifier read rather than taken from a
+          // node the read pushed: a custom name codec may emit no source node of its own.
+          const nameStart = (yield* tokenStart(state.cursor)).offset;
           const first = yield* take(state, names.identifier);
           if (first === undefined) {
             return yield* Effect.fail(parseError(start, "a table name"));
@@ -144,7 +147,7 @@ export const tableReferenceRule = (
           }
           // The `[db.]table` name alone, as one `QualifiedName` node: the alias, read next, stays
           // outside it. Source maps only; the value is unchanged.
-          wrapNodes(state, from, "QualifiedName", state.nodes[from]!.start);
+          wrapNodes(state, from, "QualifiedName", nameStart);
           yield* rejectForms(state, rejectedPartitions);
           const alias =
             (yield* take(state, words.as)) !== undefined

@@ -3,11 +3,15 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { document } from "@uncutsql/codec";
+import { document, make, read } from "@uncutsql/codec";
+import type { Codec, SourceNode } from "@uncutsql/codec";
 
+import type { MysqlNames } from "../src/codecs/lexical.ts";
+import { tableReferenceRule } from "../src/codecs/query/from.ts";
+import { mysqlSyntax } from "../src/codecs/syntax.ts";
 import { query } from "../src/index.ts";
 import type { Query } from "../src/index.ts";
-import { trivia } from "../src/tokens.ts";
+import { mysqlLexicon, mysqlNames, mysqlTokens, mysqlTrivia, trivia } from "../src/tokens.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>): A => Effect.runSync(effect);
 const queries = document(query, trivia);
@@ -243,4 +247,134 @@ test("the encoder refuses join and column shapes it cannot write", () => {
     ),
     /needs an alias/,
   );
+});
+
+/** A codec that reads like `codec` but emits no source node, as a custom name codec may. */
+const noNodes = <A, E, R>(codec: Codec<A, E, R>): Codec<A, E, R> =>
+  make({
+    decode: (cursor) =>
+      Effect.map(codec.decode(cursor), (result) => read(result.value, result.next)),
+    encode: codec.encode,
+    ...(codec.refuse === undefined ? {} : { refuse: codec.refuse }),
+  });
+
+test("FROM wraps [db.]table as QualifiedName even when the name codec emits no node", () => {
+  const tokens = mysqlTokens(mysqlTrivia);
+  const syntax = mysqlSyntax(tokens);
+  const names = mysqlNames(mysqlLexicon, tokens);
+  // A custom name record whose codecs read the same text but push no source node: the wrap
+  // cannot take its start from a node the identifier read pushed.
+  const bare: MysqlNames = {
+    ...names,
+    identifier: noNodes(names.identifier),
+    memberIdentifier: noNodes(names.memberIdentifier),
+  };
+  const table = document(tableReferenceRule(bare, syntax));
+  for (const [source, value, name, encoded] of [
+    [
+      "  db.t AS x",
+      { _tag: "TableReference", alias: "x", database: "db", table: "t" },
+      "db.t",
+      "db.t AS x",
+    ],
+    ["t y", { _tag: "TableReference", alias: "y", table: "t" }, "t", "t AS y"],
+  ] as const) {
+    const parsed = Effect.runSync(table.decodeWithSourceMap(source));
+    assert.deepEqual(parsed.value, value, source);
+    assert.equal(parsed.sourceMap.length, 1, source);
+    const reference = parsed.sourceMap[0]!;
+    assert.equal(reference.kind, "TableReference", source);
+    // The alias read emitted no node either, so the wrap is the only child.
+    assert.deepEqual(
+      reference.children.map((node) => node.kind),
+      ["QualifiedName"],
+      source,
+    );
+    const qualified = reference.children[0]!;
+    // The wrap spans the name tokens exactly, starting at the first token after the trivia.
+    assert.equal(qualified.start, source.indexOf(name), source);
+    assert.equal(source.slice(qualified.start, qualified.end), name, source);
+    assert.deepEqual(qualified.children, [], source);
+    assert.equal(Effect.runSync(table.encode(parsed.value)), encoded, source);
+  }
+});
+
+test("FROM wraps [db.]table as QualifiedName over the name tokens, excluding the alias", () => {
+  const tokens = mysqlTokens(mysqlTrivia);
+  const table = document(tableReferenceRule(mysqlNames(mysqlLexicon, tokens), mysqlSyntax(tokens)));
+  for (const [source, value, children] of [
+    [
+      "  db.t AS x",
+      { _tag: "TableReference", alias: "x", database: "db", table: "t" },
+      [
+        ["QualifiedName", "db.t"],
+        ["Identifier", "x"],
+      ],
+    ],
+    [
+      "t y",
+      { _tag: "TableReference", alias: "y", table: "t" },
+      [
+        ["QualifiedName", "t"],
+        ["Identifier", "y"],
+      ],
+    ],
+    [
+      "db.`select`",
+      { _tag: "TableReference", database: "db", table: "select" },
+      [["QualifiedName", "db.`select`"]],
+    ],
+  ] as const) {
+    const parsed = Effect.runSync(table.decodeWithSourceMap(source));
+    assert.deepEqual(parsed.value, value, source);
+    const reference = parsed.sourceMap[0]!;
+    assert.equal(reference.kind, "TableReference", source);
+    assert.deepEqual(
+      reference.children.map((node) => [node.kind, source.slice(node.start, node.end)]),
+      children,
+      source,
+    );
+    // The QualifiedName starts at the name's first token, after any leading trivia, and its
+    // children are the one or two Identifier nodes of the name parts.
+    const qualified = reference.children[0]!;
+    assert.equal(qualified.start, source.indexOf(children[0]![1]), source);
+    assert.deepEqual(
+      qualified.children.map((node) => node.kind),
+      children[0]![1].split(".").map(() => "Identifier"),
+      source,
+    );
+    // The alias, when present, stays outside the QualifiedName span.
+    if (reference.children.length > 1) {
+      assert.equal(source[qualified.end], " ", source);
+    }
+  }
+});
+
+test("the query FROM keeps the QualifiedName spans on the name tokens", () => {
+  const source = "SELECT a FROM db.t1 AS x JOIN t2 y ON x.a = y.a";
+  const parsed = Effect.runSync(queries.decodeWithSourceMap(source));
+  const all: SourceNode[] = [];
+  const visit = (node: SourceNode): void => {
+    all.push(node);
+    node.children.forEach(visit);
+  };
+  parsed.sourceMap.forEach(visit);
+  const tables = all.filter((node) => node.kind === "TableReference");
+  assert.equal(tables.length, 2);
+  assert.deepEqual(
+    tables[0]!.children.map((node) => [node.kind, source.slice(node.start, node.end)]),
+    [
+      ["QualifiedName", "db.t1"],
+      ["Identifier", "x"],
+    ],
+  );
+  assert.deepEqual(
+    tables[1]!.children.map((node) => [node.kind, source.slice(node.start, node.end)]),
+    [
+      ["QualifiedName", "t2"],
+      ["Identifier", "y"],
+    ],
+  );
+  // The alias is outside the QualifiedName span.
+  assert.equal(source[tables[0]!.children[0]!.end], " ");
 });
