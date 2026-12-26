@@ -66,6 +66,14 @@ export interface MysqlEmbeddedOptions extends EmbeddedOptions {
   readonly args?: readonly string[];
   /** An initialized, stopped datadir to copy instead of running Distribution.initialize. */
   readonly copyDatadir?: string;
+  /**
+   * TEST-ONLY hook: arguments appended to the datadir initialization command, for settings mysqld
+   * persists into the datadir and refuses to start without — `lower_case_table_names` above all.
+   * Pass the same arguments in `args` so initialization and startup agree; `SET GLOBAL` is not a
+   * substitute, because the setting is fixed at initialization. Undefined leaves the
+   * distribution's initialization args untouched, byte for byte.
+   */
+  readonly initializeArgs?: readonly string[];
   /** Restart mysqld after RESTART's exit code 16, with MYSQLD_PARENT_PID set to this process. */
   readonly superviseRestart?: boolean;
 }
@@ -372,7 +380,13 @@ export const nativeTesting = (distribution: Distribution): NativeTesting => {
       const paths = { basedir, datadir, directory, logFile, pidFile, socket };
       if (options.copyDatadir === undefined) {
         const init = distribution.initialize(paths);
-        await runCommand(init.command, init.args, log);
+        if (options.initializeArgs === undefined) {
+          // Default path: the distribution's args array itself, byte-identical to every caller
+          // before the test-only initialization-args hook existed.
+          await runCommand(init.command, init.args, log);
+        } else {
+          await runCommand(init.command, [...init.args, ...options.initializeArgs], log);
+        }
       } else {
         await cp(options.copyDatadir, datadir, { recursive: true });
       }
