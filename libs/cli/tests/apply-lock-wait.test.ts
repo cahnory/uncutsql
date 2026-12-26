@@ -248,7 +248,7 @@ for (const waiting of ["checkpoint", "apply"]) {
 // readProject never evaluates the lazy dialect option, so without the resolution-time validation
 // these commands would reach the driver and report success instead of the configuration error.
 for (const [managedSchemas, message] of [
-  [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+  [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
   [
     ["app"],
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
@@ -276,7 +276,7 @@ for (const [managedSchemas, message] of [
 // a defined invalid list before applyGenerated (and its lazy dialect option) can reach the
 // driver, even on a matching lock without externals.
 for (const [managedSchemas, message] of [
-  [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+  [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
   [
     ["app"],
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',

@@ -9,7 +9,12 @@ import type { TestContext } from "node:test";
 import { Effect, Result } from "effect";
 
 import { defineConfig, resolveConfig } from "../src/api.ts";
-import { ConfigurationError, discoverInitConfigs, resolveStructuralConfig } from "../src/config.ts";
+import {
+  ConfigurationError,
+  discoverInitConfigs,
+  resolveStructuralConfig,
+  validateManagedSchemas,
+} from "../src/config.ts";
 import { configUpdate } from "../src/init-config.ts";
 import { PluginError } from "../src/plugins.ts";
 
@@ -234,10 +239,10 @@ test("resolveConfig is validated by default; resolveStructuralConfig stays struc
   );
   const config = (managedSchemas: unknown) =>
     put("uncutsql.config.json", JSON.stringify({ dialect: "./dialect.mjs", managedSchemas }));
-  // The default resolveConfig validates a defined list against the loaded dialect, with the old
-  // messages; the structural export resolves the same configuration without loading anything.
+  // The default resolveConfig validates a defined list against the loaded dialect's rules; the
+  // structural export resolves the same configuration without loading anything.
   for (const [managedSchemas, message] of [
-    [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+    [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
     [
       ["app"],
       'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
@@ -256,11 +261,8 @@ test("resolveConfig is validated by default; resolveStructuralConfig stays struc
   }
   // Malformed lists and duplicates still fail both resolutions early, at config time.
   for (const [managedSchemas, message] of [
-    ["public", "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
-    [
-      ["public", ""],
-      "Configuration: managedSchemas must be a nonempty list of nonempty schema names",
-    ],
+    ["public", "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", ""], "Configuration: managedSchemas must be a list of nonempty schema names"],
     [["public", "app", "app"], 'Configuration: managedSchemas lists "app" more than once'],
   ] as const) {
     config(managedSchemas);
@@ -269,6 +271,25 @@ test("resolveConfig is validated by default; resolveStructuralConfig stays struc
       assert.ok(Result.isFailure(result));
       assert.equal(result.failure.message, message);
     }
+  }
+});
+
+test("validateManagedSchemas accepts [] structurally and refuses malformed lists", async () => {
+  // [] passes the structural check: whether an explicit list may be empty is the loaded
+  // dialect's decision in checkManagedSchemas (plugins.ts), not the structure's.
+  for (const value of [[], ["public"], ["public", "app"]]) {
+    assert.ok(
+      Result.isSuccess(await Effect.runPromise(Effect.result(validateManagedSchemas(value)))),
+      JSON.stringify(value),
+    );
+  }
+  for (const value of ["public", [""], ["public", ""], [1], { length: 0 }]) {
+    const result = await Effect.runPromise(Effect.result(validateManagedSchemas(value)));
+    assert.ok(Result.isFailure(result), JSON.stringify(value));
+    assert.equal(
+      result.failure.message,
+      "Configuration: managedSchemas must be a list of nonempty schema names",
+    );
   }
 });
 
@@ -344,7 +365,7 @@ test("ConfigurationError and validateManagedSchemas are one binding across share
        );
        if (!Result.isFailure(failure)) throw new Error("expected a refusal");
        if (!(failure.failure instanceof shared.ConfigurationError)) throw new Error("instanceof");
-       if (failure.failure.message !== "Configuration: managedSchemas must be a nonempty list of nonempty schema names") {
+       if (failure.failure.message !== 'Configuration: managedSchemas cannot be empty: it must include "public"') {
          throw new Error("message: " + failure.failure.message);
        }
        console.log("ok");`,

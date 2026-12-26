@@ -137,7 +137,8 @@ needs `"experimentalDialect": "@uncutsql/mysql"`. There is no command-line optio
 
 | Error                                                                                   | Fix                                            |
 | --------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `managedSchemas must be a nonempty list of nonempty schema names`                       | Use a list of nonempty names; remove empties.  |
+| `managedSchemas must be a list of nonempty schema names`                                | Use a list of nonempty names; remove empties.  |
+| `managedSchemas cannot be empty: it must include "public"`                              | Add the required names (PostgreSQL: `public`). |
 | `managedSchemas lists "app" more than once`                                             | Remove the duplicate.                          |
 | `managedSchemas must include "public": an unmanaged public schema is not supported yet` | Add `public` (PostgreSQL).                     |
 | `Schema app is created by the schema files but is not in managedSchemas; …`             | Add the schema to the list.                    |

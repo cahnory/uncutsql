@@ -986,23 +986,24 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
     assert.ok(loaded.dialectError instanceof ConfigurationError);
     return loaded.dialectError.message;
   };
-  const nonempty = "Configuration: managedSchemas must be a nonempty list of nonempty schema names";
+  const empty = 'Configuration: managedSchemas cannot be empty: it must include "public"';
+  const malformed = "Configuration: managedSchemas must be a list of nonempty schema names";
   const noPublic =
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet';
   const duplicate = 'Configuration: managedSchemas lists "app" more than once';
   const unsupported = "managedSchemas is not supported by the fixture dialect yet";
   // An absent list is not validated, whatever the rules.
   assert.ok("dialect" in (await load("./schema-rules.mjs", undefined)));
-  // Schema rules: the PostgreSQL shape is required post-load, with the old messages.
+  // Schema rules: the PostgreSQL shape is required post-load.
   assert.equal(await refused("./schema-rules.mjs", ["public"]), undefined);
   assert.equal(await refused("./schema-rules.mjs", ["public", "app"]), undefined);
-  assert.equal(await refused("./schema-rules.mjs", []), nonempty);
+  assert.equal(await refused("./schema-rules.mjs", []), empty);
   assert.equal(await refused("./schema-rules.mjs", ["app"]), noPublic);
   // Names are case-sensitive: "Public" is not the predefined "public".
   assert.equal(await refused("./schema-rules.mjs", ["Public"]), noPublic);
   // The structure is re-checked for direct callers before the dialect-required shape. These
   // lists also lack `public`, so only the precedence distinguishes the two errors.
-  assert.equal(await refused("./schema-rules.mjs", [""]), nonempty);
+  assert.equal(await refused("./schema-rules.mjs", [""]), malformed);
   assert.equal(await refused("./schema-rules.mjs", ["app", "app"]), duplicate);
   // Database rules: no predefined names, so [] and any list pass the post-load validation.
   for (const managedSchemas of [[], ["app"], ["Public"]]) {
@@ -1014,7 +1015,7 @@ test("loadDialectModule validates managedSchemas against the loaded dialect's ru
   assert.equal(await refused("./dialect.mjs", ["public"]), unsupported);
   assert.equal(await refused("./dialect.mjs", []), unsupported);
   assert.equal(await refused("./dialect.mjs", ["app"]), unsupported);
-  assert.equal(await refused("./dialect.mjs", [""]), nonempty);
+  assert.equal(await refused("./dialect.mjs", [""]), malformed);
   assert.equal(await refused("./dialect.mjs", ["app", "app"]), duplicate);
 });
 

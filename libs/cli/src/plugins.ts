@@ -166,8 +166,9 @@ export const checkManagedSchemas = (
     }
     const { noun, predefined } = normalizeManagedSchemaRules(dialect.managedSchemaRules);
     if (predefined.length > 0 && managedSchemas.length === 0) {
+      const listed = predefined.map((name) => JSON.stringify(name)).join(", ");
       return yield* new ConfigurationError({
-        message: "Configuration: managedSchemas must be a nonempty list of nonempty schema names",
+        message: `Configuration: managedSchemas cannot be empty: it must include ${listed}`,
       });
     }
     const missing = predefined.filter((name) => !managedSchemas.includes(name));

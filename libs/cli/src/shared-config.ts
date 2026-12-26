@@ -30,7 +30,7 @@ export const validateManagedSchemas = (value: unknown) => {
     !Array.isArray(value) ||
     !value.every((name) => typeof name === "string" && name.length > 0)
   ) {
-    return invalid("managedSchemas must be a nonempty list of nonempty schema names");
+    return invalid("managedSchemas must be a list of nonempty schema names");
   }
   const duplicate = value.find((name, index) => value.indexOf(name) !== index);
   if (duplicate !== undefined) {

@@ -37,7 +37,7 @@ const dialect = { name: "fixture" } as unknown as Dialect<unknown, unknown>;
 // a shaped stand-in suffices here. The real errors are exercised below through loadDialectModule.
 const error = {
   _tag: "ConfigurationError",
-  message: "Configuration: managedSchemas must be a nonempty list of nonempty schema names",
+  message: "Configuration: managedSchemas must be a list of nonempty schema names",
 } as unknown as cli.ConfigurationError;
 
 const refused: cli.LoadedDialectModule = { dialectError: error, languageService: service };
@@ -122,7 +122,7 @@ test("loadDialectModule refusals keep the exact usable languageService at the se
   // Managed-schema shape errors: the exact error for status/mapping reporting, no dialect so
   // mapping and down stay disabled, and the exact languageService the module exported, usable.
   for (const [managedSchemas, message] of [
-    [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+    [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
     [
       ["app"],
       'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',

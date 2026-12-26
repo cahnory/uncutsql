@@ -161,7 +161,7 @@ for (const name of ["sqlite", "mariadb"]) {
         run.stderr.includes(`managedSchemas is not supported by the ${name} dialect yet`),
         run.stderr,
       );
-      assert.ok(!run.stderr.includes("nonempty list"), run.stderr);
+      assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
       assert.ok(!run.stderr.includes("must include"), run.stderr);
     });
   }
@@ -170,11 +170,8 @@ for (const name of ["sqlite", "mariadb"]) {
 test("a structurally invalid managedSchemas list still fails at config time", async (t) => {
   const f = fixture(t);
   for (const [managedSchemas, message] of [
-    ["public", "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
-    [
-      ["public", ""],
-      "Configuration: managedSchemas must be a nonempty list of nonempty schema names",
-    ],
+    ["public", "Configuration: managedSchemas must be a list of nonempty schema names"],
+    [["public", ""], "Configuration: managedSchemas must be a list of nonempty schema names"],
     [["public", "app", "app"], 'Configuration: managedSchemas lists "app" more than once'],
   ] as const) {
     f.configure(managedSchemas);
@@ -186,10 +183,9 @@ test("a structurally invalid managedSchemas list still fails at config time", as
 
 // The dialect-required shape is validated by the default resolveConfig, which loads the selected
 // dialect when the list is defined: the list is structurally valid, and the PostgreSQL rules
-// refuse it during resolution and in every command, with the messages the structural check gave
-// when it ran at config time.
+// refuse it during resolution and in every command, with the dialect-shape messages.
 for (const [managedSchemas, message] of [
-  [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+  [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
   [
     ["app"],
     'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
@@ -242,12 +238,12 @@ test("a MySQL-rules dialect treats [] as the connection database only", async (t
   mysqlDialect(f);
   f.configure([]);
   // [] passes the post-load shape validation (no predefined names): the failure is the scope
-  // diagnostic, not the nonempty-list configuration error.
+  // diagnostic, not the empty-list configuration error.
   for (const args of [["generate"], ["diff"]]) {
     const run = f.invoke(...args);
     assert.equal(run.status, 1, args.join(" "));
     assert.ok(run.stderr.includes(databaseUnmanaged), run.stderr);
-    assert.ok(!run.stderr.includes("nonempty list"), run.stderr);
+    assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
   }
   assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
   const result = await f.codegen();
@@ -316,7 +312,7 @@ test("the real MySQL dialect refuses a created database outside an explicit empt
   const run = f.invoke("generate");
   assert.equal(run.status, 1);
   assert.ok(run.stderr.includes(databaseUnmanaged), run.stderr);
-  assert.ok(!run.stderr.includes("nonempty list"), run.stderr);
+  assert.ok(!run.stderr.includes("cannot be empty"), run.stderr);
   assert.ok(!existsSync(join(f.cwd, "migrations", "000001.up.sql")));
   const result = await f.codegen();
   assert.ok(Result.isFailure(result));
@@ -385,7 +381,7 @@ test("commands validate a defined managedSchemas list before their own early ret
     },
   ];
   for (const [managedSchemas, message] of [
-    [[], "Configuration: managedSchemas must be a nonempty list of nonempty schema names"],
+    [[], 'Configuration: managedSchemas cannot be empty: it must include "public"'],
     [
       ["app"],
       'Configuration: managedSchemas must include "public": an unmanaged public schema is not supported yet',
