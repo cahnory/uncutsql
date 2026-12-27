@@ -46,6 +46,7 @@ import {
   readExternalCatalog,
 } from "./native/externals.ts";
 import { registerFoundationProbes } from "./native/foundations.ts";
+import { registerInsertGate0Probes } from "./native/insert-gate0.ts";
 import {
   caseModel,
   catalogNames,
@@ -1846,3 +1847,9 @@ native("a replayed key and constraint script is the live structure (S6-4)", asyn
 
 // Keep the version and settings check first and share this file's one native server.
 registerFoundationProbes(server, defaultSqlMode);
+if (
+  process.env["UNCUTSQL_MYF05_GATE0"] === "1" ||
+  process.env["UNCUTSQL_MYF05_GATE0_CLEANUP"] === "1"
+) {
+  registerInsertGate0Probes(server, defaultSqlMode);
+}
