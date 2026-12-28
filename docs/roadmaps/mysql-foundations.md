@@ -118,10 +118,10 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 
 - [ ] `libs/mysql/src/model/names.ts` `possibleCaseVariant`: a pair is `distinct` whenever ASCII positions or code-point lengths prove it; only pairs whose differing characters are all non-ASCII letters stay `unproven`. Tests: `ext.café` beside `ext.orders` is accepted; an FK to missing `ext.orders` next to `ext.café` is an ordinary absence; `bäse.t` does not affect references to `other.t`; the native İ/i and Σ/σ cases stay unproven.
 - [ ] Language service with externals: `analyze` and `complete` pass `context.externals` to `toDatabaseSchema` as PostgreSQL does, so a `.down.sql` in a project with external tables is analyzed; remove `externalsAreEmpty`. Test from the CLI `down-context.ts` shape.
-- [ ] `model/data-resolution.ts` `resolveInsert`: an `INSERT` into a table with a `CHECK` is `NotModelledYet` (as `DEFAULT`, `AUTO_INCREMENT` and generated columns are), until the check is evaluated.
-- [ ] `database.ts` `proveSeedTables`: a seed that fails its proof is reported (`NotModelledYet` naming the table), never dropped.
-- [ ] `model/retarget.ts` `retargetConstraint`: `DROP CONSTRAINT` is retargeted like `DROP CHECK`.
-- [ ] `database.ts` public walk: an unknown statement tag is refused, as in the internal replay.
+- [x] `model/data-resolution.ts` `resolveInsert`: an `INSERT` into a table with a `CHECK` is `NotModelledYet` (as `DEFAULT`, `AUTO_INCREMENT` and generated columns are), until the check is evaluated.
+- [x] `database.ts` `proveSeedTables`: a seed that fails its proof is reported (`NotModelledYet` naming the table), never dropped.
+- [ ] `model/retarget.ts` `retargetConstraint`: `DROP CONSTRAINT` is retargeted like `DROP CHECK`. Deferred to MYT-02 (planner, 2026-12-28): only MySQL's `editStatements` reaches this function, and MySQL's grammar refuses `DROP CONSTRAINT`; MariaDB reads it but has no `editStatements`. The change would have no production caller. ADR 0067 Decision 8.2 brings the statement to MySQL for constraints of any kind, and the retarget lands with it.
+- [x] `database.ts` public walk: an unknown statement tag is refused, as in the internal replay.
 - [x] `libs/mysql-driver/src/index.ts`: the first iteration does not repeat the external check the preflight just ran; update `apply-externals.test.ts`. Done.
 - [ ] `apps/syntax-coverage/src/mysql-native.ts`: no `throw` (ten today); failures reach the probe loop as values, as in `postgresql-native.ts`.
 - [ ] `src/extract.ts`: `ExtractDefinitions.defaults` always applies (no "legacy" result when absent); column texts are keyed as PostgreSQL keys them, without the free-form `kind` string.

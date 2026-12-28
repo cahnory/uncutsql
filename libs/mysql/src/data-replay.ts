@@ -21,12 +21,7 @@ import { combineDocuments, statementLocation } from "./documents.ts";
 import { grammar } from "./grammar.ts";
 import { copyLexicon, mysqlLexicon } from "./lexer/lexicon.ts";
 import { copyTrivia, mysqlTrivia } from "./lexer/trivia.ts";
-import {
-  refuseUnknownTag,
-  resolveDelete,
-  resolveInsert,
-  resolveTruncate,
-} from "./model/data-resolution.ts";
+import { resolveDelete, resolveInsert, resolveTruncate } from "./model/data-resolution.ts";
 import type { DataStatementFacts } from "./model/data-resolution.ts";
 
 /**
@@ -107,12 +102,11 @@ export interface MysqlDataReplay {
 
 /**
  * Replays one combined statement array through the internal data replay. Each data statement is
- * resolved by the walk's own resolution (`model/data-resolution.ts`); a tag outside the old union
- * and the data tags fails closed through the same handler. The buffered flows and uses are
+ * resolved by the walk's own resolution (`model/data-resolution.ts`). The buffered flows and uses are
  * returned only when the whole walk succeeds and every canonical print encodes, so any failure —
  * a later DDL statement included — discards all of them atomically. No flow or use is emitted for
- * a failed replay. Exported module-internally so a hand-built statement array, an unknown tag
- * included, is driven through the same handler dispatch the source replay uses; not re-exported
+ * a failed replay. Exported module-internally so a hand-built statement array is driven through
+ * the same handler dispatch the source replay uses; not re-exported
  * by the package index. The options are narrowed to the external seed, and `replayDataSchema`
  * copies a fresh externals-only object before the walk, so a full `ReplayOptions` variable —
  * structurally assignable to the narrowed type — cannot make a public callback fire at runtime.
@@ -139,16 +133,10 @@ export const replayDataStatements = (
         }
         return;
       }
-      if (statement._tag === "Insert") {
-        const facts = resolveInsert(statement, location, context);
-        if (facts !== undefined) {
-          buffered.push({ facts, statement });
-        }
-        return;
+      const facts = resolveInsert(statement, location, context);
+      if (facts !== undefined) {
+        buffered.push({ facts, statement });
       }
-      // The walk calls the handler for a data statement and for any tag outside the old union and
-      // the internal data tags.
-      refuseUnknownTag(statement._tag, context);
     };
     const schema = yield* replayDataSchema(statements, handler, "after", options);
     const uses = yield* Effect.forEach(buffered, (item) =>

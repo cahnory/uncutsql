@@ -1,8 +1,8 @@
 // MYF-03 S4: the per-call `externals` seed of `toDatabaseSchema` (ADR 0036 amendment A2, ADR 0038
 // Decision 1). Seeded external tables count as declared before the first statement; a qualified
 // one is visible while its database is unmanaged, hidden while the document manages that
-// database and visible again once it is dropped; an unqualified one is never visible, without a
-// diagnostic; an authored declaration replaces the seed of its key from its statement; and the
+// database and visible again once it is dropped; one the declaration proof refuses, an unqualified
+// one included, is a diagnostic; an authored declaration replaces the seed of its key from its statement; and the
 // result's `externals.tables` hold the visible seeds first, in seed order, then the authored
 // declarations in document order. A profile without external tables ignores the option.
 import assert from "node:assert/strict";
@@ -71,20 +71,25 @@ test("a seed alone causes no diagnostic, and a document declaring it again repla
   );
 });
 
-test("qualified unmanaged seeds are included; unqualified seeds are always hidden, without a diagnostic", () => {
+test("an unqualified seed is refused, listed with the document's other diagnostics", () => {
   const unqualified: DatabaseExternals = {
     tables: [
       { columns: [], constraints: [], identity: { name: "loose" }, name: "loose", options: {} },
     ],
   };
   const both: DatabaseExternals = { tables: [...seed.tables!, ...unqualified.tables!] };
-  // The qualified seed is included, the unqualified one never is, and neither diagnoses.
-  assert.deepEqual(names(replay("", { externals: both })), ["auth.users", "auth.roles"]);
-  // An unqualified reference never reads an unqualified seed: the replay is exactly the replay
-  // without the option.
-  const sql = `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES loose (id));`;
-  assert.deepEqual(read(sql, { externals: unqualified }), read(sql));
-  assert.deepEqual(replay(sql, { externals: unqualified }).externals, undefined);
+  const result = read("DROP TABLE nope;", { externals: both });
+  assert.ok(Result.isFailure(result) && result.failure instanceof SchemaDiffError);
+  const [refused, other] = result.failure.diagnostics;
+  assert.equal(result.failure.diagnostics.length, 2);
+  assert.equal(refused!.code, "NotModelledYet");
+  assert.deepEqual(refused!.table, { name: "loose" });
+  assert.equal(refused!.statement, undefined);
+  assert.match(
+    refused!.message,
+    /^External table loose given as a seed is not supported: .*identity unsupported/,
+  );
+  assert.equal(other!.statement, 0);
 });
 
 test("seeds are hidden while their namespace is managed and reappear after drop", () => {
@@ -175,114 +180,6 @@ test("managed-namespace hiding folds case, both spelling directions (S4 review)"
   }
 });
 
-test("seed ingestion is total: malformed containers are no seed and never throw (S4 review)", () => {
-  const fk = `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES app.users (id));`;
-  for (const externals of [null, 5, [], {}, { tables: {} }, { tables: null }, { tables: "x" }]) {
-    const option = externals as unknown as DatabaseExternals;
-    assert.doesNotThrow(() => read(fk, { externals: option }));
-    assert.deepEqual(read(fk, { externals: option }), read(fk));
-    assert.equal(replay("", { externals: option }).externals, undefined);
-  }
-});
-
-test("an invalid seed entry is skipped atomically: identity, columns, constraints (S4 review)", () => {
-  const valid = modelOf(`DECLARE EXTERNAL TABLE app.users (id INT PRIMARY KEY);`).externals!
-    .tables![0]!;
-  const view = `CREATE VIEW v AS SELECT id FROM app.users;`;
-  const cases: readonly unknown[] = [
-    // An extra identity key.
-    { tables: [{ ...valid, identity: { future: 1, name: "users", schema: "app" } }] },
-    // Bad columns: not an array, and a column whose key is not its folded name.
-    { tables: [{ ...valid, columns: "nope" }] },
-    {
-      tables: [
-        {
-          ...valid,
-          columns: [{ constraints: [], dataType: { name: "int" }, key: "ID", name: "id" }],
-        },
-      ],
-    },
-    // Bad constraints: not an array.
-    { tables: [{ ...valid, constraints: {} }] },
-  ];
-  for (const externals of cases) {
-    const option = externals as DatabaseExternals;
-    const uses: ExternalUse[] = [];
-    // A view reference behaves as without the seed and tells no use...
-    assert.deepEqual(
-      read(view, { externals: option, onExternalUse: (use) => uses.push(use) }),
-      read(view),
-    );
-    assert.deepEqual(uses, []);
-    // ...and the invalid entry never reaches the result, partially or whole.
-    assert.equal(replay("", { externals: option }).externals, undefined);
-  }
-});
-
-test("unknown columns and named or extra-props keys are skipped atomically (S4 review)", () => {
-  const valid = modelOf(`DECLARE EXTERNAL TABLE app.users (id INT PRIMARY KEY);`).externals!
-    .tables![0]!;
-  const fk = `CREATE TABLE c (x INT, FOREIGN KEY (x) REFERENCES app.users (id));`;
-  const cases: readonly unknown[] = [
-    // A key naming an undeclared column.
-    {
-      tables: [
-        { ...valid, constraints: [{ kind: "PrimaryKey", properties: { columns: ["nope"] } }] },
-      ],
-    },
-    // A named key.
-    {
-      tables: [
-        {
-          ...valid,
-          constraints: [{ kind: "PrimaryKey", name: "pk", properties: { columns: ["id"] } }],
-        },
-      ],
-    },
-    // A key with extra properties.
-    {
-      tables: [
-        {
-          ...valid,
-          constraints: [{ kind: "PrimaryKey", properties: { columns: ["id"], name: "pk" } }],
-        },
-      ],
-    },
-  ];
-  for (const externals of cases) {
-    const option = externals as DatabaseExternals;
-    const uses: ExternalUse[] = [];
-    // A foreign key reference behaves as without the seed and tells no use...
-    assert.deepEqual(
-      read(fk, { externals: option, onExternalUse: (use) => uses.push(use) }),
-      read(fk),
-    );
-    assert.deepEqual(uses, []);
-    // ...and no malformed shape reaches the result.
-    assert.equal(replay("", { externals: option }).externals, undefined);
-  }
-});
-
-test("a malformed first duplicate never wins deduplication (S4 review)", () => {
-  const valid = modelOf(`DECLARE EXTERNAL TABLE app.users (id INT PRIMARY KEY);`).externals!
-    .tables![0]!;
-  const malformed = { ...valid, identity: { future: 1, name: "users", schema: "app" } };
-  for (const tables of [
-    [malformed, valid],
-    [valid, malformed],
-  ]) {
-    const model = replay("", { externals: { tables } as unknown as DatabaseExternals });
-    assert.deepEqual(names(model), ["app.users"]);
-    const entries = model.externals?.tables;
-    assert.ok(entries !== undefined && entries.length === 1);
-    assert.deepEqual(
-      entries[0]!.columns.map((column) => column.name),
-      ["id"],
-    );
-    assert.deepEqual(entries[0]!.identity, { name: "users", schema: "app" });
-  }
-});
-
 /** The valid `app.t (id INT PRIMARY KEY)` seed the read-back proof regressions build on. */
 const proofDefaults = {
   columns: [{ constraints: [], dataType: { name: "int" }, key: "id", name: "id" }],
@@ -340,16 +237,17 @@ test("seed ingestion runs the complete S3 read-back proof: datatype bounds and i
   for (const [label, entry] of cases) {
     const externals = { tables: [entry] } as unknown as DatabaseExternals;
     const uses: ExternalUse[] = [];
-    const tell = (use: ExternalUse): void => {
-      uses.push(use);
-    };
-    // Skipped atomically as no seed: the empty replay succeeds, diagnosing nothing and carrying
-    // nothing into the result...
-    const empty = read("", { externals, onExternalUse: tell });
-    assert.ok(Result.isSuccess(empty), label);
-    assert.equal(empty.success.externals, undefined, label);
-    // ...a reference behaves exactly as without the seed, and no use is told.
-    assert.deepEqual(read(fk, { externals, onExternalUse: tell }), read(fk), label);
+    const result = read(fk, { externals, onExternalUse: (use) => uses.push(use) });
+    assert.ok(Result.isFailure(result) && result.failure instanceof SchemaDiffError, label);
+    // One diagnostic for the seed, beside those of the reference it does not resolve.
+    const refused = result.failure.diagnostics.filter((item) => item.code === "NotModelledYet");
+    assert.equal(refused.length, 1, label);
+    assert.deepEqual(refused[0]!.table, (entry as { identity: unknown }).identity, label);
+    assert.match(
+      refused[0]!.message,
+      /^External table .* given as a seed is not supported: /,
+      label,
+    );
     assert.deepEqual(uses, [], label);
   }
 });
@@ -414,22 +312,19 @@ test("a seed that reads back as itself is accepted: bound and canonical controls
   assert.deepEqual(names(replay("", { externals: seed })), ["auth.users", "auth.roles"]);
 });
 
-test("a seed the proof refuses never wins first-key-wins (S4 review)", () => {
+test("a refused seed takes no key, and a proven one keeps it over later duplicates", () => {
   const valid = modelOf(`DECLARE EXTERNAL TABLE app.t (id INT PRIMARY KEY);`).externals!
     .tables![0]!;
-  // The same key, shape-valid but refused by the read-back proof: VARCHAR length 65536.
+  // The same key, refused by the proof: VARCHAR length 65536.
   const refused = proofTable({ columns: [proofColumn({ length: 65536, name: "varchar" })] });
-  for (const tables of [
-    [refused, valid],
-    [valid, refused],
-  ]) {
-    const model = replay("", { externals: { tables } as unknown as DatabaseExternals });
-    assert.deepEqual(names(model), ["app.t"]);
-    const entries = model.externals?.tables;
-    assert.ok(entries !== undefined && entries.length === 1);
-    // The valid table wins verbatim, in either order.
-    assert.deepEqual(entries[0], valid);
-  }
+  assert.deepEqual(
+    failuresOf("", { externals: { tables: [refused, valid] } as unknown as DatabaseExternals }),
+    [["NotModelledYet", undefined]],
+  );
+  const model = replay("", {
+    externals: { tables: [valid, refused] } as unknown as DatabaseExternals,
+  });
+  assert.deepEqual(model.externals?.tables, [valid]);
 });
 
 // MYF-03 fail-closed non-ASCII (decision 2026-12-25 item 11): the seed replay keys use the

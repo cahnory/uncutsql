@@ -5,8 +5,9 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { ParseError } from "@uncutsql/codec";
+import { SchemaDiffError } from "@uncutsql/core";
 
-import { dataSchema, dataStatement } from "../src/data-replay.ts";
+import { dataSchema, dataStatement, replayData } from "../src/data-replay.ts";
 import { grammar, schema, toDatabaseSchema } from "../src/index.ts";
 import type { Statement } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
@@ -415,6 +416,22 @@ test("a failing DDL document fails identically through the internal fallback", (
   assert.equal(leftError.offset, rightError.offset);
   assert.deepEqual(leftError.expected, rightError.expected);
   assert.equal(leftError.message, rightError.message);
+});
+
+test("an INSERT into a table with a table or column CHECK is not modelled yet", () => {
+  for (const table of [
+    "CREATE TABLE t (a INT, CONSTRAINT c CHECK (a > 0))",
+    "CREATE TABLE t (a INT CHECK (a > 0))",
+  ]) {
+    const result = run(Effect.result(replayData([`${table}; INSERT INTO t (a) VALUES (1)`])));
+    assert.ok(Result.isFailure(result), table);
+    assert.ok(result.failure instanceof SchemaDiffError, table);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code, message, statement }) => [code, message, statement]),
+      [["NotModelledYet", "INSERT INTO t: tables with Check constraints are not supported yet", 1]],
+      table,
+    );
+  }
 });
 
 test("the public grammar still rejects the data statements and its record is unchanged", () => {

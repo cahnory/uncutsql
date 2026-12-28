@@ -401,7 +401,8 @@ const provenValue = (
  * Resolves one Insert of the internal replay (MYF-05 restricted slice): the shape of a hand-built
  * statement, the shared managed-statement guards, then the unknown-name pass — after the
  * target/FK/external guards and before duplicate, arity and coverage checks, so a genuine unknown
- * column is never masked by a NotModelledYet — then the wholesale default-policy boundary, folded
+ * column is never masked by a NotModelledYet — then the wholesale boundary on tables with a
+ * default, AUTO_INCREMENT, generated column or CHECK, folded
  * duplicates, arity and full folded coverage, the conservatively mapped semantic facts, and the
  * per-value proof. The assignments and the use's writes keep the written order of an explicit
  * column list and the model order of an omitted one. Returns the facts without the canonical
@@ -447,13 +448,17 @@ export const resolveInsert = (
     }
     pairs.push({ column, written: name });
   }
-  // The wholesale default-policy boundary: any Default, AutoIncrement or Generated constraint in
-  // the table refuses the insert, even when every value is explicit.
+  // Any Default, AutoIncrement, Generated or Check constraint in the table refuses the insert,
+  // even when every value is explicit: none of them is evaluated.
   const policy = [
     ...target.constraints,
     ...target.columns.flatMap((column) => column.constraints),
   ].find(
-    (item) => item.kind === "Default" || item.kind === "AutoIncrement" || item.kind === "Generated",
+    (item) =>
+      item.kind === "Default" ||
+      item.kind === "AutoIncrement" ||
+      item.kind === "Generated" ||
+      item.kind === "Check",
   );
   if (policy !== undefined) {
     context.report(
@@ -545,9 +550,8 @@ export const resolveInsert = (
 };
 
 /**
- * Fail-closed refusal of a statement tag outside the old union and the internal data tags, for
- * the internal replay only (MYF-05 restricted slice): the public walk keeps its old unknown-tag
- * default. The walk's `locate` attaches the statement location to the reported diagnostic.
+ * Fail-closed refusal of a statement tag the walk does not know. The walk's `locate` attaches the
+ * statement location to the reported diagnostic.
  */
 export const refuseUnknownTag = (
   tag: string,

@@ -56,6 +56,7 @@ import {
   dataStatementLabel,
   dataStatementMeta,
   dataStatementTable,
+  refuseUnknownTag,
 } from "./model/data-resolution.ts";
 import type { DataResolutionContext } from "./model/data-resolution.ts";
 import {
@@ -74,7 +75,7 @@ import {
   orderExternalTables,
   seedTablesOf,
 } from "./model/externals.ts";
-import type { DeclarationEvent, VisibleExternals } from "./model/externals.ts";
+import type { DeclarationEvent, SeedTables, VisibleExternals } from "./model/externals.ts";
 import { namespaceModel, relationIdentity, relationLabel } from "./model/identity.ts";
 import { checkFormDependence, checkIndexTypes, withIndex } from "./model/indexes.ts";
 import type { LiveKey } from "./model/indexes.ts";
@@ -208,13 +209,12 @@ export interface ReplayOptions {
 
 /**
  * Internal (MYF-05 restricted slice): the data handler of one replay, called for a data statement
- * (Truncate, Delete or Insert) and for any tag outside the old union and the data tags, with the
- * walk context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
+ * (Truncate, Delete or Insert), with the walk context the resolution reads. It is not part of the public model: `MysqlModel.toDatabaseSchema`
  * and `ReplayOptions` are unchanged, and without a handler a hand-built data statement fails
  * closed in the walk.
  */
 export type MysqlDataHandler = (
-  statement: Statement | DataStatement,
+  statement: DataStatement,
   at: number,
   context: DataResolutionContext,
 ) => void;
@@ -278,50 +278,38 @@ const toSchema = (
   options: ReplayOptions = {},
   data?: MysqlDataHandler,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
-  Effect.flatMap(proveSeedTables(rules, options), (seedTables) =>
-    walkSchema(rules, statements, side, options, seedTables, data),
+  Effect.flatMap(proveSeedTables(rules, options), (seeds) =>
+    walkSchema(rules, statements, side, options, seeds, data),
   );
 
 /**
- * The per-call seed tables, each proven before it is deduplicated or read (MYF-03 S4 review):
- * the complete S3 declaration read-back validation — the shared gateway `externalDeclarations`,
- * with its shape gate, strict writer, core diagnostics and encode/reparse/walk/comparison
- * proof — run over the candidate alone, so datatype bounds, canonicalization and the identifier
- * rules hold of a seed exactly as they hold of an authored declaration; no partial duplicate
- * list of bounds is maintained in the seed shape check. A candidate the proof refuses is no
- * seed: skipped atomically, never winning first-key-wins, never reaching a result, a reference
- * or the use callback, and never diagnosing. An unqualified candidate is refused by the writer,
- * as an unqualified declaration is — it was never visible, so nothing observable changes. A
- * closed profile reads no seed at all. Plain JSON-restored data is the contract: arbitrary
- * accessors and proxies are not guarded.
+ * The per-call seed tables, each proven as a declaration: `externalDeclarations` runs over the
+ * table alone, so a seed follows the same rules as an authored declaration. A table it refuses,
+ * an unqualified one included, is returned with the reason for the walk to report. A closed
+ * profile reads no seed.
  */
-const proveSeedTables = (
-  rules: ModelRules,
-  options: ReplayOptions,
-): Effect.Effect<readonly DatabaseTable[]> =>
-  rules.supportsExternalTables && options.externals !== undefined
-    ? seedTablesOf(options.externals, rules, (table) => proveSeedTable(rules, table))
-    : Effect.succeed([]);
-
-/** Whether the complete S3 read-back validation accepts the candidate as a declaration. */
-const proveSeedTable = (rules: ModelRules, table: DatabaseTable): Effect.Effect<boolean> =>
-  externalDeclarations(rules, { externals: { tables: [table] }, tables: [] }).pipe(
-    Effect.map(() => true),
-    // Total: any refusal or defect — the proof is a yes/no gate, never a diagnostic — is no seed.
-    Effect.catchCause(() => Effect.succeed(false)),
+const proveSeedTables = (rules: ModelRules, options: ReplayOptions): Effect.Effect<SeedTables> =>
+  seedTablesOf(rules.supportsExternalTables ? (options.externals?.tables ?? []) : [], (table) =>
+    externalDeclarations(rules, { externals: { tables: [table] }, tables: [] }),
   );
 
-/** The walk of `toSchema`, with the proven seed tables already ingested. */
+/** The walk of `toSchema`, over the proven seed tables; each refused seed is a diagnostic. */
 const walkSchema = (
   rules: ModelRules,
   statements: readonly (Statement | DataStatement)[],
   side: Side,
   options: ReplayOptions,
-  seedTables: readonly DatabaseTable[],
+  seeds: SeedTables,
   data?: MysqlDataHandler,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
   Effect.suspend(() => {
-    const diagnostics: DiffDiagnostic[] = [];
+    const seedTables = seeds.tables;
+    const diagnostics: DiffDiagnostic[] = seeds.refused.map(({ identity, reason }) => ({
+      code: NotModelledYet,
+      message: `External table ${relationLabel(identity)} given as a seed is not supported: ${reason}`,
+      side,
+      table: identity,
+    }));
     // Databases that a refused DROP DATABASE keeps: what then collides with them is not reported.
     const kept = new Set<string>();
     // The relations that a refused ALTER, DROP or RENAME names: nothing more is reported on their
@@ -1689,21 +1677,11 @@ const walkSchema = (
           });
           break;
         }
-        default: {
+        default:
           // `statement` is `never` by the union here; hand-built tags outside it still arrive at
-          // runtime. The public walk keeps its old unknown-tag default (nothing); the internal
-          // replay fails closed through its data handler.
-          if (data !== undefined) {
-            data(statement as Statement | DataStatement, index, {
-              existing,
-              externalsPresent: externalDeclarations.length > 0 || seedTables.length > 0,
-              identityOf,
-              relations,
-              report,
-            });
-          }
+          // runtime and are refused.
+          refuseUnknownTag((statement as Statement)._tag, { report });
           break;
-        }
       }
       locate(before, index);
     }

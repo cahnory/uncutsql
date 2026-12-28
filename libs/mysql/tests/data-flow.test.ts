@@ -456,7 +456,7 @@ test("combined documents locate flows and uses in their own document", () => {
   assert.equal(result.uses[1]!.print, "INSERT INTO u (id) VALUES (1)");
 });
 
-test("a hand-built Truncate fails closed in the public walk, and the old unknown-tag default is kept", () => {
+test("a hand-built Truncate and a hand-built unknown tag fail closed in the public walk", () => {
   const statements = run(internal.decode("CREATE TABLE t (id INT)"));
   // The document is DDL-only, so every parsed value is a public Statement.
   const ddl = statements as readonly Statement[];
@@ -485,12 +485,15 @@ test("a hand-built Truncate fails closed in the public walk, and the old unknown
     assert.ok(Result.isFailure(refused), JSON.stringify(malformed));
     only((refused.failure as SchemaDiffError).diagnostics, "NotModelledYet");
   }
-  // The old unknown-tag default is unchanged: a hand-built tag outside the union is still ignored.
-  const ignored = run(toDatabaseSchema([...ddl, { _tag: "Whatever" } as unknown as Statement]));
-  assert.deepEqual(
-    ignored.tables.map((table) => table.identity),
-    [{ name: "t" }],
+  // A hand-built tag outside the union is refused too.
+  const unknown = run(
+    Effect.result(toDatabaseSchema([...ddl, { _tag: "Whatever" } as unknown as Statement])),
   );
+  assert.ok(Result.isFailure(unknown), "the hand-built unknown tag is accepted");
+  const refused = only((unknown.failure as SchemaDiffError).diagnostics, "NotModelledYet");
+  assert.equal(refused.message, "Whatever statements: this statement tag is not supported yet");
+  assert.equal(refused.statement, 1);
+  assert.deepEqual(refused.table, { name: "Whatever" });
 });
 
 test("a hand-built Delete fails closed publicly and replays through the internal dispatch", () => {
@@ -540,11 +543,9 @@ test("a hand-built Delete fails closed publicly and replays through the internal
   assert.equal(replayed.uses[0]!.kind, "delete");
 });
 
-test("a hand-built unknown tag fails closed through the internal handler dispatch", () => {
+test("a hand-built unknown tag fails closed through the internal replay", () => {
   const statements = run(internal.decode("CREATE TABLE t (id INT)"));
-  // A hand-built tag outside the old union + Truncate, driven through the same internal handler
-  // dispatch the source replay uses: the walk's default branch calls the data handler, which
-  // refuses the tag with NotModelledYet. The public no-handler control above keeps the old ignore.
+  // The walk refuses the tag itself, so the internal replay reports it as the public walk does.
   const result = run(
     Effect.result(
       replayDataStatements([...statements, { _tag: "Whatever" } as unknown as Statement]),
@@ -1114,7 +1115,7 @@ test("a hand-built Insert fails closed publicly and replays through the internal
 
 test("a hand-built trigger tag is refused internally, justifying the empty sideWrites", () => {
   // sideWrites:[] rests on the closed replay envelope — the public Statement union has no trigger
-  // members and the internal replay refuses hand-built unknown tags — not on live-database trigger
+  // members and the walk refuses hand-built unknown tags — not on live-database trigger
   // discovery. A trigger-shaped tag must therefore never reach a resolution.
   const statements = run(internal.decode("CREATE TABLE t (id INT)"));
   const result = run(
@@ -1129,8 +1130,7 @@ test("a hand-built trigger tag is refused internally, justifying the empty sideW
     "CreateTrigger statements: this statement tag is not supported yet",
   );
   assert.equal(finding.statement, 1);
-  // The accepted INSERT flow itself carries empty sideWrites, and the public no-handler control
-  // above keeps the old unknown-tag ignore.
+  // The accepted INSERT flow itself carries empty sideWrites.
   const ok = run(replayData(["CREATE TABLE t (id INT); INSERT INTO t (id) VALUES (1)"]));
   const flow = ok.flows[0]!;
   assert.equal(flow._tag, "DataFlow");
