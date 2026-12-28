@@ -1,0 +1,5 @@
+{
+  "dialect": "../libs/sqlite/src/index.ts",
+  "driver": "../libs/sqlite-driver/src/index.ts",
+  "schema": "schema.sql"
+}

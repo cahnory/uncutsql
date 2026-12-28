@@ -1,0 +1,49 @@
+{
+  "database": {
+    "tables": [
+      {
+        "identity": {
+          "catalog": "main",
+          "name": "users"
+        },
+        "name": "users",
+        "columns": [
+          {
+            "constraints": [
+              {
+                "kind": "PrimaryKey",
+                "properties": {}
+              }
+            ],
+            "dataType": "INTEGER",
+            "key": "id",
+            "name": "id"
+          },
+          {
+            "constraints": [
+              {
+                "kind": "NotNull",
+                "properties": {}
+              }
+            ],
+            "dataType": "TEXT",
+            "key": "email",
+            "name": "email"
+          },
+          {
+            "constraints": [],
+            "dataType": "TEXT",
+            "key": "nickname",
+            "name": "nickname"
+          }
+        ],
+        "constraints": [],
+        "options": {}
+      }
+    ]
+  },
+  "dialect": "sqlite",
+  "formatVersion": 3,
+  "lastMigrationId": 1,
+  "lastMigrationSha256": "48b2db2a1becc4711a6787a83e2ec11cbd260e54e2ad2f3973f08bea0a66a64d"
+}
