@@ -80,7 +80,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class F1,F3,F10 done
-    class F2,F4,F5,F6,F11 active
+    class F0,F2,F4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -134,7 +134,7 @@ Decided by the user on 2026-12-28: the compatibility layer goes; code with no pr
 - [ ] Driver tests: one `tests/fake-server.ts` for `apply-externals.test.ts` (and the group tests when they return); `externals-identity.native.test.ts` hard-codes expected outcomes instead of copying `isAsciiPart`/`relationEqual`/`asciiFold`; the non-ASCII alias matrix stays in `externals.test.ts`, executor tests keep one alias and one ownership refusal.
 - [ ] VS Code: inline the test-only selectors of `src/providers.ts` and `findProjectConfig`; keep `renameTarget` only if it is where `nameKey` is forwarded.
 - [ ] Changesets for every package with a user-visible change on this branch (cli, core, vscode, postgresql and sqlite internals if visible), written at milestone close.
-- [ ] `apps/syntax-coverage/tests/mysql-native.test.ts` "the positive MySQL fixture passes natively" passes alone but failed in the package run on 2026-12-28 (server-state sweep: the `mysql` tablespace `FILE_SIZE` grew): find what the concurrent native tests share and isolate it; never widen the sweep's ignored columns to hide it.
+- [x] `apps/syntax-coverage/tests/mysql-native.test.ts` "the positive MySQL fixture passes natively" passes alone but failed in the package run on 2026-12-28 (server-state sweep: the `mysql` tablespace `FILE_SIZE` grew): find what the concurrent native tests share and isolate it; never widen the sweep's ignored columns to hide it. Done: only the machine was shared; the template now keeps spare extents ([record](../../apps/syntax-coverage/DEVELOPMENT.md)).
 - [ ] `pnpm verify` passes with the native MySQL tests. (2026-12-28: a cached server tree that macOS had partly purged, missing plugins, failed 408 native probes; a fresh download passed all 978 forms.)
 
 **Acceptance:** every item above is done or has a written reason in this section for the user; no capability marker, compatibility export, "legacy" path or test seam remains on the branch; PostgreSQL and SQLite tests pass unchanged.

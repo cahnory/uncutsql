@@ -22,6 +22,7 @@ import {
   ownProbeProblems,
   prepareProbe,
   renderNativeSql,
+  spareRoomProblem,
   transactionProblem,
   waitForUndoTruncation,
 } from "../src/mysql-native.ts";
@@ -586,6 +587,15 @@ test("tablespace allocation noise is ignored without hiding file-size changes", 
     stateDifferences(await snapshot(10, 10), await snapshot(10, 20)).join("\n"),
     /information_schema\.INNODB_TABLESPACES/,
   );
+});
+
+test("a baseline without spare room in the mysql tablespace is a named problem", async () => {
+  const problem = (freeExtents: number) =>
+    spareRoomProblem({
+      query: async () => [[{ freeExtents }]],
+    } as unknown as Connection);
+  assert.equal(await problem(8), undefined);
+  assert.match((await problem(7)) ?? "", /7 free extents at the baseline, fewer than 8/);
 });
 
 test("ownServer probe outcomes do not hide disconnects or abnormal exits", () => {

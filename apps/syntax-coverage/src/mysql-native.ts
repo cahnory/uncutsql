@@ -109,6 +109,60 @@ export const connectionOrError = async (
   }
 };
 
+const spareDatabase = "cov_spare";
+const spareTables = 12;
+const spareColumns = 1000;
+const spareCommentLength = 1024;
+/** Free extents the `mysql` tablespace must have at the baseline. */
+const minimumFreeExtents = 8;
+
+/**
+ * Leaves free extents in the template's `mysql` tablespace, which every copy inherits: purge of
+ * dropped dictionary rows lags on a loaded machine, and a fresh tablespace then grows during the
+ * sweep. Wide commented tables extend the file, dropping them frees their rows (InnoDB never
+ * shrinks the file), and the slow shutdown that follows completes the purge.
+ */
+const addSpareRoom = async (cluster: MysqlCluster): Promise<string | undefined> => {
+  const connected = await connectionOrError(cluster);
+  if (connected instanceof Error) {
+    return `template spare room: ${connected.message}`;
+  }
+  try {
+    const comment = "x".repeat(spareCommentLength);
+    const columns = Array.from(
+      { length: spareColumns },
+      (_, index) => `c${index} TINYINT COMMENT '${comment}'`,
+    ).join(", ");
+    await connected.query("SET SESSION sql_log_bin = 0");
+    await connected.query(`CREATE DATABASE ${quoteName(spareDatabase)}`);
+    for (let table = 0; table < spareTables; table += 1) {
+      await connected.query(`CREATE TABLE ${quoteName(spareDatabase)}.t${table} (${columns})`);
+    }
+    await connected.query(`DROP DATABASE ${quoteName(spareDatabase)}`);
+    await connected.query("SET GLOBAL innodb_fast_shutdown = 0");
+    return undefined;
+  } catch (error) {
+    return `template spare room: ${message(error)}`;
+  } finally {
+    await closeClient(connected);
+  }
+};
+
+/** A problem when the `mysql` tablespace lacks the spare room the sweep needs. */
+export const spareRoomProblem = async (client: Connection): Promise<string | undefined> => {
+  try {
+    const [rows] = await client.query<RowDataPacket[]>(
+      "SELECT FREE_EXTENTS AS freeExtents FROM INFORMATION_SCHEMA.FILES WHERE TABLESPACE_NAME = 'mysql'",
+    );
+    const free = Number(rows[0]?.["freeExtents"] ?? 0);
+    return free >= minimumFreeExtents
+      ? undefined
+      : `the mysql tablespace has ${free} free extents at the baseline, fewer than ${minimumFreeExtents}`;
+  } catch (error) {
+    return `template spare room: ${message(error)}`;
+  }
+};
+
 interface NativeCheck {
   readonly failures: readonly string[];
   /** The pinned release, not VERSION(), which is 8.4.13 for the 8.4.13.1 hotfix build. */
@@ -909,7 +963,17 @@ export const embeddedCheck = async (
     const args = ["--local-infile=1", `--secure-file-priv=${secure}`];
     template = await startEmbedded({ args });
     const runningTemplate = template;
-    await runningTemplate.stop({ remove: false });
+    const spare = await addSpareRoom(runningTemplate);
+    if (spare !== undefined) {
+      failures.push(spare);
+      return { failures, server: pinnedVersion };
+    }
+    try {
+      await runningTemplate.stop({ remove: false });
+    } catch (error) {
+      failures.push(`template shutdown: ${message(error)}`);
+      return { failures, server: pinnedVersion };
+    }
     cluster = await startEmbedded({ args, copyDatadir: runningTemplate.datadir });
     const connected = await connectionOrError(cluster);
     if (connected instanceof Error) {
@@ -920,6 +984,11 @@ export const embeddedCheck = async (
     const settings = await settingsProblem(admin);
     if (settings !== undefined) {
       failures.push(settings);
+      return { failures, server: pinnedVersion };
+    }
+    const room = await spareRoomProblem(admin);
+    if (room !== undefined) {
+      failures.push(room);
       return { failures, server: pinnedVersion };
     }
     const baselineDatabases = await showDatabases(admin);
